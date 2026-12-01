@@ -49,7 +49,7 @@ class UiCleanupContractTest {
   }
   @Test
   void ArmorDimensionsRespectTheThemeCellLayoutAndUniformScale() throws Exception {
-    Settings settings = new Settings();
+    Settings settings = dev.nightclient.ui.ClassicHudFixtures.resetClassicHud(new Settings());
     settings.menu.animationSpeed = 1000000f;
     settings.menu.hudScale = 1;
     SkinView view = new SkinView(DefaultSkin.document(), settings, new SkinViewTest.Actions());

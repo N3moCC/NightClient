@@ -1,6 +1,6 @@
 use crate::config::LauncherConfig;
 use crate::crash::{CrashDiagnosis, analyze_crash, has_fresh_crash_report};
-use crate::instance::{InstanceRecord, LoaderKind};
+use crate::instance::{InstanceRecord, LoaderKind, save_instance_config};
 use crate::loaders::resolve_loader_profile;
 use crate::mojang::{
     AssetIndexFile, ensure_vanilla_profile, expand_profile_arguments, extract_native_jar,
@@ -10,17 +10,17 @@ use crate::redact::redact_log_line;
 use chrono::Utc;
 use nl_auth::{Account, resolve_launch_credentials};
 use nl_java::{
-    JavaRuntime, build_jvm_args, install_java_runtime, probe_java_runtime, scan_java_runtimes,
+    JavaRuntime, build_jvm_args_for_launch, install_java_runtime, probe_java_runtime, scan_java_runtimes,
     select_best_runtime, split_shell_args,
 };
 use nl_net::{DownloadItem, ExpectedHash, NetClient, verify_file_sync};
 use nl_night::{
-    InjectionPlan, JarResolveRequest, NightClientManifest, VisualsCompatibility,
-    cleanup_managed_mod, detect_duplicate_nightclient_jars, evaluate_compatibility, plan_injection,
-    resolve_or_download_jar, sync_after_exit, sync_before_launch,
+    JarResolveRequest, NightClientManifest, VisualsCompatibility, evaluate_compatibility,
+    install_mod_jar, remove_managed_mod, resolve_or_download_jar, sync_after_exit,
+    sync_before_launch,
 };
 use nl_platform::{
-    LaunchEnvironment, LauncherPaths, SecretStore, configure_game_command, current_mojang_os,
+    LaunchEnvironment, LauncherPaths, SecretStore, available_memory_mb, configure_game_command, current_mojang_os,
     terminate_process,
 };
 use std::collections::{HashMap, HashSet};
@@ -386,7 +386,6 @@ async fn run_pipeline(
 
     let creds = creds.ok_or_else(|| "missing account credentials".to_string())?;
 
-    let mut nightclient_jvm_flag: Option<String> = None;
     if req.instance.config.nightclient_enabled {
         emit(LaunchStage::PreparingNightClient, 0.88);
         let compat = evaluate_compatibility(
@@ -400,14 +399,6 @@ async fn run_pipeline(
         );
         match compat {
             VisualsCompatibility::Ready => {
-                let duplicates = detect_duplicate_nightclient_jars(&instance_dir);
-                if !duplicates.is_empty() {
-                    return Err(format!(
-                        "Duplicate NightClient JAR detected in mods/: {}",
-                        duplicates[0].file_name().unwrap_or_default().to_string_lossy()
-                    ));
-                }
-
                 let local_override = std::env::var("NIGHTLAUNCHER_LOCAL_JAR")
                     .ok()
                     .filter(|s| !s.trim().is_empty())
@@ -427,9 +418,18 @@ async fn run_pipeline(
                 .await
                 .map_err(|e| e.to_string())?;
 
-                match plan_injection(&jar_path, &instance_dir).map_err(|e| e.to_string())? {
-                    InjectionPlan::FabricAddModsFlag(flag) => nightclient_jvm_flag = Some(flag),
-                    InjectionPlan::ManagedModCopy(_) => {}
+                let installed_name = install_mod_jar(
+                    &jar_path,
+                    &instance_dir,
+                    req.instance.config.nightclient_managed_jar.as_deref(),
+                )
+                .map_err(|e| e.to_string())?;
+                if req.instance.config.nightclient_managed_jar.as_deref()
+                    != Some(installed_name.as_str())
+                {
+                    let mut updated = req.instance.config.clone();
+                    updated.nightclient_managed_jar = Some(installed_name);
+                    let _ = save_instance_config(&instance_dir, &updated);
                 }
 
                 if req.instance.config.nightclient_shared_profile {
@@ -447,7 +447,10 @@ async fn run_pipeline(
             }
         }
     } else {
-        cleanup_managed_mod(&instance_dir);
+        remove_managed_mod(
+            &instance_dir,
+            req.instance.config.nightclient_managed_jar.as_deref(),
+        );
     }
 
     emit(
@@ -508,30 +511,37 @@ async fn run_pipeline(
         .config
         .memory_mb_override
         .unwrap_or(req.config.default_memory_mb);
-    let mut perf_profile = req
+    let perf_profile = req
         .instance
         .config
         .performance_profile_override
         .unwrap_or(req.config.performance_profile);
     let turbo_active = req.instance.config.nightclient_enabled
         && (req.instance.config.turbo_mode || req.config.default_turbo_mode);
-    if turbo_active && perf_profile == nl_java::PerformanceProfile::Stock {
-        perf_profile = if chosen_runtime.major >= 21
-            && chosen_runtime.supports_gen_zgc
-            && memory_mb >= 6144
-        {
-            nl_java::PerformanceProfile::ZeroPause
-        } else {
-            nl_java::PerformanceProfile::Smooth
-        };
-    }
     let combined_extra_jvm = format!(
         "{} {}",
         req.config.extra_jvm_args, req.instance.config.extra_jvm_args
     );
 
-    let mut final_args =
-        build_jvm_args(&chosen_runtime, perf_profile, memory_mb, &combined_extra_jvm);
+    let available_mb = available_memory_mb();
+    let (mut final_args, initial_heap_adjustment) = build_jvm_args_for_launch(
+        &chosen_runtime, perf_profile, memory_mb, &combined_extra_jvm, available_mb,
+    );
+    if let (Some(available), Some(initial)) = (available_mb, initial_heap_adjustment) {
+        let _ = tx.send(LaunchEvent::LogLine {
+            instance_id: instance_id.clone(),
+            line: format!(
+                "[Launcher] {available} MiB RAM available. Starting Java with {initial} MiB initial heap and {} MiB maximum heap.",
+                memory_mb.max(1024),
+            ),
+        });
+    }
+    if req.config.use_mangohud && std::thread::available_parallelism().is_ok_and(|cpus| cpus.get() <= 2) {
+        let _ = tx.send(LaunchEvent::LogLine {
+            instance_id: instance_id.clone(),
+            line: "[Launcher] One or two logical CPUs are available. If frames stutter, compare frame times with the MangoHud overlay disabled.".to_string(),
+        });
+    }
     if turbo_active {
         final_args.push("-Dnightclient.turbo=true".to_string());
         final_args.push("-Dnightclient.native.enabled=true".to_string());
@@ -543,11 +553,10 @@ async fn run_pipeline(
         }
         let _ = tx.send(LaunchEvent::LogLine {
             instance_id: instance_id.clone(),
-            line: "[NightClient Turbo] Rust JNI engine armed (GPU instancing + PBO + SIMD Netty codec)".to_string(),
+            line: format!(
+                "[NightClient Turbo] Native acceleration requested; JVM profile: {perf_profile:?}"
+            ),
         });
-    }
-    if let Some(nc_flag) = nightclient_jvm_flag {
-        final_args.push(nc_flag);
     }
     final_args.extend(profile_jvm_args);
     final_args.push(

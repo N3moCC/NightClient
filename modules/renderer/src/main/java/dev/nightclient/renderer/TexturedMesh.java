@@ -1,6 +1,8 @@
 package dev.nightclient.renderer;
 
 public final class TexturedMesh {
+  private static final float[] EMPTY = new float[0];
+
   private TexturedMesh() {}
 
   public static float[] roundedRect(float x, float y, float w, float h, float radius, int color,
@@ -12,11 +14,10 @@ public final class TexturedMesh {
       float bl, float br, int color, float u0, float v0, float u1, float v1) {
     if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(w) || !Float.isFinite(h)
         || w <= 0 || h <= 0 || (color >>> 24) == 0)
-      return new float[0];
+      return EMPTY;
     if (tl <= 0 && tr <= 0 && bl <= 0 && br <= 0) {
       Builder rectangle = new Builder(6 * 8, x, y, w, h, u0, v0, u1, v1);
-      rectangle.triangle(x, y, color, x + w, y, color, x + w, y + h, color);
-      rectangle.triangle(x, y, color, x + w, y + h, color, x, y + h, color);
+      rectangle.rectangle(color);
       return rectangle.data;
     }
     float r =
@@ -26,17 +27,42 @@ public final class TexturedMesh {
             outer = contour(x - .6f, y - .6f, w + 1.2f, h + 1.2f, tl + .6f, tr + .6f, bl + .6f,
                 br + .6f, steps);
     Builder b = new Builder(inner.length / 2 * 9 * 8, x, y, w, h, u0, v0, u1, v1);
+    writeRounded(b, inner, outer, color);
+    return b.data;
+  }
+
+  public static float[] skinHead(float x, float y, float size, float radius, int color) {
+    if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(size)
+        || size <= 0 || (color >>> 24) == 0) return EMPTY;
+    if (radius <= 0) {
+      float[] data = new float[2 * 6 * 8];
+      new Builder(data, 0, x, y, size, size, .125f, .125f, .25f, .25f).rectangle(color);
+      new Builder(data, 6 * 8, x, y, size, size, .625f, .125f, .75f, .25f).rectangle(color);
+      return data;
+    }
+    float r = Math.max(0, Math.min(radius, size / 2));
+    int steps = Math.max(4, Math.min(12, (int) Math.ceil(r * .7f)));
+    float[] inner = contour(x, y, size, size, radius, radius, radius, radius, steps);
+    float[] outer = contour(x - .6f, y - .6f, size + 1.2f, size + 1.2f,
+        radius + .6f, radius + .6f, radius + .6f, radius + .6f, steps);
+    int stride = inner.length / 2 * 9 * 8;
+    float[] data = new float[2 * stride];
+    writeRounded(new Builder(data, 0, x, y, size, size, .125f, .125f, .25f, .25f), inner, outer, color);
+    writeRounded(new Builder(data, stride, x, y, size, size, .625f, .125f, .75f, .25f), inner, outer, color);
+    return data;
+  }
+
+  private static void writeRounded(Builder b, float[] inner, float[] outer, int color) {
     int n = inner.length / 2;
     for (int i = 0; i < n; i++) {
       int j = (i + 1) % n;
-      b.triangle(x + w / 2, y + h / 2, color, inner[i * 2], inner[i * 2 + 1], color, inner[j * 2],
-          inner[j * 2 + 1], color);
+      b.triangle(b.x + b.w / 2, b.y + b.h / 2, color, inner[i * 2], inner[i * 2 + 1], color,
+          inner[j * 2], inner[j * 2 + 1], color);
       b.triangle(outer[i * 2], outer[i * 2 + 1], color & 0xffffff, outer[j * 2], outer[j * 2 + 1],
           color & 0xffffff, inner[j * 2], inner[j * 2 + 1], color);
       b.triangle(outer[i * 2], outer[i * 2 + 1], color & 0xffffff, inner[j * 2], inner[j * 2 + 1],
           color, inner[i * 2], inner[i * 2 + 1], color);
     }
-    return b.data;
   }
 
   public static float[] roundedRectRotatedUv(float x, float y, float w, float h, float radius,
@@ -140,7 +166,13 @@ public final class TexturedMesh {
 
     Builder(
         int capacity, float x, float y, float w, float h, float u0, float v0, float u1, float v1) {
-      data = new float[capacity];
+      this(new float[capacity], 0, x, y, w, h, u0, v0, u1, v1);
+    }
+
+    Builder(float[] data, int offset, float x, float y, float w, float h,
+        float u0, float v0, float u1, float v1) {
+      this.data = data;
+      this.at = offset;
       this.x = x;
       this.y = y;
       this.w = w;
@@ -149,6 +181,11 @@ public final class TexturedMesh {
       this.v0 = v0;
       du = u1 - u0;
       dv = v1 - v0;
+    }
+
+    void rectangle(int color) {
+      triangle(x, y, color, x + w, y, color, x + w, y + h, color);
+      triangle(x, y, color, x + w, y + h, color, x, y + h, color);
     }
 
     void vertex(float px, float py, int c) {

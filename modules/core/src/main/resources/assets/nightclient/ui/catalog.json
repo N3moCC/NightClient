@@ -229,6 +229,15 @@
       "category": "player"
     },
     {
+      "id": "discordRpc",
+      "label": "module.discordRpc.label",
+      "summary": "module.discordRpc.summary",
+      "icon": "link",
+      "bind": "discordRpc.enabled",
+      "hud": false,
+      "category": "player"
+    },
+    {
       "id": "atmosphere",
       "label": "module.atmosphere.label",
       "summary": "module.atmosphere.summary",
@@ -461,6 +470,15 @@
       "bind": "fps.enabled",
       "hud": true,
       "category": "hud"
+    },
+    {
+      "id": "music",
+      "label": "module.music.label",
+      "summary": "module.music.summary",
+      "icon": "music",
+      "bind": "music.enabled",
+      "hud": true,
+      "category": "hud"
     }
   ],
   "controls": {
@@ -628,46 +646,93 @@
       "label": "field.crosshair.targetShape",
       "kind": "choice",
       "options": [
-        { "value": "x", "label": "option.crosshair.targetShape.x" },
-        { "value": "cross", "label": "option.crosshair.targetShape.cross" },
-        { "value": "dot", "label": "option.crosshair.targetShape.dot" },
-        { "value": "circle", "label": "option.crosshair.targetShape.circle" },
-        { "value": "diamond", "label": "option.crosshair.targetShape.diamond" },
-        { "value": "brackets", "label": "option.crosshair.targetShape.brackets" },
-        { "value": "chevron", "label": "option.crosshair.targetShape.chevron" },
-        { "value": "expand", "label": "option.crosshair.targetShape.expand" },
-        { "value": "custom", "label": "option.crosshair.targetShape.custom" }
+        {
+          "value": "x",
+          "label": "option.crosshair.targetShape.x"
+        },
+        {
+          "value": "cross",
+          "label": "option.crosshair.targetShape.cross"
+        },
+        {
+          "value": "dot",
+          "label": "option.crosshair.targetShape.dot"
+        },
+        {
+          "value": "circle",
+          "label": "option.crosshair.targetShape.circle"
+        },
+        {
+          "value": "diamond",
+          "label": "option.crosshair.targetShape.diamond"
+        },
+        {
+          "value": "brackets",
+          "label": "option.crosshair.targetShape.brackets"
+        },
+        {
+          "value": "chevron",
+          "label": "option.crosshair.targetShape.chevron"
+        },
+        {
+          "value": "expand",
+          "label": "option.crosshair.targetShape.expand"
+        },
+        {
+          "value": "custom",
+          "label": "option.crosshair.targetShape.custom"
+        }
       ],
       "condition": "crosshair.targetShapeEnabled"
     },
     "crosshair.targetScale": {
       "label": "field.crosshair.targetScale",
       "kind": "slider",
-      "range": [0.4, 3.0, 0.05],
+      "range": [
+        0.4,
+        3.0,
+        0.05
+      ],
       "condition": "crosshair.targetShapeEnabled"
     },
     "crosshair.targetSize": {
       "label": "field.crosshair.targetSize",
       "kind": "slider",
-      "range": [1.0, 32.0, 0.5],
+      "range": [
+        1.0,
+        32.0,
+        0.5
+      ],
       "condition": "crosshair.targetShapeEnabled && !crosshair.targetShape=custom && !crosshair.targetShape=expand"
     },
     "crosshair.targetGap": {
       "label": "field.crosshair.targetGap",
       "kind": "slider",
-      "range": [0.0, 24.0, 0.5],
+      "range": [
+        0.0,
+        24.0,
+        0.5
+      ],
       "condition": "crosshair.targetShapeEnabled && !crosshair.targetShape=custom && !crosshair.targetShape=expand && !crosshair.targetShape=dot"
     },
     "crosshair.targetThickness": {
       "label": "field.crosshair.targetThickness",
       "kind": "slider",
-      "range": [0.5, 6.0, 0.1],
+      "range": [
+        0.5,
+        6.0,
+        0.1
+      ],
       "condition": "crosshair.targetShapeEnabled && !crosshair.targetShape=custom && !crosshair.targetShape=expand"
     },
     "crosshair.targetOutline": {
       "label": "field.crosshair.targetOutline",
       "kind": "slider",
-      "range": [0.0, 3.0, 0.25],
+      "range": [
+        0.0,
+        3.0,
+        0.25
+      ],
       "condition": "crosshair.targetShapeEnabled && !crosshair.targetShape=custom && !crosshair.targetShape=expand"
     },
     "crosshair.targetCenterDot": {
@@ -678,7 +743,11 @@
     "crosshair.targetRotation": {
       "label": "field.crosshair.targetRotation",
       "kind": "slider",
-      "range": [-180.0, 180.0, 5.0],
+      "range": [
+        -180.0,
+        180.0,
+        5.0
+      ],
       "condition": "crosshair.targetShapeEnabled && !crosshair.targetShape=custom && !crosshair.targetShape=expand && !crosshair.targetShape=dot && !crosshair.targetShape=circle"
     },
     "crosshair.targetAnimate": {
@@ -689,7 +758,11 @@
     "crosshair.targetAnimSpeed": {
       "label": "field.crosshair.targetAnimSpeed",
       "kind": "slider",
-      "range": [4.0, 30.0, 1.0],
+      "range": [
+        4.0,
+        30.0,
+        1.0
+      ],
       "condition": "crosshair.targetAnimate && crosshair.targetShapeEnabled || crosshair.targetAnimate && crosshair.targetHighlight"
     },
     "crosshair.targetMobs": {
@@ -705,7 +778,11 @@
     "crosshair.targetRange": {
       "label": "field.crosshair.targetRange",
       "kind": "slider",
-      "range": [0.0, 64.0, 0.5],
+      "range": [
+        0.0,
+        64.0,
+        0.5
+      ],
       "condition": "crosshair.targetHighlight || crosshair.targetShapeEnabled"
     },
     "zoom.factor": {
@@ -1128,14 +1205,30 @@
       "label": "field.optimization.profile",
       "kind": "choice",
       "options": [
-        { "value": "lossless", "label": "choice.optimization.profile.lossless" },
-        { "value": "performance", "label": "choice.optimization.profile.performance" },
-        { "value": "competitive", "label": "choice.optimization.profile.competitive" },
-        { "value": "custom", "label": "choice.optimization.profile.custom" }
+        {
+          "value": "lossless",
+          "label": "choice.optimization.profile.lossless"
+        },
+        {
+          "value": "performance",
+          "label": "choice.optimization.profile.performance"
+        },
+        {
+          "value": "competitive",
+          "label": "choice.optimization.profile.competitive"
+        },
+        {
+          "value": "custom",
+          "label": "choice.optimization.profile.custom"
+        }
       ]
     },
     "optimization.autoCompatibility": {
       "label": "field.optimization.autoCompatibility",
+      "kind": "toggle"
+    },
+    "optimization.renderProfiler": {
+      "label": "field.optimization.renderProfiler",
       "kind": "toggle"
     },
     "optimization.undergroundCaveCulling": {
@@ -2973,10 +3066,6 @@
           "label": "choice.atmosphere.mode.dawn"
         },
         {
-          "value": "dust",
-          "label": "choice.atmosphere.mode.dust"
-        },
-        {
           "value": "snow",
           "label": "choice.atmosphere.mode.snow"
         },
@@ -2987,14 +3076,6 @@
         {
           "value": "autumn",
           "label": "choice.atmosphere.mode.autumn"
-        },
-        {
-          "value": "fireflies",
-          "label": "choice.atmosphere.mode.fireflies"
-        },
-        {
-          "value": "mystic",
-          "label": "choice.atmosphere.mode.mystic"
         }
       ]
     },
@@ -3092,23 +3173,9 @@
         1
       ]
     },
-    "atmosphere.quality": {
-      "label": "field.atmosphere.quality",
-      "kind": "choice",
-      "options": [
-        {
-          "value": "low",
-          "label": "choice.atmosphere.quality.low"
-        },
-        {
-          "value": "medium",
-          "label": "choice.atmosphere.quality.medium"
-        },
-        {
-          "value": "high",
-          "label": "choice.atmosphere.quality.high"
-        }
-      ]
+    "atmosphere.snowCover.cornerFrost": {
+      "label": "field.atmosphere.snowCover.cornerFrost",
+      "kind": "toggle"
     },
     "atmosphere.snowCover.frost": {
       "label": "field.atmosphere.snowCover.frost",
@@ -3152,7 +3219,7 @@
       "range": [
         0,
         100,
-        5
+        1
       ]
     },
     "atmosphere.snowCover.texture": {
@@ -3182,6 +3249,33 @@
         5
       ]
     },
+    "atmosphere.snowCover.footprints": {
+      "label": "field.atmosphere.snowCover.footprints",
+      "kind": "slider",
+      "range": [
+        0,
+        100,
+        5
+      ]
+    },
+    "atmosphere.snowCover.entities": {
+      "label": "field.atmosphere.snowCover.entities",
+      "kind": "slider",
+      "range": [
+        0,
+        100,
+        5
+      ]
+    },
+    "atmosphere.snowCover.warmMelt": {
+      "label": "field.atmosphere.snowCover.warmMelt",
+      "kind": "slider",
+      "range": [
+        0,
+        100,
+        5
+      ]
+    },
     "atmosphere.snowCover.ice": {
       "label": "field.atmosphere.snowCover.ice",
       "kind": "slider",
@@ -3199,6 +3293,10 @@
         100,
         5
       ]
+    },
+    "atmosphere.snowCover.playerSnow": {
+      "label": "field.atmosphere.snowCover.playerSnow",
+      "kind": "toggle"
     },
     "atmosphere.snowCover.daytime": {
       "label": "field.atmosphere.snowCover.daytime",
@@ -3507,305 +3605,6 @@
         5
       ]
     },
-    "atmosphere.mysticSky.moon": {
-      "label": "field.atmosphere.mysticSky.moon",
-      "kind": "toggle"
-    },
-    "atmosphere.mysticSky.moonColor": {
-      "label": "field.atmosphere.mysticSky.moonColor",
-      "kind": "color"
-    },
-    "atmosphere.mysticSky.moonSize": {
-      "label": "field.atmosphere.mysticSky.moonSize",
-      "kind": "slider",
-      "range": [
-        40,
-        250,
-        5
-      ],
-      "condition": "atmosphere.mysticSky.moon"
-    },
-    "atmosphere.mysticSky.moonHeight": {
-      "label": "field.atmosphere.mysticSky.moonHeight",
-      "kind": "slider",
-      "range": [
-        6,
-        60,
-        1
-      ],
-      "condition": "atmosphere.mysticSky.moon"
-    },
-    "atmosphere.mysticSky.halo": {
-      "label": "field.atmosphere.mysticSky.halo",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ],
-      "condition": "atmosphere.mysticSky.moon"
-    },
-    "atmosphere.mysticSky.moonRays": {
-      "label": "field.atmosphere.mysticSky.moonRays",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ],
-      "condition": "atmosphere.mysticSky.moon"
-    },
-    "atmosphere.mysticSky.stars": {
-      "label": "field.atmosphere.mysticSky.stars",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticSky.meteors": {
-      "label": "field.atmosphere.mysticSky.meteors",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticSky.clouds": {
-      "label": "field.atmosphere.mysticSky.clouds",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticSky.cloudShadows": {
-      "label": "field.atmosphere.mysticSky.cloudShadows",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticSky.lightning": {
-      "label": "field.atmosphere.mysticSky.lightning",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticSky.silhouettes": {
-      "label": "field.atmosphere.mysticSky.silhouettes",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticFog.groundFog": {
-      "label": "field.atmosphere.mysticFog.groundFog",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticFog.fogHeight": {
-      "label": "field.atmosphere.mysticFog.fogHeight",
-      "kind": "slider",
-      "range": [
-        0.5,
-        6.0,
-        0.5
-      ]
-    },
-    "atmosphere.mysticFog.fogTendrils": {
-      "label": "field.atmosphere.mysticFog.fogTendrils",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticFog.fogColor": {
-      "label": "field.atmosphere.mysticFog.fogColor",
-      "kind": "color"
-    },
-    "atmosphere.mysticWorld.alwaysNight": {
-      "label": "field.atmosphere.mysticWorld.alwaysNight",
-      "kind": "toggle"
-    },
-    "atmosphere.mysticWorld.moonlight": {
-      "label": "field.atmosphere.mysticWorld.moonlight",
-      "kind": "slider",
-      "range": [
-        0,
-        200,
-        5
-      ]
-    },
-    "atmosphere.mysticWorld.coldShadows": {
-      "label": "field.atmosphere.mysticWorld.coldShadows",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticWorld.blueNight": {
-      "label": "field.atmosphere.mysticWorld.blueNight",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticWorld.wither": {
-      "label": "field.atmosphere.mysticWorld.wither",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticWorld.wetness": {
-      "label": "field.atmosphere.mysticWorld.wetness",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticWorld.puddles": {
-      "label": "field.atmosphere.mysticWorld.puddles",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticWorld.reflections": {
-      "label": "field.atmosphere.mysticWorld.reflections",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticLens.bokeh": {
-      "label": "field.atmosphere.mysticLens.bokeh",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticLens.grain": {
-      "label": "field.atmosphere.mysticLens.grain",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticLife.bats": {
-      "label": "field.atmosphere.mysticLife.bats",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticLife.batColony": {
-      "label": "field.atmosphere.mysticLife.batColony",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticLife.wisps": {
-      "label": "field.atmosphere.mysticLife.wisps",
-      "kind": "toggle"
-    },
-    "atmosphere.mysticLife.wispsColor": {
-      "label": "field.atmosphere.mysticLife.wispsColor",
-      "kind": "color"
-    },
-    "atmosphere.mysticLife.wispCount": {
-      "label": "field.atmosphere.mysticLife.wispCount",
-      "kind": "slider",
-      "range": [
-        1,
-        4,
-        1
-      ],
-      "condition": "atmosphere.mysticLife.wisps"
-    },
-    "atmosphere.mysticLife.webs": {
-      "label": "field.atmosphere.mysticLife.webs",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticLife.ghosts": {
-      "label": "field.atmosphere.mysticLife.ghosts",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticWind.gusts": {
-      "label": "field.atmosphere.mysticWind.gusts",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticWind.skitter": {
-      "label": "field.atmosphere.mysticWind.skitter",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.mysticWind.leafSize": {
-      "label": "field.atmosphere.mysticWind.leafSize",
-      "kind": "slider",
-      "range": [
-        50,
-        200,
-        5
-      ]
-    },
     "playerPing.inWorld": {
       "label": "field.playerPing.inWorld",
       "kind": "toggle"
@@ -3878,6 +3677,20 @@
         1.0
       ]
     },
+    "safeCtLeave.mode": {
+      "label": "field.safeCtLeave.mode",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "bossbar",
+          "label": "choice.safeCtLeave.mode.bossbar"
+        },
+        {
+          "value": "extended",
+          "label": "choice.safeCtLeave.mode.extended"
+        }
+      ]
+    },
     "safeCtLeave.blockDisconnect": {
       "label": "field.safeCtLeave.blockDisconnect",
       "kind": "toggle"
@@ -3885,23 +3698,31 @@
     "safeCtLeave.confirmDisconnect": {
       "label": "field.safeCtLeave.confirmDisconnect",
       "kind": "toggle",
-      "condition": "safeCtLeave.blockDisconnect"
+      "condition": "safeCtLeave.mode=extended && safeCtLeave.blockDisconnect"
     },
     "safeCtLeave.blockWindowClose": {
       "label": "field.safeCtLeave.blockWindowClose",
-      "kind": "toggle"
+      "kind": "toggle",
+      "condition": "safeCtLeave.mode=extended"
     },
     "safeCtLeave.blockCommands": {
       "label": "field.safeCtLeave.blockCommands",
       "kind": "toggle"
     },
+    "safeCtLeave.blockCommandsOutsideCombat": {
+      "label": "field.safeCtLeave.blockCommandsOutsideCombat",
+      "kind": "toggle",
+      "condition": "safeCtLeave.mode=bossbar && safeCtLeave.blockCommands"
+    },
     "safeCtLeave.shiftBypass": {
       "label": "field.safeCtLeave.shiftBypass",
-      "kind": "toggle"
+      "kind": "toggle",
+      "condition": "safeCtLeave.mode=extended"
     },
     "safeCtLeave.detectPvpHits": {
       "label": "field.safeCtLeave.detectPvpHits",
-      "kind": "toggle"
+      "kind": "toggle",
+      "condition": "safeCtLeave.mode=extended"
     },
     "safeCtLeave.fallbackSeconds": {
       "label": "field.safeCtLeave.fallbackSeconds",
@@ -3911,11 +3732,12 @@
         30,
         1
       ],
-      "condition": "safeCtLeave.detectPvpHits"
+      "condition": "safeCtLeave.mode=extended && safeCtLeave.detectPvpHits"
     },
     "safeCtLeave.showBanner": {
       "label": "field.safeCtLeave.showBanner",
-      "kind": "toggle"
+      "kind": "toggle",
+      "condition": "safeCtLeave.mode=extended"
     },
     "betterChat.backgroundStyle": {
       "label": "field.betterChat.backgroundStyle",
@@ -4177,75 +3999,148 @@
       "label": "field.preset",
       "kind": "choice",
       "options": [
-        { "value": "silk", "label": "choice.wavyCapes.preset.silk" },
-        { "value": "classic", "label": "choice.wavyCapes.preset.classic" },
-        { "value": "royal", "label": "choice.wavyCapes.preset.royal" },
-        { "value": "ethereal", "label": "choice.wavyCapes.preset.ethereal" },
-        { "value": "voxel", "label": "choice.wavyCapes.preset.voxel" },
-        { "value": "custom", "label": "choice.wavyCapes.preset.custom" }
+        {
+          "value": "silk",
+          "label": "choice.wavyCapes.preset.silk"
+        },
+        {
+          "value": "classic",
+          "label": "choice.wavyCapes.preset.classic"
+        },
+        {
+          "value": "royal",
+          "label": "choice.wavyCapes.preset.royal"
+        },
+        {
+          "value": "ethereal",
+          "label": "choice.wavyCapes.preset.ethereal"
+        },
+        {
+          "value": "voxel",
+          "label": "choice.wavyCapes.preset.voxel"
+        },
+        {
+          "value": "custom",
+          "label": "choice.wavyCapes.preset.custom"
+        }
       ]
     },
     "wavyCapes.style": {
       "label": "field.wavyCapes.style",
       "kind": "choice",
       "options": [
-        { "value": "smooth", "label": "choice.wavyCapes.style.smooth" },
-        { "value": "crisp", "label": "choice.wavyCapes.style.crisp" },
-        { "value": "blocky", "label": "choice.wavyCapes.style.blocky" },
-        { "value": "slim", "label": "choice.wavyCapes.style.slim" }
+        {
+          "value": "smooth",
+          "label": "choice.wavyCapes.style.smooth"
+        },
+        {
+          "value": "crisp",
+          "label": "choice.wavyCapes.style.crisp"
+        },
+        {
+          "value": "blocky",
+          "label": "choice.wavyCapes.style.blocky"
+        },
+        {
+          "value": "slim",
+          "label": "choice.wavyCapes.style.slim"
+        }
       ]
     },
     "wavyCapes.quality": {
       "label": "field.wavyCapes.quality",
       "kind": "choice",
       "options": [
-        { "value": "low", "label": "choice.wavyCapes.quality.low" },
-        { "value": "medium", "label": "choice.wavyCapes.quality.medium" },
-        { "value": "high", "label": "choice.wavyCapes.quality.high" }
+        {
+          "value": "low",
+          "label": "choice.wavyCapes.quality.low"
+        },
+        {
+          "value": "medium",
+          "label": "choice.wavyCapes.quality.medium"
+        },
+        {
+          "value": "high",
+          "label": "choice.wavyCapes.quality.high"
+        }
       ]
     },
     "wavyCapes.players": {
       "label": "field.wavyCapes.players",
       "kind": "choice",
       "options": [
-        { "value": "all", "label": "choice.wavyCapes.players.all" },
-        { "value": "self", "label": "choice.wavyCapes.players.self" }
+        {
+          "value": "all",
+          "label": "choice.wavyCapes.players.all"
+        },
+        {
+          "value": "self",
+          "label": "choice.wavyCapes.players.self"
+        }
       ]
     },
     "wavyCapes.gravity": {
       "label": "field.wavyCapes.gravity",
       "kind": "slider",
-      "range": [ 0.2, 2.5, 0.05 ]
+      "range": [
+        0.2,
+        2.5,
+        0.05
+      ]
     },
     "wavyCapes.stiffness": {
       "label": "field.wavyCapes.stiffness",
       "kind": "slider",
-      "range": [ 0.0, 1.0, 0.05 ]
+      "range": [
+        0.0,
+        1.0,
+        0.05
+      ]
     },
     "wavyCapes.damping": {
       "label": "field.wavyCapes.damping",
       "kind": "slider",
-      "range": [ 0.0, 1.0, 0.05 ]
+      "range": [
+        0.0,
+        1.0,
+        0.05
+      ]
     },
     "wavyCapes.drag": {
       "label": "field.wavyCapes.drag",
       "kind": "slider",
-      "range": [ 0.2, 2.5, 0.05 ]
+      "range": [
+        0.2,
+        2.5,
+        0.05
+      ]
     },
     "wavyCapes.turnSwing": {
       "label": "field.wavyCapes.turnSwing",
       "kind": "slider",
-      "range": [ 0.0, 2.5, 0.05 ]
+      "range": [
+        0.0,
+        2.5,
+        0.05
+      ]
     },
     "wavyCapes.wind": {
       "label": "field.wavyCapes.wind",
       "kind": "slider",
-      "range": [ 0.0, 2.5, 0.05 ]
+      "range": [
+        0.0,
+        2.5,
+        0.05
+      ]
     },
     "wavyCapes.flutter": {
       "label": "field.wavyCapes.flutter",
       "kind": "slider",
-      "range": [ 0.0, 2.0, 0.05 ]
+      "range": [
+        0.0,
+        2.0,
+        0.05
+      ]
     },
     "wavyCapes.weatherWind": {
       "label": "field.wavyCapes.weatherWind",
@@ -4258,27 +4153,47 @@
     "wavyCapes.thickness": {
       "label": "field.wavyCapes.thickness",
       "kind": "slider",
-      "range": [ 0.2, 1.8, 0.05 ]
+      "range": [
+        0.2,
+        1.8,
+        0.05
+      ]
     },
     "wavyCapes.widthScale": {
       "label": "field.wavyCapes.widthScale",
       "kind": "slider",
-      "range": [ 0.8, 1.35, 0.05 ]
+      "range": [
+        0.8,
+        1.35,
+        0.05
+      ]
     },
     "wavyCapes.lengthScale": {
       "label": "field.wavyCapes.lengthScale",
       "kind": "slider",
-      "range": [ 0.7, 1.35, 0.05 ]
+      "range": [
+        0.7,
+        1.35,
+        0.05
+      ]
     },
     "wavyCapes.hemFlare": {
       "label": "field.wavyCapes.hemFlare",
       "kind": "slider",
-      "range": [ 0.0, 1.0, 0.05 ]
+      "range": [
+        0.0,
+        1.0,
+        0.05
+      ]
     },
     "wavyCapes.foldShading": {
       "label": "field.wavyCapes.foldShading",
       "kind": "slider",
-      "range": [ 0.0, 1.0, 0.05 ]
+      "range": [
+        0.0,
+        1.0,
+        0.05
+      ]
     },
     "wavyCapes.bodyCollision": {
       "label": "field.wavyCapes.bodyCollision",
@@ -4287,7 +4202,11 @@
     "wavyCapes.maxDistance": {
       "label": "field.range",
       "kind": "slider",
-      "range": [ 16, 128, 8 ]
+      "range": [
+        16,
+        128,
+        8
+      ]
     },
     "explosionRing.showTnt": {
       "label": "field.explosionRing.showTnt",
@@ -4949,7 +4868,8 @@
     },
     "safeCtLeave.dangerGuard": {
       "label": "field.safeCtLeave.dangerGuard",
-      "kind": "toggle"
+      "kind": "toggle",
+      "condition": "safeCtLeave.mode=extended"
     },
     "safeCtLeave.dangerRadius": {
       "label": "field.safeCtLeave.dangerRadius",
@@ -4959,7 +4879,7 @@
         16.0,
         0.5
       ],
-      "condition": "safeCtLeave.dangerGuard"
+      "condition": "safeCtLeave.mode=extended && safeCtLeave.dangerGuard"
     },
     "hwhelper.events.enabled": {
       "label": "field.hwhelper.events.enabled",
@@ -5035,6 +4955,11 @@
     },
     "hwhelper.esp.trap": {
       "label": "field.hwhelper.esp.trap",
+      "kind": "toggle",
+      "condition": "hwhelper.esp.enabled"
+    },
+    "hwhelper.esp.snowball": {
+      "label": "field.hwhelper.esp.snowball",
       "kind": "toggle",
       "condition": "hwhelper.esp.enabled"
     },
@@ -5173,14 +5098,38 @@
       "kind": "choice",
       "condition": "soundControl.customTnt",
       "options": [
-        { "value": "vanilla", "label": "choice.soundPreset.vanilla" },
-        { "value": "note_pling", "label": "choice.soundPreset.note_pling" },
-        { "value": "amethyst", "label": "choice.soundPreset.amethyst" },
-        { "value": "anvil", "label": "choice.soundPreset.anvil" },
-        { "value": "bell", "label": "choice.soundPreset.bell" },
-        { "value": "warden_sonic", "label": "choice.soundPreset.warden_sonic" },
-        { "value": "mp3", "label": "choice.soundPreset.mp3" },
-        { "value": "custom", "label": "choice.soundPreset.custom" }
+        {
+          "value": "vanilla",
+          "label": "choice.soundPreset.vanilla"
+        },
+        {
+          "value": "note_pling",
+          "label": "choice.soundPreset.note_pling"
+        },
+        {
+          "value": "amethyst",
+          "label": "choice.soundPreset.amethyst"
+        },
+        {
+          "value": "anvil",
+          "label": "choice.soundPreset.anvil"
+        },
+        {
+          "value": "bell",
+          "label": "choice.soundPreset.bell"
+        },
+        {
+          "value": "warden_sonic",
+          "label": "choice.soundPreset.warden_sonic"
+        },
+        {
+          "value": "mp3",
+          "label": "choice.soundPreset.mp3"
+        },
+        {
+          "value": "custom",
+          "label": "choice.soundPreset.custom"
+        }
       ]
     },
     "soundControl.tntExplodePreset": {
@@ -5188,14 +5137,38 @@
       "kind": "choice",
       "condition": "soundControl.customTnt",
       "options": [
-        { "value": "vanilla", "label": "choice.soundPreset.vanilla" },
-        { "value": "warden_sonic", "label": "choice.soundPreset.warden_sonic" },
-        { "value": "thunder", "label": "choice.soundPreset.thunder" },
-        { "value": "trident", "label": "choice.soundPreset.trident" },
-        { "value": "amethyst", "label": "choice.soundPreset.amethyst" },
-        { "value": "mute", "label": "choice.soundPreset.mute" },
-        { "value": "mp3", "label": "choice.soundPreset.mp3" },
-        { "value": "custom", "label": "choice.soundPreset.custom" }
+        {
+          "value": "vanilla",
+          "label": "choice.soundPreset.vanilla"
+        },
+        {
+          "value": "warden_sonic",
+          "label": "choice.soundPreset.warden_sonic"
+        },
+        {
+          "value": "thunder",
+          "label": "choice.soundPreset.thunder"
+        },
+        {
+          "value": "trident",
+          "label": "choice.soundPreset.trident"
+        },
+        {
+          "value": "amethyst",
+          "label": "choice.soundPreset.amethyst"
+        },
+        {
+          "value": "mute",
+          "label": "choice.soundPreset.mute"
+        },
+        {
+          "value": "mp3",
+          "label": "choice.soundPreset.mp3"
+        },
+        {
+          "value": "custom",
+          "label": "choice.soundPreset.custom"
+        }
       ]
     },
     "soundControl.customTntSoundId": {
@@ -5237,12 +5210,30 @@
       "kind": "choice",
       "condition": "soundControl.chatMention",
       "options": [
-        { "value": "note_pling", "label": "choice.soundPreset.note_pling" },
-        { "value": "experience", "label": "choice.soundPreset.experience" },
-        { "value": "amethyst", "label": "choice.soundPreset.amethyst" },
-        { "value": "bell", "label": "choice.soundPreset.bell" },
-        { "value": "chime", "label": "choice.soundPreset.chime" },
-        { "value": "levelup", "label": "choice.soundPreset.levelup" }
+        {
+          "value": "note_pling",
+          "label": "choice.soundPreset.note_pling"
+        },
+        {
+          "value": "experience",
+          "label": "choice.soundPreset.experience"
+        },
+        {
+          "value": "amethyst",
+          "label": "choice.soundPreset.amethyst"
+        },
+        {
+          "value": "bell",
+          "label": "choice.soundPreset.bell"
+        },
+        {
+          "value": "chime",
+          "label": "choice.soundPreset.chime"
+        },
+        {
+          "value": "levelup",
+          "label": "choice.soundPreset.levelup"
+        }
       ]
     },
     "soundControl.mentionVolume": {
@@ -5315,9 +5306,18 @@
       "label": "field.effectAlert.mode",
       "kind": "choice",
       "options": [
-        { "value": "both", "label": "choice.effectAlert.mode.both" },
-        { "value": "sound", "label": "choice.effectAlert.mode.sound" },
-        { "value": "hud", "label": "choice.effectAlert.mode.hud" }
+        {
+          "value": "both",
+          "label": "choice.effectAlert.mode.both"
+        },
+        {
+          "value": "sound",
+          "label": "choice.effectAlert.mode.sound"
+        },
+        {
+          "value": "hud",
+          "label": "choice.effectAlert.mode.hud"
+        }
       ]
     },
     "effectAlert.warnSeconds": {
@@ -5337,12 +5337,30 @@
       "label": "field.effectAlert.soundPreset",
       "kind": "choice",
       "options": [
-        { "value": "note_pling", "label": "choice.soundPreset.note_pling" },
-        { "value": "amethyst", "label": "choice.soundPreset.amethyst" },
-        { "value": "bell", "label": "choice.soundPreset.bell" },
-        { "value": "experience", "label": "choice.soundPreset.experience" },
-        { "value": "anvil", "label": "choice.soundPreset.anvil" },
-        { "value": "bass", "label": "choice.soundPreset.bass" }
+        {
+          "value": "note_pling",
+          "label": "choice.soundPreset.note_pling"
+        },
+        {
+          "value": "amethyst",
+          "label": "choice.soundPreset.amethyst"
+        },
+        {
+          "value": "bell",
+          "label": "choice.soundPreset.bell"
+        },
+        {
+          "value": "experience",
+          "label": "choice.soundPreset.experience"
+        },
+        {
+          "value": "anvil",
+          "label": "choice.soundPreset.anvil"
+        },
+        {
+          "value": "bass",
+          "label": "choice.soundPreset.bass"
+        }
       ]
     },
     "effectAlert.soundVolume": {
@@ -5420,14 +5438,38 @@
       "label": "field.tapeMouse.action",
       "kind": "choice",
       "options": [
-        { "value": "attack", "label": "choice.tapeMouse.action.attack" },
-        { "value": "use", "label": "choice.tapeMouse.action.use" },
-        { "value": "forward", "label": "choice.tapeMouse.action.forward" },
-        { "value": "jump", "label": "choice.tapeMouse.action.jump" },
-        { "value": "sneak", "label": "choice.tapeMouse.action.sneak" },
-        { "value": "sprint", "label": "choice.tapeMouse.action.sprint" },
-        { "value": "drop", "label": "choice.tapeMouse.action.drop" },
-        { "value": "custom", "label": "choice.tapeMouse.action.custom" }
+        {
+          "value": "attack",
+          "label": "choice.tapeMouse.action.attack"
+        },
+        {
+          "value": "use",
+          "label": "choice.tapeMouse.action.use"
+        },
+        {
+          "value": "forward",
+          "label": "choice.tapeMouse.action.forward"
+        },
+        {
+          "value": "jump",
+          "label": "choice.tapeMouse.action.jump"
+        },
+        {
+          "value": "sneak",
+          "label": "choice.tapeMouse.action.sneak"
+        },
+        {
+          "value": "sprint",
+          "label": "choice.tapeMouse.action.sprint"
+        },
+        {
+          "value": "drop",
+          "label": "choice.tapeMouse.action.drop"
+        },
+        {
+          "value": "custom",
+          "label": "choice.tapeMouse.action.custom"
+        }
       ]
     },
     "tapeMouse.delayTicks": {
@@ -5462,6 +5504,87 @@
     },
     "tapeMouse.showHudIndicator": {
       "label": "field.tapeMouse.showHudIndicator",
+      "kind": "toggle"
+    },
+    "music.tabEnabled": {
+      "label": "field.music.tabEnabled",
+      "kind": "toggle"
+    },
+    "music.sidebarMiniPlayer": {
+      "label": "field.music.sidebarMiniPlayer",
+      "kind": "toggle"
+    },
+    "music.hudStyle": {
+      "label": "field.music.hudStyle",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "island",
+          "label": "option.music.hudStyle.island"
+        },
+        {
+          "value": "card",
+          "label": "option.music.hudStyle.card"
+        }
+      ]
+    },
+    "music.hideWhenIdle": {
+      "label": "field.music.hideWhenIdle",
+      "kind": "toggle"
+    },
+    "music.showArtwork": {
+      "label": "field.music.showArtwork",
+      "kind": "toggle"
+    },
+    "music.showVisualizer": {
+      "label": "field.music.showVisualizer",
+      "kind": "toggle"
+    },
+    "music.ambientGlow": {
+      "label": "field.music.ambientGlow",
+      "kind": "toggle"
+    },
+    "music.showProgress": {
+      "label": "field.music.showProgress",
+      "kind": "toggle"
+    },
+    "music.islandAutoExpand": {
+      "label": "field.music.islandAutoExpand",
+      "kind": "toggle",
+      "condition": "music.hudStyle=island"
+    },
+    "music.scale": {
+      "label": "field.scale",
+      "kind": "slider",
+      "range": [
+        0.6,
+        2.0,
+        0.05
+      ]
+    },
+    "music.opacity": {
+      "label": "field.opacity",
+      "kind": "slider",
+      "range": [
+        0.2,
+        1.0,
+        0.05
+      ]
+    },
+    "discordRpc.showServer": {
+      "label": "field.discordRpc.showServer",
+      "kind": "toggle"
+    },
+    "discordRpc.showMusic": {
+      "label": "field.discordRpc.showMusic",
+      "kind": "toggle"
+    },
+    "discordRpc.showTimestamp": {
+      "label": "field.discordRpc.showTimestamp",
+      "kind": "toggle"
+    },
+    "discordRpc.showButtons": {
+      "label": "field.discordRpc.showButtons",
       "kind": "toggle"
     }
   },
@@ -5544,6 +5667,7 @@
     "optimization": [
       "optimization.profile",
       "optimization.autoCompatibility",
+      "optimization.renderProfiler",
       "optimization.undergroundCaveCulling",
       "optimization.retainedTerrainCache",
       "optimization.leafCulling",
@@ -5654,10 +5778,12 @@
       "playerPing.maxDistance"
     ],
     "safeCtLeave": [
+      "safeCtLeave.mode",
       "safeCtLeave.blockDisconnect",
+      "safeCtLeave.blockCommands",
+      "safeCtLeave.blockCommandsOutsideCombat",
       "safeCtLeave.confirmDisconnect",
       "safeCtLeave.blockWindowClose",
-      "safeCtLeave.blockCommands",
       "safeCtLeave.shiftBypass",
       "safeCtLeave.detectPvpHits",
       "safeCtLeave.dangerGuard",
@@ -5932,7 +6058,9 @@
       "menu.hudScale",
       "menu.fontScale",
       "menu.animationSpeed",
-      "menu.chatHudEditor"
+      "menu.chatHudEditor",
+      "music.tabEnabled",
+      "music.sidebarMiniPlayer"
     ],
     "theme": [
       "theme.mode",
@@ -5958,6 +6086,7 @@
       "hwhelper.esp.stun",
       "hwhelper.esp.explosiveTrap",
       "hwhelper.esp.trap",
+      "hwhelper.esp.snowball",
       "hwhelper.esp.jakeLuminaire",
       "hwhelper.esp.drillHelper",
       "hwhelper.esp.idleColor",
@@ -6052,7 +6181,7 @@
       "atmosphere.haze",
       "atmosphere.grade",
       "atmosphere.vignette",
-      "atmosphere.quality",
+      "atmosphere.snowCover.cornerFrost",
       "atmosphere.snowCover.frost",
       "atmosphere.snowCover.shelter",
       "atmosphere.snowCover.coldShadows",
@@ -6061,8 +6190,12 @@
       "atmosphere.snowCover.texture",
       "atmosphere.snowCover.sparkle",
       "atmosphere.snowCover.leaves",
+      "atmosphere.snowCover.footprints",
+      "atmosphere.snowCover.entities",
+      "atmosphere.snowCover.warmMelt",
       "atmosphere.snowCover.ice",
       "atmosphere.snowCover.cloudShadows",
+      "atmosphere.snowCover.playerSnow",
       "atmosphere.snowCover.daytime",
       "atmosphere.snowfall.flakeSize",
       "atmosphere.snowfall.clumps",
@@ -6100,43 +6233,7 @@
       "atmosphere.autumnSky.farForest",
       "atmosphere.autumnSky.mist",
       "atmosphere.autumnSky.sunHeight",
-      "atmosphere.autumnSky.sunRays",
-      "atmosphere.mysticSky.moon",
-      "atmosphere.mysticSky.moonColor",
-      "atmosphere.mysticSky.moonSize",
-      "atmosphere.mysticSky.moonHeight",
-      "atmosphere.mysticSky.halo",
-      "atmosphere.mysticSky.moonRays",
-      "atmosphere.mysticSky.stars",
-      "atmosphere.mysticSky.meteors",
-      "atmosphere.mysticSky.clouds",
-      "atmosphere.mysticSky.cloudShadows",
-      "atmosphere.mysticSky.lightning",
-      "atmosphere.mysticSky.silhouettes",
-      "atmosphere.mysticFog.groundFog",
-      "atmosphere.mysticFog.fogHeight",
-      "atmosphere.mysticFog.fogTendrils",
-      "atmosphere.mysticFog.fogColor",
-      "atmosphere.mysticWorld.alwaysNight",
-      "atmosphere.mysticWorld.moonlight",
-      "atmosphere.mysticWorld.coldShadows",
-      "atmosphere.mysticWorld.blueNight",
-      "atmosphere.mysticWorld.wither",
-      "atmosphere.mysticWorld.wetness",
-      "atmosphere.mysticWorld.puddles",
-      "atmosphere.mysticWorld.reflections",
-      "atmosphere.mysticLens.bokeh",
-      "atmosphere.mysticLens.grain",
-      "atmosphere.mysticLife.bats",
-      "atmosphere.mysticLife.batColony",
-      "atmosphere.mysticLife.wisps",
-      "atmosphere.mysticLife.wispsColor",
-      "atmosphere.mysticLife.wispCount",
-      "atmosphere.mysticLife.webs",
-      "atmosphere.mysticLife.ghosts",
-      "atmosphere.mysticWind.gusts",
-      "atmosphere.mysticWind.skitter",
-      "atmosphere.mysticWind.leafSize"
+      "atmosphere.autumnSky.sunRays"
     ],
     "minimap": [
       "minimap.shape",
@@ -6202,6 +6299,23 @@
       "accountSwitcher.multiplayerPosition",
       "accountSwitcher.closeOnSwitch",
       "accountSwitcher.hideAltsInProtect"
+    ],
+    "music": [
+      "music.hudStyle",
+      "music.hideWhenIdle",
+      "music.showArtwork",
+      "music.showVisualizer",
+      "music.ambientGlow",
+      "music.showProgress",
+      "music.islandAutoExpand",
+      "music.scale",
+      "music.opacity"
+    ],
+    "discordRpc": [
+      "discordRpc.showServer",
+      "discordRpc.showMusic",
+      "discordRpc.showTimestamp",
+      "discordRpc.showButtons"
     ]
   },
   "editorGroups": {
@@ -6332,10 +6446,12 @@
       "playerPing.maxDistance"
     ],
     "safeCtLeave": [
+      "safeCtLeave.mode",
       "safeCtLeave.blockDisconnect",
+      "safeCtLeave.blockCommands",
+      "safeCtLeave.blockCommandsOutsideCombat",
       "safeCtLeave.confirmDisconnect",
       "safeCtLeave.blockWindowClose",
-      "safeCtLeave.blockCommands",
       "safeCtLeave.shiftBypass",
       "safeCtLeave.detectPvpHits",
       "safeCtLeave.dangerGuard",
@@ -6649,6 +6765,7 @@
       "hwhelper.esp.stun",
       "hwhelper.esp.explosiveTrap",
       "hwhelper.esp.trap",
+      "hwhelper.esp.snowball",
       "hwhelper.esp.jakeLuminaire",
       "hwhelper.esp.drillHelper",
       "hwhelper.compassWaypoint",
@@ -6679,6 +6796,22 @@
       "tapeMouse.delayTicks",
       "tapeMouse.workInBackground",
       "tapeMouse.showHudIndicator"
+    ],
+    "music": [
+      "music.hudStyle",
+      "music.hideWhenIdle",
+      "music.showArtwork",
+      "music.showVisualizer",
+      "music.ambientGlow",
+      "music.showProgress",
+      "music.islandAutoExpand",
+      "music.opacity"
+    ],
+    "discordRpc": [
+      "discordRpc.showServer",
+      "discordRpc.showMusic",
+      "discordRpc.showTimestamp",
+      "discordRpc.showButtons"
     ]
   },
   "styleGroups": {

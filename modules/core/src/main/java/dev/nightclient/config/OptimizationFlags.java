@@ -16,7 +16,8 @@ public final class OptimizationFlags {
     INFRA,
     LOSSLESS,
     SMART_VISUAL,
-    AGGRESSIVE
+    AGGRESSIVE,
+    EXPERIMENTAL
   }
 
   public static final class Spec {
@@ -184,6 +185,10 @@ public final class OptimizationFlags {
   public static final int OPT_165_NATIVE_GPU_INSTANCING = 165;
   public static final int OPT_166_NATIVE_PBO_UPLOADS = 166;
   public static final int OPT_167_NATIVE_PACKET_CODEC = 167;
+  public static final int OPT_168_LEGACY_MODEL_POSE_REUSE = 168;
+  public static final int OPT_169_MODERN_BAKED_QUAD_WRITE = 169;
+  public static final int OPT_170_SECTION_UPLOAD_BUDGET = 170;
+  public static final int OPT_171_STABLE_QUAD_ORDER = 171;
 
   private static final Spec[] SPECS = new Spec[MAX_SLOTS];
   private static final Map<String, Spec> BY_CODE = new HashMap<String, Spec>();
@@ -318,7 +323,7 @@ public final class OptimizationFlags {
     reg(117, 2, Tier.LOSSLESS, "Zero-Alloc Fast BakedQuad Vertex Emitter", "sodium");
     reg(118, 2, Tier.LOSSLESS, "Axis-Specialized Zero-Alloc ModelPart.translateAndRotate", "sodium");
 
-    reg(119, 5, Tier.SMART_VISUAL, "Retained Vanilla HUD FBO Cache", "exordium");
+    reg(119, 5, Tier.SMART_VISUAL, "Vanilla HUD Sprite Cache", "exordium");
     reg(130, 1, Tier.LOSSLESS, "6+1 Directional Face-Bucket Terrain Culling", "sodium");
     reg(131, 1, Tier.LOSSLESS, "Regional Mega-VBO + MultiDraw Terrain Engine", "sodium");
     reg(132, 1, Tier.LOSSLESS, "All-Altitude 2D Horizon / Section Occlusion Culling", "sodium", "nvidium");
@@ -336,6 +341,10 @@ public final class OptimizationFlags {
     reg(165, 2, Tier.LOSSLESS, "Native Rust GPU-Instanced Entity & 3D Text Renderer (MDI + SSBO)");
     reg(166, 7, Tier.LOSSLESS, "Native Persistent-Mapped PBO Async Texture Upload Ring");
     reg(167, 8, Tier.LOSSLESS, "Native Zero-Copy Off-Heap SIMD Netty Packet Codec (zlib-rs)", "krypton");
+    reg(168, 2, Tier.EXPERIMENTAL, "Legacy Model Pose Reuse", "sodium", "iris", "immediatelyfast", "entity_model_features");
+    reg(169, 2, Tier.EXPERIMENTAL, "Modern Baked Quad Batch Write", "sodium", "iris");
+    reg(170, 1, Tier.EXPERIMENTAL, "Distant Terrain Section Upload Budget", "sodium", "iris");
+    reg(171, 2, Tier.EXPERIMENTAL, "Stable Translucent Quad Sorting", "sodium", "iris");
   }
 
   private static void reg(int id, int group, Tier tier, String name, String... conflicts) {
@@ -480,7 +489,7 @@ public final class OptimizationFlags {
     long w0 = 0L, w1 = 0L, w2 = 0L;
     for (int i = 0; i < MAX_SLOTS; i++) {
       Spec spec = SPECS[i];
-      if (spec == null) continue;
+      if (spec == null || spec.tier == Tier.EXPERIMENTAL) continue;
       boolean include = false;
       if ("all".equals(p) || "competitive".equals(p) || "extreme".equals(p)) {
         include = true;

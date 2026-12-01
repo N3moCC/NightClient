@@ -25,6 +25,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ServerData;
@@ -79,13 +82,34 @@ public final class WorldMapBridge {
     private static Object cachedResourceManager;
     private static int cachedIconResourceEpoch = -1;
     private static long entityIconRevision = 1L;
-    private static final int[] SCAN_BASE_RGB = new int[256];
-    private static final short[] SCAN_HEIGHTS = new short[256];
-    private static final byte[] SCAN_LIGHTS = new byte[256];
     private static final BlockPos.MutableBlockPos SCAN_POS = new BlockPos.MutableBlockPos();
     private static final BlockPos.MutableBlockPos SCAN_ABOVE_POS = new BlockPos.MutableBlockPos();
     private static final Set<Long> DIRTY_CHUNK_SET = new HashSet<Long>(256);
     private static final List<Long> DIRTY_CHUNK_LIST = new ArrayList<Long>(256);
+    private static final Executor PALETTE_EXECUTOR = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "NightClient Map Palette");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.NORM_PRIORITY - 1);
+        return thread;
+    });
+    private static final ChunkScan CHUNK_SCAN = new ChunkScan();
+    private static Block pendingPaletteBlock;
+    private static CompletableFuture<MapBlockPalette.BlockEntry> pendingPalette;
+
+    private static final class ChunkScan {
+        final int[] baseRgb = new int[256];
+        final short[] heights = new short[256];
+        final byte[] lights = new byte[256];
+        LevelChunk chunk;
+        LevelChunkSection[] sections;
+        int cx, cz, column, minY, maxY, topY;
+        long cacheEpoch;
+
+        void finish() {
+            chunk = null;
+            sections = null;
+        }
+    }
 
     private static final ItemStack[] radarItemCache = new ItemStack[RADAR_ITEM_SLOTS];
     private static boolean hasRadarItemSlots = false;
@@ -94,6 +118,7 @@ public final class WorldMapBridge {
     private static int lastSpiralCx = Integer.MIN_VALUE, lastSpiralCz = Integer.MIN_VALUE;
     private static int realmPollCounter = 0;
     private static boolean lastBiomeColors = true;
+    private static long lastMapScanFrame = Long.MIN_VALUE;
 
     private static Object cachedRadarLevel;
     private static Object cachedRadarPlayer;
@@ -179,10 +204,7 @@ public final class WorldMapBridge {
     }
 
     public static void clear() {
-        synchronized (DIRTY_CHUNK_SET) {
-            DIRTY_CHUNK_SET.clear();
-            DIRTY_CHUNK_LIST.clear();
-        }
+        clearDirtyChunks();
         Arrays.fill(radarItemCache, null);
         hasRadarItemSlots = false;
         resetRadarCache();
@@ -192,14 +214,12 @@ public final class WorldMapBridge {
         lastSpiralCx = Integer.MIN_VALUE;
         lastSpiralCz = Integer.MIN_VALUE;
         realmPollCounter = 0;
+        lastMapScanFrame = Long.MIN_VALUE;
         MapTextureBackend.clearMaps();
     }
 
     public static void onWorldTransition() {
-        synchronized (DIRTY_CHUNK_SET) {
-            DIRTY_CHUNK_SET.clear();
-            DIRTY_CHUNK_LIST.clear();
-        }
+        clearDirtyChunks();
         if (hasRadarItemSlots) {
             Arrays.fill(radarItemCache, null);
             hasRadarItemSlots = false;
@@ -213,10 +233,7 @@ public final class WorldMapBridge {
 
     public static void rescanLoadedChunks() {
         Minecraft mc = Minecraft.getInstance();
-        synchronized (DIRTY_CHUNK_SET) {
-            DIRTY_CHUNK_SET.clear();
-            DIRTY_CHUNK_LIST.clear();
-        }
+        clearDirtyChunks();
         lastSpiralCx = Integer.MIN_VALUE;
         lastSpiralCz = Integer.MIN_VALUE;
         if (mc.level != null && mc.player != null) {
@@ -225,12 +242,12 @@ public final class WorldMapBridge {
     }
 
     public static void onChunkLoaded(int cx, int cz) {
-        enqueueDirtyChunk(cx, cz);
+        enqueueChangedChunk(cx, cz);
     }
 
     public static void onBlockUpdated(BlockPos pos) {
         if (pos == null) return;
-        enqueueDirtyChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        enqueueChangedChunk(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
     public static void onSpawnUpdated(BlockPos pos) {
@@ -245,6 +262,8 @@ public final class WorldMapBridge {
         if (channel == null || data == null || data.length < 5) return;
         if (!"xaeroworldmap:main".equals(channel) && !"xaerominimap:main".equals(channel)) return;
         if (data[0] != 0) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (!mc.isSameThread()) return;
         int levelId = ((data[1] & 0xFF) << 24) | ((data[2] & 0xFF) << 16)
             | ((data[3] & 0xFF) << 8) | (data[4] & 0xFF);
         ClientRuntime runtime = ClientRuntime.get();
@@ -257,8 +276,7 @@ public final class WorldMapBridge {
                 resetRadarCache();
                 lastSpiralCx = Integer.MIN_VALUE;
                 lastSpiralCz = Integer.MIN_VALUE;
-                Minecraft mc = Minecraft.getInstance();
-                if (mc != null && mc.level != null && mc.player != null) {
+                if (mc.level != null && mc.player != null) {
                     enqueueSurroundingChunks(mc, 10);
                 }
             }
@@ -266,11 +284,34 @@ public final class WorldMapBridge {
     }
 
     private static void enqueueDirtyChunk(int cx, int cz) {
-        long key = chunkKey(cx, cz);
         synchronized (DIRTY_CHUNK_SET) {
-            if (DIRTY_CHUNK_SET.size() >= 1024) return;
-            if (DIRTY_CHUNK_SET.add(key)) DIRTY_CHUNK_LIST.add(key);
+            if (CHUNK_SCAN.chunk == null || CHUNK_SCAN.cx != cx || CHUNK_SCAN.cz != cz) {
+                addDirtyChunk(cx, cz);
+            }
         }
+    }
+
+    private static void clearDirtyChunks() {
+        synchronized (DIRTY_CHUNK_SET) {
+            DIRTY_CHUNK_SET.clear();
+            DIRTY_CHUNK_LIST.clear();
+            CHUNK_SCAN.finish();
+        }
+    }
+
+    private static void enqueueChangedChunk(int cx, int cz) {
+        synchronized (DIRTY_CHUNK_SET) {
+            if (CHUNK_SCAN.chunk != null && CHUNK_SCAN.cx == cx && CHUNK_SCAN.cz == cz) {
+                CHUNK_SCAN.finish();
+            }
+            addDirtyChunk(cx, cz);
+        }
+    }
+
+    private static void addDirtyChunk(int cx, int cz) {
+        if (DIRTY_CHUNK_SET.size() >= 1024) return;
+        long key = chunkKey(cx, cz);
+        if (DIRTY_CHUNK_SET.add(key)) DIRTY_CHUNK_LIST.add(key);
     }
 
     public static void tick() {
@@ -311,30 +352,37 @@ public final class WorldMapBridge {
             : (settings.worldMap == null || settings.worldMap.biomeColors);
         if (biomeColors != lastBiomeColors) {
             lastBiomeColors = biomeColors;
+            restartActiveScan();
             enqueueSurroundingChunks(mc, 10);
         }
 
         int pcx = ((int) Math.floor(mc.player.getX())) >> 4;
         int pcz = ((int) Math.floor(mc.player.getZ())) >> 4;
         if (pcx != lastSpiralCx || pcz != lastSpiralCz) {
+            if (lastSpiralCx != Integer.MIN_VALUE
+                && (Math.abs(pcx - lastSpiralCx) > 8 || Math.abs(pcz - lastSpiralCz) > 8)) {
+                restartActiveScan();
+            }
             lastSpiralCx = pcx;
             lastSpiralCz = pcz;
             enqueueMissingNearbyChunks(mc, cache, pcx, pcz, 7);
         }
 
-        processDirtyChunks(mc, cache, pcx, pcz, biomeColors, dim);
+        long frame = OptimizationBridge.frameIndex;
+        if (lastMapScanFrame != frame) {
+            lastMapScanFrame = frame;
+            processDirtyChunks(mc, cache, pcx, pcz, biomeColors, dim);
+        }
     }
 
     private static void beginSessionForLevel(Minecraft mc, ClientRuntime runtime, String dim) {
         trackedLevel = mc.level;
         trackedDimension = dim;
-        synchronized (DIRTY_CHUNK_SET) {
-            DIRTY_CHUNK_SET.clear();
-            DIRTY_CHUNK_LIST.clear();
-        }
+        clearDirtyChunks();
         lastSpiralCx = Integer.MIN_VALUE;
         lastSpiralCz = Integer.MIN_VALUE;
         realmPollCounter = 0;
+        lastMapScanFrame = Long.MIN_VALUE;
 
         IntegratedServer sp = mc.getSingleplayerServer();
         boolean isSp = sp != null;
@@ -428,18 +476,51 @@ public final class WorldMapBridge {
         long start = System.nanoTime();
         ClientLevel level = mc.level;
         boolean nether = dim != null && dim.endsWith("the_nether");
-        int scanned = 0;
+        ResourceManager rm = mc.getResourceManager();
+        int resEpoch = BackdropBackend.resourceEpoch;
+        if (rm != cachedBlockResourceManager || resEpoch != cachedBlockResourceEpoch) {
+            BLOCK_ENTRY_CACHE.clear();
+            if (pendingPalette != null) pendingPalette.cancel(false);
+            pendingPalette = null;
+            pendingPaletteBlock = null;
+            cachedBlockResourceManager = rm;
+            cachedBlockResourceEpoch = resEpoch;
+            restartActiveScan();
+        }
 
-        while (scanned < MAX_CHUNKS_PER_TICK) {
-            if (scanned > 0 && (System.nanoTime() - start) >= TICK_SCAN_BUDGET_NANOS) break;
-            Long nextKey = pollClosestDirtyChunk(pcx, pcz);
-            if (nextKey == null) break;
-            int cx = (int) (nextKey.longValue() >> 32);
-            int cz = (int) nextKey.longValue();
-            LevelChunk chunk = getLoadedChunk(level, cx, cz);
-            if (chunk == null) continue;
-            scanAndIngestChunk(mc, level, chunk, cx, cz, cache, biomeColors, nether);
-            scanned++;
+        ChunkScan scan = CHUNK_SCAN;
+        long epoch = cache.activeEpoch();
+        if (scan.chunk != null) {
+            if (getLoadedChunk(level, scan.cx, scan.cz) != scan.chunk || scan.cacheEpoch != epoch) {
+                restartActiveScan();
+            }
+        }
+        int completed = 0;
+        while (completed < MAX_CHUNKS_PER_TICK && System.nanoTime() - start < TICK_SCAN_BUDGET_NANOS) {
+            if (scan.chunk == null) {
+                Long nextKey = pollClosestDirtyChunk(pcx, pcz);
+                if (nextKey == null) return;
+                int cx = (int) (nextKey.longValue() >> 32);
+                int cz = (int) nextKey.longValue();
+                LevelChunk chunk = getLoadedChunk(level, cx, cz);
+                if (chunk != null) startScan(scan, level, chunk, cx, cz, epoch, nether);
+                continue;
+            }
+            if (!scanColumn(scan, level, rm, biomeColors, nether)) return;
+            if (++scan.column == 256) {
+                cache.ingestChunk(scan.cx, scan.cz, scan.baseRgb, scan.heights, scan.lights);
+                scan.finish();
+                completed++;
+            }
+        }
+    }
+
+    private static void restartActiveScan() {
+        synchronized (DIRTY_CHUNK_SET) {
+            if (CHUNK_SCAN.chunk != null) {
+                addDirtyChunk(CHUNK_SCAN.cx, CHUNK_SCAN.cz);
+                CHUNK_SCAN.finish();
+            }
         }
     }
 
@@ -448,17 +529,16 @@ public final class WorldMapBridge {
             int size = DIRTY_CHUNK_LIST.size();
             if (size == 0) return null;
             int bestIdx = 0;
-            int bestDist = Integer.MAX_VALUE;
-            int scanLimit = Math.min(size, 64);
-            for (int i = 0; i < scanLimit; i++) {
+            long bestDist = Long.MAX_VALUE;
+            for (int i = 0; i < size; i++) {
                 long k = DIRTY_CHUNK_LIST.get(i).longValue();
-                int dx = ((int) (k >> 32)) - pcx;
-                int dz = ((int) k) - pcz;
-                int d = dx * dx + dz * dz;
+                long dx = ((int) (k >> 32)) - (long) pcx;
+                long dz = ((int) k) - (long) pcz;
+                long d = dx * dx + dz * dz;
                 if (d < bestDist) {
                     bestDist = d;
                     bestIdx = i;
-                    if (d <= 1) break;
+                    if (d == 0) break;
                 }
             }
             int lastIdx = size - 1;
@@ -480,201 +560,197 @@ public final class WorldMapBridge {
         }
     }
 
-    private static void scanAndIngestChunk(Minecraft mc, ClientLevel level, LevelChunk chunk, int cx, int cz,
-        RegionCacheManager cache, boolean biomeColors, boolean nether) {
-        final ResourceManager rm = mc != null ? mc.getResourceManager() : null;
-        int resEpoch = BackdropBackend.resourceEpoch;
-        if (rm != cachedBlockResourceManager || cachedBlockResourceEpoch != resEpoch) {
-            BLOCK_ENTRY_CACHE.clear();
-            cachedBlockResourceManager = rm;
-            cachedBlockResourceEpoch = resEpoch;
-        }
+    private static void startScan(ChunkScan scan, ClientLevel level, LevelChunk chunk,
+        int cx, int cz, long cacheEpoch, boolean nether) {
         LevelChunkSection[] sections = chunk.getSections();
         if (sections == null || sections.length == 0) return;
-
-        int minY = @@MAP_MIN_Y@@;
-        int maxY = @@MAP_MAX_Y@@;
         int topSection = sections.length - 1;
         while (topSection >= 0 && isSectionEmpty(sections[topSection])) topSection--;
         if (topSection < 0) return;
 
-        int[] baseRgb = SCAN_BASE_RGB;
-        short[] heights = SCAN_HEIGHTS;
-        byte[] lights = SCAN_LIGHTS;
-        Arrays.fill(baseRgb, 0);
-        Arrays.fill(heights, MapColorShading.UNEXPLORED_HEIGHT);
-        Arrays.fill(lights, (byte) 0);
+        scan.chunk = chunk;
+        scan.sections = sections;
+        scan.cx = cx;
+        scan.cz = cz;
+        scan.cacheEpoch = cacheEpoch;
+        scan.column = 0;
+        scan.minY = @@MAP_MIN_Y@@;
+        scan.maxY = @@MAP_MAX_Y@@;
+        int highestBlock = scan.minY + (topSection + 1) * 16 - 1;
+        scan.topY = nether ? Math.min(122, highestBlock) : Math.min(scan.maxY - 1, highestBlock);
+        Arrays.fill(scan.baseRgb, 0);
+        Arrays.fill(scan.heights, MapColorShading.UNEXPLORED_HEIGHT);
+        Arrays.fill(scan.lights, (byte) 0);
+    }
 
-        int bx0 = cx << 4;
-        int bz0 = cz << 4;
+    private static boolean scanColumn(ChunkScan scan, ClientLevel level, ResourceManager rm,
+        boolean biomeColors, boolean nether) {
+        int lx = scan.column & 15;
+        int lz = scan.column >> 4;
+        int wx = (scan.cx << 4) + lx;
+        int wz = (scan.cz << 4) + lz;
+        int minY = scan.minY;
+        int maxY = scan.maxY;
+        int scanTopY = scan.topY;
+        LevelChunkSection[] sections = scan.sections;
         BlockPos.MutableBlockPos pos = SCAN_POS;
         BlockPos.MutableBlockPos abovePos = SCAN_ABOVE_POS;
-        int scanTopY = nether ? Math.min(122, minY + (topSection + 1) * 16 - 1)
-                              : Math.min(maxY - 1, minY + (topSection + 1) * 16 - 1);
-
-        for (int lz = 0; lz < 16; lz++) {
-            int wz = bz0 + lz;
-            int row = lz << 4;
-            for (int lx = 0; lx < 16; lx++) {
-                int wx = bx0 + lx;
-                int startY = scanTopY;
-                if (nether) {
-                    boolean sawAir = false;
-                    for (int y = startY; y >= minY; y--) {
-                        int sIdx = (y - minY) >> 4;
-                        if (sIdx < 0 || sIdx >= sections.length) continue;
-                        LevelChunkSection sec = sections[sIdx];
-                        if (isSectionEmpty(sec)) {
-                            startY = y;
-                            sawAir = true;
-                            break;
-                        }
-                        BlockState st = sec.getBlockState(lx, y & 15, lz);
-                        if (st.isAir()) {
-                            startY = y;
-                            sawAir = true;
-                            break;
-                        }
-                    }
-                    if (!sawAir) startY = Math.min(96, scanTopY);
+        int startY = scanTopY;
+        if (nether) {
+            boolean sawAir = false;
+            for (int y = startY; y >= minY; y--) {
+                int sIdx = (y - minY) >> 4;
+                if (sIdx < 0 || sIdx >= sections.length) continue;
+                LevelChunkSection sec = sections[sIdx];
+                if (isSectionEmpty(sec)) {
+                    startY = y;
+                    sawAir = true;
+                    break;
                 }
-
-                int waterDepth = 0;
-                int waterTopY = Integer.MIN_VALUE;
-                int overlayRgb = 0;
-                float overlayAlpha = 0f;
-                int groundRgb = 0;
-                int surfaceY = Integer.MIN_VALUE;
-
-                for (int y = startY; y >= minY; ) {
-                    int sIdx = (y - minY) >> 4;
-                    if (sIdx < 0 || sIdx >= sections.length) {
-                        y -= 16;
-                        continue;
-                    }
-                    LevelChunkSection sec = sections[sIdx];
-                    if (isSectionEmpty(sec)) {
-                        y = minY + (sIdx << 4) - 1;
-                        continue;
-                    }
-                    int secBottom = minY + (sIdx << 4);
-                    for (; y >= secBottom; y--) {
-                        BlockState state = sec.getBlockState(lx, y & 15, lz);
-                        if (state.isAir()) continue;
-                        FluidState fluid = state.getFluidState();
-                        Fluid ft = fluid.getType();
-                        if (ft == Fluids.WATER || ft == Fluids.FLOWING_WATER) {
-                            if (waterDepth == 0) waterTopY = y;
-                            waterDepth++;
-                            continue;
-                        }
-                        if (ft == Fluids.LAVA || ft == Fluids.FLOWING_LAVA) {
-                            groundRgb = 0xE85A19;
-                            surfaceY = y;
-                            break;
-                        }
-                        pos.set(wx, y, wz);
-                        int mapCol = blockMapColorRgb(level, state, pos);
-                        int mapId = blockMapColorId(level, state, pos);
-                        if (mapCol == 0 && mapId == 0) continue;
-
-                        MapBlockPalette.BlockEntry entry = resolveBlockEntry(rm, state.getBlock(), mapId);
-                        if (entry.kind == MapBlockPalette.KIND_SKIP) continue;
-
-                        int grassTint = 0;
-                        int foliageTint = 0;
-                        if (biomeColors) {
-                            if (entry.tintMode == MapBlockPalette.TINT_GRASS) {
-                                grassTint = BiomeColors.getAverageGrassColor(level, pos) & 0xFFFFFF;
-                            } else if (entry.tintMode == MapBlockPalette.TINT_FOLIAGE) {
-                                foliageTint = BiomeColors.getAverageFoliageColor(level, pos) & 0xFFFFFF;
-                            }
-                        }
-                        int col = MapBlockPalette.resolveColor(entry, mapCol, biomeColors, grassTint, foliageTint);
-
-                        if (entry.kind == MapBlockPalette.KIND_FLAT_OVERLAY) {
-                            if (overlayAlpha < 0.05f) {
-                                overlayRgb = col;
-                                overlayAlpha = entry.overlayAlpha;
-                            }
-                            continue;
-                        }
-                        if (entry.kind == MapBlockPalette.KIND_TRANSLUCENT && waterDepth == 0 && overlayAlpha < 0.05f) {
-                            overlayRgb = col;
-                            overlayAlpha = entry.overlayAlpha;
-                            if (waterTopY == Integer.MIN_VALUE) waterTopY = y;
-                            continue;
-                        }
-
-                        groundRgb = col;
-                        surfaceY = y;
-                        break;
-                    }
-                    if (surfaceY != Integer.MIN_VALUE) break;
+                BlockState st = sec.getBlockState(lx, y & 15, lz);
+                if (st.isAir()) {
+                    startY = y;
+                    sawAir = true;
+                    break;
                 }
-
-                if (surfaceY == Integer.MIN_VALUE && waterDepth == 0) continue;
-                int finalY = waterDepth > 0 ? waterTopY : surfaceY;
-                if (finalY == Integer.MIN_VALUE) continue;
-                if (surfaceY == Integer.MIN_VALUE) groundRgb = 0x1D3A75;
-
-                int waterRgb = 0x3F76E4;
-                if (waterDepth > 0 && biomeColors) {
-                    pos.set(wx, finalY, wz);
-                    waterRgb = BiomeColors.getAverageWaterColor(level, pos) & 0xFFFFFF;
-                }
-
-                baseRgb[row + lx] = MapColorShading.composeSurfaceRgb(
-                    groundRgb, waterDepth, waterRgb, overlayRgb, overlayAlpha);
-                heights[row + lx] = (short) finalY;
-
-                int lightY = Math.min(maxY - 1, finalY + 1);
-                abovePos.set(wx, lightY, wz);
-                int bl = 0;
-                try {
-                    bl = level.getBrightness(LightLayer.BLOCK, abovePos);
-                    if (!nether && bl > 0) {
-                        int sl = level.getBrightness(LightLayer.SKY, abovePos);
-                        if (sl >= 13) bl = Math.max(0, bl - 5);
-                    }
-                } catch (Throwable ignored) {}
-                lights[row + lx] = (byte) Math.max(0, Math.min(15, bl));
             }
+            if (!sawAir) startY = Math.min(96, scanTopY);
         }
 
-        cache.ingestChunk(cx, cz, baseRgb, heights, lights);
+        int waterDepth = 0;
+        int waterTopY = Integer.MIN_VALUE;
+        int overlayRgb = 0;
+        float overlayAlpha = 0f;
+        int groundRgb = 0;
+        int surfaceY = Integer.MIN_VALUE;
+
+        for (int y = startY; y >= minY; ) {
+            int sIdx = (y - minY) >> 4;
+            if (sIdx < 0 || sIdx >= sections.length) {
+                y -= 16;
+                continue;
+            }
+            LevelChunkSection sec = sections[sIdx];
+            if (isSectionEmpty(sec)) {
+                y = minY + (sIdx << 4) - 1;
+                continue;
+            }
+            int secBottom = minY + (sIdx << 4);
+            for (; y >= secBottom; y--) {
+                BlockState state = sec.getBlockState(lx, y & 15, lz);
+                if (state.isAir()) continue;
+                FluidState fluid = state.getFluidState();
+                Fluid ft = fluid.getType();
+                if (ft == Fluids.WATER || ft == Fluids.FLOWING_WATER) {
+                    if (waterDepth == 0) waterTopY = y;
+                    waterDepth++;
+                    continue;
+                }
+                if (ft == Fluids.LAVA || ft == Fluids.FLOWING_LAVA) {
+                    groundRgb = 0xE85A19;
+                    surfaceY = y;
+                    break;
+                }
+                pos.set(wx, y, wz);
+                net.minecraft.world.level.material.MapColor mapColor = state.getMapColor(level, pos);
+                int mapCol = mapColor.col & 0xFFFFFF;
+                int mapId = mapColor.id;
+                if (mapCol == 0 && mapId == 0) continue;
+
+                MapBlockPalette.BlockEntry entry = resolveBlockEntry(rm, state.getBlock(), mapId);
+                if (entry == null) return false;
+                if (entry.kind == MapBlockPalette.KIND_SKIP) continue;
+
+                int grassTint = 0;
+                int foliageTint = 0;
+                if (biomeColors) {
+                    if (entry.tintMode == MapBlockPalette.TINT_GRASS) {
+                        grassTint = BiomeColors.getAverageGrassColor(level, pos) & 0xFFFFFF;
+                    } else if (entry.tintMode == MapBlockPalette.TINT_FOLIAGE) {
+                        foliageTint = BiomeColors.getAverageFoliageColor(level, pos) & 0xFFFFFF;
+                    }
+                }
+                int col = MapBlockPalette.resolveColor(entry, mapCol, biomeColors, grassTint, foliageTint);
+
+                if (entry.kind == MapBlockPalette.KIND_FLAT_OVERLAY) {
+                    if (overlayAlpha < 0.05f) {
+                        overlayRgb = col;
+                        overlayAlpha = entry.overlayAlpha;
+                    }
+                    continue;
+                }
+                if (entry.kind == MapBlockPalette.KIND_TRANSLUCENT && waterDepth == 0 && overlayAlpha < 0.05f) {
+                    overlayRgb = col;
+                    overlayAlpha = entry.overlayAlpha;
+                    if (waterTopY == Integer.MIN_VALUE) waterTopY = y;
+                    continue;
+                }
+
+                groundRgb = col;
+                surfaceY = y;
+                break;
+            }
+            if (surfaceY != Integer.MIN_VALUE) break;
+        }
+
+        if (surfaceY == Integer.MIN_VALUE && waterDepth == 0) return true;
+        int finalY = waterDepth > 0 ? waterTopY : surfaceY;
+        if (finalY == Integer.MIN_VALUE) return true;
+        if (surfaceY == Integer.MIN_VALUE) groundRgb = 0x1D3A75;
+
+        int waterRgb = 0x3F76E4;
+        if (waterDepth > 0 && biomeColors) {
+            pos.set(wx, finalY, wz);
+            waterRgb = BiomeColors.getAverageWaterColor(level, pos) & 0xFFFFFF;
+        }
+
+        scan.baseRgb[scan.column] = MapColorShading.composeSurfaceRgb(
+            groundRgb, waterDepth, waterRgb, overlayRgb, overlayAlpha);
+        scan.heights[scan.column] = (short) finalY;
+
+        int lightY = Math.min(maxY - 1, finalY + 1);
+        abovePos.set(wx, lightY, wz);
+        int bl = 0;
+        try {
+            bl = level.getBrightness(LightLayer.BLOCK, abovePos);
+            if (!nether && bl > 0) {
+                int sl = level.getBrightness(LightLayer.SKY, abovePos);
+                if (sl >= 13) bl = Math.max(0, bl - 5);
+            }
+        } catch (Throwable ignored) {}
+        scan.lights[scan.column] = (byte) Math.max(0, Math.min(15, bl));
+        return true;
     }
 
     private static boolean isSectionEmpty(LevelChunkSection section) {
         return @@MAP_SECTION_EMPTY@@;
     }
 
-    private static int blockMapColorRgb(ClientLevel level, BlockState state, BlockPos pos) {
-        return state.getMapColor(level, pos).col & 0xFFFFFF;
-    }
-
-    private static int blockMapColorId(ClientLevel level, BlockState state, BlockPos pos) {
-        return state.getMapColor(level, pos).id;
-    }
-
-    private static MapBlockPalette.BlockEntry resolveBlockEntry(
-        final ResourceManager rm, Block block, int mapId) {
+    private static MapBlockPalette.BlockEntry resolveBlockEntry(ResourceManager rm, Block block, int mapId) {
         MapBlockPalette.BlockEntry cached = BLOCK_ENTRY_CACHE.get(block);
         if (cached != null) return cached;
-        String id = "";
-        try {
-            Object key = @@MAP_BLOCK_REGISTRY@@.getKey(block);
-            if (key != null) id = key.toString().toLowerCase(Locale.ROOT);
-        } catch (Throwable ignored) {}
-        MapBlockPalette.BlockEntry entry = MapBlockPalette.resolve(id, mapId,
-            new MapBlockPalette.TextureReader() {
-                @Override
-                public byte[] loadResourceBytes(String resourceId) {
-                    return readResourceBytes(rm, resourceId);
-                }
-            });
-        if (BLOCK_ENTRY_CACHE.size() < 4096) BLOCK_ENTRY_CACHE.put(block, entry);
-        return entry;
+        if (pendingPalette != null) {
+            if (!pendingPalette.isDone()) return null;
+            CompletableFuture<MapBlockPalette.BlockEntry> completed = pendingPalette;
+            Block finishedBlock = pendingPaletteBlock;
+            pendingPalette = null;
+            pendingPaletteBlock = null;
+            MapBlockPalette.BlockEntry prepared = completed.getNow(null);
+            if (BLOCK_ENTRY_CACHE.size() >= 4096) BLOCK_ENTRY_CACHE.clear();
+            BLOCK_ENTRY_CACHE.put(finishedBlock, prepared);
+            if (block == finishedBlock) return prepared;
+        }
+        Object key = @@MAP_BLOCK_REGISTRY@@.getKey(block);
+        String id = key == null ? "" : key.toString();
+        pendingPaletteBlock = block;
+        pendingPalette = CompletableFuture.supplyAsync(() -> {
+            try {
+                return MapBlockPalette.resolve(id, mapId, resourceId -> readResourceBytes(rm, resourceId));
+            } catch (RuntimeException invalidTexture) {
+                return MapBlockPalette.resolve(id, mapId, null);
+            }
+        }, PALETTE_EXECUTOR);
+        return null;
     }
 
     public static MapRadarModels.RadarSnapshot radarSnapshot(float partialTick) {

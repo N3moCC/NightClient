@@ -30,6 +30,7 @@ import dev.nightclient.ui.UiActions;
 import dev.nightclient.ui.WaypointsScreenController;
 import dev.nightclient.ui.WorldMapController;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -46,6 +47,11 @@ public final class ClientRuntime implements UiActions {
   private final LiteApiManager liteApi;
   private final CosmeticsManager cosmetics;
   private final AccountManager accounts;
+  private final dev.nightclient.runtime.music.MusicPlayerManager musicPlayer;
+  private final dev.nightclient.runtime.rpc.DiscordRpcManager discordRpc;
+  private final dev.nightclient.ui.music.MusicHudRenderer musicHud =
+      new dev.nightclient.ui.music.MusicHudRenderer();
+  private double lastChatChromeTime = -10.0;
   private final CustomAudioPlayer customAudio = new CustomAudioPlayer();
   private final java.util.concurrent.atomic.AtomicBoolean audioPickerBusy =
       new java.util.concurrent.atomic.AtomicBoolean();
@@ -88,6 +94,7 @@ public final class ClientRuntime implements UiActions {
       hudLocalPlayerRead, hudGameVersionRead, hudPingRead, hudFpsRead, hudCameraViewRead;
   private WorldRibbon.View hudCameraView;
   private final double[] projScratch = new double[5];
+  private ProjectedHealth[] healthProjectionScratch = new ProjectedHealth[0];
   private dev.nightclient.ui.skin.UiCatalog moduleCatalog;
   private boolean viewmodelEditing;
   private String ownNickname = "";
@@ -98,6 +105,20 @@ public final class ClientRuntime implements UiActions {
   private final TapeMouseLogic tapeMouseLogic = new TapeMouseLogic();
   private volatile SoundControlLogic.MentionToast latestMentionToast = null;
   private long lastMentionSoundMs = 0L;
+  private static final int RECENT_OUTGOING_LIMIT = 16;
+  private static final long RECENT_OUTGOING_TTL_MS = 6000L;
+  private final java.util.ArrayDeque<OutgoingChatEntry> recentOutgoingChats =
+      new java.util.ArrayDeque<OutgoingChatEntry>(RECENT_OUTGOING_LIMIT);
+
+  private static final class OutgoingChatEntry {
+    final String body;
+    final long sentAtMs;
+
+    OutgoingChatEntry(String body, long sentAtMs) {
+      this.body = body;
+      this.sentAtMs = sentAtMs;
+    }
+  }
   private boolean zoomHeld;
   private float zoomTarget = 1, zoomCurrent = 1, effectiveFov = 70;
   private double zoomUpdatedAt;
@@ -137,6 +158,10 @@ public final class ClientRuntime implements UiActions {
       invalidateHudFrame();
       if (this.menu != null) this.menu.invalidatePresentation();
     });
+    this.musicPlayer = new dev.nightclient.runtime.music.MusicPlayerManager(
+        platform.configDirectory(), platform, settings, this::changedLive);
+    this.discordRpc = new dev.nightclient.runtime.rpc.DiscordRpcManager(
+        platform, settings, this::musicSnapshot);
     this.mapCache = new RegionCacheManager(platform.configDirectory());
     this.mapCache.syncSettings(settings);
     this.worldMap = new WorldMapController(settings, new WorldMapController.Host() {
@@ -520,7 +545,7 @@ public final class ClientRuntime implements UiActions {
     if (settings.explosionRing != null && settings.explosionRing.enabled
         && settings.explosionRing.showDamageBadge && !platform.explosionBadges(0f).isEmpty())
       return true;
-    if (settings.safeCtLeave != null && settings.safeCtLeave.enabled) {
+    if (settings.safeCtLeave != null && settings.safeCtLeave.enabled && settings.safeCtLeave.isExtended()) {
       CombatTagDetector.CombatStatus ct = platform.combatStatus();
       if (ct != null && ((settings.safeCtLeave.showBanner && ct.active)
           || ct.blockedAgoSeconds < 3.0f))
@@ -664,6 +689,8 @@ public final class ClientRuntime implements UiActions {
   }
 
   private void onFeaturePolicyChanged() {
+    if (musicPlayer != null) musicPlayer.syncPolicyAndSettings();
+    if (discordRpc != null) discordRpc.syncNow();
     if (FeaturePolicy.isBlocked("tapeMouse")) tapeMouseLogic.reset();
     if (FeaturePolicy.isBlocked("zoom")) {
       zoomHeld = false;
@@ -700,6 +727,7 @@ public final class ClientRuntime implements UiActions {
     mapCache.syncSettings(settings);
     long nowMs = System.currentTimeMillis();
     liteApi.tick(nowMs);
+    if (discordRpc != null) discordRpc.tick(nowMs);
     if (worldActive) {
       if (!FeaturePolicy.isBlocked("effectAlert")
           && settings.effectAlert != null && settings.effectAlert.enabled) {
@@ -732,11 +760,15 @@ public final class ClientRuntime implements UiActions {
         : 1;
     settings.skinDocument = skinDocument();
     if (cosmetics != null) cosmetics.syncFromSettings();
+    if (musicPlayer != null) musicPlayer.syncPolicyAndSettings();
+    if (discordRpc != null) discordRpc.syncNow();
+    if (hudSkin != null) hudSkin.invalidateLayout();
     invalidateHudFrame();
   }
 
   public void setWorldActive(boolean value) {
     worldActive = value;
+    if (discordRpc != null) discordRpc.setWorldActive(value);
     if (!value) {
       chatHud.close();
       hudLastVisible.clear();
@@ -814,7 +846,7 @@ public final class ClientRuntime implements UiActions {
         dev.nightclient.ui.ExtendedHudRenderer.renderFood(canvas, settings, vitals, width, height);
       if (!FeaturePolicy.isBlocked("waypoints"))
         renderWaypoints(canvas, width, height);
-      renderPlayerHealth(canvas, width, height, partialTick, time);
+      renderPlayerHealth(canvas, width, height, partialTick);
       java.util.Set<Integer> totemEntityIds =
           renderTotemCounters(canvas, width, height, partialTick, time);
       renderPlayerPings(canvas, width, height, partialTick, time, totemEntityIds);
@@ -825,6 +857,14 @@ public final class ClientRuntime implements UiActions {
       else
         damageIndicators.clear();
       boolean crosshairVisible = frame.crosshairVisible();
+      if (hudSkin != null) {
+        String dragId = menu.activeHudDragId();
+        if (dragId != null && !dragId.isEmpty()) {
+          hudSkin.hudPlacementDrag(dragId, menu.activeHudDragX(), menu.activeHudDragY());
+        } else {
+          hudSkin.hudPlacementDragEnd();
+        }
+      }
       boolean renderedSkin = hudSkin != null
           && hudSkin.renderHud(
               canvas, width, height, time, cooldowns, inventory, tnts, crosshairVisible);
@@ -858,34 +898,53 @@ public final class ClientRuntime implements UiActions {
       renderHwEventsHud(canvas, width, height);
       renderTapeMouseHud(canvas, width, height, time);
       renderMentionToastHud(canvas, width, height);
+      if (time - lastChatChromeTime > 0.12) {
+        musicHud.renderLive(canvas, settings, this, width, height, time, false, -1f, -1f);
+      }
     } finally {
       invalidateHudFrame();
     }
   }
 
   private void renderPlayerHealth(
-      Canvas canvas, int width, int height, float partialTick, double time) {
+      Canvas canvas, int width, int height, float partialTick) {
     Settings.PlayerHealth cfg = settings.playerHealth;
     if (FeaturePolicy.isBlocked("playerHealth") || cfg == null || !cfg.enabled || canvas == null || width <= 0 || height <= 0) return;
     List<PlayerHealthView> views = platform.playerHealths(partialTick);
     if (views == null || views.isEmpty()) return;
     WorldRibbon.View view = hudCameraView(width, height);
     if (view == null) return;
-    final class ProjectedHealth {
-      final PlayerHealthView entry;
-      final float sx, sy, s, alpha;
-      final double depth;
-      ProjectedHealth(
-          PlayerHealthView entry, float sx, float sy, float s, float alpha, double depth) {
-        this.entry = entry;
-        this.sx = sx;
-        this.sy = sy;
-        this.s = s;
-        this.alpha = alpha;
-        this.depth = depth;
-      }
+    ProjectedHealth[] visible = healthProjectionScratch;
+    if (visible == null) {
+      visible = new ProjectedHealth[views.size()];
+    } else if (visible.length < views.size()) {
+      visible = Arrays.copyOf(visible, Math.max(views.size(), visible.length * 2));
     }
-    List<ProjectedHealth> visible = new ArrayList<ProjectedHealth>(views.size());
+    healthProjectionScratch = null;
+    try {
+      int count = projectPlayerHealth(views, width, height, cfg, view, visible);
+      if (count == 0) return;
+      Arrays.sort(visible, 0, count, ProjectedHealth.BY_DEPTH);
+      drawProjectedHealth(canvas, width, height, cfg, visible, count);
+    } finally {
+      for (int i = 0; i < visible.length && visible[i] != null && visible[i].entry != null; i++) {
+        visible[i].entry = null;
+      }
+      healthProjectionScratch = visible;
+    }
+  }
+
+  private static final class ProjectedHealth {
+    static final Comparator<ProjectedHealth> BY_DEPTH = (a, b) -> Double.compare(b.depth, a.depth);
+    PlayerHealthView entry;
+    float sx, sy, s, alpha;
+    double depth;
+  }
+
+  private int projectPlayerHealth(List<PlayerHealthView> views, int width, int height,
+      Settings.PlayerHealth cfg, WorldRibbon.View view, ProjectedHealth[] visible) {
+    int count = 0;
+    boolean hearts = "hearts".equals(cfg.style);
     double[] point = projScratch;
     float fadeStart = Math.max(4f, cfg.maxDistance * .75f);
     double fovRad = Math.toRadians(Math.max(20f, Math.min(130f, effectiveFov)));
@@ -905,25 +964,47 @@ public final class ClientRuntime implements UiActions {
       if (alpha <= .04f) continue;
       float perspective = (float) Math.max(.30, Math.min(1.30, (7.5 / Math.max(3.2, dist)) * fovScale));
       float s = Math.max(.28f, uiScale * perspective);
-      visible.add(new ProjectedHealth(ph, (float) point[0], (float) point[1], s, alpha, point[2]));
-    }
-    if (visible.isEmpty()) return;
-    Collections.sort(visible, new Comparator<ProjectedHealth>() {
-      @Override
-      public int compare(ProjectedHealth a, ProjectedHealth b) {
-        return Double.compare(b.depth, a.depth);
+      float sx = (float) point[0], sy = (float) point[1];
+      if (hearts) {
+        if (sy < -1f || sy > height + 33f * s + 1f) continue;
+        if (ph.health <= 40f && (!cfg.showAbsorption || ph.absorption <= 40f)
+            && (sx < -42f * s - 1f || sx > width + 42f * s + 1f)) continue;
       }
-    });
-    for (int i = 0; i < visible.size(); i++) {
-      ProjectedHealth item = visible.get(i);
+      ProjectedHealth projected = visible[count];
+      if (projected == null) visible[count] = projected = new ProjectedHealth();
+      projected.entry = ph;
+      projected.sx = sx;
+      projected.sy = sy;
+      projected.s = s;
+      projected.alpha = alpha;
+      projected.depth = point[2];
+      count++;
+    }
+    return count;
+  }
+
+  private void drawProjectedHealth(Canvas canvas, int width, int height, Settings.PlayerHealth cfg,
+      ProjectedHealth[] visible, int count) {
+    if ("hearts".equals(cfg.style)) {
+      canvas.beginAnalyticBatch();
+      try {
+        for (int i = 0; i < count; i++) {
+          ProjectedHealth item = visible[i];
+          PlayerHealthView ph = item.entry;
+          boolean hasAbs = cfg.showAbsorption && ph.absorption > .05f;
+          renderPlayerHealthHearts(canvas, width, height, item.sx, item.sy, item.s, item.alpha, ph, hasAbs);
+        }
+      } finally {
+        canvas.endAnalyticBatch();
+      }
+      return;
+    }
+    for (int i = 0; i < count; i++) {
+      ProjectedHealth item = visible[i];
       PlayerHealthView ph = item.entry;
       float s = item.s, a = item.alpha;
       boolean hasAbs = cfg.showAbsorption && ph.absorption > .05f;
       boolean hasEnch = cfg.showEnchanted && ph.enchanted;
-      if ("hearts".equals(cfg.style)) {
-        renderPlayerHealthHearts(canvas, width, height, item.sx, item.sy, s, a, ph, hasAbs, hasEnch, time);
-        continue;
-      }
       String hpText = formatHpValue(ph.health);
       String absText = hasAbs ? " +" + formatHpValue(ph.absorption) : "";
       float font = 7.2f * s;
@@ -1232,7 +1313,8 @@ public final class ClientRuntime implements UiActions {
 
   private void renderSafeCtBanner(Canvas canvas, int width, int height, double time) {
     Settings.SafeCtLeave cfg = settings.safeCtLeave;
-    if (FeaturePolicy.isBlocked("safeCtLeave") || cfg == null || !cfg.enabled || canvas == null || width <= 0 || height <= 0) return;
+    if (FeaturePolicy.isBlocked("safeCtLeave") || cfg == null || !cfg.enabled || !cfg.isExtended()
+        || canvas == null || width <= 0 || height <= 0) return;
     CombatTagDetector.CombatStatus ct = platform.combatStatus();
     if (ct == null) return;
     boolean justBlocked = ct.blockedAgoSeconds < 2.8f;
@@ -1383,26 +1465,89 @@ public final class ClientRuntime implements UiActions {
     return tapeMouseLogic;
   }
 
+  public void recordOutgoingChat(String rawInput) {
+    String body = SoundControlLogic.extractOutgoingChatBody(rawInput);
+    if (body.isEmpty()) return;
+    long nowMs = System.currentTimeMillis();
+    synchronized (recentOutgoingChats) {
+      while (!recentOutgoingChats.isEmpty()
+          && nowMs - recentOutgoingChats.peekFirst().sentAtMs > RECENT_OUTGOING_TTL_MS) {
+        recentOutgoingChats.removeFirst();
+      }
+      while (recentOutgoingChats.size() >= RECENT_OUTGOING_LIMIT) {
+        recentOutgoingChats.removeFirst();
+      }
+      recentOutgoingChats.addLast(new OutgoingChatEntry(body, nowMs));
+    }
+  }
+
+  private boolean isRecentOutgoingEcho(String plainText, String nick) {
+    long nowMs = System.currentTimeMillis();
+    synchronized (recentOutgoingChats) {
+      while (!recentOutgoingChats.isEmpty()
+          && nowMs - recentOutgoingChats.peekFirst().sentAtMs > RECENT_OUTGOING_TTL_MS) {
+        recentOutgoingChats.removeFirst();
+      }
+      for (OutgoingChatEntry entry : recentOutgoingChats) {
+        if (SoundControlLogic.isOwnOutgoingEcho(plainText, nick, entry.body)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   public void onIncomingChatLine(String text) {
-    if (text == null || text.isEmpty()) return;
-    hwhelper.observeChatLine(text);
+    onIncomingChatLine(text, text);
+  }
+
+  public void onIncomingChatLine(String plainText, String formattedText) {
+    String plain = plainText == null ? "" : plainText;
+    String formatted = (formattedText == null || formattedText.isEmpty()) ? plain : formattedText;
+    if (plain.isEmpty() && formatted.isEmpty()) return;
+    if (plain.isEmpty()) plain = SoundControlLogic.stripFormatting(formatted);
+    hwhelper.observeChatLine(plain);
     Settings.SoundControl sc = settings.soundControl;
     if (sc != null && sc.enabled && sc.chatMention) {
-      if (SoundControlLogic.matchesChatMention(text, ownNickname, sc.mentionKeywords)) {
+      String nick = platform.ownNickname();
+      if (nick != null && !nick.isEmpty()) ownNickname = nick;
+      if (isRecentOutgoingEcho(plain, ownNickname)) return;
+      if (SoundControlLogic.matchesChatMention(plain, ownNickname, sc.mentionKeywords)) {
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastMentionSoundMs >= 450L) {
           lastMentionSoundMs = nowMs;
           String sid = SoundControlLogic.resolvePresetSoundId(sc.mentionPreset, "");
           platform.playClientSound(sid, sc.mentionVolume, sc.mentionPitch);
           if (sc.mentionHighlight) {
-            String clean = SoundControlLogic.stripFormatting(text).trim();
-            if (clean.length() > 54) clean = clean.substring(0, 51) + "…";
+            String snippet = sanitizeFormattedSnippet(formatted);
             latestMentionToast =
-                new SoundControlLogic.MentionToast(ownNickname, clean, System.nanoTime());
+                new SoundControlLogic.MentionToast(ownNickname, snippet, System.nanoTime());
           }
         }
       }
     }
+  }
+
+  private static String sanitizeFormattedSnippet(String raw) {
+    if (raw == null || raw.isEmpty()) return "";
+    StringBuilder out = new StringBuilder(raw.length());
+    boolean space = true;
+    for (int i = 0; i < raw.length(); i++) {
+      char c = raw.charAt(i);
+      if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+      if (c == ' ') {
+        if (!space) {
+          out.append(' ');
+          space = true;
+        }
+      } else {
+        out.append(c);
+        space = false;
+      }
+    }
+    int len = out.length();
+    if (len > 0 && out.charAt(len - 1) == ' ') out.setLength(len - 1);
+    return out.toString();
   }
 
   public void renderTooltipBackdrop(Canvas canvas, float x, float y, float w, float h,
@@ -1611,20 +1756,44 @@ public final class ClientRuntime implements UiActions {
       return;
     }
     float alpha = ageSec > 2.6f ? Math.max(0f, (3.2f - ageSec) / 0.6f) : 1.0f;
-    String title = I18n.format(settings.language, "soundControl.mention_toast",
-        Collections.<String, Object>singletonMap("text", mt.snippet));
+    String template = I18n.text(settings.language, "soundControl.mention_toast");
+    int placeholder = template.indexOf("{text}");
+    String prefix = placeholder >= 0 ? template.substring(0, placeholder) : template;
+    String suffix = placeholder >= 0 ? template.substring(placeholder + 6) : "";
     float fs = 6.6f;
-    float tw = canvas.textWidthFamily("studio-sans-medium", title, fs, true, 0f);
-    float pillW = tw + 16f;
+    String family = "studio-sans-medium";
+    int prefixColor = Colors.alpha(0xFFFDE68A, alpha);
+    int baseSnippetColor = Colors.alpha(0xFFF8FAFC, alpha);
+    String protectedSnippet =
+        FormattedNicknameProtection.mask(mt.snippet, ownNickname, settings.protect, baseSnippetColor);
+    float prefixW = prefix.isEmpty() ? 0f : canvas.textWidthFamily(family, prefix, fs, true, 0f);
+    float suffixW = suffix.isEmpty() ? 0f : canvas.textWidthFamily(family, suffix, fs, true, 0f);
+    float maxPillW = Math.max(96f, Math.min(width - 24f, 340f));
+    float maxSnippetW = Math.max(32f, maxPillW - 16f - prefixW - suffixW);
+    List<dev.nightclient.api.FormattedText.Run> runs =
+        dev.nightclient.api.FormattedText.runs(protectedSnippet, baseSnippetColor);
+    runs = dev.nightclient.api.FormattedText.fit(canvas, family, runs, maxSnippetW, fs, false, 0f);
+    float snippetW = dev.nightclient.api.FormattedText.runsWidth(canvas, family, runs, fs, false, 0f);
+    float pillW = prefixW + snippetW + suffixW + 16f;
     float pillH = 15.5f;
     float px = (width - pillW) * 0.5f;
     float py = height - 66f;
     canvas.roundedRect(px, py, pillW, pillH, 7.5f, Colors.alpha(0xDF0B101C, alpha));
     canvas.strokeRoundedRect(
         px, py, pillW, pillH, 7.5f, 0.8f, Colors.alpha(0xFFFBBF24, alpha * 0.88f));
-    canvas.textFamily(
-        "studio-sans-medium", title, px + 8f, py + 4.2f, fs, Colors.alpha(0xFFFEF3C7, alpha), true,
-        0f);
+    float penX = px + 8f;
+    float textY = py + 4.2f;
+    if (!prefix.isEmpty()) {
+      canvas.textFamily(family, prefix, penX, textY, fs, prefixColor, true, 0f);
+      penX += prefixW;
+    }
+    if (!runs.isEmpty()) {
+      dev.nightclient.api.FormattedText.drawRuns(canvas, family, runs, penX, textY, fs, false, 0f);
+      penX += snippetW;
+    }
+    if (!suffix.isEmpty()) {
+      canvas.textFamily(family, suffix, penX, textY, fs, prefixColor, true, 0f);
+    }
   }
 
   private void renderExplosionBadges(Canvas canvas, int width, int height, float partialTick) {
@@ -1694,7 +1863,7 @@ public final class ClientRuntime implements UiActions {
   }
 
   private static void renderPlayerHealthHearts(Canvas canvas, int width, int height, float sx,
-      float sy, float s, float a, PlayerHealthView ph, boolean hasAbs, boolean hasEnch, double time) {
+      float sy, float s, float a, PlayerHealthView ph, boolean hasAbs) {
     int baseContainers = Math.max(1, Math.min(20, (int) Math.ceil(ph.maxHealth / 2f)));
     int hpHalves = Math.max(0, Math.min(baseContainers * 2, (int) Math.ceil(ph.health)));
     int absContainers = hasAbs ? Math.max(1, Math.min(20, (int) Math.ceil(ph.absorption / 2f))) : 0;
@@ -1730,8 +1899,7 @@ public final class ClientRuntime implements UiActions {
       for (int c = 0; c < rowCount; c++) {
         int remaining = absHalves - (startIdx + c) * 2;
         int fill = remaining >= 2 ? 2 : remaining == 1 ? 1 : 0;
-        drawVectorHeart(canvas, rowX + c * hStep, curY, hs, fill,
-            0xfffacc15, 0xfff59e0b, 0xfffef08a, 0xff1e1912, a);
+        drawHealthHeart(canvas, rowX + c * hStep, curY, hs, fill, true, a);
       }
       curY += hs + rowGap;
     }
@@ -1743,8 +1911,7 @@ public final class ClientRuntime implements UiActions {
       for (int c = 0; c < rowCount; c++) {
         int remaining = hpHalves - (startIdx + c) * 2;
         int fill = remaining >= 2 ? 2 : remaining == 1 ? 1 : 0;
-        drawVectorHeart(canvas, rowX + c * hStep, curY, hs, fill,
-            0xffff4258, 0xffdc2626, 0xffffb3bd, 0xff1f1924, a);
+        drawHealthHeart(canvas, rowX + c * hStep, curY, hs, fill, false, a);
       }
       curY += hs + rowGap;
     }
@@ -1756,6 +1923,16 @@ public final class ClientRuntime implements UiActions {
           6.6f * s, Colors.alpha(0xb805070b, a), true, 0);
       canvas.textFamily("studio-sans-medium", overflowText, tx, ty,
           6.6f * s, Colors.alpha(hasAbs ? 0xfffde047 : 0xfff8fafc, a), true, 0);
+    }
+  }
+
+  private static void drawHealthHeart(
+      Canvas canvas, float x, float y, float size, int fill, boolean absorption, float alpha) {
+    if (alpha == 1f && canvas.opaqueHealthHeart(x, y, size, fill, absorption)) return;
+    if (absorption) {
+      drawVectorHeart(canvas, x, y, size, fill, 0xfffacc15, 0xfff59e0b, 0xfffef08a, 0xff1e1912, alpha);
+    } else {
+      drawVectorHeart(canvas, x, y, size, fill, 0xffff4258, 0xffdc2626, 0xffffb3bd, 0xff1f1924, alpha);
     }
   }
 
@@ -1819,7 +1996,15 @@ public final class ClientRuntime implements UiActions {
   }
 
   public boolean chatHudUsesBackdrop() {
-    return chatHud.usesBackdrop();
+    if (chatHud.usesBackdrop()) return true;
+    if (!chatHud.editing() && dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER
+        && !FeaturePolicy.isBlocked("musicPlayer")
+        && settings.music != null && settings.music.enabled
+        && (!settings.music.hideWhenIdle || musicSnapshot().isActive())
+        && dev.nightclient.renderer.SurfacePainter.usesBackdrop(settings.styleTheme("music"))) {
+      return true;
+    }
+    return false;
   }
 
   public void renderChatHudEditor(
@@ -1832,11 +2017,19 @@ public final class ClientRuntime implements UiActions {
 
   public void renderChatHudChrome(
       Object owner, Canvas canvas, int width, int height, float mouseX, float mouseY) {
-    chatHud.renderChrome(owner, canvas, width, height, mouseX, mouseY, nowSeconds());
+    double now = nowSeconds();
+    lastChatChromeTime = now;
+    chatHud.renderChrome(owner, canvas, width, height, mouseX, mouseY, now);
+    if (!chatHud.editing() && !"music".equals(menu.inlineChatSelected())) {
+      musicHud.renderLive(canvas, settings, this, width, height, now, true, mouseX, mouseY);
+    }
     renderChatCopyToast(canvas, width, height);
   }
 
   public boolean chatHudMouseClicked(Object owner, double x, double y, int button) {
+    if (!chatHud.editing() && musicHud.handleChatClick((float) x, (float) y, button, this)) {
+      return true;
+    }
     return chatHud.mouseClicked(owner, x, y, button);
   }
 
@@ -2040,6 +2233,7 @@ public final class ClientRuntime implements UiActions {
     settings.atmosphere = next.atmosphere;
     settings.wavyCapes = next.wavyCapes;
     settings.accountSwitcher = next.accountSwitcher;
+    settings.music = next.music;
     settings.soundControl = next.soundControl;
     settings.effectAlert = next.effectAlert;
     settings.tapeMouse = next.tapeMouse;
@@ -2057,6 +2251,8 @@ public final class ClientRuntime implements UiActions {
     hwhelper.shutdown();
     cosmetics.shutdown();
     accounts.shutdown();
+    if (musicPlayer != null) musicPlayer.shutdown();
+    if (discordRpc != null) discordRpc.shutdown();
     customAudio.shutdown();
     chatHud.close();
     worldMap.onClose();
@@ -2245,7 +2441,16 @@ public final class ClientRuntime implements UiActions {
   @Override
   public TargetView target() {
     HudFrame frame = renderingHudFrame();
-    target = frame == null ? platform.target(0) : frame.target();
+    TargetView value = frame == null ? platform.target(0) : frame.target();
+    if (value != null && value.name != null && !value.name.isEmpty()) {
+      String masked = FormattedNicknameProtection.mask(
+          value.name, ownNickname, settings.protect, settings.theme.text);
+      if (masked != value.name) {
+        value = new TargetView(value.entityId, value.uuid, masked, value.health, value.maxHealth,
+            value.absorption, value.distance, value.player, value.headTexture, value.equipment);
+      }
+    }
+    target = value;
     return target;
   }
 
@@ -3002,6 +3207,46 @@ public final class ClientRuntime implements UiActions {
   }
 
   @Override
+  public void selectCosmeticsSphere(String id) {
+    cosmetics.selectSphere(id);
+  }
+
+  @Override
+  public void toggleCosmeticsSphere(String id) {
+    cosmetics.toggleSphere(id);
+  }
+
+  @Override
+  public void enableAllCosmeticsSpheres() {
+    cosmetics.enableAllSpheres();
+  }
+
+  @Override
+  public void disableAllCosmeticsSpheres() {
+    cosmetics.disableAllSpheres();
+  }
+
+  @Override
+  public void applyCustomSpherePath(String path) {
+    cosmetics.applyCustomSpherePath(path);
+  }
+
+  @Override
+  public void browseCustomSphere() {
+    cosmetics.browseCustomSphere(I18n.text(settings.language, "cosmetics.custom_sphere_title"));
+  }
+
+  @Override
+  public void resetCustomSphereModel() {
+    cosmetics.resetCustomSphereModel();
+  }
+
+  @Override
+  public void setCosmeticsSpheresTabActive(boolean active) {
+    cosmetics.setSpheresTabActive(active);
+  }
+
+  @Override
   public boolean cosmeticsLoading() {
     return cosmetics.isLoading();
   }
@@ -3029,6 +3274,11 @@ public final class ClientRuntime implements UiActions {
   @Override
   public String cosmeticsArmorSummary() {
     return cosmetics.armorStatusSummary(settings.language);
+  }
+
+  @Override
+  public String cosmeticsSpheresSummary() {
+    return cosmetics.spheresStatusSummary(settings.language);
   }
 
   public AccountManager accountManager() {
@@ -3133,6 +3383,155 @@ public final class ClientRuntime implements UiActions {
   @Override
   public boolean deleteSavedAccount(String id) {
     return accounts.delete(id);
+  }
+
+  public dev.nightclient.runtime.music.MusicPlayerManager musicPlayer() {
+    return musicPlayer;
+  }
+
+  @Override
+  public dev.nightclient.config.MusicSnapshot musicSnapshot() {
+    return musicPlayer == null ? dev.nightclient.config.MusicSnapshot.EMPTY : musicPlayer.snapshot();
+  }
+
+  @Override
+  public dev.nightclient.config.MusicSnapshot.Artwork musicArtwork(String artworkUrl) {
+    return musicPlayer == null ? null : musicPlayer.artworkFor(artworkUrl);
+  }
+
+  @Override
+  public void musicSearch(String query) {
+    if (musicPlayer != null) musicPlayer.search(query);
+  }
+
+  @Override
+  public void musicSearchPlaylists(String query) {
+    if (musicPlayer != null) musicPlayer.searchPlaylists(query);
+  }
+
+  @Override
+  public void musicPlayFromList(List<dev.nightclient.config.MusicTrack> list, int index) {
+    if (musicPlayer != null) musicPlayer.playFromList(list, index);
+  }
+
+  @Override
+  public void musicPlayQueueIndex(int index) {
+    if (musicPlayer != null) musicPlayer.playQueueIndex(index);
+  }
+
+  @Override
+  public void musicAddToQueue(dev.nightclient.config.MusicTrack track) {
+    if (musicPlayer != null) musicPlayer.addToQueue(track);
+  }
+
+  @Override
+  public void musicRemoveFromQueue(int index) {
+    if (musicPlayer != null) musicPlayer.removeFromQueue(index);
+  }
+
+  @Override
+  public void musicClearQueue() {
+    if (musicPlayer != null) musicPlayer.clearQueue();
+  }
+
+  @Override
+  public void musicClearRecent() {
+    if (musicPlayer != null) musicPlayer.clearRecent();
+  }
+
+  @Override
+  public void musicRemoveRecent(long trackId) {
+    if (musicPlayer != null) musicPlayer.removeRecent(trackId);
+  }
+
+  @Override
+  public void musicCreatePlaylist(String name) {
+    if (musicPlayer != null) musicPlayer.createPlaylist(name);
+  }
+
+  @Override
+  public void musicRenamePlaylist(String playlistId, String name) {
+    if (musicPlayer != null) musicPlayer.renamePlaylist(playlistId, name);
+  }
+
+  @Override
+  public void musicDeletePlaylist(String playlistId) {
+    if (musicPlayer != null) musicPlayer.deletePlaylist(playlistId);
+  }
+
+  @Override
+  public void musicAddTrackToPlaylist(String playlistId, dev.nightclient.config.MusicTrack track) {
+    if (musicPlayer != null) musicPlayer.addTrackToPlaylist(playlistId, track);
+  }
+
+  @Override
+  public void musicRemoveTrackFromPlaylist(String playlistId, long trackId) {
+    if (musicPlayer != null) musicPlayer.removeTrackFromPlaylist(playlistId, trackId);
+  }
+
+  @Override
+  public void musicPlayPlaylist(String playlistId, int startIndex) {
+    if (musicPlayer != null) musicPlayer.playPlaylist(playlistId, startIndex);
+  }
+
+  @Override
+  public void musicSaveQueueAsPlaylist(String name) {
+    if (musicPlayer != null) musicPlayer.saveQueueAsPlaylist(name);
+  }
+
+  @Override
+  public void musicPlaySoundCloudPlaylist(dev.nightclient.config.MusicPlaylist playlist) {
+    if (musicPlayer != null) musicPlayer.playSoundCloudPlaylist(playlist);
+  }
+
+  @Override
+  public void musicSaveSoundCloudPlaylist(dev.nightclient.config.MusicPlaylist playlist) {
+    if (musicPlayer != null) musicPlayer.saveSoundCloudPlaylist(playlist);
+  }
+
+  @Override
+  public void musicTogglePlayPause() {
+    if (musicPlayer != null) musicPlayer.togglePlayPause();
+  }
+
+  @Override
+  public void musicNext() {
+    if (musicPlayer != null) musicPlayer.nextTrack();
+  }
+
+  @Override
+  public void musicPrev() {
+    if (musicPlayer != null) musicPlayer.prevTrack();
+  }
+
+  @Override
+  public void musicSeek(float fraction) {
+    if (musicPlayer != null) musicPlayer.seek(fraction);
+  }
+
+  @Override
+  public void musicSetVolume(float volume) {
+    if (musicPlayer != null) musicPlayer.setVolume(volume);
+  }
+
+  @Override
+  public void musicToggleFavorite(dev.nightclient.config.MusicTrack track) {
+    if (musicPlayer != null) musicPlayer.toggleFavorite(track);
+  }
+
+  @Override
+  public void musicCycleRepeat() {
+    if (musicPlayer != null) musicPlayer.cycleRepeatMode();
+  }
+
+  @Override
+  public void musicToggleShuffle() {
+    if (musicPlayer != null) musicPlayer.toggleShuffle();
+  }
+
+  @Override
+  public void musicToggleAutoRadio() {
+    if (musicPlayer != null) musicPlayer.toggleAutoRadio();
   }
 
   @Override

@@ -19,22 +19,18 @@ jobs:
             platform: linux-x64
             target: x86_64-unknown-linux-gnu
             file: libnightclient_native.so
-            ext: so
           - os: windows-latest
             platform: windows-x64
             target: x86_64-pc-windows-msvc
             file: nightclient_native.dll
-            ext: dll
           - os: macos-latest
             platform: macos-arm64
             target: aarch64-apple-darwin
             file: libnightclient_native.dylib
-            ext: dylib
           - os: macos-latest
             platform: macos-x64
             target: x86_64-apple-darwin
             file: libnightclient_native.dylib
-            ext: dylib
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -68,10 +64,6 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             artifact: nightclient-launcher-macos-arm64
-            bin: nightclient-launcher
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            artifact: nightclient-launcher-macos-x64
             bin: nightclient-launcher
     runs-on: ${{ matrix.os }}
     steps:
@@ -127,14 +119,16 @@ jobs:
             mkdir -p "modules/platform/src/main/resources/assets/nightclient/natives/${plat}"
             cp "${dir}"/* "modules/platform/src/main/resources/assets/nightclient/natives/${plat}/"
           done
-      - name: Build 24-version universal mod JAR (with bundled natives)
+      - name: Build full universal mod JAR (13 versions + bundled natives)
         env:
           GRADLE_OPTS: -Djava.net.preferIPv4Stack=true
         run: python3 tools/build.py build-universal || python3 tools/build.py build-universal
-      - name: Assemble pure-Java universal mod JAR (without bundled natives)
+      - name: Remove staged natives before Modrinth pure-Java build
+        run: rm -rf modules/platform/src/main/resources/assets/nightclient/natives
+      - name: Build Modrinth universal mod JAR (13 versions, pure Java, store profile)
         env:
           GRADLE_OPTS: -Djava.net.preferIPv4Stack=true
-        run: python3 tools/build.py assemble-universal --no-native
+        run: python3 tools/build.py build-universal --profile modrinth || python3 tools/build.py build-universal --profile modrinth
       - uses: actions/upload-artifact@v4
         with:
           name: nightclient-mod-jars
@@ -157,19 +151,6 @@ jobs:
           pattern: nightclient-launcher-*
           path: release-assets
           merge-multiple: true
-      - name: Download standalone native libraries
-        uses: actions/download-artifact@v4
-        with:
-          pattern: native-*
-          path: staged-natives
-      - name: Collect standalone native libraries with platform names
-        run: |
-          for dir in staged-natives/native-*; do
-            plat="${dir#staged-natives/native-}"
-            file="$(ls -1 "${dir}" | head -n1)"
-            ext="${file##*.}"
-            cp "${dir}/${file}" "release-assets/nightclient-native-${plat}.${ext}"
-          done
       - name: Generate SHA-256 checksums
         working-directory: release-assets
         run: sha256sum * > SHA256SUMS.txt

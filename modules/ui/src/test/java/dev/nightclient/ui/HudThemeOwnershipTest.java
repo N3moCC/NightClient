@@ -106,7 +106,7 @@ class HudThemeOwnershipTest {
   }
   @Test
   void aSingleActiveWidgetKeepsItsConfiguredGlobalScaleAndDisabledStacksReserveNoSpace() {
-    Settings settings = new Settings();
+    Settings settings = ClassicHudFixtures.resetClassicHud(new Settings());
     settings.menu.animationSpeed = 1000000f;
     settings.menu.hudScale = 1.2f;
     settings.hud.enabled = false;
@@ -128,7 +128,7 @@ class HudThemeOwnershipTest {
   }
   @Test
   void defaultListWidthMeasuresRealTextWhileExplicitWidgetWidthRemainsAuthoritative() {
-    Settings settings = new Settings();
+    Settings settings = ClassicHudFixtures.resetClassicHud(new Settings());
     settings.menu.animationSpeed = 1000000f;
     settings.menu.hudScale = 1;
     List<Cooldown> shortName =
@@ -145,7 +145,7 @@ class HudThemeOwnershipTest {
   }
   @Test
   void listWidthMeasuresNameAndValueTogetherForEachActualRow() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.menu.hudScale = 1;
     String longName = "A considerably longer item name with a compact timer";
@@ -165,7 +165,7 @@ class HudThemeOwnershipTest {
   }
   @Test
   void unrelatedWidgetsNeverResizeTheTargetOrItsFont() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.menu.hudScale = 1.2f;
     s.target.enabled = true;
@@ -191,7 +191,7 @@ class HudThemeOwnershipTest {
   }
   @Test
   void targetUsesCompactFaceAndSixRealEquipmentSlotsWithTwoPixelSpacing() {
-    Settings settings = new Settings();
+    Settings settings = ClassicHudFixtures.resetClassicHud(new Settings());
     settings.menu.animationSpeed = 1000000f;
     settings.menu.hudScale = 1;
     settings.target.enabled = true;

@@ -98,6 +98,7 @@ pub struct InstanceConfig {
     pub nightclient_enabled: bool,
     pub nightclient_shared_profile: bool,
     pub nightclient_pinned_version: Option<String>,
+    pub nightclient_managed_jar: Option<String>,
     pub turbo_mode: bool,
 }
 
@@ -122,6 +123,7 @@ impl Default for InstanceConfig {
             nightclient_enabled: true,
             nightclient_shared_profile: true,
             nightclient_pinned_version: None,
+            nightclient_managed_jar: None,
             turbo_mode: false,
         }
     }
@@ -248,6 +250,7 @@ pub fn create_instance(
         nightclient_enabled: params.nightclient_enabled,
         nightclient_shared_profile: true,
         nightclient_pinned_version: None,
+        nightclient_managed_jar: None,
         turbo_mode: false,
     };
 

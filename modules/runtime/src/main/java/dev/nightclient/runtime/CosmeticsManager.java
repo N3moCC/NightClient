@@ -4,11 +4,14 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.nightclient.api.PlayerSkin;
+import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.Settings;
 import dev.nightclient.cosmetics.CosmeticModels;
+import dev.nightclient.cosmetics.HwSpheres;
 import dev.nightclient.cosmetics.OfficialCapes;
 import dev.nightclient.renderer.model.CosmeticModelLoader;
 import dev.nightclient.renderer.model.CosmeticModelMesh;
+import dev.nightclient.renderer.model.PixelSphereMeshBuilder;
 import dev.nightclient.renderer.model.PixelSwordMeshBuilder;
 import dev.nightclient.renderer.player.DefaultSkins;
 import dev.nightclient.renderer.player.PlayerSkinData;
@@ -132,6 +135,14 @@ public final class CosmeticsManager {
   private int lastSyncedWeaponColor;
   private float lastSyncedWeaponScale = Float.NaN;
   private boolean lastSyncedWeaponFp, lastSyncedWeaponTp, cosmeticsSyncedOnce;
+  private boolean lastSyncedHwHelperEnabled, lastSyncedSpheresEnabled;
+  private String lastSyncedSelectedSphere;
+  private float lastSyncedSphereScale = Float.NaN;
+  private float lastSyncedSphereGlow = Float.NaN;
+  private boolean lastSyncedSphereFp, lastSyncedSphereTp, lastSyncedSphereInventory,
+      lastSyncedSphereOffhandOnHand, lastSyncedSphereHandForVanilla, lastSyncedSphereFloatAnim;
+  private Map<String, Boolean> lastSyncedSphereEnabled;
+  private Map<String, String> lastSyncedSphereCustomPaths;
 
   private volatile String requestedCapeKey = "";
   private volatile String requestedSkinKey = "";
@@ -141,6 +152,12 @@ public final class CosmeticsManager {
   private volatile ResolvedTexture activeSkin;
   private volatile CosmeticModelMesh activeWeapon;
   private volatile CosmeticModelMesh activeArmor;
+  private final ConcurrentHashMap<String, CosmeticModelMesh> customSphereMeshes =
+      new ConcurrentHashMap<String, CosmeticModelMesh>();
+  private final ConcurrentHashMap<String, String> requestedSphereKeys =
+      new ConcurrentHashMap<String, String>();
+  private final AtomicInteger sphereLoadingCount = new AtomicInteger(0);
+  private volatile boolean spheresTabActive;
   private volatile boolean capeLoading;
   private volatile boolean skinLoading;
   private volatile boolean weaponLoading;
@@ -150,6 +167,7 @@ public final class CosmeticsManager {
   private volatile String pendingPickedSkin;
   private volatile String pendingPickedWeapon;
   private volatile String pendingPickedArmor;
+  private volatile String pendingPickedSphere;
 
   private PlayerSkin lastPreviewBase;
   private int lastPreviewCapeRev = -1;
@@ -161,11 +179,18 @@ public final class CosmeticsManager {
   private int lastPreviewArmorColor = 0;
   private float lastPreviewArmorScale = Float.NaN;
   private int lastPreviewArmorMask = -1;
+  private int lastPreviewSphereId = -1;
+  private int lastPreviewSphereColor = 0;
+  private float lastPreviewSphereScale = Float.NaN;
+  private float lastPreviewSphereGlow = Float.NaN;
+  private boolean lastPreviewSphereOffhandOnHand;
+  private boolean lastPreviewSphereFloatAnim;
   private String lastPreviewCapeMode = "";
   private String lastPreviewModelMode = "";
   private PlayerSkinData cachedPreview;
   private String lastPushedSignature = "";
   private String lastPushedModelSignature = "";
+  private String lastPushedSphereSignature = "";
 
   public CosmeticsManager(
       Path configDirectory, PlatformServices platform, Settings settings, Runnable onChanged) {
@@ -240,9 +265,15 @@ public final class CosmeticsManager {
       pendingPickedArmor = null;
       applyCustomArmorPath(pickedArmor);
     }
+    String pickedSphere = pendingPickedSphere;
+    if (pickedSphere != null) {
+      pendingPickedSphere = null;
+      applyCustomSpherePath(pickedSphere);
+    }
     if (dirtyPlatform.compareAndSet(true, false)) {
       pushPlatformState();
       pushModelPlatformState();
+      pushSpherePlatformState();
     }
   }
 
@@ -266,6 +297,14 @@ public final class CosmeticsManager {
   public synchronized void syncFromSettings() {
     Settings.Cosmetics c = settings.cosmetics;
     if (c == null) return;
+    boolean hwEnabled = !FeaturePolicy.isBlocked("hwhelper.spheres")
+        && settings.hwhelper != null && settings.hwhelper.enabled;
+    Map<String, Boolean> curSphereEnabled = c.sphereEnabled == null
+        ? Collections.<String, Boolean>emptyMap()
+        : c.sphereEnabled;
+    Map<String, String> curSpherePaths = c.sphereCustomPaths == null
+        ? Collections.<String, String>emptyMap()
+        : c.sphereCustomPaths;
     if (cosmeticsSyncedOnce
         && !requestedCapeKey.isEmpty() && !requestedSkinKey.isEmpty()
         && !requestedWeaponKey.isEmpty()
@@ -285,7 +324,20 @@ public final class CosmeticsManager {
         && lastSyncedWeaponColor == c.weaponColor
         && Float.floatToIntBits(lastSyncedWeaponScale) == Float.floatToIntBits(c.weaponScale)
         && lastSyncedWeaponFp == c.weaponFirstPerson
-        && lastSyncedWeaponTp == c.weaponThirdPerson) {
+        && lastSyncedWeaponTp == c.weaponThirdPerson
+        && lastSyncedHwHelperEnabled == hwEnabled
+        && lastSyncedSpheresEnabled == c.spheresEnabled
+        && Objects.equals(lastSyncedSelectedSphere, c.selectedSphere)
+        && Float.floatToIntBits(lastSyncedSphereScale) == Float.floatToIntBits(c.sphereScale)
+        && Float.floatToIntBits(lastSyncedSphereGlow) == Float.floatToIntBits(c.sphereGlow)
+        && lastSyncedSphereFp == c.sphereFirstPerson
+        && lastSyncedSphereTp == c.sphereThirdPerson
+        && lastSyncedSphereInventory == c.sphereInventory
+        && lastSyncedSphereOffhandOnHand == c.sphereOffhandOnHand
+        && lastSyncedSphereHandForVanilla == c.sphereHandForVanilla
+        && lastSyncedSphereFloatAnim == c.sphereFloatAnim
+        && Objects.equals(lastSyncedSphereEnabled, curSphereEnabled)
+        && Objects.equals(lastSyncedSphereCustomPaths, curSpherePaths)) {
       return;
     }
     lastSyncedCapeMode = c.capeMode;
@@ -304,13 +356,88 @@ public final class CosmeticsManager {
     lastSyncedWeaponScale = c.weaponScale;
     lastSyncedWeaponFp = c.weaponFirstPerson;
     lastSyncedWeaponTp = c.weaponThirdPerson;
+    lastSyncedHwHelperEnabled = hwEnabled;
+    lastSyncedSpheresEnabled = c.spheresEnabled;
+    lastSyncedSelectedSphere = c.selectedSphere;
+    lastSyncedSphereScale = c.sphereScale;
+    lastSyncedSphereGlow = c.sphereGlow;
+    lastSyncedSphereFp = c.sphereFirstPerson;
+    lastSyncedSphereTp = c.sphereThirdPerson;
+    lastSyncedSphereInventory = c.sphereInventory;
+    lastSyncedSphereOffhandOnHand = c.sphereOffhandOnHand;
+    lastSyncedSphereHandForVanilla = c.sphereHandForVanilla;
+    lastSyncedSphereFloatAnim = c.sphereFloatAnim;
+    lastSyncedSphereEnabled = new LinkedHashMap<String, Boolean>(curSphereEnabled);
+    lastSyncedSphereCustomPaths = new LinkedHashMap<String, String>(curSpherePaths);
     syncCape(c);
     syncSkin(c);
     syncWeapon(c);
     syncArmor(c);
+    syncSpheres(c);
     lastSyncedArmorMode = c.armorMode;
     cosmeticsSyncedOnce = true;
     dirtyPlatform.set(true);
+  }
+
+  private void syncSpheres(Settings.Cosmetics c) {
+    for (HwSpheres.Sphere sp : HwSpheres.all()) {
+      String customPath = c.customSpherePath(sp.id);
+      if (customPath.isEmpty()) {
+        requestedSphereKeys.put(sp.id, "builtin:" + sp.id);
+        customSphereMeshes.remove(sp.id);
+        continue;
+      }
+      final String key = "custom:sphere:" + customPath;
+      String prevKey = requestedSphereKeys.get(sp.id);
+      if (key.equals(prevKey) && customSphereMeshes.containsKey(sp.id)) continue;
+      requestedSphereKeys.put(sp.id, key);
+      CosmeticModelMesh cached = modelCache.get(key);
+      if (cached != null) {
+        customSphereMeshes.put(sp.id, cached);
+        dirtyPlatform.set(true);
+        continue;
+      }
+      sphereLoadingCount.incrementAndGet();
+      errorKey = "";
+      final String sid = sp.id;
+      submitAsync(executor, () -> loadCustomSphereAsync(sid, key, customPath),
+          () -> sphereLoadingCount.decrementAndGet());
+    }
+  }
+
+  private void loadCustomSphereAsync(String sphereId, String key, String pathStr) {
+    try {
+      CosmeticModelMesh mesh = CosmeticModelLoader.loadFile(Paths.get(pathStr), false);
+      modelCache.put(key, mesh);
+      if (key.equals(requestedSphereKeys.get(sphereId))) {
+        customSphereMeshes.put(sphereId, mesh);
+        errorKey = "";
+        dirtyPlatform.set(true);
+      }
+    } catch (Exception err) {
+      if (key.equals(requestedSphereKeys.get(sphereId))) {
+        errorKey = "cosmetics.error.invalid_model";
+      }
+    } finally {
+      sphereLoadingCount.decrementAndGet();
+    }
+  }
+
+  public CosmeticModelMesh resolveSphereMesh(String sphereId) {
+    HwSpheres.Sphere sp = HwSpheres.byId(sphereId);
+    if (sp == null) return null;
+    Settings.Cosmetics c = settings.cosmetics;
+    if (c != null && !c.customSpherePath(sp.id).isEmpty()) {
+      CosmeticModelMesh custom = customSphereMeshes.get(sp.id);
+      if (custom != null) return custom;
+    }
+    String cacheKey = "builtin:sphere:" + sp.id;
+    CosmeticModelMesh mesh = modelCache.get(cacheKey);
+    if (mesh == null) {
+      mesh = PixelSphereMeshBuilder.build(sp.id);
+      modelCache.put(cacheKey, mesh);
+    }
+    return mesh;
   }
 
   private void syncWeapon(Settings.Cosmetics c) {
@@ -619,6 +746,12 @@ public final class CosmeticsManager {
     if (id != null && id.startsWith("model:")) {
       return modelCardEntryFor(id.substring(6)).skin;
     }
+    if (id != null && id.startsWith("mat:")) {
+      return materialCardEntryFor(id.substring(4)).skin;
+    }
+    if (id != null && id.startsWith("sphere:")) {
+      return sphereCardEntryFor(id.substring(7)).skin;
+    }
     return cardEntryFor(id).skin;
   }
 
@@ -626,7 +759,47 @@ public final class CosmeticsManager {
     if (id != null && id.startsWith("model:")) {
       return modelCardEntryFor(id.substring(6)).key;
     }
+    if (id != null && id.startsWith("mat:")) {
+      return materialCardEntryFor(id.substring(4)).key;
+    }
+    if (id != null && id.startsWith("sphere:")) {
+      return sphereCardEntryFor(id.substring(7)).key;
+    }
     return cardEntryFor(id).key;
+  }
+
+  private CardEntry sphereCardEntryFor(String id) {
+    if (id == null || id.isEmpty()) return new CardEntry("", 0, null, true);
+    HwSpheres.Sphere sp = HwSpheres.byId(id);
+    if (sp == null) return new CardEntry("", 0, null, true);
+    CosmeticModelMesh mesh = resolveSphereMesh(sp.id);
+    if (mesh == null) return new CardEntry("", 0, null, true);
+    String variantKey = "sphere:" + sp.id + ":" + mesh.meshId;
+    CardEntry existing = modelCardCache.get(variantKey);
+    if (existing != null && existing.decoded) return existing;
+    CardEntry ready = new CardEntry(variantKey, revCounter.incrementAndGet(),
+        PlayerSkinData.forSphereCard(mesh, sp.accentColor), true);
+    modelCardCache.put(variantKey, ready);
+    return ready;
+  }
+
+  private CardEntry materialCardEntryFor(String id) {
+    if (id == null || id.isEmpty()) return new CardEntry("", 0, null, true);
+    CosmeticModels.Material mat = CosmeticModels.materialById(id);
+    if (mat == null) return new CardEntry("", 0, null, true);
+    String variantKey = "mat:" + mat.id;
+    CardEntry existing = modelCardCache.get(variantKey);
+    if (existing != null && existing.decoded) return existing;
+    String cacheKey = "builtin:mat-icon:" + mat.id;
+    CosmeticModelMesh mesh = modelCache.get(cacheKey);
+    if (mesh == null) {
+      mesh = PixelSwordMeshBuilder.buildMaterialIcon(mat.id);
+      modelCache.put(cacheKey, mesh);
+    }
+    CardEntry ready = new CardEntry(variantKey, revCounter.incrementAndGet(),
+        PlayerSkinData.forMaterialCard(mesh, mat.primaryColor), true);
+    modelCardCache.put(variantKey, ready);
+    return ready;
   }
 
   private int modelCardAccent(CosmeticModels.Entry entry) {
@@ -984,6 +1157,50 @@ public final class CosmeticsManager {
         c.armorColor, c.armorScale);
   }
 
+  private void pushSpherePlatformState() {
+    Settings.Cosmetics c = settings.cosmetics;
+    if (c == null) return;
+    boolean hwEnabled = !FeaturePolicy.isBlocked("hwhelper.spheres")
+        && settings.hwhelper != null && settings.hwhelper.enabled;
+    boolean active = hwEnabled && c.spheresEnabled;
+    Map<String, CosmeticModelMesh> meshes = new LinkedHashMap<String, CosmeticModelMesh>();
+    Map<String, Integer> colors = new LinkedHashMap<String, Integer>();
+    StringBuilder sig = new StringBuilder();
+    sig.append(active).append('|');
+    if (active) {
+      for (HwSpheres.Sphere sp : HwSpheres.all()) {
+        if (!c.isSphereEnabled(sp.id)) continue;
+        CosmeticModelMesh mesh = resolveSphereMesh(sp.id);
+        if (mesh != null) {
+          meshes.put(sp.id, mesh);
+          colors.put(sp.id, Integer.valueOf(sp.accentColor));
+          sig.append(sp.id).append('=').append(mesh.meshId).append(',');
+        }
+      }
+    }
+    if (meshes.isEmpty()) active = false;
+    boolean inventory = active && c.sphereInventory;
+    boolean handForVanilla = hwEnabled && c.sphereOffhandOnHand && c.sphereHandForVanilla;
+    sig.append('|').append(Float.floatToIntBits(c.sphereScale))
+        .append(':').append(Float.floatToIntBits(c.sphereGlow))
+        .append(':').append(c.sphereFirstPerson)
+        .append(':').append(c.sphereThirdPerson)
+        .append(':').append(inventory)
+        .append(':').append(c.sphereOffhandOnHand)
+        .append(':').append(handForVanilla)
+        .append(':').append(c.sphereFloatAnim);
+    String builtSig = sig.toString();
+    if (builtSig.equals(lastPushedSphereSignature)) return;
+    lastPushedSphereSignature = builtSig;
+    platform.updateCosmeticSpheres(
+        active,
+        Collections.unmodifiableMap(meshes),
+        Collections.unmodifiableMap(colors),
+        c.sphereScale, c.sphereGlow,
+        c.sphereFirstPerson, c.sphereThirdPerson, inventory,
+        c.sphereOffhandOnHand, handForVanilla, c.sphereFloatAnim);
+  }
+
   private static int armorSlotMask(Settings.Cosmetics c) {
     if (c == null) return 0;
     int mask = 0;
@@ -1013,12 +1230,30 @@ public final class CosmeticsManager {
     float armorScale = c == null ? 1f : c.armorScale;
     int armorMask = 0;
 
+    boolean hwEnabled = !FeaturePolicy.isBlocked("hwhelper.spheres")
+        && settings.hwhelper != null && settings.hwhelper.enabled;
+    CosmeticModelMesh sphereMesh = null;
+    int sphereColor = 0xff38bdf8;
+    float sphereScale = c == null ? 1f : c.sphereScale;
+    float sphereGlow = c == null ? 1f : c.sphereGlow;
+    boolean sphereOffhandOnHand = c == null || c.sphereOffhandOnHand;
+    boolean sphereFloatAnim = c == null || c.sphereFloatAnim;
+    if (hwEnabled && c != null) {
+      HwSpheres.Sphere sel = HwSpheres.byId(c.selectedSphere);
+      if (sel == null) sel = HwSpheres.byId(HwSpheres.DEFAULT_SELECTED);
+      if (sel != null && (spheresTabActive || (c.spheresEnabled && c.isSphereEnabled(sel.id)))) {
+        sphereMesh = resolveSphereMesh(sel.id);
+        sphereColor = sel.accentColor;
+      }
+    }
+
     String capeMode = c == null || c.capeMode == null ? "default" : c.capeMode;
     String modelMode = c == null || c.skinModel == null ? "auto" : c.skinModel;
     int sRev = skin == null ? 0 : skin.revision;
     int cRev = cape == null ? 0 : cape.revision;
     int wId = weapon == null ? 0 : weapon.meshId;
     int aId = armor == null ? 0 : armor.meshId;
+    int spId = sphereMesh == null ? 0 : sphereMesh.meshId;
 
     if (base == lastPreviewBase && sRev == lastPreviewSkinRev && cRev == lastPreviewCapeRev
         && wId == lastPreviewWeaponId && weaponColor == lastPreviewWeaponColor
@@ -1026,6 +1261,11 @@ public final class CosmeticsManager {
         && aId == lastPreviewArmorId && armorColor == lastPreviewArmorColor
         && Float.compare(armorScale, lastPreviewArmorScale) == 0
         && armorMask == lastPreviewArmorMask
+        && spId == lastPreviewSphereId && sphereColor == lastPreviewSphereColor
+        && Float.compare(sphereScale, lastPreviewSphereScale) == 0
+        && Float.compare(sphereGlow, lastPreviewSphereGlow) == 0
+        && sphereOffhandOnHand == lastPreviewSphereOffhandOnHand
+        && sphereFloatAnim == lastPreviewSphereFloatAnim
         && capeMode.equals(lastPreviewCapeMode) && modelMode.equals(lastPreviewModelMode)
         && cachedPreview != null) {
       return cachedPreview;
@@ -1056,9 +1296,14 @@ public final class CosmeticsManager {
     Boolean slimOverride = resolveSlimOverride(c, skin);
     boolean slim = slimOverride != null ? slimOverride.booleanValue() : fallback.slimModel();
 
-    cachedPreview = new PlayerSkinData(bodyPixels, bodyW, bodyH, capePixels, capeW, capeH, slim)
+    PlayerSkinData built = new PlayerSkinData(bodyPixels, bodyW, bodyH, capePixels, capeW, capeH, slim)
         .withCosmeticModels(weapon, weaponColor, weaponScale, armor, armorColor, armorScale,
             armorMask);
+    if (sphereMesh != null) {
+      built = built.withCosmeticSphere(
+          sphereMesh, sphereColor, sphereScale, sphereGlow, sphereOffhandOnHand, sphereFloatAnim);
+    }
+    cachedPreview = built;
     lastPreviewBase = base;
     lastPreviewSkinRev = sRev;
     lastPreviewCapeRev = cRev;
@@ -1069,6 +1314,12 @@ public final class CosmeticsManager {
     lastPreviewArmorColor = armorColor;
     lastPreviewArmorScale = armorScale;
     lastPreviewArmorMask = armorMask;
+    lastPreviewSphereId = spId;
+    lastPreviewSphereColor = sphereColor;
+    lastPreviewSphereScale = sphereScale;
+    lastPreviewSphereGlow = sphereGlow;
+    lastPreviewSphereOffhandOnHand = sphereOffhandOnHand;
+    lastPreviewSphereFloatAnim = sphereFloatAnim;
     lastPreviewCapeMode = capeMode;
     lastPreviewModelMode = modelMode;
     return cachedPreview;
@@ -1263,6 +1514,93 @@ public final class CosmeticsManager {
   public void browseCustomArmor(String title) {
   }
 
+  public void selectSphere(String id) {
+    HwSpheres.Sphere sp = HwSpheres.byId(id);
+    if (sp == null) return;
+    settings.cosmetics.selectedSphere = sp.id;
+    errorKey = "";
+    syncFromSettings();
+    onChanged.run();
+  }
+
+  public void toggleSphere(String id) {
+    HwSpheres.Sphere sp = HwSpheres.byId(id);
+    if (sp == null) return;
+    Settings.Cosmetics c = settings.cosmetics;
+    if (c.sphereEnabled == null) c.sphereEnabled = Settings.Cosmetics.defaultSphereEnabledMap();
+    boolean next = !c.isSphereEnabled(sp.id);
+    c.sphereEnabled.put(sp.id, Boolean.valueOf(next));
+    if (next && !c.spheresEnabled) c.spheresEnabled = true;
+    c.selectedSphere = sp.id;
+    errorKey = "";
+    syncFromSettings();
+    onChanged.run();
+  }
+
+  public void enableAllSpheres() {
+    Settings.Cosmetics c = settings.cosmetics;
+    c.spheresEnabled = true;
+    if (c.sphereEnabled == null) c.sphereEnabled = Settings.Cosmetics.defaultSphereEnabledMap();
+    for (HwSpheres.Sphere sp : HwSpheres.all()) {
+      c.sphereEnabled.put(sp.id, Boolean.TRUE);
+    }
+    errorKey = "";
+    syncFromSettings();
+    onChanged.run();
+  }
+
+  public void disableAllSpheres() {
+    Settings.Cosmetics c = settings.cosmetics;
+    if (c.sphereEnabled == null) c.sphereEnabled = Settings.Cosmetics.defaultSphereEnabledMap();
+    for (HwSpheres.Sphere sp : HwSpheres.all()) {
+      c.sphereEnabled.put(sp.id, Boolean.FALSE);
+    }
+    errorKey = "";
+    syncFromSettings();
+    onChanged.run();
+  }
+
+  public void applyCustomSpherePath(String rawPath) {
+    Settings.Cosmetics c = settings.cosmetics;
+    HwSpheres.Sphere sp = HwSpheres.byId(c.selectedSphere);
+    if (sp == null) sp = HwSpheres.byId(HwSpheres.DEFAULT_SELECTED);
+    if (sp == null) return;
+    String path = sanitizePathInput(rawPath);
+    if (c.sphereCustomPaths == null) c.sphereCustomPaths = new LinkedHashMap<String, String>();
+    if (path.isEmpty()) {
+      c.sphereCustomPaths.remove(sp.id);
+      customSphereMeshes.remove(sp.id);
+      requestedSphereKeys.remove(sp.id);
+    } else {
+      c.sphereCustomPaths.put(sp.id, path);
+      modelCache.remove("custom:sphere:" + path);
+      requestedSphereKeys.remove(sp.id);
+    }
+    errorKey = "";
+    syncFromSettings();
+    onChanged.run();
+  }
+
+  public void resetCustomSphereModel() {
+    Settings.Cosmetics c = settings.cosmetics;
+    HwSpheres.Sphere sp = HwSpheres.byId(c.selectedSphere);
+    if (sp == null) return;
+    if (c.sphereCustomPaths != null) c.sphereCustomPaths.remove(sp.id);
+    customSphereMeshes.remove(sp.id);
+    requestedSphereKeys.remove(sp.id);
+    errorKey = "";
+    syncFromSettings();
+    onChanged.run();
+  }
+
+  public void browseCustomSphere(String title) {
+    launchPicker(title, 4);
+  }
+
+  public void setSpheresTabActive(boolean active) {
+    spheresTabActive = active;
+  }
+
   private void launchPicker(String title, int target) {
     if (!pickerBusy.compareAndSet(false, true)) return;
     errorKey = "";
@@ -1279,6 +1617,7 @@ public final class CosmeticsManager {
         if (target == 0) pendingPickedCape = chosen;
         else if (target == 1) pendingPickedSkin = chosen;
         else if (target == 2) pendingPickedWeapon = chosen;
+        else if (target == 4) pendingPickedSphere = chosen;
         else pendingPickedArmor = chosen;
       } catch (Throwable ignored) {
         errorKey = "cosmetics.error.no_picker";
@@ -1291,7 +1630,26 @@ public final class CosmeticsManager {
   }
 
   public boolean isLoading() {
-    return capeLoading || skinLoading || weaponLoading || armorLoading || pickerBusy.get();
+    return capeLoading || skinLoading || weaponLoading || armorLoading
+        || sphereLoadingCount.get() > 0 || pickerBusy.get();
+  }
+
+  public String spheresStatusSummary(String language) {
+    Settings.Cosmetics c = settings.cosmetics;
+    boolean hwEnabled = !FeaturePolicy.isBlocked("hwhelper.spheres")
+        && settings.hwhelper != null && settings.hwhelper.enabled;
+    if (c == null || !hwEnabled || !c.spheresEnabled) {
+      return dev.nightclient.i18n.I18n.text(language, "cosmetics.status.spheres_off");
+    }
+    int count = 0;
+    for (HwSpheres.Sphere sp : HwSpheres.all()) {
+      if (c.isSphereEnabled(sp.id)) count++;
+    }
+    if (count == 0) {
+      return dev.nightclient.i18n.I18n.text(language, "cosmetics.status.spheres_off");
+    }
+    return dev.nightclient.i18n.I18n.format(language, "cosmetics.status.spheres_active",
+        Collections.singletonMap("count", Integer.toString(count)));
   }
 
   public CosmeticModelMesh activeWeaponMesh() {

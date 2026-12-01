@@ -10,8 +10,6 @@ final class AtmosphereSettingsTest {
     Settings s = new Settings();
     assertFalse(s.atmosphere.enabled);
     assertEquals("dawn", s.atmosphere.mode);
-    assertEquals("medium", s.atmosphere.quality);
-    assertTrue(s.atmosphere.mysticWorld.alwaysNight);
 
     s.validate();
     assertFalse(s.atmosphere.enabled);
@@ -22,31 +20,35 @@ final class AtmosphereSettingsTest {
   void validationClampsInvalidAndNaNValues() {
     Settings s = new Settings();
     s.atmosphere.mode = "invalid_mode";
-    s.atmosphere.quality = "ultra";
     s.atmosphere.density = Float.NaN;
     s.atmosphere.scatterHeight = -999f;
     s.atmosphere.amount = 999f;
     s.atmosphere.ground = -50f;
-    s.atmosphere.mysticLife.wispCount = 99;
     s.atmosphere.snowCover = null;
-    s.atmosphere.mysticSky = null;
+    s.atmosphere.sakura = null;
 
     s.validate();
     assertEquals("dawn", s.atmosphere.mode);
-    assertEquals("medium", s.atmosphere.quality);
     assertFalse(Float.isNaN(s.atmosphere.density));
     assertTrue(s.atmosphere.density >= 0.05f && s.atmosphere.density <= 0.80f);
     assertNotNull(s.atmosphere.snowCover);
-    assertNotNull(s.atmosphere.mysticSky);
-    assertTrue(s.atmosphere.mysticLife.wispCount <= 4);
+    assertNotNull(s.atmosphere.sakura);
 
     s.atmosphere.mode = "japan";
     s.validate();
     assertEquals("sakura", s.atmosphere.mode);
 
-    s.atmosphere.mode = "halloween";
-    s.validate();
-    assertEquals("mystic", s.atmosphere.mode);
+    for (String removed : new String[] {"dust", "fireflies", "mystic", "halloween"}) {
+      s.atmosphere.mode = removed;
+      s.validate();
+      assertEquals("dawn", s.atmosphere.mode, "Removed mode should fall back to dawn: " + removed);
+    }
+
+    for (String kept : new String[] {"dawn", "snow", "sakura", "autumn"}) {
+      s.atmosphere.mode = kept;
+      s.validate();
+      assertEquals(kept, s.atmosphere.mode);
+    }
   }
 
   @Test
@@ -83,7 +85,7 @@ final class AtmosphereSettingsTest {
     assertFalse(s.customSky.enabled);
     assertEquals("galaxy", s.customSky.style);
     assertEquals("server", s.customSky.timeMode);
-    assertFalse(s.noRender.weather);
+    assertTrue(s.noRender.weather);
 
     s.customSky.style = "bogus";
     s.customSky.timeMode = "bogus";

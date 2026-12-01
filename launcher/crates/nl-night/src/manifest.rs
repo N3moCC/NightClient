@@ -61,12 +61,12 @@ impl NightClientManifest {
 
     pub fn supported_range_label(&self, channel: NightClientChannel) -> String {
         let Some(rel) = self.release(channel) else {
-            return "1.20 – 26.3".to_string();
+            return "1.21.4 – 26.3".to_string();
         };
         match (rel.supported_mc.first(), rel.supported_mc.last()) {
             (Some(a), Some(b)) if a != b => format!("{a} – {b}"),
             (Some(a), _) => a.clone(),
-            _ => "1.20 – 26.3".to_string(),
+            _ => "1.21.4 – 26.3".to_string(),
         }
     }
 }
@@ -102,16 +102,15 @@ pub enum NightManifestError {
 
 pub fn default_embedded_manifest() -> NightClientManifest {
     let supported = vec![
-        "1.20", "1.20.1", "1.20.2", "1.20.3", "1.20.4", "1.20.5", "1.20.6", "1.21", "1.21.1",
-        "1.21.2", "1.21.3", "1.21.4", "1.21.5", "1.21.6", "1.21.7", "1.21.8", "1.21.9",
-        "1.21.10", "1.21.11", "26.1", "26.1.1", "26.1.2", "26.2", "26.3",
+        "1.21.4", "1.21.5", "1.21.6", "1.21.7", "1.21.8", "1.21.9", "1.21.10", "1.21.11",
+        "26.1", "26.1.1", "26.1.2", "26.2", "26.3",
     ]
     .into_iter()
     .map(str::to_string)
     .collect();
 
     let stable = NightClientRelease {
-        version: "1.4.0".to_string(),
+        version: "1.5.0".to_string(),
         jar_url: String::new(),
         mirror_urls: Vec::new(),
         sha256: None,
@@ -120,7 +119,7 @@ pub fn default_embedded_manifest() -> NightClientManifest {
         min_fabric_loader: "0.19.5".to_string(),
         supported_mc: supported,
         known_conflicts: Vec::new(),
-        changelog: "Universal JAR for Minecraft 1.20 – 26.3 (OpenGL & Vulkan)".to_string(),
+        changelog: "Universal JAR for Minecraft 1.21.4 – 26.3 (OpenGL & Vulkan)".to_string(),
     };
 
     let mut channels = BTreeMap::new();
@@ -141,7 +140,7 @@ pub fn evaluate_compatibility(
     let Some(rel) = manifest.release(channel) else {
         return VisualsCompatibility::UnsupportedMcVersion {
             mc_version: mc_version.to_string(),
-            supported_range: "1.20 – 26.3".to_string(),
+            supported_range: "1.21.4 – 26.3".to_string(),
         };
     };
 
@@ -202,6 +201,43 @@ pub struct JarResolveRequest<'a> {
     pub public_key_hex: Option<&'a str>,
 }
 
+pub fn find_cached_jar(
+    paths: &LauncherPaths,
+    manifest: &NightClientManifest,
+    channel: NightClientChannel,
+    mc_version: &str,
+    local_override: Option<&Path>,
+) -> Option<PathBuf> {
+    if let Some(local) = local_override {
+        if local.is_file() {
+            return Some(local.to_path_buf());
+        }
+        if local.is_dir()
+            && let Some(found) = find_matching_jar_in_dir(local, mc_version)
+        {
+            return Some(found);
+        }
+    }
+    if let Some(dev_jar) = discover_local_workspace_jar(mc_version) {
+        return Some(dev_jar);
+    }
+    if let Some(rel) = manifest.release(channel) {
+        let canonical = paths
+            .nightclient_cache_dir()
+            .join(format!("NightClient-{}.jar", rel.version));
+        if canonical.is_file() {
+            return Some(canonical);
+        }
+        let legacy = paths
+            .nightclient_cache_dir()
+            .join(format!("nightclient-{}.jar", rel.version));
+        if legacy.is_file() {
+            return Some(legacy);
+        }
+    }
+    find_matching_jar_in_dir(&paths.nightclient_cache_dir(), mc_version)
+}
+
 pub async fn resolve_or_download_jar(
     net: &NetClient,
     paths: &LauncherPaths,
@@ -237,7 +273,7 @@ pub async fn resolve_or_download_jar(
 
     let dest = paths
         .nightclient_cache_dir()
-        .join(format!("nightclient-{}.jar", rel.version));
+        .join(format!("NightClient-{}.jar", rel.version));
 
     if dest.is_file() && rel.jar_url.trim().is_empty() {
         return Ok(dest);
@@ -419,6 +455,14 @@ mod tests {
         );
         assert!(matches!(
             evaluate_compatibility(&m, NightClientChannel::Stable, "1.16.5", "fabric", Some("0.19.5")),
+            VisualsCompatibility::UnsupportedMcVersion { .. }
+        ));
+        assert!(matches!(
+            evaluate_compatibility(&m, NightClientChannel::Stable, "1.20.1", "fabric", Some("0.19.5")),
+            VisualsCompatibility::UnsupportedMcVersion { .. }
+        ));
+        assert!(matches!(
+            evaluate_compatibility(&m, NightClientChannel::Stable, "1.21.3", "fabric", Some("0.19.5")),
             VisualsCompatibility::UnsupportedMcVersion { .. }
         ));
 

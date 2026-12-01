@@ -21,6 +21,16 @@ public final class FeatureSupport {
 
   public static boolean isControlSupported(String bindPath) {
     if (bindPath == null || bindPath.isEmpty()) return true;
+    if ("optimization.renderProfiler".equals(bindPath)) return BuildCapabilities.DEV_RENDER_PROFILER;
+    if ("accountSwitcher".equals(bindPath) || bindPath.startsWith("accountSwitcher.")) {
+      return BuildCapabilities.ACCOUNT_SWITCHER;
+    }
+    if ("music".equals(bindPath) || bindPath.startsWith("music.")) {
+      return BuildCapabilities.MUSIC_PLAYER;
+    }
+    if ("discordRpc.showMusic".equals(bindPath)) {
+      return BuildCapabilities.MUSIC_PLAYER;
+    }
     Set<String> set = unsupportedControls;
     return set.isEmpty() || !set.contains(bindPath);
   }
@@ -59,7 +69,6 @@ public final class FeatureSupport {
       boolean hasNativePbo = lt1215 || (ge12111 && lt262);
       boolean hasRetainedBatching = is12111 || ge262;
       boolean hasHologramTextCache = ge12111;
-      boolean hasVanillaHudCache = ge1216;
       boolean hasScoreboardCache = ge1212;
 
       if (!hasTerrainEngine) {
@@ -82,7 +91,7 @@ public final class FeatureSupport {
       if (!hasHologramTextCache) {
         missing.add("optimization.hologramTextCache");
       }
-      if (!hasVanillaHudCache) {
+      if (!ge1216) {
         missing.add("optimization.vanillaHudCache");
       }
       if (!hasScoreboardCache) {

@@ -2,6 +2,7 @@ package dev.nightclient.ui.skin;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.Settings;
 import dev.nightclient.i18n.I18n;
 import java.util.Collections;
@@ -44,13 +45,18 @@ class UiCatalogMetadataTest {
             || module.id.equals("fullBright") || module.id.equals("cursorFix")));
     assertEquals(8, catalog.controls("tweaksy").size());
     assertEquals("tweaksy.enabled", tweaksy.bind);
-    assertFalse(settings.tweaksy.mainLeftFix.enabled);
-    assertFalse(settings.tweaksy.commandFix.enabled);
-    assertFalse(settings.tweaksy.cursorFix.enabled);
-    assertFalse(settings.tweaksy.fullBright.enabled);
+    assertTrue(settings.tweaksy.mainLeftFix.enabled);
+    assertTrue(settings.tweaksy.commandFix.enabled);
+    assertTrue(settings.tweaksy.cursorFix.enabled);
+    assertTrue(settings.tweaksy.fullBright.enabled);
+    assertTrue(settings.tweaksy.ownNametag.enabled);
+    assertTrue(settings.tweaksy.invisibleArmorNametag.enabled);
+    assertTrue(settings.tweaksy.invisibleArmorNametag.hitbox);
     assertNotNull(catalog.control("tweaksy.cursorFix.enabled"));
     SkinBindings bindings = new SkinBindings(settings);
     UiCatalog.Control strength = catalog.control("tweaksy.fullBright.strength");
+    assertTrue(catalog.visible(strength, bindings, Collections.emptyMap()));
+    settings.tweaksy.fullBright.enabled = false;
     assertFalse(catalog.visible(strength, bindings, Collections.emptyMap()));
     settings.tweaksy.fullBright.enabled = true;
     assertTrue(catalog.visible(strength, bindings, Collections.emptyMap()));
@@ -259,7 +265,7 @@ class UiCatalogMetadataTest {
     UiCatalog.Control percent = catalog.control("armor.percent");
     UiCatalog.Control position = catalog.control("armor.durabilityPosition");
     SkinBindings bindings = new SkinBindings(settings);
-    assertEquals("below", settings.armor.durabilityPosition);
+    assertEquals("above", settings.armor.durabilityPosition);
     assertEquals("below|above", position.options);
     assertTrue(catalog.controls("armor").contains(position));
     assertTrue(catalog.editorControls("armor").contains(position));
@@ -353,6 +359,15 @@ class UiCatalogMetadataTest {
     assertEquals("safeCtLeave.enabled", safeCt.bind);
     assertEquals("safe-ct-leave", safeCt.icon);
     assertTrue(catalog.controls("safeCtLeave").size() >= 7);
+    assertEquals("bossbar|extended", catalog.control("safeCtLeave.mode").options);
+    SkinBindings ctBindings = new SkinBindings(settings);
+    UiCatalog.Control outsideCombat = catalog.control("safeCtLeave.blockCommandsOutsideCombat");
+    UiCatalog.Control windowClose = catalog.control("safeCtLeave.blockWindowClose");
+    assertTrue(catalog.visible(outsideCombat, ctBindings, Collections.emptyMap()));
+    assertFalse(catalog.visible(windowClose, ctBindings, Collections.emptyMap()));
+    settings.safeCtLeave.mode = "extended";
+    assertFalse(catalog.visible(outsideCombat, ctBindings, Collections.emptyMap()));
+    assertTrue(catalog.visible(windowClose, ctBindings, Collections.emptyMap()));
 
     UiCatalog.Module betterChat = catalog.module("betterChat");
     assertEquals("hud", betterChat.category);
@@ -460,7 +475,8 @@ class UiCatalogMetadataTest {
         "optimization.vanillaHudCache",
         "optimization.scoreboardCache",
     };
-    assertEquals(expected.length, catalog.controls("optimization").size());
+    assertEquals(expected.length + (Boolean.getBoolean("nightclient.test.devRenderProfiler") ? 1 : 0),
+        catalog.controls("optimization").size());
     for (String bind : expected) {
       UiCatalog.Control c = catalog.control(bind);
       assertNotNull(c, bind);

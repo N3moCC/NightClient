@@ -1,6 +1,8 @@
 #![allow(non_snake_case, clippy::missing_safety_doc)]
 
+mod audio_decoder;
 mod gl_api;
+mod gpu_fences;
 mod gpu_instancer;
 mod occlusion_simd;
 mod packet_codec;
@@ -19,11 +21,13 @@ use std::sync::atomic::Ordering;
 
 pub type JniEnv = *mut c_void;
 pub type JClass = *mut c_void;
+pub type JObject = *mut c_void;
 pub type JBoolean = u8;
 pub type JInt = i32;
 pub type JLong = i64;
 
-const ABI_VERSION: JInt = 1;
+const ABI_VERSION: JInt = 4;
+const JNI_GET_DIRECT_BUFFER_ADDRESS_SLOT: usize = 230;
 
 struct GlEngineState {
     gl: GlApi,
@@ -155,6 +159,21 @@ pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nReg
     };
     let verts = std::slice::from_raw_parts(verts_addr as *const TextVertex, vert_count as usize);
     inst.register_text_mesh(&st.gl, verts)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nTryReserveGpuFrame(
+    _env: JniEnv,
+    _cls: JClass,
+) -> JBoolean {
+    let mut guard = GL_STATE.lock();
+    let Some(ref mut st) = *guard else {
+        return 0;
+    };
+    let Some(ref mut inst) = st.instancer else {
+        return 0;
+    };
+    inst.try_reserve_frame(&st.gl) as JBoolean
 }
 
 #[unsafe(no_mangle)]
@@ -350,4 +369,82 @@ pub extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nResetStats
     BYTES_INFLATED.store(0, Ordering::Relaxed);
     PACKETS_DEFLATED.store(0, Ordering::Relaxed);
     BYTES_DEFLATED.store(0, Ordering::Relaxed);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nAudioOpen(
+    _env: JniEnv,
+    _cls: JClass,
+    init_addr: JLong,
+    init_len: JInt,
+    seg_addr: JLong,
+    seg_len: JInt,
+    format_hint: JInt,
+    out_meta_addr: JLong,
+) -> JLong {
+    let init_slice: &[u8] = if init_addr != 0 && init_len > 0 {
+        std::slice::from_raw_parts(init_addr as *const u8, init_len as usize)
+    } else {
+        &[]
+    };
+    let seg_slice: &[u8] = if seg_addr != 0 && seg_len > 0 {
+        std::slice::from_raw_parts(seg_addr as *const u8, seg_len as usize)
+    } else {
+        &[]
+    };
+    let Some((handle, meta)) = audio_decoder::open_stream(init_slice, seg_slice, format_hint) else {
+        return 0;
+    };
+    if out_meta_addr != 0 {
+        let out_meta = std::slice::from_raw_parts_mut(out_meta_addr as *mut i32, 2);
+        out_meta[0] = meta.sample_rate as i32;
+        out_meta[1] = meta.channels as i32;
+    }
+    handle
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nAudioRead(
+    _env: JniEnv,
+    _cls: JClass,
+    handle: JLong,
+    out_pcm_addr: JLong,
+    out_pcm_cap: JInt,
+) -> JInt {
+    if handle <= 0 || out_pcm_addr == 0 || out_pcm_cap <= 0 {
+        return -1;
+    }
+    let out = std::slice::from_raw_parts_mut(out_pcm_addr as *mut u8, out_pcm_cap as usize);
+    audio_decoder::read_pcm(handle, out)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nDirectBufferAddress(
+    env: JniEnv,
+    _cls: JClass,
+    buf: JObject,
+) -> JLong {
+    if env.is_null() || buf.is_null() {
+        return 0;
+    }
+    let vtable = *(env as *const *const *const c_void);
+    if vtable.is_null() {
+        return 0;
+    }
+    let fn_ptr = *vtable.add(JNI_GET_DIRECT_BUFFER_ADDRESS_SLOT);
+    if fn_ptr.is_null() {
+        return 0;
+    }
+    let get_addr: unsafe extern "system" fn(JniEnv, JObject) -> *mut c_void =
+        std::mem::transmute(fn_ptr);
+    get_addr(env, buf) as usize as JLong
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nAudioClose(
+    _env: JniEnv,
+    _cls: JClass,
+    handle: JLong,
+) {
+    audio_decoder::close_stream(handle);
 }

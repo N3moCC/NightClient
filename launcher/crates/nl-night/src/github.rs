@@ -263,6 +263,7 @@ pub fn pick_mod_jar_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
         !lower.contains("no-native")
             && !lower.contains("nonative")
             && !lower.contains("pure-java")
+            && !lower.contains("modrinth")
             && !lower.contains("store")
     }) {
         return Some(*full);

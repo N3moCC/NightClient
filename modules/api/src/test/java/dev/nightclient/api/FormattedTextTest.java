@@ -43,16 +43,18 @@ class FormattedTextTest {
   @Test
   void legacyAndExactRgbRunsPreserveAlphaAndStylesResetWithColors() {
     List<FormattedText.Run> runs =
-        FormattedText.runs("§aGreen§lBold§x§1§2§3§4§5§6RGB§rBase", 0x80443322);
-    assertEquals(4, runs.size());
+        FormattedText.runs("§aGreen§lBold§x§1§2§3§4§5§6RGB§#abcdefHex§rBase", 0x80443322);
+    assertEquals(5, runs.size());
     assertEquals("Green", runs.get(0).text);
     assertEquals(0x8055ff55, runs.get(0).color);
     assertTrue(runs.get(1).bold);
     assertEquals(0x8055ff55, runs.get(1).color);
     assertEquals(0x80123456, runs.get(2).color);
     assertFalse(runs.get(2).bold);
-    assertEquals(0x80443322, runs.get(3).color);
-    assertEquals("Base", runs.get(3).text);
+    assertEquals(0x80abcdef, runs.get(3).color);
+    assertEquals("Hex", runs.get(3).text);
+    assertEquals(0x80443322, runs.get(4).color);
+    assertEquals("Base", runs.get(4).text);
   }
   @Test
   void nativeStylesAndUnicodeSurviveColorSplits() {

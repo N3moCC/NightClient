@@ -44,6 +44,14 @@ class OptimizationGenerationTests(unittest.TestCase):
                 key = tuple(map(int, version.split('.')))
                 expected = SUBMIT if key >= (1, 21, 9) else OPTIMIZATION
                 self.assertEqual(generated, expected, version)
+                self.assertEqual(
+                    (mixins / 'OptLegacyModelPoseStackMixin.java').exists(),
+                    key < (1, 21, 5), version,
+                )
+                self.assertEqual(
+                    (mixins / 'OptSectionUploadRenderMixin.java').exists(),
+                    (1, 21, 6) <= key < (26, 1), version,
+                )
                 for path in mixins.glob('Optimization*.java'):
                     source = path.read_text()
                     self.assertIn('package dev.nightclient.platform.mixin;', source, version)
@@ -64,26 +72,43 @@ class OptimizationGenerationTests(unittest.TestCase):
     def test_legacy_descriptor_eras(self):
         with tempfile.TemporaryDirectory(prefix='nightclient-opt-') as directory:
             output = Path(directory)
-            for version in ('1.20', '1.21.1', '1.21.2', '1.21.4', '1.21.8'):
+            for version in ('1.21.4', '1.21.5', '1.21.8'):
                 generate_optimization_features(version, output)
                 source = (output / 'dev/nightclient/platform/mixin/OptimizationEntityCullMixin.java').read_text()
-                key = tuple(map(int, version.split('.')))
-                if key < (1, 21, 2):
-                    self.assertIn('Entity;DDDFFLcom/mojang/blaze3d/vertex/PoseStack', source, version)
-                else:
-                    self.assertIn('Entity;DDDFLcom/mojang/blaze3d/vertex/PoseStack', source, version)
+                self.assertIn('Entity;DDDFLcom/mojang/blaze3d/vertex/PoseStack', source, version)
                 nametag = (output / 'dev/nightclient/platform/mixin/OptimizationNametagCullMixin.java').read_text()
                 self.assertIn('shouldShowName(Lnet/minecraft/world/entity/Entity;', nametag, version)
-                self.assertIn(')Z' if key < (1, 21, 2) else ';D)Z', nametag, version)
+                self.assertIn(';D)Z', nametag, version)
 
     def test_reused_output_drops_other_era_classes(self):
         with tempfile.TemporaryDirectory(prefix='nightclient-opt-') as directory:
             output = Path(directory)
             generate_optimization_features('26.3', output)
             self.assertTrue((output / 'dev/nightclient/platform/mixin/OptimizationEntitySubmitCullMixin.java').exists())
-            generate_optimization_features('1.20.1', output)
+            generate_optimization_features('1.21.4', output)
             self.assertFalse((output / 'dev/nightclient/platform/mixin/OptimizationEntitySubmitCullMixin.java').exists())
             self.assertFalse((output / 'dev/nightclient/platform/mixin/OptimizationBlockEntitySubmitCullMixin.java').exists())
+            self.assertFalse((output / 'dev/nightclient/platform/mixin/OptGuiSpriteCacheMixin.java').exists())
+            self.assertFalse((output / 'dev/nightclient/platform/GuiSpriteCache.java').exists())
+
+    def test_sprite_cache_replaces_previous_hud_replay_sources(self):
+        with tempfile.TemporaryDirectory(prefix='nightclient-opt-') as directory:
+            output = Path(directory)
+            platform = output / 'dev/nightclient/platform'
+            mixins = platform / 'mixin'
+            mixins.mkdir(parents=True)
+            old_sources = (
+                platform / 'RetainedHudState.java',
+                mixins / 'OptRetainedHudExtractMixin.java',
+                mixins / 'OptRetainedHudRendererMixin.java',
+            )
+            for path in old_sources:
+                path.touch()
+            generate_optimization_features('26.2', output)
+            self.assertTrue((mixins / 'OptGuiSpriteCacheMixin.java').is_file())
+            self.assertTrue((mixins / 'OptGuiAtlasTextureAccessor.java').is_file())
+            for path in old_sources:
+                self.assertFalse(path.exists(), path.name)
 
 
 STUBS = {
@@ -133,6 +158,7 @@ public final class ClientRuntime {
 }
 ''',
     'BridgeHarness.java': '''import dev.nightclient.config.Settings;
+import dev.nightclient.config.OptimizationFlags;
 import dev.nightclient.platform.OptimizationBridge;
 import dev.nightclient.runtime.ClientRuntime;
 public final class BridgeHarness {
@@ -189,13 +215,15 @@ public final class BridgeHarness {
     check("invalid particle limit", false, OptimizationBridge.particleCullingActive());
     optimization.particleLimit = 4000;
     // FrameSnapshot user-toggle gating checks
+    OptimizationBridge.initModCompat("nightclient"::equals);
     OptimizationBridge.beginFrame(0, 64, 0, 0, 0, 1);
     check("snapshot occlusion default on", true, OptimizationBridge.opt024Occlusion);
     check("snapshot item clustering off in performance", false, OptimizationBridge.anyItemClusterOpt);
     check("snapshot static BE on", true, OptimizationBridge.isOptActive(dev.nightclient.config.OptimizationFlags.OPT_040_STATIC_BE_CHUNK_BAKE));
     check("snapshot terrain cache on", true, OptimizationBridge.opt132HorizonOcclusion);
     check("snapshot hologram cache on", true, OptimizationBridge.opt144TextDisplayCache);
-    check("snapshot vanilla hud cache on", true, OptimizationBridge.opt119RetainedHud);
+    check("HUD sprite cache enabled in gameplay", true, OptimizationBridge.opt119RetainedHud);
+    check("other HUD optimization remains active", true, OptimizationBridge.opt062ScoreboardCache);
     check("snapshot static vram batch on", true, OptimizationBridge.opt147StaticVramBatch);
     optimization.occlusionCulling = false;
     optimization.staticBlockEntityBatching = false;
@@ -211,8 +239,14 @@ public final class BridgeHarness {
     check("snapshot static entity still on when BE off", true, OptimizationBridge.opt028StaticEntityBake);
     check("snapshot terrain cache toggled off", false, OptimizationBridge.opt132HorizonOcclusion);
     check("snapshot hologram cache toggled off", false, OptimizationBridge.opt144TextDisplayCache);
-    check("snapshot vanilla hud cache toggled off", false, OptimizationBridge.opt119RetainedHud);
+    check("HUD sprite cache disabled by user toggle", false, OptimizationBridge.opt119RetainedHud);
     check("snapshot item clustering toggled on in custom", true, OptimizationBridge.anyItemClusterOpt);
+    OptimizationBridge.setSystemModeOverride("only:OPT_119");
+    OptimizationBridge.beginFrame(0, 64, 0, 0, 0, 1);
+    check("explicit benchmark enables HUD sprite cache", true, OptimizationBridge.opt119RetainedHud);
+    check("explicit benchmark includes HUD sprite cache in mask", true,
+        OptimizationBridge.isOptActive(OptimizationFlags.OPT_119_RETAINED_HUD_FBO_CACHE));
+    OptimizationBridge.setSystemModeOverride("");
     OptimizationBridge.resetSnapshot();
     settings.optimization = null;
     check("missing optimization", false, OptimizationBridge.cullEntity(1.0e9, 0, true, false, false));
@@ -252,6 +286,16 @@ class OptimizationBridgeTests(unittest.TestCase):
             flags.write_text((ROOT / 'modules/core/src/main/java/dev/nightclient/config/OptimizationFlags.java').read_text())
             policy = root / 'src/dev/nightclient/config/FeaturePolicy.java'
             policy.write_text((ROOT / 'modules/core/src/main/java/dev/nightclient/config/FeaturePolicy.java').read_text())
+            caps = root / 'src/dev/nightclient/config/BuildCapabilities.java'
+            caps.write_text(
+                'package dev.nightclient.config;\n'
+                'public final class BuildCapabilities {\n'
+                '  public static final boolean DEV_RENDER_PROFILER = false;\n'
+                '  public static final boolean ACCOUNT_SWITCHER = true;\n'
+                '  public static final boolean MUSIC_PLAYER = true;\n'
+                '  private BuildCapabilities() {}\n'
+                '}\n'
+            )
             opt_dir = ROOT / 'modules/platform/src/main/java/dev/nightclient/platform/opt'
             if opt_dir.is_dir():
                 for opt_src in opt_dir.glob('*.java'):

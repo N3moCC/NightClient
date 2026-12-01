@@ -2,7 +2,9 @@ package dev.nightclient.ui;
 
 import dev.nightclient.api.Canvas;
 import dev.nightclient.api.Colors;
+import dev.nightclient.config.BuildCapabilities;
 import dev.nightclient.config.DisplayProtection;
+import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.Settings;
 import dev.nightclient.config.Theme;
 import dev.nightclient.i18n.I18n;
@@ -52,6 +54,7 @@ public final class AccountOverlayRenderer {
       Settings settings, String rawNickname, boolean launcherSession, int[] face64,
       boolean isTitleScreen, List<int[]> obstacles, boolean iasLoaded) {
     visible = false;
+    if (!BuildCapabilities.ACCOUNT_SWITCHER || FeaturePolicy.isBlocked("accountSwitcher")) return;
     if (canvas == null || settings == null || settings.accountSwitcher == null) return;
     Settings.AccountSwitcher cfg = settings.accountSwitcher;
     if (!cfg.enabled) return;
@@ -61,8 +64,8 @@ public final class AccountOverlayRenderer {
 
     String lang = settings.language;
     String name = rawNickname == null || rawNickname.trim().isEmpty() ? "Player" : rawNickname.trim();
-    if (cfg.hideAltsInProtect && settings.protect != null && settings.protect.enabled
-        && settings.protect.hideNickname) {
+    if (!FeaturePolicy.isBlocked("protect") && cfg.hideAltsInProtect && settings.protect != null
+        && settings.protect.enabled && settings.protect.hideNickname) {
       name = DisplayProtection.maskNickname(name, name, settings.protect);
     }
     String badge = I18n.text(lang, launcherSession ? "accounts.launcher_badge" : "accounts.offline_badge");

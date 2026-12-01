@@ -4,12 +4,9 @@ public final class AtmospherePresets {
   private AtmospherePresets() {}
 
   public static final int MODE_DAWN = -1;
-  public static final int KIND_DUST = 0;
   public static final int KIND_SNOW = 1;
   public static final int KIND_SAKURA = 3;
   public static final int KIND_AUTUMN = 4;
-  public static final int KIND_FIREFLIES = 5;
-  public static final int KIND_MYSTIC = 6;
 
   public static final class MoodPreset {
     public final int kind;
@@ -22,9 +19,7 @@ public final class AtmospherePresets {
     public final float[] lightTint;
     public final float[] gradeParams;
     public final float rays;
-    public final float shimmer;
     public final float skyMix;
-    public final float chroma;
     public final float lights;
     public final float[] streakTint;
     public final float sunElevationRad;
@@ -47,9 +42,7 @@ public final class AtmospherePresets {
         float[] lightTint,
         float[] gradeParams,
         float rays,
-        float shimmer,
         float skyMix,
-        float chroma,
         float lights,
         float[] streakTint,
         float sunElevationRad,
@@ -70,9 +63,7 @@ public final class AtmospherePresets {
       this.lightTint = lightTint;
       this.gradeParams = gradeParams;
       this.rays = rays;
-      this.shimmer = shimmer;
       this.skyMix = skyMix;
-      this.chroma = chroma;
       this.lights = lights;
       this.streakTint = streakTint;
       this.sunElevationRad = sunElevationRad;
@@ -86,32 +77,6 @@ public final class AtmospherePresets {
     }
   }
 
-  public static final MoodPreset DUST =
-      new MoodPreset(
-          KIND_DUST,
-          new float[] {0.50f, 0.64f, 0.88f},
-          new float[] {0.84f, 0.80f, 0.70f},
-          new float[] {1.00f, 0.93f, 0.75f},
-          new float[] {0.90f, 0.84f, 0.72f},
-          new float[] {1.00f, 0.95f, 0.86f},
-          new float[] {0.30f, 0.26f, 0.24f},
-          new float[] {1.00f, 0.96f, 0.88f},
-          new float[] {1.02f, 1.05f, 0.95f, 0.00f},
-          0.90f,
-          0.30f,
-          0.80f,
-          0.15f,
-          0.00f,
-          new float[] {1.00f, 1.00f, 1.00f},
-          0.42f,
-          0.35f,
-          true,
-          new float[] {0.30f, 0.23f, 0.13f},
-          0.85f,
-          0.70f,
-          0.00f,
-          0.62f);
-
   public static final MoodPreset SNOW =
       new MoodPreset(
           KIND_SNOW,
@@ -120,21 +85,19 @@ public final class AtmospherePresets {
           new float[] {0.00f, 0.00f, 0.00f},
           new float[] {0.84f, 0.88f, 0.94f},
           new float[] {0.92f, 0.95f, 1.00f},
-          new float[] {0.22f, 0.28f, 0.40f},
-          new float[] {0.95f, 0.97f, 1.00f},
-          new float[] {1.00f, 0.95f, 0.75f, 0.00f},
-          0.00f,
+          new float[] {0.78f, 0.88f, 1.00f},
+          new float[] {0.98f, 0.99f, 1.01f},
+          new float[] {1.00f, 1.00f, 0.88f, 0.00f},
           0.00f,
           0.90f,
-          0.00f,
           0.00f,
           new float[] {1.00f, 1.00f, 1.00f},
           0.00f,
           0.55f,
           false,
-          new float[] {0.16f, 0.18f, 0.24f},
-          1.00f,
-          0.65f,
+          new float[] {0.10f, 0.13f, 0.18f},
+          0.18f,
+          0.22f,
           1.00f,
           0.62f);
 
@@ -150,9 +113,7 @@ public final class AtmospherePresets {
           new float[] {1.00f, 0.93f, 0.94f},
           new float[] {0.95f, 1.03f, 1.04f, 0.015f},
           0.00f,
-          0.00f,
           0.90f,
-          0.00f,
           0.45f,
           new float[] {1.00f, 0.62f, 0.80f},
           0.00f,
@@ -176,9 +137,7 @@ public final class AtmospherePresets {
           new float[] {1.00f, 0.88f, 0.70f},
           new float[] {1.02f, 1.06f, 1.10f, 0.00f},
           0.60f,
-          0.00f,
           0.82f,
-          0.00f,
           0.00f,
           new float[] {1.00f, 1.00f, 1.00f},
           0.30f,
@@ -190,65 +149,10 @@ public final class AtmospherePresets {
           0.70f,
           0.62f);
 
-  public static final MoodPreset FIREFLIES =
-      new MoodPreset(
-          KIND_FIREFLIES,
-          new float[] {0.03f, 0.05f, 0.14f},
-          new float[] {0.10f, 0.18f, 0.30f},
-          new float[] {0.00f, 0.00f, 0.00f},
-          new float[] {0.20f, 0.28f, 0.40f},
-          new float[] {0.80f, 1.00f, 0.40f},
-          new float[] {0.08f, 0.14f, 0.30f},
-          new float[] {0.80f, 0.90f, 1.00f},
-          new float[] {0.82f, 1.08f, 0.95f, 0.03f},
-          0.00f,
-          0.00f,
-          0.90f,
-          0.00f,
-          0.35f,
-          new float[] {1.00f, 0.80f, 0.50f},
-          0.00f,
-          0.45f,
-          false,
-          new float[] {0.10f, 0.14f, 0.22f},
-          0.60f,
-          0.60f,
-          0.00f,
-          0.72f);
-
-  public static final MoodPreset MYSTIC =
-      new MoodPreset(
-          KIND_MYSTIC,
-          new float[] {0.019f, 0.026f, 0.060f},
-          new float[] {0.095f, 0.105f, 0.150f},
-          new float[] {0.00f, 0.00f, 0.00f},
-          new float[] {0.16f, 0.19f, 0.25f},
-          new float[] {0.55f, 0.90f, 1.00f},
-          new float[] {0.07f, 0.12f, 0.22f},
-          new float[] {1.00f, 0.90f, 0.76f},
-          new float[] {1.00f, 0.97f, 0.85f, 0.03f},
-          0.00f,
-          0.00f,
-          1.00f,
-          0.00f,
-          0.50f,
-          new float[] {1.00f, 0.58f, 0.24f},
-          0.314f,
-          0.40f,
-          false,
-          new float[] {0.30f, 0.38f, 0.56f},
-          0.00f,
-          0.00f,
-          0.60f,
-          0.50f);
-
   public static MoodPreset presetForMode(String mode) {
-    if ("dust".equals(mode)) return DUST;
     if ("snow".equals(mode)) return SNOW;
     if ("sakura".equals(mode) || "japan".equals(mode)) return SAKURA;
     if ("autumn".equals(mode)) return AUTUMN;
-    if ("fireflies".equals(mode)) return FIREFLIES;
-    if ("mystic".equals(mode) || "halloween".equals(mode)) return MYSTIC;
     return null;
   }
 

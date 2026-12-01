@@ -27,7 +27,7 @@ public final class SkinParser {
       "style", "menu", "hud", "component", "div", "panel", "row", "column", "text", "label", "icon",
       "button", "toggle", "switch", "slider", "input", "repeat", "item", "progress", "spacer",
       "crosshair", "rect", "circle", "line", "cooldowns", "inventory", "tnt", "scoreboard",
-      "keystrokes", "coordinates", "ping", "fps", "betterChat", "minimap"));
+      "keystrokes", "coordinates", "ping", "fps", "betterChat", "minimap", "music"));
 
   private SkinParser() {}
 

@@ -2,11 +2,74 @@ package dev.nightclient.renderer;
 
 public final class RoundedQuadMesh {
   public static final int MAX_FLOATS = 9 * 6 * 8;
+  public static final int TRIANGLE_FLOATS = 3 * 8;
+  public static final int QUAD_FLOATS = 2 * TRIANGLE_FLOATS;
 
   public static final float HEADER_STRIDE = 16;
   public static final int STROKE_STEPS = 2048;
+  private static final float HEART_COORD_OFFSET = 16f;
 
   private RoundedQuadMesh() {}
+
+  public static int appendCircle(
+      float[] out, int at, float x, float y, float radius, float density, int color) {
+    if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(radius) || radius <= 0f) return at;
+    float aa = .75f / Math.max(1f, density);
+    float edge = 1f + aa / radius;
+    return appendQuad(out, at, x - aa, y - aa, x + 2 * radius + aa, y + 2 * radius + aa, edge, color);
+  }
+
+  public static int appendSolidRect(
+      float[] out, int at, float x, float y, float width, float height, int color) {
+    return appendQuad(out, at, x, y, x + width, y + height, 0f, color);
+  }
+
+  public static int appendOpaqueHeart(float[] out, int at, float x, float y, float size,
+      float density, int fill, boolean absorption) {
+    float pad = Math.max(.55f, size * .075f);
+    float fringe = .75f / density;
+    float left = x - pad - fringe;
+    float top = y - pad * .7f - fringe;
+    float right = x + size + pad + fringe;
+    float bottom = y + size + pad * 1.3f + fringe;
+    int packedPad = Math.round(pad / size * 65535f);
+    boolean smallGlint = size * (fill == 1 ? .085f : .09f) < .25f;
+    int style = fill | (absorption ? 4 : 0) | (smallGlint ? 8 : 0);
+    int data = 0xff000000 | packedPad << 8 | style;
+    return appendQuad(out, at, left, top, right, bottom,
+        (left - x) / size, (top - y) / size + HEART_COORD_OFFSET,
+        (right - x) / size, (bottom - y) / size + HEART_COORD_OFFSET, data);
+  }
+
+  public static int appendSolidTriangle(
+      float[] out, int at, float ax, float ay, float bx, float by, float cx, float cy, int color) {
+    float red = ((color >>> 16) & 255) / 255f, green = ((color >>> 8) & 255) / 255f,
+          blue = (color & 255) / 255f, alpha = (color >>> 24) / 255f;
+    at = solidVertex(out, at, ax, ay, 0f, 0f, red, green, blue, alpha);
+    if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0f) {
+      at = solidVertex(out, at, cx, cy, 0f, 0f, red, green, blue, alpha);
+      return solidVertex(out, at, bx, by, 0f, 0f, red, green, blue, alpha);
+    }
+    at = solidVertex(out, at, bx, by, 0f, 0f, red, green, blue, alpha);
+    return solidVertex(out, at, cx, cy, 0f, 0f, red, green, blue, alpha);
+  }
+
+  private static int appendQuad(float[] out, int at, float left, float top, float right,
+      float bottom, float edge, int color) {
+    return appendQuad(out, at, left, top, right, bottom, -edge, -edge, edge, edge, color);
+  }
+
+  private static int appendQuad(float[] out, int at, float left, float top, float right,
+      float bottom, float u0, float v0, float u1, float v1, int color) {
+    float red = ((color >>> 16) & 255) / 255f, green = ((color >>> 8) & 255) / 255f,
+          blue = (color & 255) / 255f, alpha = (color >>> 24) / 255f;
+    at = solidVertex(out, at, left, top, u0, v0, red, green, blue, alpha);
+    at = solidVertex(out, at, right, top, u1, v0, red, green, blue, alpha);
+    at = solidVertex(out, at, right, bottom, u1, v1, red, green, blue, alpha);
+    at = solidVertex(out, at, left, top, u0, v0, red, green, blue, alpha);
+    at = solidVertex(out, at, right, bottom, u1, v1, red, green, blue, alpha);
+    return solidVertex(out, at, left, bottom, u0, v1, red, green, blue, alpha);
+  }
 
   public static int append(float[] target, int offset, float x, float y, float w, float h,
       float radius, float stroke, float density, int tl, int tr, int bl, int br) {

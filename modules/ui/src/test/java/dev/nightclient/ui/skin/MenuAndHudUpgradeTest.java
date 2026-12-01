@@ -133,6 +133,8 @@ class MenuAndHudUpgradeTest {
   @Test
   void offscreenViewmodelHandsCanBeSelectedAndResetFromHudEditorInspector() {
     Settings s = new Settings();
+    s.noRender.enabled = false;
+    s.lowFire.enabled = false;
     s.menu.animationSpeed = 1000000f;
     s.viewmodel.enabled = true;
     s.viewmodel.main.x = 2.0f;
@@ -171,6 +173,8 @@ class MenuAndHudUpgradeTest {
   @Test
   void moduleKeybindsLiveInsideModuleCardsAndNoRenderSyncsLowFire() {
     Settings s = new Settings();
+    s.noRender.enabled = false;
+    s.lowFire.enabled = false;
     s.menu.animationSpeed = 1000000f;
     OffscreenActions actions = new OffscreenActions();
     MenuController menu = new MenuController(s, actions);

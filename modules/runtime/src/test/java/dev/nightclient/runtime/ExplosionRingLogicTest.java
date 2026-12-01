@@ -7,6 +7,35 @@ import org.junit.jupiter.api.Test;
 
 public final class ExplosionRingLogicTest {
   @Test
+  void countdownAdvancesOnWorldTicksDuringAnEntityStallAndIgnoresRepeatedSync() {
+    TntFuseTracker fuse = new TntFuseTracker();
+    fuse.syncFromServer(100, 200);
+    assertEquals(100, fuse.remainingTicks(100, 200));
+    assertEquals(90, fuse.remainingTicks(100, 210));
+    for (int repeat = 0; repeat < 4; repeat++) {
+      fuse.syncFromServer(100, 210);
+    }
+    assertEquals(90, fuse.remainingTicks(100, 210));
+    assertEquals(80, fuse.remainingTicks(90, 220));
+    assertEquals(0, fuse.remainingTicks(6, 300));
+  }
+
+  @Test
+  void countdownAcceptsCustomFuseChangesAndDoesNotAdvanceWhenTheWorldClockStops() {
+    TntFuseTracker fuse = new TntFuseTracker();
+    assertEquals(80, fuse.remainingTicks(80, 10));
+    fuse.syncFromServer(200, 11);
+    assertEquals(200, fuse.remainingTicks(200, 11));
+    assertEquals(199, fuse.remainingTicks(200, 12));
+    assertEquals(199, fuse.remainingTicks(200, 12));
+    fuse.syncFromServer(30, 30);
+    assertEquals(30, fuse.remainingTicks(30, 30));
+    assertEquals(10, fuse.remainingTicks(10, 31));
+    assertEquals(9, fuse.remainingTicks(10, 32));
+    assertEquals(200, fuse.initialTicks());
+  }
+
+  @Test
   void infersHolyWorldAndAnarchyCustomTntSpecs() {
     ExplosionRingLogic.TntSpec c4 = ExplosionRingLogic.inferFromText("§c§lC4", "§7Рейд взрывчатка");
     assertTrue(c4.custom);

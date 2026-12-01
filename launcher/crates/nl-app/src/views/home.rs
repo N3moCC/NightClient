@@ -3078,17 +3078,31 @@ pub fn view_servers_popover(app: &App) -> Element<'_, Message> {
         .on_press(Message::CloseServersPopover)
         .on_right_press(Message::CloseServersPopover);
 
-    let positioned = container(
-        column![
-            Space::new().height(Length::Fixed(88.0)),
-            row![Space::new().width(Length::Fill), card],
-        ]
+    let positioned = if app.page == crate::app::Page::Home {
+        container(
+            column![
+                Space::new().height(Length::Fill),
+                row![Space::new().width(Length::Fill), card],
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
         .width(Length::Fill)
-        .height(Length::Fill),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .padding(Padding::new(0.0).right(22.0));
+        .height(Length::Fill)
+        .padding(Padding::new(0.0).right(24.0).bottom(92.0))
+    } else {
+        container(
+            column![
+                Space::new().height(Length::Fixed(88.0)),
+                row![Space::new().width(Length::Fill), card],
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(Padding::new(0.0).right(22.0))
+    };
 
     stack![backdrop, positioned].into()
 }

@@ -1,11 +1,19 @@
 package dev.nightclient.ui;
 
 import dev.nightclient.api.Canvas;
+import dev.nightclient.api.Colors;
 import dev.nightclient.api.Keys;
+import dev.nightclient.config.BuildCapabilities;
 import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.Settings;
+import dev.nightclient.i18n.I18n;
+import dev.nightclient.renderer.Icons;
 import dev.nightclient.skin.DefaultSkin;
 import dev.nightclient.skin.SkinDocument;
+import dev.nightclient.ui.music.MusicPlayerView;
+import dev.nightclient.ui.music.MusicSidebarMiniRenderer;
+import dev.nightclient.ui.music.MusicUiStyle;
+import dev.nightclient.ui.music.MusicWindowController;
 import dev.nightclient.ui.skin.SkinView;
 import dev.nightclient.ui.skin.UiCatalog;
 import java.util.ArrayList;
@@ -21,11 +29,17 @@ public final class MenuController {
   private final Settings settings;
   private final UiActions actions;
   private final ViewmodelEditor viewmodelEditor;
+  private final MusicPlayerView musicPlayerView;
+  private final MusicWindowController musicWindow;
+  private final MusicSidebarMiniRenderer musicSidebarMini = new MusicSidebarMiniRenderer();
   private final UiCatalog catalog;
   private SkinDocument document;
   private SkinView view;
   private final List<Handle> handles = new ArrayList<Handle>();
-  private boolean editor, chatOverlay, closing, closeDispatched, waypointOnly, accountOnly;
+  private boolean editor, inlineChat, inlineChatDoneRequested, chatOverlay, closing, closeDispatched, waypointOnly, accountOnly, musicOnly;
+  private float[] dockedMusicBounds;
+  private float[] popoutNoticeFocusBtn;
+  private float[] popoutNoticeDockBtn;
   private String capturingBinding = "";
   private double now, openedAt = Double.NaN, closingAt;
   private int width, height, modifiers;
@@ -79,7 +93,46 @@ public final class MenuController {
     this.actions = actions;
     catalog = new UiCatalog(settings);
     viewmodelEditor = new ViewmodelEditor(settings, actions);
+    musicPlayerView = new MusicPlayerView(settings, actions);
+    musicWindow = new MusicWindowController(settings, actions, musicPlayerView);
+    musicPlayerView.setWindowCallbacks(
+        new Runnable() {
+          @Override
+          public void run() {
+            musicWindow.open(true);
+            invalidatePresentation();
+          }
+        },
+        new Runnable() {
+          @Override
+          public void run() {
+            dockMusicWindowToTab();
+          }
+        });
     refreshSkin();
+  }
+
+  private void dockMusicWindowToTab() {
+    musicWindow.open(false);
+    musicOnly = false;
+    if (settings.music != null && !settings.music.tabEnabled) {
+      settings.music.tabEnabled = true;
+      actions.changed();
+    }
+    if (view != null) {
+      view.page("music");
+      view.invalidateLayout();
+    }
+    invalidatePresentation();
+  }
+
+  public void openMusicWindowStandalone() {
+    if (!BuildCapabilities.MUSIC_PLAYER || FeaturePolicy.isBlocked("musicPlayer")) return;
+    waypointOnly = false;
+    accountOnly = false;
+    musicOnly = true;
+    musicWindow.open(true);
+    invalidatePresentation();
   }
 
   public String page() {
@@ -201,15 +254,26 @@ public final class MenuController {
           return true;
         }
         if ("editor-done".equals(action)) {
+          if (inlineChat && !editor) {
+            inlineChatDoneRequested = true;
+            clearInlineChatEditor();
+            return true;
+          }
           leaveEditor();
           return true;
         }
         if (action.startsWith("editor-target:")) {
           selected = action.substring(14);
-          if ("viewmodel".equals(selected))
+          if ("viewmodel".equals(selected)) {
+            if (inlineChat && !editor) {
+              viewmodelEditor.open();
+              actions.setViewmodelEditing(true);
+            }
             viewmodelEditor.ensureHandSelected();
-          else
+          } else {
             viewmodelEditor.clearSelection();
+            if (inlineChat && !editor) actions.setViewmodelEditing(false);
+          }
           invalidatePresentation();
           return true;
         }
@@ -277,6 +341,7 @@ public final class MenuController {
           }
         } else if (bind.startsWith("optimization.") && !"optimization.enabled".equals(bind)
             && !"optimization.autoCompatibility".equals(bind)
+            && !"optimization.renderProfiler".equals(bind)
             && !"optimization.signTextDistance".equals(bind)
             && !"optimization.itemClusterLimit".equals(bind)
             && !"optimization.nametagDistance".equals(bind)
@@ -285,6 +350,12 @@ public final class MenuController {
             && !"optimization.particleDistance".equals(bind)
             && !"optimization.particleLimit".equals(bind)) {
           if (settings.optimization != null) settings.optimization.profile = "custom";
+        }
+        if ("music.tabEnabled".equals(bind)) {
+          if (settings.music != null && !settings.music.tabEnabled && view != null
+              && "music".equals(view.page())) {
+            view.page("all");
+          }
         }
         view.invalidateLayout();
         invalidatePresentation();
@@ -343,7 +414,7 @@ public final class MenuController {
 
   private Map<String, Object> presentationContext() {
     if (presentationCache != null) return presentationCache;
-    if (!editor && menuPresentationCache != null
+    if (!editor && !inlineChat && menuPresentationCache != null
         && java.util.Objects.equals(menuPresentationLanguage, settings.language)) {
       if (Float.floatToIntBits(menuPresentationEnter) != Float.floatToIntBits(menuEnter)) {
         menuPresentationCache.put("menuEnter", menuEnter);
@@ -375,7 +446,7 @@ public final class MenuController {
         capturingBinding.startsWith("module:") ? capturingBinding.substring(7) : "");
     values.put("editorActive", editor);
 
-    if (!editor) {
+    if (!editor && !inlineChat) {
       menuPresentationCache = values;
       menuPresentationLanguage = settings.language;
       menuPresentationEnter = menuEnter;
@@ -552,7 +623,9 @@ public final class MenuController {
   public void onOpen() {
     waypointOnly = false;
     accountOnly = false;
+    musicOnly = false;
     openedAt = Double.NaN;
+    inlineChat = false;
     chatOverlay = false;
     closing = false;
     closeDispatched = false;
@@ -566,10 +639,13 @@ public final class MenuController {
     finishHudPositionDrag();
     waypointOnly = false;
     accountOnly = false;
+    musicOnly = false;
+    musicPlayerView.blurText();
     openedAt = Double.NaN;
     capturingBinding = "";
     viewmodelEditor.close();
     editor = false;
+    inlineChat = false;
     chatOverlay = false;
     closing = false;
     dragged = null;
@@ -587,8 +663,25 @@ public final class MenuController {
     return editor;
   }
 
+  public boolean isInlineChatEditor() {
+    return inlineChat;
+  }
+
+  public String activeHudDragId() {
+    return hudPositionDrag;
+  }
+
+  public float activeHudDragX() {
+    return hudDragLastX;
+  }
+
+  public float activeHudDragY() {
+    return hudDragLastY;
+  }
+
   public void openEditor() {
     editor = true;
+    inlineChat = false;
     closing = false;
     selected = "";
     capturingBinding = "";
@@ -602,7 +695,7 @@ public final class MenuController {
   }
 
   public boolean isTextFocused() {
-    return !capturingBinding.isEmpty() || view.isTextFocused();
+    return !capturingBinding.isEmpty() || view.isTextFocused() || musicPlayerView.isTextFocused();
   }
 
   public boolean isBindingCapture() {
@@ -651,7 +744,9 @@ public final class MenuController {
   }
 
   public boolean usesBackdrop() {
-    return settings.menu.vanillaBlur || document.usesMenuBackdrop(settings.theme);
+    return settings.menu.vanillaBlur
+        || document.usesMenuBackdrop(settings.theme)
+        || (musicWindow.isVisible() && dev.nightclient.renderer.SurfacePainter.usesBackdrop(settings.theme));
   }
 
   private String storedCustomKey(String id) {
@@ -728,6 +823,7 @@ public final class MenuController {
   public void leaveEditor() {
     finishHudPositionDrag();
     editor = false;
+    inlineChat = false;
     chatOverlay = false;
     selected = "";
     viewmodelEditor.close();
@@ -739,9 +835,39 @@ public final class MenuController {
     view.resetMotion();
   }
 
+  public boolean consumeInlineChatDone() {
+    if (!inlineChatDoneRequested) return false;
+    inlineChatDoneRequested = false;
+    return true;
+  }
+
+  public boolean hasInlineChatInspector() {
+    return inlineChat && !selected.isEmpty();
+  }
+
+  public String inlineChatSelected() {
+    return inlineChat ? selected : "";
+  }
+
+  public void clearInlineChatEditor() {
+    if (!inlineChat && selected.isEmpty() && dragged == null && hudPositionDrag.isEmpty()) return;
+    finishHudPositionDrag();
+    inlineChat = false;
+    selected = "";
+    viewmodelEditor.close();
+    actions.setViewmodelEditing(false);
+    dragged = null;
+    modifiers = 0;
+    snapX = snapY = -1;
+    handles.clear();
+    invalidatePresentation();
+    view.resetInteraction();
+  }
+
   public void renderEditorOverlay(
       Canvas target, int width, int height, float mouseX, float mouseY, double seconds) {
     if (!editor) return;
+    inlineChat = false;
     chatOverlay = true;
     presentationCache = null;
     now = seconds;
@@ -754,6 +880,313 @@ public final class MenuController {
     menuEnter = menuFade = 1;
     canvas = new UiCanvas(target, 0, 0, 1, 1, settings.theme);
     renderEditor();
+  }
+
+  public void renderInlineChatEditor(
+      Canvas target, int width, int height, float mouseX, float mouseY, double seconds) {
+    if (editor) return;
+    inlineChat = true;
+    chatOverlay = false;
+    presentationCache = null;
+    now = seconds;
+    this.width = width;
+    this.height = height;
+    this.mouseX = mouseX;
+    this.mouseY = mouseY;
+    settings.theme.effects.time = seconds;
+    if (document != resolvedDocument()) refreshSkin();
+    menuEnter = menuFade = 1;
+    canvas = new UiCanvas(target, 0, 0, 1, 1, settings.theme);
+    boolean overControls = view.hasInteractiveHit(mouseX, mouseY);
+    handles.clear();
+    view.beginFrame(mouseX, mouseY, now);
+
+    if ("viewmodel".equals(selected)) {
+      if (!viewmodelEditor.isSelected()) viewmodelEditor.ensureHandSelected();
+      viewmodelEditor.update(view, now, mouseX, mouseY);
+      if (overControls) actions.hoverViewmodel(Float.NaN, Float.NaN);
+      viewmodelEditor.renderOutline(view, canvas, width, height);
+    }
+
+    int targetCount = hudTargets.size();
+    float[][] resolvedBounds = new float[targetCount][];
+    boolean[] needsPreview = new boolean[targetCount];
+    boolean anyPreview = false;
+    for (int i = 0; i < targetCount; i++) {
+      String id = hudTargets.get(i);
+      boolean isSel = id.equals(selected);
+      if (!isSel && !isInlineChatTarget(id)) continue;
+      if (FeaturePolicy.isWidgetBlocked(id)) continue;
+      float[] live = isSel ? null : view.hudBounds(id, width, height, now, false);
+      if (live != null && live[2] > 0 && live[3] > 0) {
+        resolvedBounds[i] = live;
+      } else {
+        needsPreview[i] = true;
+        anyPreview = true;
+      }
+    }
+    if (anyPreview) {
+      List<String> previewPaintIds = new ArrayList<String>();
+      for (int i = 0; i < targetCount; i++) {
+        if (!needsPreview[i]) continue;
+        String id = hudTargets.get(i);
+        boolean isSel = id.equals(selected);
+        if (isSel || (!"minimap".equals(id) && !"music".equals(id))) {
+          previewPaintIds.add(id);
+        }
+      }
+      if (!previewPaintIds.isEmpty()) {
+        view.renderHudWidgets(previewPaintIds, canvas, width, height, now, true);
+      }
+      for (int i = 0; i < targetCount; i++) {
+        if (!needsPreview[i]) continue;
+        String id = hudTargets.get(i);
+        float[] preview = view.hudBounds(id, width, height, now, true);
+        resolvedBounds[i] = preview == null ? new float[] {0, 0, 0, 0, 1} : preview;
+      }
+    }
+    if ("viewmodel".equals(selected)) {
+      viewmodelEditor.render(view, canvas, width, height, now);
+    }
+
+    float[] hoveredBounds = null;
+    for (int pass = 0; pass < 2; pass++) {
+      for (int i = 0; i < targetCount; i++) {
+        final float[] b = resolvedBounds[i];
+        if (b == null || b[2] <= 0 || b[3] <= 0) continue;
+        final String id = hudTargets.get(i);
+        boolean isSel = id.equals(selected);
+        if ((pass == 0 && isSel) || (pass == 1 && !isSel)) continue;
+        if (!isSel && dragged == null && !overControls
+            && mouseX >= b[0] && mouseY >= b[1] && mouseX < b[0] + b[2] && mouseY < b[1] + b[3]) {
+          hoveredBounds = b;
+        }
+        handles.add(new Handle(b[0], b[1], b[2], b[3],
+            new Runnable() {
+              public void run() {
+                selected = id;
+                viewmodelEditor.clearSelection();
+                actions.setViewmodelEditing(false);
+                actions.checkpoint();
+                dragX = MenuController.this.mouseX - b[0];
+                dragY = MenuController.this.mouseY - b[1];
+                if (!"crosshair".equals(id)) {
+                  hudPositionDrag = id;
+                  hudDragStartX = hudDragLastX = b[0];
+                  hudDragStartY = hudDragLastY = b[1];
+                  view.hudPlacementDrag(id, b[0], b[1]);
+                }
+              }
+            },
+            new Gesture() {
+              public void move(float x, float y) {
+                moveHud(x - dragX, y - dragY);
+              }
+            }));
+      }
+    }
+    if (hoveredBounds != null && dragged == null) {
+      float rx = Math.max(0.5f, hoveredBounds[0] - 1.5f);
+      float ry = Math.max(0.5f, hoveredBounds[1] - 1.5f);
+      float rw = Math.max(0f, Math.min(width - 0.5f, hoveredBounds[0] + hoveredBounds[2] + 1.5f) - rx);
+      float rh = Math.max(0f, Math.min(height - 0.5f, hoveredBounds[1] + hoveredBounds[3] + 1.5f) - ry);
+      int accent = settings.theme != null ? settings.theme.accent : 0xff38bdf8;
+      canvas.strokeRoundedRect(rx, ry, rw, rh, 5f, 0.85f,
+          dev.nightclient.api.Colors.alpha(accent, 0.45f));
+    }
+    view.renderComponent("editor.selection", canvas, 0, 0, width, height, now, null);
+    view.renderComponent("editor.guides", canvas, 0, 0, width, height, now, null);
+    if (hudSelected()) {
+      final float[] b = bounds(selected), handle = view.layoutBounds("editor-resize-handle");
+      if (handle != null && handle[2] > 0 && handle[3] > 0)
+        handles.add(new Handle(handle[0], handle[1], handle[2], handle[3],
+            new Runnable() {
+              public void run() {
+                actions.checkpoint();
+                resizeStart = b.clone();
+                startScale = b[4];
+              }
+            },
+            new Gesture() {
+              public void move(float x, float y) {
+                float ratio = Math.max((x - resizeStart[0]) / Math.max(1, resizeStart[2]),
+                    (y - resizeStart[1]) / Math.max(1, resizeStart[3]));
+                scale(startScale * ratio);
+                if (!"crosshair".equals(selected)) moveHud(resizeStart[0], resizeStart[1], false);
+              }
+            }));
+    }
+    view.renderComponent("editor.chrome", canvas, 0, 0, width, height, now, null);
+    if (hudSelected() && dragged == null) {
+      view.renderComponent("editor.inspector", canvas, 0, 0, width, height, now, null);
+    }
+    if ("viewmodel".equals(selected)) {
+      view.renderComponent("editor.viewmodel", canvas, 0, 0, width, height, now, null);
+    }
+    if ("lowFire".equals(selected)) {
+      if (actions.fireVisible() && !settings.lowFire.hidden) {
+        view.renderComponent("editor.fire-indicator", canvas, 0, 0, width, height, now, null);
+        final float initial = settings.lowFire.offsetY;
+        float[] region = view.layoutBounds("editor-fire-drag-region");
+        if (region != null) {
+          handles.add(new Handle(region[0], region[1], region[2], region[3],
+              new Runnable() {
+                public void run() {
+                  actions.checkpoint();
+                  dragY = MenuController.this.mouseY;
+                }
+              },
+              new Gesture() {
+                public void move(float x, float y) {
+                  settings.lowFire.enabled = true;
+                  settings.lowFire.offsetY =
+                      clamp(initial + (y - dragY) * 2 / Math.max(1, height), 0, 1.5f);
+                  settings.noRender.fireOffset = settings.lowFire.offsetY;
+                  settings.validate();
+                  view.invalidateLayout();
+                  actions.changedLive();
+                }
+              }));
+        }
+      }
+      view.renderComponent("editor.lowfire", canvas, 0, 0, width, height, now, null);
+    }
+    view.finishFrame(canvas, width, height);
+  }
+
+  public boolean inlineChatMouseClicked(double x, double y, int button) {
+    if (!inlineChat || editor) return false;
+    mouseX = (float) x;
+    mouseY = (float) y;
+    if (view.mouseClicked((float) x, (float) y, button)) {
+      presentationCache = null;
+      return true;
+    }
+    if ("viewmodel".equals(selected) && viewmodelEditor.mouseDown((float) x, (float) y, button, modifiers)) {
+      presentationCache = null;
+      return true;
+    }
+    if (button == 0) {
+      for (int index = handles.size() - 1; index >= 0; index--) {
+        Handle handle = handles.get(index);
+        if (handle.contains((float) x, (float) y)) {
+          handle.click.run();
+          dragged = handle;
+          presentationCache = null;
+          return true;
+        }
+      }
+      if (!selected.isEmpty()) {
+        selected = "";
+        viewmodelEditor.clearSelection();
+        actions.setViewmodelEditing(false);
+        presentationCache = null;
+      }
+    }
+    return false;
+  }
+
+  public boolean inlineChatMouseDragged(double x, double y, int button, double dx, double dy) {
+    if (!inlineChat || editor) return false;
+    mouseX = (float) x;
+    mouseY = (float) y;
+    if ("viewmodel".equals(selected) && viewmodelEditor.active()
+        && viewmodelEditor.mouseDrag((float) x, (float) y, modifiers)) {
+      return true;
+    }
+    if (view.mouseDragged((float) x, (float) y, button, dx, dy)) {
+      return true;
+    }
+    if ("viewmodel".equals(selected) && viewmodelEditor.mouseDrag((float) x, (float) y, modifiers)) {
+      return true;
+    }
+    if (dragged != null && button == 0) {
+      dragged.gesture.move((float) x, (float) y);
+      return true;
+    }
+    return false;
+  }
+
+  public boolean inlineChatMouseReleased(double x, double y, int button) {
+    if (!inlineChat || editor) return false;
+    boolean uiUsed = view.mouseReleased((float) x, (float) y, button);
+    boolean modelUsed = "viewmodel".equals(selected) && viewmodelEditor.mouseUp(button);
+    boolean dragEnded = button == 0 && dragged != null;
+    if (dragEnded) {
+      finishHudPositionDrag();
+      actions.changed();
+      dragged = null;
+      snapX = snapY = -1;
+      presentationCache = null;
+    }
+    return uiUsed || modelUsed || dragEnded;
+  }
+
+  public boolean inlineChatMouseScrolled(double x, double y, double amount, int modifiers) {
+    if (!inlineChat || editor || amount == 0) return false;
+    if (view.mouseScrolled((float) x, (float) y, amount)) return true;
+    if ("viewmodel".equals(selected) && !view.isTextFocused()
+        && viewmodelEditor.mouseScrolled(amount, modifiers)) {
+      invalidatePresentation();
+      return true;
+    }
+    if (!hudSelected()) return false;
+    float[] before = bounds(selected);
+    if (before[2] <= 0 || before[3] <= 0) return false;
+    float pad = 4f;
+    if (x < before[0] - pad || y < before[1] - pad
+        || x > before[0] + before[2] + pad || y > before[1] + before[3] + pad) {
+      return false;
+    }
+    float effective = before[4];
+    actions.checkpoint();
+    scale(effective
+        + (float) amount * ("crosshair".equals(selected) ? 1 : behavior("scale-wheel-step")));
+    if (!"crosshair".equals(selected)) moveHud(before[0], before[1], false);
+    return true;
+  }
+
+  public boolean inlineChatKeyPressed(int key, int modifiers) {
+    if (!inlineChat || editor) return false;
+    this.modifiers = modifiers;
+    if (view.isTextFocused()) {
+      return view.keyPressed(key, 0, modifiers);
+    }
+    if ("viewmodel".equals(selected) && viewmodelEditor.active() && viewmodelEditor.key(key, modifiers)) {
+      invalidatePresentation();
+      return true;
+    }
+    if (key == Keys.ESCAPE && !selected.isEmpty()) {
+      selected = "";
+      viewmodelEditor.clearSelection();
+      actions.setViewmodelEditing(false);
+      invalidatePresentation();
+      return true;
+    }
+    return false;
+  }
+
+  public boolean inlineChatKeyReleased(int key, int modifiers) {
+    if (!inlineChat || editor) return false;
+    this.modifiers = modifiers;
+    return view.isTextFocused();
+  }
+
+  public boolean inlineChatCharTyped(int codePoint) {
+    if (!inlineChat || editor) return false;
+    if (view.isTextFocused()) {
+      return view.charTyped(codePoint, modifiers);
+    }
+    return false;
+  }
+
+  private boolean isInlineChatTarget(String id) {
+    if (id == null || id.isEmpty() || "betterChat".equals(id)) return false;
+    if (FeaturePolicy.isWidgetBlocked(id)) return false;
+    if ("cooldowns".equals(id)) return settings.hud != null && settings.hud.enabled;
+    if ("crosshair".equals(id)) return settings.crosshair != null && settings.crosshair.enabled;
+    Settings.Panel p = panel(id);
+    return p != null && p.enabled;
   }
 
   public void render(
@@ -809,6 +1242,15 @@ public final class MenuController {
               Math.round(height / scale), canvas.localX(mouseX), canvas.localY(mouseY), seconds))
         return;
     }
+    if (musicOnly) {
+      if (!musicWindow.isVisible()) {
+        if (!closing) requestClose();
+        return;
+      }
+      UiCanvas screenCanvas = new UiCanvas(target, 0, 0, 1, fade, settings.theme);
+      musicWindow.render(screenCanvas, width, height, mouseX, mouseY, seconds, true, null);
+      return;
+    }
     if (accountOnly) {
       if (!view.isAccountManagerOpen()) {
         if (!closing) requestClose();
@@ -818,8 +1260,105 @@ public final class MenuController {
               Math.round(height / scale), canvas.localX(mouseX), canvas.localY(mouseY), seconds))
         return;
     }
+    if ("music".equals(view.page())
+        && (!BuildCapabilities.MUSIC_PLAYER || FeaturePolicy.isBlocked("musicPlayer")
+            || settings.music == null || !settings.music.tabEnabled)) {
+      view.page("all");
+    }
+    float menuMouseX = musicWindow.isVisible() && musicWindow.containsPoint(mouseX, mouseY)
+        ? -9999f
+        : canvas.localX(mouseX);
+    float menuMouseY = musicWindow.isVisible() && musicWindow.containsPoint(mouseX, mouseY)
+        ? -9999f
+        : canvas.localY(mouseY);
     view.renderMenu(canvas, Math.round(width / scale), Math.round(height / scale),
-        canvas.localX(mouseX), canvas.localY(mouseY), seconds);
+        menuMouseX, menuMouseY, seconds);
+
+    dockedMusicBounds = null;
+    popoutNoticeFocusBtn = null;
+    popoutNoticeDockBtn = null;
+    float[] miniBox = view.layoutBounds("music-sidebar-mini");
+    if (miniBox != null && miniBox[2] > 40f && miniBox[3] > 20f
+        && musicSidebarMini.shouldShow(settings, actions, false)) {
+      musicSidebarMini.render(canvas, settings, actions, miniBox[0], miniBox[1], miniBox[2], miniBox[3],
+          menuMouseX, menuMouseY, seconds);
+    } else {
+      musicSidebarMini.clear();
+    }
+
+    if ("music".equals(view.page()) && BuildCapabilities.MUSIC_PLAYER
+        && !FeaturePolicy.isBlocked("musicPlayer")) {
+      float[] mpBox = view.layoutBounds("music-page");
+      if (mpBox != null && mpBox[2] > 60f && mpBox[3] > 60f) {
+        dockedMusicBounds = mpBox;
+        if (musicWindow.isVisible()) {
+          renderPopoutNotice(canvas, mpBox[0], mpBox[1], mpBox[2], mpBox[3], menuMouseX, menuMouseY);
+        } else {
+          musicPlayerView.render(canvas, mpBox[0], mpBox[1], mpBox[2], mpBox[3],
+              menuMouseX, menuMouseY, seconds, false);
+        }
+      }
+    }
+
+    if (musicWindow.isVisible()) {
+      UiCanvas floatCanvas = new UiCanvas(target, 0, 0, 1, fade, settings.theme);
+      musicWindow.render(floatCanvas, width, height, mouseX, mouseY, seconds, false, new Runnable() {
+        @Override
+        public void run() {
+          dockMusicWindowToTab();
+        }
+      });
+    }
+  }
+
+  private void renderPopoutNotice(
+      Canvas c, float x, float y, float w, float h, float mx, float my) {
+    String lang = settings.language;
+    int accent = MusicUiStyle.accent(settings.theme);
+    float rCard = MusicUiStyle.radiusCard(settings.theme);
+    float rCtrl = MusicUiStyle.radiusCtrl(settings.theme);
+    float cardW = Math.min(280f, w - 24f);
+    float cardH = 114f;
+    float cx = x + (w - cardW) * 0.5f;
+    float cy = y + (h - cardH) * 0.5f;
+    c.roundedRect(cx, cy, cardW, cardH, rCard, MusicUiStyle.cardBg(settings.theme));
+    MusicUiStyle.strokeCrisp(c, cx, cy, cardW, cardH, rCard, 0.65f, MusicUiStyle.borderColor(settings.theme));
+    Icons.draw(c, "popout", cx + (cardW - 18f) * 0.5f, cy + 14f, 18f, accent, 1.6f);
+    String t1 = I18n.text(lang, "music.popout_notice");
+    float t1w = c.textWidthFamily(MusicUiStyle.FONT_MEDIUM, t1, 8.0f, false, 0f);
+    c.textFamily(MusicUiStyle.FONT_MEDIUM, t1, cx + (cardW - t1w) * 0.5f, cy + 38f, 8.0f,
+        MusicUiStyle.textPrimary(settings.theme), false, 0f);
+    String t2 = MusicUiStyle.ellipsize(c, MusicUiStyle.FONT_REGULAR,
+        I18n.text(lang, "music.popout_notice_sub"), cardW - 20f, 6.6f);
+    float t2w = c.textWidthFamily(MusicUiStyle.FONT_REGULAR, t2, 6.6f, false, 0f);
+    c.textFamily(MusicUiStyle.FONT_REGULAR, t2, cx + (cardW - t2w) * 0.5f, cy + 52f, 6.6f,
+        MusicUiStyle.textMuted(settings.theme), false, 0f);
+
+    float btnH = 24f;
+    float btnY = cy + cardH - btnH - 12f;
+    float btnGap = 8f;
+    float btnW = (cardW - 28f - btnGap) * 0.5f;
+    popoutNoticeFocusBtn = new float[] {cx + 14f, btnY, btnW, btnH};
+    popoutNoticeDockBtn = new float[] {cx + 14f + btnW + btnGap, btnY, btnW, btnH};
+
+    boolean fHov = MusicUiStyle.contains(popoutNoticeFocusBtn, mx, my);
+    c.roundedRect(popoutNoticeFocusBtn[0], btnY, btnW, btnH, rCtrl,
+        fHov ? Colors.mix(MusicUiStyle.controlFill(settings.theme), MusicUiStyle.textPrimary(settings.theme), 0.06f)
+             : MusicUiStyle.controlFill(settings.theme));
+    MusicUiStyle.strokeCrisp(c, popoutNoticeFocusBtn[0], btnY, btnW, btnH, rCtrl, 0.55f,
+        MusicUiStyle.strongBorderColor(settings.theme));
+    String fl = I18n.text(lang, "music.focus_window");
+    float flw = c.textWidthFamily(MusicUiStyle.FONT_MEDIUM, fl, 7.0f, false, 0f);
+    c.textFamily(MusicUiStyle.FONT_MEDIUM, fl, popoutNoticeFocusBtn[0] + (btnW - flw) * 0.5f,
+        btnY + (btnH - 7.0f) * 0.5f, 7.0f, MusicUiStyle.textPrimary(settings.theme), false, 0f);
+
+    boolean dHov = MusicUiStyle.contains(popoutNoticeDockBtn, mx, my);
+    c.roundedRect(popoutNoticeDockBtn[0], btnY, btnW, btnH, rCtrl,
+        dHov ? Colors.mix(accent, MusicUiStyle.textPrimary(settings.theme), 0.12f) : accent);
+    String dl = I18n.text(lang, "music.dock");
+    float dlw = c.textWidthFamily(MusicUiStyle.FONT_MEDIUM, dl, 7.0f, false, 0f);
+    c.textFamily(MusicUiStyle.FONT_MEDIUM, dl, popoutNoticeDockBtn[0] + (btnW - dlw) * 0.5f,
+        btnY + (btnH - 7.0f) * 0.5f, 7.0f, MusicUiStyle.onAccent(accent), false, 0f);
   }
 
   private Settings.Panel panel(String id) {
@@ -835,6 +1374,7 @@ public final class MenuController {
     if ("fps".equals(id)) return settings.fps;
     if ("betterChat".equals(id)) return settings.betterChat;
     if ("minimap".equals(id)) return settings.minimap;
+    if ("music".equals(id)) return settings.music;
     return null;
   }
 
@@ -843,12 +1383,13 @@ public final class MenuController {
       settings.crosshair.pixelScale = Math.max(1, Math.min(8, Math.round(value)));
     else {
       if (!"armor".equals(selected) && !"betterChat".equals(selected) && !"minimap".equals(selected)
+          && !"music".equals(selected)
           && !("target".equals(selected) && "zakohp".equals(settings.target.style)))
         value /= settings.menu.hudScale;
       Settings.Panel p = panel(selected);
       if (p != null)
-        p.scale = ("betterChat".equals(selected) || "minimap".equals(selected))
-            ? Math.max(.5f, Math.min(2f, value))
+        p.scale = ("betterChat".equals(selected) || "minimap".equals(selected) || "music".equals(selected))
+            ? Math.max("music".equals(selected) ? .6f : .5f, Math.min(2f, value))
             : Math.max(.1f, Math.min(3, value));
       else
         settings.hud.scale = Math.max(.1f, Math.min(2, value));
@@ -862,6 +1403,16 @@ public final class MenuController {
   }
 
   private float[] bounds(String id) {
+    if (inlineChat) {
+      boolean isSel = id != null && id.equals(selected);
+      if (!isSel && !isInlineChatTarget(id)) return new float[] {0, 0, 0, 0, 1};
+      if (!isSel) {
+        float[] live = view.hudBounds(id, width, height, now, false);
+        if (live != null && live[2] > 0 && live[3] > 0) return live;
+      }
+      float[] preview = view.hudBounds(id, width, height, now, true);
+      return preview == null ? new float[] {0, 0, 0, 0, 1} : preview;
+    }
     float[] measured = view.hudBounds(id, width, height, now, true);
     return measured == null ? new float[] {0, 0, 0, 0, 1} : measured;
   }
@@ -980,9 +1531,11 @@ public final class MenuController {
         : "lowFire".equals(selected)
         ? behavior("fire-inspector-height")
         : behavior("inspector-base-height") + controls * behavior("inspector-row-height");
+    float bottomInset = inlineChat ? Math.max(inset, 36f) : inset;
     float h = Math.min(Math.min(behavior("inspector-max-height"), natural),
-        Math.max(minimum, height - top - inset));
-    float right = Math.max(inset, width - w - inset), bottom = Math.max(top, height - h - inset);
+        Math.max(minimum, height - top - bottomInset));
+    float right = Math.max(inset, width - w - inset),
+          bottom = Math.max(top, height - h - bottomInset);
     float middleX = Math.max(inset, (width - w) / 2), middleY = Math.max(top, (top + bottom) / 2);
     float[][] candidates = {{right, middleY}, {inset, middleY}, {right, top}, {inset, top},
         {right, bottom}, {inset, bottom}, {middleX, top}, {middleX, bottom}};
@@ -1137,7 +1690,7 @@ public final class MenuController {
       Settings.Panel p = panel(selected);
       if (p != null) {
         p.scale = ("armor".equals(selected) || "betterChat".equals(selected)
-            || "minimap".equals(selected))
+            || "minimap".equals(selected) || "music".equals(selected))
             ? b[4]
             : b[4] / settings.menu.hudScale;
         p.offsetX = x - p.anchorX * (width - b[2]);
@@ -1162,12 +1715,72 @@ public final class MenuController {
       return viewmodelEditor.mouseDown((float) x, (float) y, button, modifiers);
     mouseX = (float) x;
     mouseY = (float) y;
+    if (!editor && musicWindow.isVisible()) {
+      boolean consumed = musicWindow.mouseClicked((float) x, (float) y, button, musicOnly,
+          new Runnable() {
+            @Override
+            public void run() {
+              dockMusicWindowToTab();
+            }
+          },
+          new Runnable() {
+            @Override
+            public void run() {
+              requestClose();
+            }
+          });
+      if (consumed) return true;
+      if (musicOnly) return false;
+    }
     float localX = editor ? (float) x
         : canvas == null  ? (float) x
                           : canvas.localX(x),
           localY = editor ? (float) y
         : canvas == null  ? (float) y
                           : canvas.localY(y);
+    if (!editor) {
+      if (musicSidebarMini.mouseClicked(localX, localY, button, actions,
+          new Runnable() {
+            @Override
+            public void run() {
+              if (musicWindow.isVisible()) {
+                settings.music.popoutCollapsed = false;
+                actions.changed();
+              } else {
+                if (settings.music != null && !settings.music.tabEnabled) {
+                  settings.music.tabEnabled = true;
+                  actions.changed();
+                }
+                view.page("music");
+                invalidatePresentation();
+              }
+            }
+          },
+          new Runnable() {
+            @Override
+            public void run() {
+              musicWindow.open(true);
+              settings.music.popoutCollapsed = false;
+              invalidatePresentation();
+            }
+          })) {
+        return true;
+      }
+      if (MusicUiStyle.contains(popoutNoticeFocusBtn, localX, localY)) {
+        settings.music.popoutCollapsed = false;
+        actions.changed();
+        return true;
+      }
+      if (MusicUiStyle.contains(popoutNoticeDockBtn, localX, localY)) {
+        dockMusicWindowToTab();
+        return true;
+      }
+      if (!musicWindow.isVisible() && MusicUiStyle.contains(dockedMusicBounds, localX, localY)) {
+        if (musicPlayerView.mouseClicked(localX, localY, button)) return true;
+      } else {
+        musicPlayerView.blurText();
+      }
+    }
     if (view.mouseClicked(localX, localY, button)) return true;
     if (!editor) return false;
     if (button == 0)
@@ -1194,12 +1807,19 @@ public final class MenuController {
       return viewmodelEditor.mouseDrag((float) x, (float) y, modifiers);
     mouseX = (float) x;
     mouseY = (float) y;
+    if (!editor && musicWindow.isVisible() && musicWindow.mouseDragged((float) x, (float) y, button)) {
+      return true;
+    }
+    if (musicOnly) return false;
     float localX = editor ? (float) x
         : canvas == null  ? (float) x
                           : canvas.localX(x),
           localY = editor ? (float) y
         : canvas == null  ? (float) y
                           : canvas.localY(y);
+    if (!editor && !musicWindow.isVisible() && musicPlayerView.mouseDragged(localX, localY, button)) {
+      return true;
+    }
     if (view.mouseDragged(localX, localY, button, dx, dy)) return true;
     if (!editor) return false;
     if (viewmodelEditor.mouseDrag((float) x, (float) y, modifiers)) return true;
@@ -1211,13 +1831,18 @@ public final class MenuController {
   }
 
   public boolean mouseReleased(double x, double y, int button) {
+    if (!editor && musicWindow.isVisible() && musicWindow.mouseReleased((float) x, (float) y, button)) {
+      return true;
+    }
     float localX = editor ? (float) x
         : canvas == null  ? (float) x
                           : canvas.localX(x),
           localY = editor ? (float) y
         : canvas == null  ? (float) y
                           : canvas.localY(y);
-    boolean uiUsed = view.mouseReleased(localX, localY, button);
+    boolean musicUsed = !editor && !musicWindow.isVisible()
+        && musicPlayerView.mouseReleased(localX, localY, button);
+    boolean uiUsed = musicUsed || view.mouseReleased(localX, localY, button);
     boolean modelUsed = editor && viewmodelEditor.mouseUp(button);
     boolean dragEnded = button == 0 && dragged != null;
     boolean used = uiUsed || modelUsed || dragEnded;
@@ -1237,12 +1862,19 @@ public final class MenuController {
 
   public boolean mouseScrolled(double x, double y, double amount, int modifiers) {
     if (closing || editor && viewmodelEditor.active()) return true;
+    if (!editor && musicWindow.isVisible() && musicWindow.mouseScrolled((float) x, (float) y, amount)) {
+      return true;
+    }
+    if (musicOnly) return false;
     float localX = editor ? (float) x
         : canvas == null  ? (float) x
                           : canvas.localX(x),
           localY = editor ? (float) y
         : canvas == null  ? (float) y
                           : canvas.localY(y);
+    if (!editor && !musicWindow.isVisible() && musicPlayerView.mouseScrolled(localX, localY, amount)) {
+      return true;
+    }
     if (view.mouseScrolled(localX, localY, amount)) return true;
     if (editor && "viewmodel".equals(selected) && !isTextFocused()
         && viewmodelEditor.mouseScrolled(amount, modifiers)) {
@@ -1272,6 +1904,8 @@ public final class MenuController {
       invalidatePresentation();
       return true;
     }
+    if (!editor && musicWindow.isVisible() && musicWindow.keyPressed(key, modifiers)) return true;
+    if (!editor && !musicWindow.isVisible() && musicPlayerView.keyPressed(key, modifiers)) return true;
     if (view.keyPressed(key, 0, modifiers)) return true;
     if (editor && !isTextFocused() && !hudSelected() && !"lowFire".equals(selected)) {
       if (!viewmodelEditor.isSelected()
@@ -1331,6 +1965,8 @@ public final class MenuController {
     if (closing) return true;
     if (!capturingBinding.isEmpty()) return true;
     if (editor && viewmodelEditor.active()) return true;
+    if (!editor && musicWindow.isVisible() && musicWindow.charTyped(codePoint)) return true;
+    if (!editor && !musicWindow.isVisible() && musicPlayerView.charTyped(codePoint)) return true;
     return view.charTyped(codePoint, 0);
   }
 

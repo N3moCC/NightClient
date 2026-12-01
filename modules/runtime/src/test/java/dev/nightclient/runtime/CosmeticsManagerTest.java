@@ -272,6 +272,17 @@ class CosmeticsManagerTest {
     for (int px : renderedCard) if ((px >>> 24) > 0) opaquePixels++;
     assertTrue(opaquePixels > 250, "2D weapon card must render visible geometry: " + opaquePixels);
 
+    PlayerSkin matCard = manager.capeThumbnail("mat:netherite");
+    assertNotNull(matCard);
+    assertTrue(dev.nightclient.renderer.player.PlayerPreviewRenderer.hasModelCard(matCard));
+    assertTrue(manager.capeThumbnailKey("mat:netherite").contains("mat:netherite:"));
+    int[] renderedMat = new int[56 * 56];
+    dev.nightclient.renderer.player.PlayerPreviewRenderer.renderCosmeticCard(
+        matCard, 56, 56, renderedMat);
+    int matOpaque = 0;
+    for (int px : renderedMat) if ((px >>> 24) > 0) matOpaque++;
+    assertTrue(matOpaque > 200, "Material preview icon must render visible geometry: " + matOpaque);
+
     Path customObj = temp.resolve("my_saber.obj");
     java.nio.file.Files.write(customObj,
         ("o blade\nv 0 0 0\nv 0.1 0 0\nv 0.1 1.4 0\nv 0 1.4 0\nf 1 2 3 4\n")

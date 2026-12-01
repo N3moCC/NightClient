@@ -215,12 +215,23 @@ class CrosshairTargetAndPlayerPingTest {
         ClientRuntime.class.getDeclaredConstructor(PlatformServices.class);
     ctor.setAccessible(true);
     ClientRuntime runtime = ctor.newInstance(platform);
+    runtime.settings().hud.enabled = false;
+    runtime.settings().armor.enabled = false;
+    runtime.settings().food.enabled = false;
+    runtime.settings().minimap.enabled = false;
+    runtime.settings().playerHealth.enabled = false;
     runtime.settings().playerPing.enabled = true;
     runtime.settings().playerPing.height = 0.0f;
     runtime.settings().totemCounter.enabled = true;
     runtime.settings().totemCounter.height = 0.0f;
     runtime.settings().safeCtLeave.enabled = true;
 
+    RecordingCanvas defaultCanvas = new RecordingCanvas();
+    runtime.renderHud(defaultCanvas, 960, 540, 0f);
+    assertFalse(defaultCanvas.texts.stream().anyMatch(t -> t.contains("11")),
+        "Bossbar mode does not add its own timer banner");
+
+    runtime.settings().safeCtLeave.mode = "extended";
     assertTrue(runtime.shouldRenderHud());
     RecordingCanvas canvas = new RecordingCanvas();
     runtime.renderHud(canvas, 960, 540, 0f);
@@ -261,15 +272,19 @@ class CrosshairTargetAndPlayerPingTest {
   void tabPingLogicFormatsColorsReservesWidthAndPreservesLegacyDefaults(@TempDir Path tempDir)
       throws Exception {
     Settings defaults = new Settings();
+    assertTrue(defaults.playerPing.enabled);
     assertTrue(defaults.playerPing.inWorld);
-    assertFalse(defaults.playerPing.inTab);
+    assertTrue(defaults.playerPing.inTab);
     assertFalse(defaults.playerPing.tabKeepBars);
-    assertFalse(TabPingLogic.isWorldActive(defaults.playerPing));
-    assertFalse(TabPingLogic.isTabActive(defaults.playerPing));
+    assertEquals("text", defaults.playerPing.style);
+    assertTrue(defaults.playerPing.showSelf);
+    assertEquals(0.0f, defaults.playerPing.height, 0.001f);
+    assertTrue(TabPingLogic.isWorldActive(defaults.playerPing));
+    assertTrue(TabPingLogic.isTabActive(defaults.playerPing));
 
     try (dev.nightclient.config.ConfigStore store =
              new dev.nightclient.config.ConfigStore(tempDir)) {
-      Settings legacy = store.decode("{\"playerPing\":{\"enabled\":true,\"style\":\"text\"}}");
+      Settings legacy = store.decode("{\"playerPing\":{\"enabled\":true,\"inTab\":false,\"style\":\"text\"}}");
       assertTrue(legacy.playerPing.enabled);
       assertTrue(legacy.playerPing.inWorld);
       assertFalse(legacy.playerPing.inTab);

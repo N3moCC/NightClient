@@ -21,6 +21,10 @@ class SoundControlLogicTest {
     Settings.SoundControl cfg = new Settings.SoundControl();
     cfg.enabled = true;
     cfg.muteBlocks = true;
+    cfg.filterStep = true;
+    cfg.filterBreak = true;
+    cfg.filterPlace = true;
+    cfg.filterHit = true;
     cfg.blockVolume = 0.0f;
     cfg.mutedBlocks.add("obsidian");
     cfg.mutedBlocks.add("shulker_box");
@@ -117,6 +121,140 @@ class SoundControlLogicTest {
         "[Клан] Собираем пати на вулкан!", "NemoCC", "вулкан, аирдроп"));
     assertFalse(SoundControlLogic.matchesChatMention(
         "<Alex> привет NemoCCPro", "NemoCC", ""));
+
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "[14:20] [L] [TITAN] NemoCC: всем привет", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "[14:20:05] [G] [Клан: Wolves] [TITAN] NemoCC ⇨ продам трапки", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "[14:20:05] [Глобальный] [Клановый] [Император] NemoCC ➔ иду на вулкан", "NemoCC", "вулкан"));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "Ⓖ | [TITAN] NemoCC » всем ку", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "» [G] [TITAN] NemoCC ➜ тест", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "[G] NemoCC | привет всем", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "[G] NemoCC — привет всем", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "[G] \uE010 NemoCC \uE011 привет всем", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "§d[ЛС] NemoCC -> Alex: го дуэль", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "[Я -> Alex] го дуэль на вулкан", "NemoCC", "вулкан"));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "[Вы → Alex]: привет", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "Кому Alex: привет NemoCC", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "You whisper to Alex: hi", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "[G] [TITAN] NemoCC привет", "NemoCC", ""));
+
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "[14:20] [G] [Клан: Wolves] [TITAN] Alex ⇨ привет NemoCC!", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "[Alex -> Я] го дуэль", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "[Alex → Вам]: го на спавн", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "От Alex: ку", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "Alex whispers to you: hey", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "[G] Alex ⇨ иди -> туда NemoCC", "NemoCC", ""));
+
+    String body = SoundControlLogic.extractOutgoingChatBody("!привет всем");
+    assertEquals("привет всем", body);
+    assertTrue(SoundControlLogic.isOwnOutgoingEcho(
+        "§6[G] §fNemoCC §7привет всем", "NemoCC", body));
+    assertFalse(SoundControlLogic.isOwnOutgoingEcho(
+        "§6[G] §fAlex §7привет всем", "NemoCC", body));
+    assertEquals("го дуэль", SoundControlLogic.extractOutgoingChatBody("/msg Alex го дуэль"));
+    assertEquals("", SoundControlLogic.extractOutgoingChatBody("/login secret123"));
+  }
+
+  @Test
+  void mentionToastPreservesMinecraftColorsAndSuppressesRecentOutgoingEcho() throws Exception {
+    java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("nc-mention-toast-test");
+    try {
+      final java.util.List<String> playedSounds = new java.util.ArrayList<String>();
+      java.lang.reflect.Constructor<ClientRuntime> ctor =
+          ClientRuntime.class.getDeclaredConstructor(PlatformServices.class);
+      ctor.setAccessible(true);
+      ClientRuntime runtime = ctor.newInstance(new PlatformServices() {
+        @Override public java.nio.file.Path configDirectory() { return dir; }
+        @Override public String ownNickname() { return "NemoCC"; }
+        @Override public void playClientSound(String soundId, float volume, float pitch) {
+          playedSounds.add(soundId);
+        }
+      });
+      try {
+        runtime.settings().hud.enabled = false;
+        runtime.settings().armor.enabled = false;
+        runtime.settings().food.enabled = false;
+        runtime.settings().minimap.enabled = false;
+        runtime.settings().playerHealth.enabled = false;
+        runtime.settings().playerPing.enabled = false;
+        runtime.settings().safeCtLeave.enabled = false;
+        runtime.settings().protect.enabled = false;
+        runtime.settings().soundControl.enabled = true;
+        runtime.settings().soundControl.chatMention = true;
+        runtime.settings().soundControl.mentionHighlight = true;
+
+        runtime.recordOutgoingChat("!проверка NemoCC");
+        runtime.onIncomingChatLine(
+            "[G] NemoCC проверка NemoCC",
+            "§x§f§f§5§5§0§0[G] §aNemoCC §fпроверка NemoCC");
+        assertTrue(playedSounds.isEmpty(), "Own recent outgoing message must not trigger mention");
+
+        runtime.onIncomingChatLine(
+            "[G] Alex ⇨ привет NemoCC!",
+            "§x§f§f§5§5§0§0[G] §bAlex §7⇨ §aпривет §eNemoCC!");
+        assertEquals(1, playedSounds.size());
+
+        final java.util.List<String> drawnTexts = new java.util.ArrayList<String>();
+        final java.util.List<Integer> drawnColors = new java.util.ArrayList<Integer>();
+        dev.nightclient.api.Canvas canvas =
+            (dev.nightclient.api.Canvas) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {dev.nightclient.api.Canvas.class},
+                (proxy, method, args) -> {
+                  if ("textFamily".equals(method.getName())) {
+                    drawnTexts.add((String) args[1]);
+                    drawnColors.add((Integer) args[5]);
+                  }
+                  if (method.getReturnType() == float.class) {
+                    if ("textWidthFamily".equals(method.getName())) {
+                      String s = (String) args[1];
+                      return s == null ? 0f : s.length() * 4.5f;
+                    }
+                    return 0f;
+                  }
+                  if (method.getReturnType() == boolean.class) return false;
+                  return null;
+                });
+        runtime.renderHud(canvas, 960, 540, 0f);
+        assertTrue(drawnTexts.stream().anyMatch(t -> t.contains("[G]")), "Prefix drawn: " + drawnTexts);
+        assertTrue(drawnTexts.stream().anyMatch(t -> t.contains("Alex")), "Sender drawn: " + drawnTexts);
+        assertTrue(drawnColors.stream().anyMatch(c -> (c & 0xffffff) == 0xff5500),
+            "RGB hex color #ff5500 preserved in mention toast: " + drawnColors);
+        assertTrue(drawnColors.stream().anyMatch(c -> (c & 0xffffff) == 0x55ffff),
+            "Legacy §b color preserved in mention toast: " + drawnColors);
+        assertTrue(drawnColors.stream().anyMatch(c -> (c & 0xffffff) == 0x55ff55),
+            "Legacy §a color preserved in mention toast: " + drawnColors);
+        assertFalse(drawnTexts.stream().anyMatch(t -> t.contains("§")),
+            "No raw § formatting codes leaked into mention toast: " + drawnTexts);
+      } finally {
+        runtime.shutdown();
+      }
+    } finally {
+      java.nio.file.Files.walk(dir)
+          .sorted(java.util.Comparator.reverseOrder())
+          .forEach(p -> {
+            try { java.nio.file.Files.deleteIfExists(p); } catch (Exception ignored) {}
+          });
+    }
   }
 
   @Test

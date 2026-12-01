@@ -10,6 +10,11 @@ public final class PlayerSkinData implements PlayerSkin {
   public static final int SLOT_BOOTS = 8;
   public static final int SLOT_ALL = SLOT_HEAD | SLOT_CHEST | SLOT_LEGS | SLOT_BOOTS;
 
+  public static final int CARD_WEAPON = 0;
+  public static final int CARD_ARMOR = 1;
+  public static final int CARD_MATERIAL = 2;
+  public static final int CARD_SPHERE = 3;
+
   public final int[] body;
   public final int bodyWidth;
   public final int bodyHeight;
@@ -26,9 +31,17 @@ public final class PlayerSkinData implements PlayerSkin {
   public final float armorScale;
   public final int armorSlotMask;
 
+  public final CosmeticModelMesh sphereMesh;
+  public final int sphereColor;
+  public final float sphereScale;
+  public final float sphereGlow;
+  public final boolean sphereOffhandOnHand;
+  public final boolean sphereFloatAnim;
+
   public final CosmeticModelMesh cardModel;
   public final int cardAccentColor;
   public final boolean cardIsArmor;
+  public final int cardStyle;
 
   public PlayerSkinData(int[] body, int[] cape, boolean slim) {
     this(body, BODY_SIZE, BODY_SIZE, cape, cape == null ? 0 : CAPE_WIDTH,
@@ -38,13 +51,17 @@ public final class PlayerSkinData implements PlayerSkin {
   public PlayerSkinData(int[] body, int bodyWidth, int bodyHeight, int[] cape, int capeWidth,
       int capeHeight, boolean slim) {
     this(body, bodyWidth, bodyHeight, cape, capeWidth, capeHeight, slim,
-        null, 0xff38bdf8, 1f, null, 0xff38bdf8, 1f, SLOT_ALL, null, 0xff38bdf8, false);
+        null, 0xff38bdf8, 1f, null, 0xff38bdf8, 1f, SLOT_ALL,
+        null, 0xff38bdf8, 1f, 1f, true, true,
+        null, 0xff38bdf8, false, CARD_WEAPON);
   }
 
   private PlayerSkinData(int[] body, int bodyWidth, int bodyHeight, int[] cape, int capeWidth,
       int capeHeight, boolean slim, CosmeticModelMesh weaponMesh, int weaponColor,
       float weaponScale, CosmeticModelMesh armorMesh, int armorColor, float armorScale,
-      int armorSlotMask, CosmeticModelMesh cardModel, int cardAccentColor, boolean cardIsArmor) {
+      int armorSlotMask, CosmeticModelMesh sphereMesh, int sphereColor, float sphereScale,
+      float sphereGlow, boolean sphereOffhandOnHand, boolean sphereFloatAnim,
+      CosmeticModelMesh cardModel, int cardAccentColor, boolean cardIsArmor, int cardStyle) {
     if (body == null || bodyWidth <= 0 || bodyHeight <= 0 || bodyWidth > MAX_TEXTURE_SIZE
         || bodyHeight > MAX_TEXTURE_SIZE || (long) bodyWidth * bodyHeight != body.length)
       throw new IllegalArgumentException(
@@ -72,9 +89,16 @@ public final class PlayerSkinData implements PlayerSkin {
     this.armorColor = armorColor;
     this.armorScale = armorScale;
     this.armorSlotMask = armorSlotMask;
+    this.sphereMesh = sphereMesh;
+    this.sphereColor = sphereColor;
+    this.sphereScale = sphereScale;
+    this.sphereGlow = sphereGlow;
+    this.sphereOffhandOnHand = sphereOffhandOnHand;
+    this.sphereFloatAnim = sphereFloatAnim;
     this.cardModel = cardModel;
     this.cardAccentColor = cardAccentColor;
     this.cardIsArmor = cardIsArmor;
+    this.cardStyle = cardStyle;
   }
 
   public PlayerSkinData(int[] body, boolean slim) {
@@ -84,7 +108,23 @@ public final class PlayerSkinData implements PlayerSkin {
   public static PlayerSkinData forModelCard(CosmeticModelMesh mesh, int accentColor,
       boolean isArmor) {
     return new PlayerSkinData(new int[] {0}, 1, 1, null, 0, 0, false,
-        null, 0xff38bdf8, 1f, null, 0xff38bdf8, 1f, SLOT_ALL, mesh, accentColor, isArmor);
+        null, 0xff38bdf8, 1f, null, 0xff38bdf8, 1f, SLOT_ALL,
+        null, 0xff38bdf8, 1f, 1f, true, true,
+        mesh, accentColor, isArmor, isArmor ? CARD_ARMOR : CARD_WEAPON);
+  }
+
+  public static PlayerSkinData forMaterialCard(CosmeticModelMesh mesh, int accentColor) {
+    return new PlayerSkinData(new int[] {0}, 1, 1, null, 0, 0, false,
+        null, 0xff38bdf8, 1f, null, 0xff38bdf8, 1f, SLOT_ALL,
+        null, 0xff38bdf8, 1f, 1f, true, true,
+        mesh, accentColor, false, CARD_MATERIAL);
+  }
+
+  public static PlayerSkinData forSphereCard(CosmeticModelMesh mesh, int accentColor) {
+    return new PlayerSkinData(new int[] {0}, 1, 1, null, 0, 0, false,
+        null, 0xff38bdf8, 1f, null, 0xff38bdf8, 1f, SLOT_ALL,
+        null, 0xff38bdf8, 1f, 1f, true, true,
+        mesh, accentColor, false, CARD_SPHERE);
   }
 
   public PlayerSkinData withCosmeticModels(CosmeticModelMesh weapon, int weaponColor,
@@ -92,13 +132,23 @@ public final class PlayerSkinData implements PlayerSkin {
       int armorSlotMask) {
     return new PlayerSkinData(body, bodyWidth, bodyHeight, cape, capeWidth, capeHeight, slim,
         weapon, weaponColor, weaponScale, armor, armorColor, armorScale, armorSlotMask,
-        cardModel, cardAccentColor, cardIsArmor);
+        sphereMesh, sphereColor, sphereScale, sphereGlow, sphereOffhandOnHand, sphereFloatAnim,
+        cardModel, cardAccentColor, cardIsArmor, cardStyle);
+  }
+
+  public PlayerSkinData withCosmeticSphere(CosmeticModelMesh sphere, int sphereColor,
+      float sphereScale, float sphereGlow, boolean offhandOnHand, boolean floatAnim) {
+    return new PlayerSkinData(body, bodyWidth, bodyHeight, cape, capeWidth, capeHeight, slim,
+        weaponMesh, weaponColor, weaponScale, armorMesh, armorColor, armorScale, armorSlotMask,
+        sphere, sphereColor, sphereScale, sphereGlow, offhandOnHand, floatAnim,
+        cardModel, cardAccentColor, cardIsArmor, cardStyle);
   }
 
   public PlayerSkinData withCape(int[] capePixels, int width, int height) {
     return new PlayerSkinData(body, bodyWidth, bodyHeight, capePixels, width, height, slim,
         weaponMesh, weaponColor, weaponScale, armorMesh, armorColor, armorScale, armorSlotMask,
-        cardModel, cardAccentColor, cardIsArmor);
+        sphereMesh, sphereColor, sphereScale, sphereGlow, sphereOffhandOnHand, sphereFloatAnim,
+        cardModel, cardAccentColor, cardIsArmor, cardStyle);
   }
 
   public PlayerSkinData withSlim(boolean value) {
@@ -106,7 +156,8 @@ public final class PlayerSkinData implements PlayerSkin {
         ? this
         : new PlayerSkinData(body, bodyWidth, bodyHeight, cape, capeWidth, capeHeight, value,
             weaponMesh, weaponColor, weaponScale, armorMesh, armorColor, armorScale, armorSlotMask,
-            cardModel, cardAccentColor, cardIsArmor);
+            sphereMesh, sphereColor, sphereScale, sphereGlow, sphereOffhandOnHand, sphereFloatAnim,
+            cardModel, cardAccentColor, cardIsArmor, cardStyle);
   }
 
   @Override

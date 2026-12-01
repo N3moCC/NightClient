@@ -12,7 +12,7 @@ import java.nio.file.Paths;
 public final class NightNative {
   private NightNative() {}
 
-  public static final int EXPECTED_ABI_VERSION = 1;
+  public static final int EXPECTED_ABI_VERSION = 4;
 
   public static final int ENT_FLAG_CULL_FACE = 1 << 0;
   public static final int ENT_FLAG_CUTOUT_01 = 1 << 1;
@@ -99,6 +99,9 @@ public final class NightNative {
 
   private static volatile boolean loadAttempted;
   private static volatile boolean loaded;
+  private static boolean nonblockingGpuAbi;
+  private static boolean audioDecoderAbi;
+  private static boolean directBufAddrAbi;
   private static volatile String loadStatus = "uninitialized";
   private static volatile int glCaps;
   private static volatile long meshGeneration = 1L;
@@ -124,6 +127,13 @@ public final class NightNative {
 
   public static boolean isGpuInstancerReady() {
     return loaded && (glCaps & 4) != 0;
+  }
+
+  public static boolean isAudioDecoderReady() {
+    if (!loadAttempted) {
+      ensureLoaded();
+    }
+    return loaded && audioDecoderAbi;
   }
 
   public static String statusLabel() {
@@ -249,12 +259,15 @@ public final class NightNative {
     try {
       System.load(absolutePath);
       int abi = nAbiVersion();
-      if (abi != EXPECTED_ABI_VERSION) {
+      if (abi < 1 || abi > EXPECTED_ABI_VERSION) {
         loadStatus = "abi-mismatch:" + abi;
         return false;
       }
+      nonblockingGpuAbi = abi >= 2;
+      audioDecoderAbi = abi >= 3;
+      directBufAddrAbi = abi >= 4;
       loaded = true;
-      loadStatus = "loaded(" + tag + ",abi=" + abi + ")";
+      loadStatus = "loaded(" + tag + ",abi=" + abi + (nonblockingGpuAbi ? "" : ",cpu-only") + ")";
       System.out.println("[NightClient] nightclient-native loaded: " + loadStatus);
       return true;
     } catch (Throwable t) {
@@ -289,7 +302,8 @@ public final class NightNative {
   }
 
   public static int initGl(long fnPtrsAddr, int fnCount) {
-    if (!isLoaded()) return 0;
+    if (!isLoaded() || !nonblockingGpuAbi) return 0;
+    if (isGlReady()) return glCaps;
     try {
       int caps = nInitGl(fnPtrsAddr, fnCount);
       glCaps = caps;
@@ -334,6 +348,10 @@ public final class NightNative {
   public static int registerTextMesh(long vertsAddr, int vertCount) {
     if (!isGpuInstancerReady()) return 0;
     return nRegisterTextMesh(vertsAddr, vertCount);
+  }
+
+  public static boolean tryReserveGpuFrame() {
+    return isGpuInstancerReady() && nTryReserveGpuFrame();
   }
 
   public static void flushFrame(
@@ -392,13 +410,26 @@ public final class NightNative {
 
   public static long directBufferAddress(ByteBuffer buf) {
     if (buf == null || !buf.isDirect()) return 0L;
+    if (loaded && directBufAddrAbi) {
+      long addr = nDirectBufferAddress(buf);
+      if (addr != 0L) return addr;
+    }
     return DirectAddrHolder.address(buf);
   }
 
   private static final class DirectAddrHolder {
+    private static final java.lang.reflect.Method LWJGL_MEM_ADDRESS;
     private static final java.lang.reflect.Field ADDRESS_FIELD;
 
     static {
+      java.lang.reflect.Method m = null;
+      try {
+        Class<?> mu = Class.forName("org.lwjgl.system.MemoryUtil");
+        m = mu.getMethod("memAddress", java.nio.Buffer.class);
+      } catch (Throwable ignored) {
+      }
+      LWJGL_MEM_ADDRESS = m;
+
       java.lang.reflect.Field f = null;
       try {
         f = java.nio.Buffer.class.getDeclaredField("address");
@@ -409,6 +440,16 @@ public final class NightNative {
     }
 
     static long address(ByteBuffer buf) {
+      if (LWJGL_MEM_ADDRESS != null) {
+        try {
+          Object res = LWJGL_MEM_ADDRESS.invoke(null, buf);
+          if (res instanceof Long) {
+            long v = ((Long) res).longValue();
+            if (v != 0L) return v;
+          }
+        } catch (Throwable ignored) {
+        }
+      }
       if (ADDRESS_FIELD == null) return 0L;
       try {
         return ADDRESS_FIELD.getLong(buf);
@@ -431,6 +472,72 @@ public final class NightNative {
     return out;
   }
 
+  private static final ThreadLocal<ByteBuffer> AUDIO_META_BUF = new ThreadLocal<ByteBuffer>() {
+    @Override
+    protected ByteBuffer initialValue() {
+      return ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder());
+    }
+  };
+
+  private static final ThreadLocal<ByteBuffer> AUDIO_PCM_BUF = new ThreadLocal<ByteBuffer>();
+
+  public static long openAudioDecoder(byte[] initBytes, byte[] segBytes, int formatHint, int[] outMeta) {
+    if (!isAudioDecoderReady()) return 0L;
+    int initLen = initBytes == null ? 0 : initBytes.length;
+    int segLen = segBytes == null ? 0 : segBytes.length;
+    if (initLen == 0 && segLen == 0) return 0L;
+    ByteBuffer initBuf = initLen > 0 ? ByteBuffer.allocateDirect(initLen) : null;
+    if (initBuf != null) {
+      initBuf.put(initBytes);
+      initBuf.flip();
+    }
+    ByteBuffer segBuf = segLen > 0 ? ByteBuffer.allocateDirect(segLen) : null;
+    if (segBuf != null) {
+      segBuf.put(segBytes);
+      segBuf.flip();
+    }
+    ByteBuffer metaBuf = AUDIO_META_BUF.get();
+    long initAddr = initBuf != null ? directBufferAddress(initBuf) : 0L;
+    long segAddr = segBuf != null ? directBufferAddress(segBuf) : 0L;
+    long metaAddr = directBufferAddress(metaBuf);
+    if ((initLen > 0 && initAddr == 0L) || (segLen > 0 && segAddr == 0L) || metaAddr == 0L) {
+      return 0L;
+    }
+    long handle = nAudioOpen(initAddr, initLen, segAddr, segLen, formatHint, metaAddr);
+    if (handle > 0L && outMeta != null && outMeta.length >= 2) {
+      outMeta[0] = metaBuf.getInt(0);
+      outMeta[1] = metaBuf.getInt(4);
+    }
+    return handle;
+  }
+
+  public static int readAudioPcm(long handle, byte[] outPcm, int offset, int maxLen) {
+    if (!isAudioDecoderReady() || handle <= 0L || outPcm == null || offset < 0 || maxLen <= 0) {
+      return -1;
+    }
+    int len = Math.min(maxLen, outPcm.length - offset);
+    if (len <= 0) return 0;
+    ByteBuffer direct = AUDIO_PCM_BUF.get();
+    if (direct == null || direct.capacity() < len) {
+      direct = ByteBuffer.allocateDirect(Math.max(65536, len));
+      AUDIO_PCM_BUF.set(direct);
+    }
+    long addr = directBufferAddress(direct);
+    if (addr == 0L) return -1;
+    int read = nAudioRead(handle, addr, len);
+    if (read > 0) {
+      direct.position(0);
+      direct.limit(read);
+      direct.get(outPcm, offset, read);
+    }
+    return read;
+  }
+
+  public static void closeAudioDecoder(long handle) {
+    if (!isAudioDecoderReady() || handle <= 0L) return;
+    nAudioClose(handle);
+  }
+
   private static native int nAbiVersion();
 
   private static native int nInitGl(long fnPtrsAddr, int fnCount);
@@ -442,6 +549,8 @@ public final class NightNative {
   private static native int nRegisterEntityMesh(long vertsAddr, int vertCount);
 
   private static native int nRegisterTextMesh(long vertsAddr, int vertCount);
+
+  private static native boolean nTryReserveGpuFrame();
 
   private static native void nFlushFrame(
       long paramsAddr, long entitiesAddr, int entityCount, long textsAddr, int textCount);
@@ -472,4 +581,13 @@ public final class NightNative {
   private static native void nReadStats(long outLongsAddr, int len);
 
   private static native void nResetStats();
+
+  private static native long nAudioOpen(
+      long initAddr, int initLen, long segAddr, int segLen, int formatHint, long outMetaAddr);
+
+  private static native int nAudioRead(long handle, long outPcmAddr, int outPcmCap);
+
+  private static native void nAudioClose(long handle);
+
+  private static native long nDirectBufferAddress(ByteBuffer buf);
 }

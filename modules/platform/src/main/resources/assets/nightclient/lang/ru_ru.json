@@ -9,6 +9,10 @@
   "key.nightclient.mapSettings": "Настройки карты",
   "key.nightclient.mapEnlarge": "Расширить миникарту",
   "key.nightclient.waypointsMenu": "Список вейпоинтов",
+  "key.nightclient.musicWindow": "Окно музыкального плеера",
+  "key.nightclient.musicPlayPause": "Музыка: Пауза / Старт",
+  "key.nightclient.musicNext": "Музыка: Следующий трек",
+  "key.nightclient.musicPrev": "Музыка: Предыдущий трек",
   "key.category.nightclient.features": "NightClient",
   "key.category.nightclient.camera": "NightClient"
 }

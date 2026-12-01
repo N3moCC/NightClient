@@ -314,6 +314,14 @@ public interface PlatformServices {
       String armorTrigger, int armorSlotMask, boolean armorHideVanilla,
       int armorColor, float armorScale) {}
 
+  default void updateCosmeticSpheres(
+      boolean active,
+      Map<String, dev.nightclient.renderer.model.CosmeticModelMesh> sphereMeshes,
+      Map<String, Integer> sphereColors,
+      float scale, float glow,
+      boolean firstPerson, boolean thirdPerson, boolean inventory,
+      boolean offhandOnHand, boolean handForVanilla, boolean floatAnim) {}
+
   default String chooseImageFile(String title) {
     return null;
   }
@@ -361,4 +369,18 @@ public interface PlatformServices {
   default boolean sendPluginMessage(String channel, byte[] payload) {
     return false;
   }
+
+  default boolean isNativeAudioReady() {
+    return false;
+  }
+
+  default long openNativeAudioDecoder(byte[] initBytes, byte[] segBytes, int formatHint, int[] outMeta) {
+    return 0L;
+  }
+
+  default int readNativeAudioPcm(long handle, byte[] outPcm, int offset, int maxLen) {
+    return -1;
+  }
+
+  default void closeNativeAudioDecoder(long handle) {}
 }

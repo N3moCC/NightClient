@@ -105,7 +105,7 @@ class UnifiedHudGeometryTest {
 
   @Test
   void itemGridHasOneOuterOutlineAndExactlyOneOutlinePerRealGridCell() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.inventory.enabled = true;
     s.theme.borderWidth = 1;

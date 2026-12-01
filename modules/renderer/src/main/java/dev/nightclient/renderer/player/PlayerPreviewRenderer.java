@@ -41,6 +41,7 @@ public final class PlayerPreviewRenderer {
 
   private boolean meshSlim;
   private boolean meshArmored;
+  private boolean meshHasSphere;
   private boolean meshBuilt;
   private int[] bodyPixels;
   private int[] capePixels;
@@ -53,7 +54,7 @@ public final class PlayerPreviewRenderer {
   private float lastTime = -1f;
 
   public PlayerPreviewRenderer() {
-    buildBody(false);
+    buildBody(false, false);
     buildCapeFaces();
     cape.reset();
   }
@@ -105,13 +106,21 @@ public final class PlayerPreviewRenderer {
       PlayerSkinData data = (PlayerSkinData) skin;
       if (data.cardModel != null) {
         CARD_RENDERER.get().renderModelCard(
-            data.cardModel, data.cardAccentColor, data.cardIsArmor, width, height, out);
+            data.cardModel, data.cardAccentColor, data.cardStyle, width, height, out);
         return;
       }
     }
     if (skin.capePixels() != null) {
       renderCapeCard(skin.capePixels(), skin.capeWidth(), skin.capeHeight(), width, height, out);
     }
+  }
+
+  public static void renderSphereIcon(
+      CosmeticModelMesh mesh, int accentColor, float glow, int size, int[] out) {
+    if (out == null || size <= 0 || out.length < size * size) return;
+    java.util.Arrays.fill(out, 0, size * size, 0);
+    if (mesh == null || mesh.preview == null || mesh.preview.triangleCount <= 0) return;
+    CARD_RENDERER.get().renderSphereIconInternal(mesh, accentColor, glow, size, out);
   }
 
   private void renderCard(int[] capePx, int cw, int ch, int width, int height, int[] out) {
@@ -170,22 +179,26 @@ public final class PlayerPreviewRenderer {
 
     boolean hideCoveredSkin = false;
     int activeArmorSlots = 0;
+    boolean hasSphere = false;
     if (skin instanceof PlayerSkinData) {
       PlayerSkinData d = (PlayerSkinData) skin;
       if (d.armorMesh != null && d.armorSlotMask != 0) {
         activeArmorSlots = d.armorSlotMask;
         hideCoveredSkin = true;
       }
+      hasSphere = d.sphereMesh != null;
     }
 
-    if (!meshBuilt || meshSlim != skin.slimModel() || meshArmored != hideCoveredSkin) {
+    if (!meshBuilt || meshSlim != skin.slimModel() || meshArmored != hideCoveredSkin
+        || meshHasSphere != hasSphere) {
       if (hideCoveredSkin) {
         buildArmoredUnderBody(skin.slimModel());
       } else {
-        buildBody(skin.slimModel());
+        buildBody(skin.slimModel(), hasSphere);
       }
       meshSlim = skin.slimModel();
       meshArmored = hideCoveredSkin;
+      meshHasSphere = hasSphere;
       meshBuilt = true;
     }
 
@@ -242,6 +255,11 @@ public final class PlayerPreviewRenderer {
         renderAttachedWeapon(data.weaponMesh, data.weaponColor, data.weaponScale, skin.slimModel(),
             cy, sy, cp, sp, cx, screenCy, fov, rw, rh);
       }
+      if (data.sphereMesh != null) {
+        renderAttachedSphere(data.sphereMesh, data.sphereColor, data.sphereScale, data.sphereGlow,
+            data.sphereOffhandOnHand, data.sphereFloatAnim, skin.slimModel(), time,
+            cy, sy, cp, sp, cx, screenCy, fov, rw, rh);
+      }
     }
 
     if (supersample)
@@ -250,7 +268,7 @@ public final class PlayerPreviewRenderer {
       System.arraycopy(pixels, 0, out, 0, width * height);
   }
 
-  private void renderModelCard(CosmeticModelMesh mesh, int accentColor, boolean isArmor,
+  private void renderModelCard(CosmeticModelMesh mesh, int accentColor, int cardStyle,
       int width, int height, int[] out) {
     if (mesh == null || mesh.preview == null || mesh.preview.triangleCount <= 0) return;
     boolean supersample = (long) width * height <= MAX_CARD_PIXELS;
@@ -261,10 +279,10 @@ public final class PlayerPreviewRenderer {
     java.util.Arrays.fill(depth, 0f);
 
     float cx = rw * 0.50f;
-    float screenCy = rh * 0.51f;
-    drawCardShadow(cx, rh * 0.90f, rw, rh);
+    float screenCy = rh * (cardStyle == PlayerSkinData.CARD_MATERIAL ? 0.50f : 0.51f);
+    drawCardShadow(cx, rh * (cardStyle == PlayerSkinData.CARD_MATERIAL ? 0.89f : 0.90f), rw, rh);
 
-    if (isArmor) {
+    if (cardStyle == PlayerSkinData.CARD_ARMOR) {
       float yaw = (float) Math.toRadians(-24f);
       float pitch = (float) Math.toRadians(10f);
       float cy = (float) Math.cos(yaw), sy = (float) Math.sin(yaw);
@@ -283,6 +301,48 @@ public final class PlayerPreviewRenderer {
       for (int i = 0; i < count; i++) rasterize(frameFaces[order[i]], rw, rh);
       renderAttachedArmor(mesh, accentColor, 1f, PlayerSkinData.SLOT_ALL, false,
           cy, sy, cp, sp, cx, screenCy, fov, rw, rh);
+    } else if (cardStyle == PlayerSkinData.CARD_SPHERE) {
+      float yaw = (float) Math.toRadians(36f);
+      float pitch = (float) Math.toRadians(22f);
+      float cy = (float) Math.cos(yaw), sy = (float) Math.sin(yaw);
+      float cp = (float) Math.cos(pitch), sp = (float) Math.sin(pitch);
+      float midX = (mesh.minX + mesh.maxX) * 0.5f;
+      float midY = (mesh.minY + mesh.maxY) * 0.5f;
+      float midZ = (mesh.minZ + mesh.maxZ) * 0.5f;
+      float spanX = Math.max(0.4f, mesh.maxX - mesh.minX);
+      float spanY = Math.max(0.4f, mesh.maxY - mesh.minY);
+      float spanZ = Math.max(0.4f, mesh.maxZ - mesh.minZ);
+      float maxSpan = Math.max(spanX, Math.max(spanY, spanZ));
+      float scale = 16.5f / maxSpan;
+      float fov = Math.min(0.92f * rh * CAMERA_DISTANCE / 26f, 0.92f * rw * CAMERA_DISTANCE / 26f);
+      for (int pass = 0; pass < 3; pass++) {
+        renderPreviewMeshPass(mesh.preview, accentColor, -1, 0,
+            -midX * scale, -midY * scale, -midZ * scale, scale,
+            1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f,
+            0f, MODEL_HEIGHT * 0.5f, 0f,
+            cy, sy, cp, sp, cx, screenCy, fov, rw, rh, pass, 1.0f);
+      }
+    } else if (cardStyle == PlayerSkinData.CARD_MATERIAL) {
+      float yaw = (float) Math.toRadians(106f);
+      float pitch = (float) Math.toRadians(9f);
+      float cy = (float) Math.cos(yaw), sy = (float) Math.sin(yaw);
+      float cp = (float) Math.cos(pitch), sp = (float) Math.sin(pitch);
+      float midY = (mesh.minY + mesh.maxY) * 0.5f;
+      float midZ = (mesh.minZ + mesh.maxZ) * 0.5f;
+      float spanY = Math.max(0.35f, mesh.maxY - mesh.minY);
+      float spanZ = Math.max(0.35f, mesh.maxZ - mesh.minZ);
+      float scale = Math.min(25f / spanY, 25f / spanZ);
+      float fov = Math.min(0.92f * rh * CAMERA_DISTANCE / 27f, 0.92f * rw * CAMERA_DISTANCE / 27f);
+      renderPreviewMeshPass(mesh.preview, accentColor, -1, 0,
+          0f, -midY * scale, -midZ * scale, scale,
+          1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f,
+          0f, MODEL_HEIGHT * 0.5f, 0f,
+          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, 0, 1.0f);
+      renderPreviewMeshPass(mesh.preview, accentColor, -1, 0,
+          0f, -midY * scale, -midZ * scale, scale,
+          1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f,
+          0f, MODEL_HEIGHT * 0.5f, 0f,
+          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, 2, 1.0f);
     } else {
       float yaw = (float) Math.toRadians(104f);
       float pitch = (float) Math.toRadians(8f);
@@ -300,12 +360,12 @@ public final class PlayerPreviewRenderer {
           0f, -midY * scale, -midZ * scale, scale,
           1f, 0f, 0f, 0f, cxr, -sxr, 0f, sxr, cxr,
           0f, MODEL_HEIGHT * 0.5f, 0f,
-          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, false);
+          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, 0, 1.0f);
       renderPreviewMeshPass(mesh.preview, accentColor, -1, 0,
           0f, -midY * scale, -midZ * scale, scale,
           1f, 0f, 0f, 0f, cxr, -sxr, 0f, sxr, cxr,
           0f, MODEL_HEIGHT * 0.5f, 0f,
-          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, true);
+          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, 2, 1.0f);
     }
 
     if (supersample)
@@ -319,13 +379,12 @@ public final class PlayerPreviewRenderer {
       float fov, int rw, int rh) {
     if (mesh == null || mesh.preview == null || mesh.preview.triangleCount <= 0) return;
     float s = 16f * clamp(armorScale, 0.5f, 1.8f);
-    for (int pass = 0; pass < 2; pass++) {
-      boolean additive = pass == 1;
+    for (int pass = 0; pass < 3; pass++) {
       renderPreviewMeshPass(mesh.preview, accentColor, slotMask, slim ? 1 : 0,
           0f, 0f, 0f, s,
           1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f,
           0f, 0f, 0f,
-          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, additive);
+          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, pass, 1.0f);
     }
   }
 
@@ -333,22 +392,102 @@ public final class PlayerPreviewRenderer {
       boolean slim, float cy, float sy, float cp, float sp, float cx, float screenCy, float fov,
       int rw, int rh) {
     if (mesh == null || mesh.preview == null || mesh.preview.triangleCount <= 0) return;
-    float s = 13.8f * clamp(weaponScale, 0.25f, 2.5f);
+    float s = 14.4f * clamp(weaponScale, 0.25f, 2.5f);
     float handX = slim ? -5.5f : -6.0f;
-    float handY = 13.6f;
-    float handZ = 1.1f;
+    float handY = 13.4f;
+    float handZ = 1.2f;
     float rx = (float) Math.toRadians(76f);
     float crx = (float) Math.cos(rx), srx = (float) Math.sin(rx);
-    float m00 = 1f, m01 = 0f,   m02 = 0f;
-    float m10 = 0f, m11 = crx,  m12 = -srx;
-    float m20 = 0f, m21 = srx,  m22 = crx;
+    float m00 = -1f, m01 = 0f,  m02 = 0f;
+    float m10 =  0f, m11 = crx, m12 = srx;
+    float m20 =  0f, m21 = srx, m22 = -crx;
 
-    for (int pass = 0; pass < 2; pass++) {
+    for (int pass = 0; pass < 3; pass++) {
       renderPreviewMeshPass(mesh.preview, accentColor, -1, 0,
           0f, 0f, 0f, s,
           m00, m01, m02, m10, m11, m12, m20, m21, m22,
           handX, handY, handZ,
-          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, pass == 1);
+          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, pass, 1.0f);
+    }
+  }
+
+  private void renderSphereIconInternal(
+      CosmeticModelMesh mesh, int accentColor, float glow, int size, int[] out) {
+    boolean supersample = (long) size * size <= MAX_CARD_PIXELS;
+    int rw = supersample ? size * 2 : size;
+    int rh = supersample ? size * 2 : size;
+    ensureBuffers(rw, rh);
+    java.util.Arrays.fill(pixels, 0);
+    java.util.Arrays.fill(depth, 0f);
+
+    float cx = rw * 0.50f;
+    float screenCy = rh * 0.50f;
+    float yaw = (float) Math.toRadians(40f);
+    float pitch = (float) Math.toRadians(26f);
+    float cy = (float) Math.cos(yaw), sy = (float) Math.sin(yaw);
+    float cp = (float) Math.cos(pitch), sp = (float) Math.sin(pitch);
+
+    float midX = (mesh.minX + mesh.maxX) * 0.5f;
+    float midY = (mesh.minY + mesh.maxY) * 0.5f;
+    float midZ = (mesh.minZ + mesh.maxZ) * 0.5f;
+    float spanX = Math.max(0.4f, mesh.maxX - mesh.minX);
+    float spanY = Math.max(0.4f, mesh.maxY - mesh.minY);
+    float spanZ = Math.max(0.4f, mesh.maxZ - mesh.minZ);
+    float maxSpan = Math.max(spanX, Math.max(spanY, spanZ));
+    float normSpan = (maxSpan > 1.65f || maxSpan < 0.55f) ? maxSpan : Math.min(maxSpan, 1.24f);
+    float scale = 12.2f / normSpan;
+    float fov = 0.96f * rw * CAMERA_DISTANCE / 26f;
+    float clampedGlow = clamp(glow, 0f, 2f);
+
+    for (int pass = 0; pass < 3; pass++) {
+      if (pass == 2 && clampedGlow <= 0.02f) continue;
+      renderPreviewMeshPass(mesh.preview, accentColor, -1, 0,
+          -midX * scale, -midY * scale, -midZ * scale, scale,
+          1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f,
+          0f, MODEL_HEIGHT * 0.5f, 0f,
+          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, pass, clampedGlow);
+    }
+
+    if (supersample)
+      downsample(size, size, out);
+    else
+      System.arraycopy(pixels, 0, out, 0, size * size);
+  }
+
+  private void renderAttachedSphere(CosmeticModelMesh mesh, int accentColor, float sphereScale,
+      float sphereGlow, boolean offhandOnHand, boolean floatAnim, boolean slim, float timeSec,
+      float cy, float sy, float cp, float sp, float cx, float screenCy, float fov, int rw, int rh) {
+    if (mesh == null || mesh.preview == null || mesh.preview.triangleCount <= 0) return;
+    float spanX = Math.max(0.4f, mesh.maxX - mesh.minX);
+    float spanY = Math.max(0.4f, mesh.maxY - mesh.minY);
+    float spanZ = Math.max(0.4f, mesh.maxZ - mesh.minZ);
+    float maxSpan = Math.max(spanX, Math.max(spanY, spanZ));
+    float normScale = (maxSpan > 1.65f || maxSpan < 0.55f) ? (1.0f / maxSpan) : 1.0f;
+    float midX = (mesh.minX + mesh.maxX) * 0.5f;
+    float midY = (mesh.minY + mesh.maxY) * 0.5f;
+    float midZ = (mesh.minZ + mesh.maxZ) * 0.5f;
+
+    float s = 4.0f * normScale * clamp(sphereScale, 0.4f, 1.8f);
+    float bob = floatAnim ? (float) Math.sin(timeSec * 2.3f) * 0.28f : 0f;
+    float spin = floatAnim ? timeSec * 0.75f : 0f;
+
+    float handX = slim ? 5.5f : 6.0f;
+    float handY = 13.4f + bob;
+    float handZ = 5.2f;
+
+    float cSpin = (float) Math.cos(spin), sSpin = (float) Math.sin(spin);
+    float r00 = cSpin,  r01 = 0f, r02 = sSpin;
+    float r10 = 0f,     r11 = 1f, r12 = 0f;
+    float r20 = -sSpin, r21 = 0f, r22 = cSpin;
+
+    float glow = clamp(sphereGlow, 0f, 2f);
+    for (int pass = 0; pass < 3; pass++) {
+      if (pass == 2 && glow <= 0.02f) continue;
+      renderPreviewMeshPass(mesh.preview, accentColor, -1, 0,
+          -midX * s, -midY * s, -midZ * s, s,
+          r00, r01, r02, r10, r11, r12, r20, r21, r22,
+          handX, handY, handZ,
+          cy, sy, cp, sp, cx, screenCy, fov, rw, rh, pass, glow);
     }
   }
 
@@ -356,7 +495,7 @@ public final class PlayerPreviewRenderer {
       int armorSlotMask, int slimFlag, float preX, float preY, float preZ, float scale,
       float r00, float r01, float r02, float r10, float r11, float r12, float r20, float r21,
       float r22, float postX, float postY, float postZ, float cy, float sy, float cp, float sp,
-      float cx, float screenCy, float fov, int rw, int rh, boolean additivePass) {
+      float cx, float screenCy, float fov, int rw, int rh, int passMode, float glowBoost) {
     int accR = (accentColor >> 16) & 255;
     int accG = (accentColor >> 8) & 255;
     int accB = accentColor & 255;
@@ -371,12 +510,13 @@ public final class PlayerPreviewRenderer {
     byte[] bones = pm.bones;
     int[] mats = pm.materialBits;
     int triCount = pm.triangleCount;
+    boolean isAddPass = passMode == CosmeticModelMesh.BLEND_ADDITIVE;
 
     for (int t = 0; t < triCount; t++) {
       int mb = mats[t];
       int blendMode = (mb >>> 24) & 3;
-      boolean isAdd = blendMode == CosmeticModelMesh.BLEND_ADDITIVE;
-      if (isAdd != additivePass) continue;
+      if (blendMode != passMode) continue;
+      boolean isAdd = isAddPass;
 
       int bone = bones[t];
       float bx = postX, by = postY, bz = postZ;
@@ -510,11 +650,11 @@ public final class PlayerPreviewRenderer {
       float invArea = 1f / area;
       if (isAdd) {
         float fresnel = (float) Math.pow(Math.max(0f, Math.abs(vnz)), 1.35f);
-        float boost = fresnel * (ba / 255f) * 0.85f;
+        float boost = fresnel * (ba / 255f) * 0.85f * glowBoost;
         int addR = Math.min(255, Math.round(accR * boost));
         int addG = Math.min(255, Math.round(accG * boost));
         int addB = Math.min(255, Math.round(accB * boost));
-        int addA = Math.min(255, Math.round(ba * fresnel * 0.72f));
+        int addA = Math.min(255, Math.round(ba * fresnel * 0.72f * Math.min(1.5f, glowBoost)));
         if (addA <= 2) continue;
         for (int py = minY; py <= maxY; py++) {
           float sampleY = py + 0.5f;
@@ -547,9 +687,10 @@ public final class PlayerPreviewRenderer {
           emG = emG + (252f - emG) * core;
           emB = emB + (255f - emB) * core;
         }
-        float emAddR = emissive > 0.05f ? emR * emissive * 1.35f : 0f;
-        float emAddG = emissive > 0.05f ? emG * emissive * 1.35f : 0f;
-        float emAddB = emissive > 0.05f ? emB * emissive * 1.35f : 0f;
+        float emMul = 0.45f + 0.90f * glowBoost;
+        float emAddR = emissive > 0.05f ? emR * emissive * emMul : 0f;
+        float emAddG = emissive > 0.05f ? emG * emissive * emMul : 0f;
+        float emAddB = emissive > 0.05f ? emB * emissive * emMul : 0f;
 
         float l0 = vertexLight(vnx0, vny0, vnz0, metallic);
         float s0 = vertexSpec(vnx0, vny0, vnz0, metallic);
@@ -947,23 +1088,51 @@ public final class PlayerPreviewRenderer {
     return v < lo ? lo : v > hi ? hi : v;
   }
 
-  private void buildBody(boolean slim) {
+  private void buildBody(boolean slim, boolean raiseLeftArm) {
     bodyFaces.clear();
     int arm = slim ? 3 : 4;
     addCube(-4, 24, -4, 4, 32, 4, 0, 0, 8, 8, 8);
     addCube(-4, 12, -2, 4, 24, 2, 16, 16, 8, 12, 4);
     addCube(-4 - arm, 12, -2, -4, 24, 2, 40, 16, arm, 12, 4);
+    int leftArmStart = bodyFaces.size();
     addCube(4, 12, -2, 4 + arm, 24, 2, 32, 48, arm, 12, 4);
+    int leftArmEnd = bodyFaces.size();
     addCube(-4f, 0, -2, 0f, 12, 2, 0, 16, 4, 12, 4);
     addCube(0f, 0, -2, 4f, 12, 2, 16, 48, 4, 12, 4);
 
     addCube(-4.25f, 23.75f, -4.25f, 4.25f, 32.25f, 4.25f, 32, 0, 8, 8, 8);
     addCube(-4.25f, 11.75f, -2.25f, 4.25f, 24.25f, 2.25f, 16, 32, 8, 12, 4);
     addCube(-4.25f - arm, 11.75f, -2.25f, -3.75f, 24.25f, 2.25f, 40, 32, arm, 12, 4);
+    int leftSleeveStart = bodyFaces.size();
     addCube(3.75f, 11.75f, -2.25f, 4.25f + arm, 24.25f, 2.25f, 48, 48, arm, 12, 4);
+    int leftSleeveEnd = bodyFaces.size();
     addCube(-4.25f, -0.25f, -2.25f, 0f, 12.25f, 2.25f, 0, 32, 4, 12, 4);
     addCube(0f, -0.25f, -2.25f, 4.25f, 12.25f, 2.25f, 0, 48, 4, 12, 4);
+
+    if (raiseLeftArm) {
+      float rad = (float) Math.toRadians(18.0);
+      float c = (float) Math.cos(rad);
+      float s = (float) Math.sin(rad);
+      pitchFacesAroundShoulder(leftArmStart, leftArmEnd, 22f, c, s);
+      pitchFacesAroundShoulder(leftSleeveStart, leftSleeveEnd, 22f, c, s);
+    }
     meshBuilt = true;
+  }
+
+  private void pitchFacesAroundShoulder(int start, int end, float pivotY, float c, float s) {
+    for (int i = start; i < end; i++) {
+      Face f = bodyFaces.get(i);
+      for (int k = 0; k < 4; k++) {
+        float ly = f.y[k] - pivotY;
+        float lz = f.z[k];
+        f.y[k] = pivotY + ly * c + lz * s;
+        f.z[k] = -ly * s + lz * c;
+      }
+      float ny = f.ny;
+      float nz = f.nz;
+      f.ny = ny * c + nz * s;
+      f.nz = -ny * s + nz * c;
+    }
   }
 
   private void buildArmoredUnderBody(boolean slim) {

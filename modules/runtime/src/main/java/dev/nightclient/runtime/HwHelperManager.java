@@ -36,6 +36,9 @@ public final class HwHelperManager {
 
   private static final Pattern AN_PATTERN =
       Pattern.compile("^/(?:an|lt)(?:archy)?(?:\\s*(\\d+))?$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern LEGACY_SERVER_ID =
+      Pattern.compile("^(?:lanarchy|lite)(\\d*)$", Pattern.CASE_INSENSITIVE);
+  private static final int MENU_SETTLE_TICKS = 3;
   private static final Pattern AH_SELL_PATTERN =
       Pattern.compile("^/(?:ah|ahs)\\s+(sell|sells)\\s+(.+)$", Pattern.CASE_INSENSITIVE);
   private static final Pattern PRICE_TOKEN_PATTERN =
@@ -753,6 +756,11 @@ public final class HwHelperManager {
     boolean looksLikeCategoryMenu =
         categoryMap.size() > 1 && anarchySlots.size() <= 1 && !hasTaggedAnarchy(anarchySlots);
     if (!anarchySlots.isEmpty() && !looksLikeCategoryMenu) {
+      PlatformServices.ContainerSlot serverSlot = anarchySlots.get(targetAnka);
+      if (serverSlot == null) {
+        serverSlot = findTargetServerSlot(slots, targetAnka, targetKey);
+        if (serverSlot == null && stateTicks < MENU_SETTLE_TICKS) return false;
+      }
       String screenCat = !activeCategory.isEmpty()
           ? activeCategory
           : inferScreenCategory(platform.openContainerTitle(), slots, anarchySlots);
@@ -770,10 +778,6 @@ public final class HwHelperManager {
         completeFullScan();
       }
 
-      PlatformServices.ContainerSlot serverSlot = anarchySlots.get(targetAnka);
-      if (serverSlot == null) {
-        serverSlot = findTargetServerSlot(slots, targetAnka, targetKey);
-      }
       if (serverSlot != null) {
         if (!screenCat.isEmpty()) {
           foundCategory = screenCat;
@@ -992,8 +996,8 @@ public final class HwHelperManager {
       PlatformServices.ContainerSlot backSlot,
       Map.Entry<String, PlatformServices.ContainerSlot> inScreenTab,
       boolean closeOnlyReopen) {
-    if (backSlot != null && platform.clickContainerSlot(backSlot.index)) {
-      activeCategory = "";
+    if (inScreenTab != null && platform.clickContainerSlot(inScreenTab.getValue().index)) {
+      activeCategory = inScreenTab.getKey();
       reopenFromFingerprint = "";
       clickedFingerprint = fp;
       menuSteps++;
@@ -1001,8 +1005,8 @@ public final class HwHelperManager {
       delayTicks = 2;
       return true;
     }
-    if (inScreenTab != null && platform.clickContainerSlot(inScreenTab.getValue().index)) {
-      activeCategory = inScreenTab.getKey();
+    if (backSlot != null && platform.clickContainerSlot(backSlot.index)) {
+      activeCategory = "";
       reopenFromFingerprint = "";
       clickedFingerprint = fp;
       menuSteps++;
@@ -1222,7 +1226,9 @@ public final class HwHelperManager {
         new LinkedHashMap<Integer, PlatformServices.ContainerSlot>();
     for (PlatformServices.ContainerSlot slot : slots) {
       int num = extractAnarchyNumber(slot);
-      if (num >= 1 && !map.containsKey(num)) {
+      PlatformServices.ContainerSlot previous = map.get(num);
+      if (num >= 1 && (previous == null
+          || (legacyServerNumber(previous.server) < 1 && legacyServerNumber(slot.server) == num))) {
         map.put(num, slot);
       }
     }
@@ -1242,30 +1248,11 @@ public final class HwHelperManager {
 
   private static int extractAnarchyNumber(PlatformServices.ContainerSlot slot) {
     if (slot == null) return -1;
-    String srv = safe(slot.server).trim().toLowerCase(Locale.ROOT);
-    if (!srv.isEmpty()) {
-      Matcher m = Pattern.compile("^(?:lanarchy|lite)(\\d*)$").matcher(srv);
-      if (m.matches()) {
-        String digits = m.group(1);
-        if (digits.isEmpty()) return 1;
-        try {
-          int val = Integer.parseInt(digits);
-          return val >= 1 && val <= 256 ? val : -1;
-        } catch (NumberFormatException ignored) {
-          return -1;
-        }
-      }
-    }
-    String rawType = safe(slot.serverType).trim().toLowerCase(Locale.ROOT);
-    if (!rawType.isEmpty() && !isBackKeyword(rawType)) {
-      return -1;
-    }
+    int number = legacyServerNumber(slot.server);
+    if (number > 0) return number;
     String cleanName = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
-    if (cleanName.isEmpty()) return -1;
-    if ((cleanName.contains("гриф") && !cleanName.contains("лайт"))
-        || (cleanName.contains("grief") && !cleanName.contains("lite"))) {
-      return -1;
-    }
+    String cleanLore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
+    if (cleanName.isEmpty() || !canUseAnarchyLabel(slot, cleanName, cleanLore)) return -1;
     Matcher tagMatcher = Pattern.compile("(?:#|№)\\s*(\\d+)(?![\\d.])").matcher(cleanName);
     while (tagMatcher.find()) {
       if (isRangeMatch(cleanName, tagMatcher.start(1), tagMatcher.end(1))) continue;
@@ -1288,7 +1275,6 @@ public final class HwHelperManager {
       } catch (NumberFormatException ignored) {
       }
     }
-    String cleanLore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
     if (!cleanLore.isEmpty()
         && !Pattern.compile("\\d\\s*[-–—]\\s*(?:#|№)?\\s*\\d").matcher(cleanName).find()) {
       if (!((cleanLore.contains("гриф") && !cleanLore.contains("лайт"))
@@ -1305,6 +1291,36 @@ public final class HwHelperManager {
       }
     }
     return -1;
+  }
+
+  private static int legacyServerNumber(String server) {
+    Matcher matcher = LEGACY_SERVER_ID.matcher(safe(server).trim());
+    if (!matcher.matches()) return -1;
+    String digits = matcher.group(1);
+    if (digits.isEmpty()) return 1;
+    try {
+      int number = Integer.parseInt(digits);
+      return number >= 1 && number <= 256 ? number : -1;
+    } catch (NumberFormatException ignored) {
+      return -1;
+    }
+  }
+
+  private static boolean isLite121Slot(PlatformServices.ContainerSlot slot) {
+    return safe(slot.server).trim().regionMatches(true, 0, "l21anarchy", 0, "l21anarchy".length());
+  }
+
+  private static boolean canUseAnarchyLabel(
+      PlatformServices.ContainerSlot slot, String name, String lore) {
+    String server = safe(slot.server).trim().toLowerCase(Locale.ROOT);
+    if (!safe(slot.serverType).trim().isEmpty() || isLite121Slot(slot)
+        || isBackKeyword(server) || isIgnoredServiceType(server)
+        || isBackPhrase(name) || isCloseOrPageKeyword(name, lore)) {
+      return false;
+    }
+    return !lore.contains("выбора категории") && !lore.contains("открытия раздела")
+        && !(name.contains("гриф") && !name.contains("лайт"))
+        && !(name.contains("grief") && !name.contains("lite"));
   }
 
   private static String inferScreenCategory(String title,
@@ -1451,38 +1467,25 @@ public final class HwHelperManager {
 
   private static PlatformServices.ContainerSlot findMainMenuLiteSlot(
       List<PlatformServices.ContainerSlot> slots) {
+    PlatformServices.ContainerSlot generic = null;
+    PlatformServices.ContainerSlot legacyVersionOnly = null;
     for (PlatformServices.ContainerSlot slot : slots) {
-      String joined = (stripFormatting(slot.name) + " " + stripFormatting(slot.lore) + " "
+      if (isLite121Slot(slot) || extractAnarchyNumber(slot) > 0) continue;
+      String name = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
+      String joined = (name + " " + stripFormatting(slot.lore) + " "
           + safe(slot.serverType) + " " + safe(slot.server)).toLowerCase(Locale.ROOT);
-      if ((joined.contains("лайт") || joined.contains("lite"))
-          && joined.contains("1.16")
-          && !joined.contains("1.20") && !joined.contains("1.21")
-          && !joined.contains("гриф") && !joined.contains("grief")) {
-        return slot;
+      if (joined.contains("1.20") || joined.contains("1.21")
+          || joined.contains("гриф") || joined.contains("grief")) {
+        continue;
+      }
+      if (joined.contains("лайт") || joined.contains("lite")) {
+        if (joined.contains("1.16")) return slot;
+        if (generic == null) generic = slot;
+      } else if (legacyVersionOnly == null && name.contains("1.16")) {
+        legacyVersionOnly = slot;
       }
     }
-    for (PlatformServices.ContainerSlot slot : slots) {
-      String joined = (stripFormatting(slot.name) + " " + stripFormatting(slot.lore) + " "
-          + safe(slot.serverType) + " " + safe(slot.server)).toLowerCase(Locale.ROOT);
-      if ((joined.contains("лайт") || joined.contains("lite"))
-          && !joined.contains("1.20") && !joined.contains("1.21")
-          && !joined.contains("гриф") && !joined.contains("grief")) {
-        return slot;
-      }
-    }
-    for (PlatformServices.ContainerSlot slot : slots) {
-      String joined = (stripFormatting(slot.name) + " " + stripFormatting(slot.lore) + " "
-          + safe(slot.serverType) + " " + safe(slot.server)).toLowerCase(Locale.ROOT);
-      if ((joined.contains("лайт") || joined.contains("lite"))
-          && !joined.contains("гриф") && !joined.contains("grief")) {
-        return slot;
-      }
-    }
-    for (PlatformServices.ContainerSlot slot : slots) {
-      String clean = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
-      if (clean.contains("1.16") && !clean.contains("гриф")) return slot;
-    }
-    return null;
+    return generic != null ? generic : legacyVersionOnly;
   }
 
   private static PlatformServices.ContainerSlot findCategorySlot(
@@ -1508,6 +1511,7 @@ public final class HwHelperManager {
       String cleanName = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
       String cleanLore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
       String srv = safe(slot.server).toLowerCase(Locale.ROOT);
+      if (!canUseAnarchyLabel(slot, cleanName, cleanLore)) continue;
       if (matchesExactAnarchyTag(cleanName, anka) || matchesExactAnarchyTag(srv, anka)
           || matchesExactAnarchyTag(cleanLore, anka)) {
         return slot;
@@ -1515,7 +1519,9 @@ public final class HwHelperManager {
     }
     for (PlatformServices.ContainerSlot slot : slots) {
       String cleanName = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
-      if (matchesServerStandaloneNumber(cleanName, anka)) return slot;
+      String cleanLore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
+      if (canUseAnarchyLabel(slot, cleanName, cleanLore)
+          && matchesServerStandaloneNumber(cleanName, anka)) return slot;
     }
     return null;
   }
@@ -1540,13 +1546,11 @@ public final class HwHelperManager {
   static boolean matchesExactAnarchyTag(String text, int anka) {
     if (text == null || text.isEmpty()) return false;
     if (text.contains("гриф") && !text.contains("лайт")) return false;
-    if (Pattern.compile("(?:#|№)\\s*" + anka + "(?!\\d)").matcher(text).find()) return true;
-    if (Pattern.compile("(?:lanarchy|lite)\\s*" + (anka == 1 ? "(?!\\d)" : anka + "(?!\\d)"))
-        .matcher(text)
-        .find()) {
-      return !text.contains("lanarchy") || anka != 1 || Pattern.compile("\\blanarchy\\b").matcher(text).find();
+    Matcher tag = Pattern.compile("(?:#|№)\\s*(" + anka + ")(?!\\d)").matcher(text);
+    while (tag.find()) {
+      if (!isRangeMatch(text, tag.start(1), tag.end(1))) return true;
     }
-    return false;
+    return legacyServerNumber(text) == anka;
   }
 
   static boolean matchesServerStandaloneNumber(String text, int anka) {
@@ -1559,6 +1563,10 @@ public final class HwHelperManager {
     }
     String scrubbed = text.replaceAll("\\d+\\.\\d+(?:\\.\\d+)?", " ")
         .replaceAll("\\d+\\s*/\\s*\\d+", " ");
-    return Pattern.compile("(?<!\\d)" + anka + "(?!\\d)").matcher(scrubbed).find();
+    Matcher number = Pattern.compile("(?<!\\d)" + anka + "(?!\\d)").matcher(scrubbed);
+    while (number.find()) {
+      if (!isRangeMatch(scrubbed, number.start(), number.end())) return true;
+    }
+    return false;
   }
 }

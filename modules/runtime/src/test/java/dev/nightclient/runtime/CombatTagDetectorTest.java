@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class CombatTagDetectorTest {
@@ -40,10 +41,59 @@ class CombatTagDetectorTest {
   }
 
   @Test
+  void liveBossBarUsesPulseSignalsAndTheFirstNumber() {
+    assertEquals(30, CombatTagDetector.parseLiveBossBar("§cРежим PVP - 30 секунд").remainingSeconds);
+    assertEquals(1, CombatTagDetector.parseLiveBossBar("PvP 01:15").remainingSeconds);
+    assertTrue(CombatTagDetector.parseLiveBossBar("ПвП").active);
+    assertEquals(-1, CombatTagDetector.parseLiveBossBar("PvP 0").remainingSeconds);
+    assertEquals(CombatTagDetector.DUEL_BOSS_BAR,
+        CombatTagDetector.parseLiveBossBar("§cДуэль против Steve"));
+    assertFalse(CombatTagDetector.parseLiveBossBar("Аирдроп · Осталось 30 секунд").active);
+  }
+
+  @Test
+  void ignoresBossBarsAboutEventsServerSettingsAndCompletedCombat() {
+    for (String title : new String[]{"§bPvP арена открыта", "PvP mode | Arena event",
+        "PvP включено", "PvP выключено", "PvP is enabled", "PvPShop: 15 секунд",
+        "PVP окончено, Вы снова можете выходить", "Режим PVP - 0 секунд",
+        "Режим PVP · 00:00", "Дуэль завершена", "Дуэль против Steve завершена", "Дуэль отменена",
+        "Дуэль · Наблюдение", "PvP очередь · 20 секунд", "[Ивент] PvP · 30 секунд",
+        "Реклама: PvP начнётся через 20 секунд", "PvP starts in 20 seconds"}) {
+      assertFalse(CombatTagDetector.parseLiveBossBar(title).active, title);
+      assertFalse(CombatTagDetector.parseBossBarText(title).active, title);
+    }
+    for (String title : new String[]{"Режим PVP - 30 секунд", "ПвП: 1 секунда",
+        "Дуэль против ArenaPlayer", "Дуэль против Eventful", "PvP 00:01"}) {
+      assertTrue(CombatTagDetector.parseLiveBossBar(title).active, title);
+      assertTrue(CombatTagDetector.parseBossBarText(title).active, title);
+    }
+  }
+
+  @Test
+  void bossBarModeGuardsTransferAliasesWithoutTakingOverOtherCommands() {
+    for (String command : new String[]{"/hub", "/an 28", "/an30", "/anarchy28", "/grief_3", "/limbo",
+        "/logout", "/lobby", "/РГИ", "/фт 28", "/пкшуа", "/дшьищ", "/дщпщге", "/дщиин"}) {
+      assertTrue(CombatTagDetector.isBossBarLeaveCommand(command), command);
+    }
+    for (String command : new String[]{"/lite", "/дшеу", "/lt23", "/де 23", "/lanarchy 28"}) {
+      assertTrue(CombatTagDetector.isHolyWorldTransferCommand(command), command);
+      assertFalse(CombatTagDetector.isBossBarLeaveCommand(command), command);
+    }
+    for (String command : new String[]{"/anvil", "/answer yes", "/announce", "/an-swap",
+        "/spawn", "/home", "/server", "/msg PvP /hub"}) {
+      assertFalse(CombatTagDetector.isBossBarLeaveCommand(command), command);
+      assertFalse(CombatTagDetector.isHolyWorldTransferCommand(command), command);
+    }
+  }
+
+  @Test
   void blocksLeaveAndRealmSwitchCommandsIncludingRussianLayoutTypos() {
     assertTrue(CombatTagDetector.isBlockedLeaveCommand("/hub"));
     assertTrue(CombatTagDetector.isBlockedLeaveCommand("/lobby"));
     assertTrue(CombatTagDetector.isBlockedLeaveCommand("/an12"));
+    assertTrue(CombatTagDetector.isBlockedLeaveCommand("/lt 23"));
+    assertTrue(CombatTagDetector.isBlockedLeaveCommand("/lt23"));
+    assertTrue(CombatTagDetector.isBlockedLeaveCommand("/де23"));
     assertTrue(CombatTagDetector.isBlockedLeaveCommand("/server anarchy3"));
     assertTrue(CombatTagDetector.isBlockedLeaveCommand("/spawn"));
     assertTrue(CombatTagDetector.isBlockedLeaveCommand("/essentials:home"));
@@ -55,6 +105,62 @@ class CombatTagDetectorTest {
     assertFalse(CombatTagDetector.isBlockedLeaveCommand("/msg Friend help"));
     assertFalse(CombatTagDetector.isBlockedLeaveCommand("/ec"));
     assertFalse(CombatTagDetector.isBlockedLeaveCommand("/heal"));
+    assertFalse(CombatTagDetector.isBlockedLeaveCommand("/lite"));
+  }
+
+  @Test
+  void followsHolyWorldBossBarReplacementAndExplicitEnd() {
+    String enter = "▶ Вы вошли в режим PVP!";
+    String leave = "▶ Вы вышли из режима PVP!";
+    String endOverlay = "▶ PVP окончено, Вы снова можете использовать команды и выходить из игры!";
+    CombatTagDetector.CombatMatch chat = CombatTagDetector.parseChatCombatText(enter);
+    assertTrue(chat.active);
+    assertTrue(CombatTagDetector.isCombatEndText(leave));
+    assertTrue(CombatTagDetector.isCombatEndText(endOverlay));
+    assertFalse(CombatTagDetector.parseBossBarText(endOverlay).active);
+    assertFalse(CombatTagDetector.isCombatEndText("[G] Player: " + leave));
+
+    CombatTagTracker tracker = new CombatTagTracker();
+    UUID sixSecondBar = UUID.fromString("14a153db-f6fa-4e19-8c79-bfa65e8b461f");
+    UUID fiveSecondBar = UUID.fromString("4f19d742-2e2a-4ea5-883d-a5965b992421");
+    CombatTagDetector.CombatMatch sixSeconds = CombatTagDetector.parseBossBarText("Режим PVP - 6 секунд");
+    CombatTagDetector.CombatMatch fiveSeconds = CombatTagDetector.parseBossBarText("Режим PVP - 5 секунд");
+    long start = 1_000_000_000L;
+    long replacement = start + 1_000_000_000L;
+    tracker.observeText(chat, 15, start);
+    tracker.observeBossBar(sixSecondBar, sixSeconds, start);
+    assertEquals(6, tracker.status(start).remainingSeconds);
+
+    tracker.observeBossBar(null, CombatTagDetector.CombatMatch.NONE, replacement);
+    assertTrue(tracker.status(replacement + 6_000_000L).active);
+    assertEquals(5, tracker.status(replacement + 6_000_000L).remainingSeconds);
+    tracker.observeBossBar(fiveSecondBar, fiveSeconds, replacement + 6_000_000L);
+    assertEquals(5, tracker.status(replacement + 6_000_000L).remainingSeconds);
+
+    tracker.endText();
+    tracker.observeBossBar(fiveSecondBar, fiveSeconds, replacement + 8_000_000L);
+    assertFalse(tracker.status(replacement + 8_000_000L).active);
+    tracker.observeBossBar(null, CombatTagDetector.CombatMatch.NONE, replacement + 9_000_000L);
+    tracker.observeBossBar(fiveSecondBar, fiveSeconds, replacement + 10_000_000L);
+    assertTrue(tracker.status(replacement + 10_000_000L).active);
+  }
+
+  @Test
+  void repeatedBossBarObservationsDoNotRestartTheTimer() {
+    CombatTagTracker tracker = new CombatTagTracker();
+    UUID bar = UUID.fromString("ead467a4-485f-4ed8-93e1-e7adc2cb1214");
+    CombatTagDetector.CombatMatch oneSecond = CombatTagDetector.parseBossBarText("Режим PVP - 1 секунд");
+    long start = 1_000_000_000L;
+    tracker.observeBossBar(bar, oneSecond, start);
+    tracker.observeBossBar(bar, oneSecond, start + 1_200_000_000L);
+    assertTrue(tracker.status(start + 1_200_000_000L).active);
+    assertEquals(-1, tracker.status(start + 1_200_000_000L).remainingSeconds);
+
+    long removed = start + 1_300_000_000L;
+    tracker.observeBossBar(null, CombatTagDetector.CombatMatch.NONE, removed);
+    tracker.observeBossBar(null, CombatTagDetector.CombatMatch.NONE, removed + 100_000_000L);
+    assertTrue(tracker.status(removed + 100_000_000L).active);
+    assertFalse(tracker.status(removed + 150_000_000L).active);
   }
 
   @Test
@@ -142,7 +248,7 @@ class CombatTagDetectorTest {
 
     guard.begin("disconnect", () -> executed[0]++, t0, 50, base);
     PendingLeaveGuard.Snapshot closedPause =
-        new PendingLeaveGuard.Snapshot(false, 20f, 0, 0L, 0L, 0L, 0L, 0L, false, false);
+        new PendingLeaveGuard.Snapshot(false, 20f, 0, 0L, 0L, 0L, 0L, 0L, false, true);
     assertEquals(PendingLeaveGuard.Outcome.CANCELLED, guard.poll(t0 + 50_000_000L, closedPause));
 
     guard.begin("disconnect", () -> executed[0]++, t0, 50, base);

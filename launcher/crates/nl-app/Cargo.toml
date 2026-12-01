@@ -21,6 +21,7 @@ nl-net.workspace = true
 nl-night.workspace = true
 nl-platform.workspace = true
 open.workspace = true
+openh264.workspace = true
 raw-window-handle = "0.6"
 rfd.workspace = true
 serde.workspace = true

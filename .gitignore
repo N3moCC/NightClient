@@ -13,7 +13,10 @@ native/nightclient-native/target/
 modules/platform/src/main/resources/assets/nightclient/natives/
 
 # Logs & compiled binaries
+/logs/
+/config/
 *.log
+*.log.gz
 *.class
 __pycache__/
 *.py[cod]

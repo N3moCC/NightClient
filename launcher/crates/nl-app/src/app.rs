@@ -1,8 +1,10 @@
 use crate::blur;
+use crate::discord_rpc::{DiscordRpcHandle, LauncherPresence};
 use crate::i18n::{I18nCatalog, LocaleMeta};
 use crate::icons::APP_ICON_PNG;
 use crate::markdown_view::{MdBlock, RemoteImage, extract_image_urls, parse_modrinth_markdown};
 use crate::theme::Palette;
+use crate::video_bg::{BackgroundVideoPlayer, HOME_BG_POSTER_WEBP};
 use crate::views;
 use iced::futures::SinkExt;
 use iced::widget::image;
@@ -37,7 +39,8 @@ use nl_night::{
     GitHubReleaseBundle, InstalledNcTheme, LauncherUpdateInfo, NightClientChannel,
     NightClientManifest, VisualsCompatibility, default_embedded_manifest,
     detect_duplicate_nightclient_jars, download_and_apply_launcher_update, evaluate_compatibility,
-    fetch_github_releases_bundle, install_nc_theme_file, list_installed_themes,
+    fetch_github_releases_bundle, find_cached_jar, has_nightclient_mod, install_mod_jar,
+    install_nc_theme_file, list_installed_themes, remove_all_nightclient_mods,
 };
 #[cfg(target_os = "linux")]
 use nl_platform::GpuPreference;
@@ -55,6 +58,7 @@ use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    Home,
     Workspace,
     Settings,
 }
@@ -231,7 +235,9 @@ pub enum Message {
 
     SelectPage(Page),
     SelectInstance(String),
+    SelectHomeInstance(String),
     SelectInstanceTab(InstanceTab),
+    ToggleHomeBgPaused,
     SidebarFilterChanged(String),
     CycleInstanceSort,
     RefreshAll,
@@ -387,6 +393,8 @@ pub enum Message {
     #[cfg(target_os = "linux")]
     ToggleMangohud(bool),
     ToggleMinimizeOnLaunch(bool),
+    ToggleDiscordRpc(bool),
+    ToggleHomeAnimatedBackground(bool),
     SetNightClientChannel(NightClientChannel),
     CheckLauncherUpdates(bool),
     GitHubReleasesLoaded {
@@ -443,7 +451,11 @@ pub struct App {
     pub i18n: I18nCatalog,
     pub palette: Palette,
     pub page: Page,
+    pub last_non_settings_page: Page,
     pub instance_tab: InstanceTab,
+    pub home_poster_handle: image::Handle,
+    pub home_bg_paused: bool,
+    pub home_video: BackgroundVideoPlayer,
 
     pub window_size: Size,
     pub corner_radius: f32,
@@ -470,6 +482,7 @@ pub struct App {
     dnd_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<smithay_clipboard::WaylandDndEvent>>>>,
     prepare_cancels: HashMap<String, CancellationToken>,
     running_pids: HashMap<String, u32>,
+    running_has_nightclient: HashSet<String>,
     pub running_started: HashMap<String, Instant>,
     user_stopped_flags: HashMap<String, Arc<AtomicBool>>,
     pub tick_now: Instant,
@@ -535,6 +548,7 @@ pub struct App {
     pub welcome: Option<WelcomeState>,
     pub toast: Option<Toast>,
     pub dragging_files: bool,
+    discord_rpc: DiscordRpcHandle,
 }
 
 impl App {
@@ -597,14 +611,22 @@ impl App {
             Arc::new(Mutex::new(Some(rx)))
         };
 
+        let home_animated = config.home_animated_background;
+        let home_poster_handle = image::Handle::from_bytes(HOME_BG_POSTER_WEBP);
+        let home_video = BackgroundVideoPlayer::spawn(!show_welcome && home_animated);
+
         let mut app = Self {
             paths,
             net,
             config,
             i18n,
             palette,
-            page: Page::Workspace,
+            page: Page::Home,
+            last_non_settings_page: Page::Home,
             instance_tab: InstanceTab::Mods,
+            home_poster_handle,
+            home_bg_paused: false,
+            home_video,
             window_size: Size::new(1120.0, 720.0),
             corner_radius: 12.0,
             is_maximized: false,
@@ -626,6 +648,7 @@ impl App {
             dnd_rx,
             prepare_cancels: HashMap::new(),
             running_pids: HashMap::new(),
+            running_has_nightclient: HashSet::new(),
             running_started: HashMap::new(),
             user_stopped_flags: HashMap::new(),
             tick_now: Instant::now(),
@@ -690,12 +713,14 @@ impl App {
             },
             toast: None,
             dragging_files: false,
+            discord_rpc: DiscordRpcHandle::spawn(None),
         };
 
         let mut tasks = Vec::new();
         instances.sort_by_key(|a| std::cmp::Reverse(a.config.last_played_at));
         app.instances = instances;
         app.sync_options_loader_draft();
+        app.sync_discord_rpc();
         tasks.push(app.spawn_refresh_selected_instance());
 
         tasks.push(blur::apply_window_blur(
@@ -1088,6 +1113,85 @@ impl App {
         )
     }
 
+    pub fn any_instance_running(&self) -> bool {
+        !self.running_pids.is_empty()
+            || self
+                .statuses
+                .values()
+                .any(|s| matches!(s, InstanceStatus::Running { .. }))
+    }
+
+    pub fn should_animate_home_bg(&self) -> bool {
+        self.page == Page::Home
+            && self.welcome.is_none()
+            && self.modal.is_none()
+            && !self.ms_login_busy
+            && self.config.home_animated_background
+            && !self.home_bg_paused
+            && !self.any_instance_running()
+    }
+
+    fn sync_home_video_playback(&mut self) {
+        self.home_video.set_playing(self.should_animate_home_bg());
+        if !self.config.home_animated_background {
+            self.home_video.clear_current_frame();
+        }
+    }
+
+    fn compute_discord_presence(&self) -> Option<LauncherPresence> {
+        if !self.config.discord_rpc_enabled {
+            return None;
+        }
+        let large_text = format!("NightClient Launcher v{}", self.launcher_version());
+        let start = Some(self.discord_rpc.session_start_sec());
+
+        if !self.running_has_nightclient.is_empty() {
+            return None;
+        }
+
+        if let Some(id) = self.running_pids.keys().next()
+            && let Some(inst) = self.instances.iter().find(|i| &i.config.id == id)
+        {
+            return Some(LauncherPresence {
+                details: format!("{} {}", self.tr("rpc.playing_mc"), inst.config.mc_version),
+                state: format!("{} · {}", inst.config.name, inst.config.loader.display_name()),
+                large_text,
+                start_timestamp_sec: start,
+            });
+        }
+
+        if let Some(id) = self.prepare_cancels.keys().next()
+            && let Some(inst) = self.instances.iter().find(|i| &i.config.id == id)
+        {
+            return Some(LauncherPresence {
+                details: format!("{} {}", self.tr("rpc.launching_mc"), inst.config.mc_version),
+                state: "NightClient Launcher".to_string(),
+                large_text,
+                start_timestamp_sec: start,
+            });
+        }
+
+        let details = match self.selected_instance() {
+            Some(inst) => format!("NightClient Launcher · MC {}", inst.config.mc_version),
+            None => "NightClient Launcher".to_string(),
+        };
+        let state = match self.page {
+            Page::Home => self.tr("rpc.browsing").to_string(),
+            Page::Workspace => self.tr("rpc.configuring").to_string(),
+            Page::Settings => self.tr("rpc.in_settings").to_string(),
+        };
+        Some(LauncherPresence {
+            details,
+            state,
+            large_text,
+            start_timestamp_sec: start,
+        })
+    }
+
+    fn sync_discord_rpc(&self) {
+        self.discord_rpc.update(self.compute_discord_presence());
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         let events = iced::event::listen_with(filter_system_event);
         let launch_stream = Subscription::run_with(
@@ -1104,12 +1208,7 @@ impl App {
             ));
         }
 
-        let any_running = !self.running_pids.is_empty()
-            || self
-                .statuses
-                .values()
-                .any(|s| matches!(s, InstanceStatus::Running { .. }));
-        if any_running {
+        if self.any_instance_running() {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
         }
         Subscription::batch(subs)
@@ -1120,6 +1219,13 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.update_inner(message);
+        self.sync_home_video_playback();
+        self.sync_discord_rpc();
+        task
+    }
+
+    fn update_inner(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::TitleBarPressed => {
                 let now = Instant::now();
@@ -1135,6 +1241,7 @@ impl App {
             }
             Message::MaximizeWindow => window::latest().and_then(window::toggle_maximize),
             Message::CloseWindow => {
+                self.discord_rpc.update(None);
                 if let Some(c) = self.ms_login_cancel.take() {
                     c.cancel();
                 }
@@ -1178,6 +1285,9 @@ impl App {
             Message::BlurApplied | Message::NoOp => Task::none(),
 
             Message::SelectPage(page) => {
+                if page != Page::Settings {
+                    self.last_non_settings_page = page;
+                }
                 self.page = page;
                 self.account_popover_open = false;
                 self.servers_popover_open = false;
@@ -1185,6 +1295,7 @@ impl App {
             }
             Message::SelectInstance(id) => {
                 self.page = Page::Workspace;
+                self.last_non_settings_page = Page::Workspace;
                 self.account_popover_open = false;
                 self.servers_popover_open = false;
                 self.selected_instance_id = Some(id.clone());
@@ -1209,6 +1320,19 @@ impl App {
                     ));
                 }
                 Task::batch(tasks)
+            }
+            Message::SelectHomeInstance(id) => {
+                self.account_popover_open = false;
+                self.servers_popover_open = false;
+                self.selected_instance_id = Some(id.clone());
+                self.config.selected_instance_id = Some(id);
+                self.persist_config();
+                self.sync_options_loader_draft();
+                self.spawn_refresh_selected_instance()
+            }
+            Message::ToggleHomeBgPaused => {
+                self.home_bg_paused = !self.home_bg_paused;
+                Task::none()
             }
             Message::SelectInstanceTab(tab) => {
                 self.instance_tab = tab;
@@ -1500,7 +1624,24 @@ impl App {
                     nightclient_enabled,
                 };
                 match create_instance(&self.paths, params) {
-                    Ok(rec) => {
+                    Ok(mut rec) => {
+                        if rec.config.nightclient_enabled {
+                            let local_override = std::env::var("NIGHTLAUNCHER_LOCAL_JAR")
+                                .ok()
+                                .filter(|s| !s.trim().is_empty())
+                                .map(PathBuf::from);
+                            if let Some(jar_path) = find_cached_jar(
+                                &self.paths,
+                                &self.night_manifest,
+                                self.config.nightclient_channel,
+                                &rec.config.mc_version,
+                                local_override.as_deref(),
+                            ) && let Ok(name) = install_mod_jar(&jar_path, &rec.dir, None)
+                            {
+                                rec.config.nightclient_managed_jar = Some(name);
+                                let _ = save_instance_config(&rec.dir, &rec.config);
+                            }
+                        }
                         let id = rec.config.id.clone();
                         self.instances.insert(0, rec);
                         self.sort_instances();
@@ -1508,6 +1649,7 @@ impl App {
                         self.config.selected_instance_id = Some(id);
                         self.modal = None;
                         self.page = Page::Workspace;
+                        self.last_non_settings_page = Page::Workspace;
                         self.persist_config();
                         self.sync_options_loader_draft();
                         self.show_toast(self.tr("toast.instance_created").to_string(), false);
@@ -1580,6 +1722,11 @@ impl App {
                     };
                     if loader != LoaderKind::Fabric {
                         inst.config.nightclient_enabled = false;
+                        remove_all_nightclient_mods(
+                            &inst.dir,
+                            inst.config.nightclient_managed_jar.as_deref(),
+                        );
+                        inst.config.nightclient_managed_jar = None;
                     }
                     if let Err(e) = switch_instance_loader(inst, loader, resolved) {
                         let msg = self.tr_fmt("toast.error_prefix", &[("err", &e.to_string())]);
@@ -1587,6 +1734,7 @@ impl App {
                     } else {
                         self.sync_options_loader_draft();
                         self.show_toast(self.tr("toast.loader_updated").to_string(), false);
+                        return self.spawn_refresh_selected_instance();
                     }
                 }
                 Task::none()
@@ -1799,11 +1947,37 @@ impl App {
                     .iter()
                     .find(|i| i.config.id == id)
                     .is_some_and(|i| self.is_visuals_eligible(i.config.loader, &i.config.mc_version));
+                let active = enabled && eligible;
+                let local_override = std::env::var("NIGHTLAUNCHER_LOCAL_JAR")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(PathBuf::from);
                 if let Some(inst) = self.instances.iter_mut().find(|i| i.config.id == id) {
-                    inst.config.nightclient_enabled = enabled && eligible;
+                    inst.config.nightclient_enabled = active;
+                    if active {
+                        if let Some(jar_path) = find_cached_jar(
+                            &self.paths,
+                            &self.night_manifest,
+                            self.config.nightclient_channel,
+                            &inst.config.mc_version,
+                            local_override.as_deref(),
+                        ) && let Ok(name) = install_mod_jar(
+                            &jar_path,
+                            &inst.dir,
+                            inst.config.nightclient_managed_jar.as_deref(),
+                        ) {
+                            inst.config.nightclient_managed_jar = Some(name);
+                        }
+                    } else {
+                        remove_all_nightclient_mods(
+                            &inst.dir,
+                            inst.config.nightclient_managed_jar.as_deref(),
+                        );
+                        inst.config.nightclient_managed_jar = None;
+                    }
                     let _ = save_instance_config(&inst.dir, &inst.config);
                 }
-                Task::none()
+                self.spawn_refresh_selected_instance()
             }
             Message::ToggleInstanceSharedProfile(id, shared) => {
                 if let Some(inst) = self.instances.iter_mut().find(|i| i.config.id == id) {
@@ -2011,6 +2185,21 @@ impl App {
                         LaunchEvent::Started { instance_id, pid } => {
                             self.prepare_cancels.remove(&instance_id);
                             self.running_pids.insert(instance_id.clone(), pid);
+                            if let Some(inst) = self.instances.iter().find(|i| i.config.id == instance_id) {
+                                let compat = evaluate_compatibility(
+                                    &self.night_manifest,
+                                    self.config.nightclient_channel,
+                                    &inst.config.mc_version,
+                                    inst.config.loader.id(),
+                                    inst.config.loader_version.as_deref(),
+                                );
+                                let has_nc = (inst.config.nightclient_enabled
+                                    && compat == VisualsCompatibility::Ready)
+                                    || has_nightclient_mod(&inst.dir);
+                                if has_nc {
+                                    self.running_has_nightclient.insert(instance_id.clone());
+                                }
+                            }
                             let now = Instant::now();
                             self.tick_now = now;
                             self.running_started.insert(instance_id.clone(), now);
@@ -2030,6 +2219,7 @@ impl App {
                         } => {
                             self.prepare_cancels.remove(&instance_id);
                             self.running_pids.remove(&instance_id);
+                            self.running_has_nightclient.remove(&instance_id);
                             self.running_started.remove(&instance_id);
                             self.user_stopped_flags.remove(&instance_id);
                             if let Some(inst) = self
@@ -2068,6 +2258,7 @@ impl App {
                         } => {
                             self.prepare_cancels.remove(&instance_id);
                             self.running_pids.remove(&instance_id);
+                            self.running_has_nightclient.remove(&instance_id);
                             self.running_started.remove(&instance_id);
                             self.user_stopped_flags.remove(&instance_id);
                             self.statuses.insert(instance_id, InstanceStatus::Idle);
@@ -3001,6 +3192,19 @@ impl App {
                 self.persist_config();
                 Task::none()
             }
+            Message::ToggleDiscordRpc(v) => {
+                self.config.discord_rpc_enabled = v;
+                self.persist_config();
+                Task::none()
+            }
+            Message::ToggleHomeAnimatedBackground(v) => {
+                self.config.home_animated_background = v;
+                if v {
+                    self.home_bg_paused = false;
+                }
+                self.persist_config();
+                Task::none()
+            }
             Message::SetNightClientChannel(ch) => {
                 self.config.nightclient_channel = ch;
                 self.persist_config();
@@ -3313,7 +3517,7 @@ impl App {
                     } else if self.browse_content_active {
                         return self.update(Message::SetBrowseModrinth(false));
                     } else if self.page == Page::Settings {
-                        self.page = Page::Workspace;
+                        self.page = self.last_non_settings_page;
                     }
                     Task::none()
                 }
@@ -3576,7 +3780,8 @@ impl App {
             }
             Message::WelcomeFinish => {
                 self.welcome = None;
-                self.page = Page::Workspace;
+                self.page = Page::Home;
+                self.last_non_settings_page = Page::Home;
                 if !self.config.onboarding_completed {
                     self.config.onboarding_completed = true;
                     self.persist_config();

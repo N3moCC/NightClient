@@ -116,12 +116,12 @@ public final class PendingLeaveGuard {
     if (!active) {
       return Outcome.IDLE;
     }
-    if (current.shiftBypassHeld) {
-      return Outcome.EXECUTE;
-    }
     if (!current.screenStillValid) {
       clear();
       return Outcome.CANCELLED;
+    }
+    if (current.shiftBypassHeld) {
+      return Outcome.EXECUTE;
     }
     boolean freshNonPvp =
         current.lastConfirmedNonPvpNanos >= startNanos

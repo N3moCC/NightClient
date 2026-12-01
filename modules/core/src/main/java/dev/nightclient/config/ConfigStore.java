@@ -240,7 +240,6 @@ public final class ConfigStore implements AutoCloseable {
     if (s == null) return;
     if (s.atmosphere == null) s.atmosphere = new Settings.Atmosphere();
     if ("japan".equals(s.atmosphere.mode)) s.atmosphere.mode = "sakura";
-    else if ("halloween".equals(s.atmosphere.mode)) s.atmosphere.mode = "mystic";
 
     JsonObject atmo = object(object, "atmosphere");
     if (atmo == null) return;
@@ -252,25 +251,6 @@ public final class ConfigStore implements AutoCloseable {
     if (!atmo.has("sakuraSky") && object(atmo, "japanSky") != null)
       s.atmosphere.sakuraSky =
           gson.fromJson(atmo.get("japanSky"), Settings.Atmosphere.SakuraSky.class);
-
-    if (!atmo.has("mysticSky") && object(atmo, "halloweenSky") != null)
-      s.atmosphere.mysticSky =
-          gson.fromJson(atmo.get("halloweenSky"), Settings.Atmosphere.MysticSky.class);
-    if (!atmo.has("mysticFog") && object(atmo, "halloweenFog") != null)
-      s.atmosphere.mysticFog =
-          gson.fromJson(atmo.get("halloweenFog"), Settings.Atmosphere.MysticFog.class);
-    if (!atmo.has("mysticWorld") && object(atmo, "halloweenWorld") != null)
-      s.atmosphere.mysticWorld =
-          gson.fromJson(atmo.get("halloweenWorld"), Settings.Atmosphere.MysticWorld.class);
-    if (!atmo.has("mysticLens") && object(atmo, "halloweenLens") != null)
-      s.atmosphere.mysticLens =
-          gson.fromJson(atmo.get("halloweenLens"), Settings.Atmosphere.MysticLens.class);
-    if (!atmo.has("mysticLife") && object(atmo, "halloweenLife") != null)
-      s.atmosphere.mysticLife =
-          gson.fromJson(atmo.get("halloweenLife"), Settings.Atmosphere.MysticLife.class);
-    if (!atmo.has("mysticWind") && object(atmo, "halloweenWind") != null)
-      s.atmosphere.mysticWind =
-          gson.fromJson(atmo.get("halloweenWind"), Settings.Atmosphere.MysticWind.class);
   }
 
   private static JsonObject object(JsonObject parent, String key) {

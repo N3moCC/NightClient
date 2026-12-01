@@ -68,6 +68,8 @@ public final class Settings {
   public Atmosphere atmosphere = new Atmosphere();
   public WavyCapes wavyCapes = new WavyCapes();
   public AccountSwitcher accountSwitcher = new AccountSwitcher();
+  public Music music = new Music();
+  public DiscordRpc discordRpc = new DiscordRpc();
   public SoundControl soundControl = new SoundControl();
   public EffectAlert effectAlert = new EffectAlert();
   public TapeMouse tapeMouse = new TapeMouse();
@@ -127,14 +129,14 @@ public final class Settings {
   }
 
   public static final class Hud {
-    public int layoutOrder;
+    public int layoutOrder = 35;
     public boolean enabled = true;
     public float opacity = 1;
-    public float scale = 1;
-    public float anchorX = 1;
+    public float scale = 0.85818136f;
+    public float anchorX = 0;
     public float anchorY = 0;
-    public float offsetX = -20;
-    public float offsetY = 90;
+    public float offsetX = 0;
+    public float offsetY = 191.46875f;
     public float width = 148;
     public float spacing = 7;
     public int maxVisible = 8;
@@ -175,11 +177,14 @@ public final class Settings {
     public boolean durability = true;
 
     public Inventory() {
+      layoutOrder = 30;
+      scale = 0.76730776f;
       width = 198;
-      anchorX = 1;
+      height = 80;
+      anchorX = 0.5f;
       anchorY = 1;
-      offsetX = -20;
-      offsetY = -54;
+      offsetX = 0;
+      offsetY = -63.291016f;
     }
   }
 
@@ -188,10 +193,12 @@ public final class Settings {
     public boolean showDistance = false;
 
     public Tnt() {
-      anchorX = 0;
+      layoutOrder = 5;
+      scale = 0.9173077f;
+      anchorX = 0.5f;
       anchorY = 0;
-      offsetX = 20;
-      offsetY = 90;
+      offsetX = 0;
+      offsetY = 0;
       width = 168;
       height = 96;
     }
@@ -239,14 +246,14 @@ public final class Settings {
   }
 
   public static final class Zoom {
-    public boolean enabled = false;
+    public boolean enabled = true;
     public float factor = 3;
     public boolean smooth = true;
     public boolean scroll = true;
   }
 
   public static final class Protect {
-    public boolean enabled = false;
+    public boolean enabled = true;
     public boolean hideNickname = true;
     public boolean maskPasswords = true;
     public String replacement = "NightProtect";
@@ -256,15 +263,18 @@ public final class Settings {
 
   public static final class Armor extends Panel {
     public boolean horizontal = true, durability = true, percent = false, names = false;
-    public String style = "visual";
+    public String style = "minecraft";
     public String durabilityStyle = "auto";
-    public String durabilityPosition = "below";
+    public String durabilityPosition = "above";
 
     public Armor() {
-      anchorX = 0;
+      enabled = true;
+      layoutOrder = 24;
+      scale = 1;
+      anchorX = 1;
       anchorY = 1;
-      offsetX = 20;
-      offsetY = -56;
+      offsetX = 0;
+      offsetY = 0;
       width = 128;
       height = 50;
     }
@@ -277,17 +287,19 @@ public final class Settings {
     public String format = "list";
 
     public Potions() {
-      anchorX = 0;
+      layoutOrder = 25;
+      scale = 0.9730009f;
+      anchorX = 1;
       anchorY = 0;
-      offsetX = 20;
-      offsetY = 196;
+      offsetX = -87.34f;
+      offsetY = 0;
       width = 148;
       height = 160;
     }
   }
 
   public static final class Food {
-    public boolean enabled = false;
+    public boolean enabled = true;
   }
 
   public static final class Target extends Panel {
@@ -296,21 +308,23 @@ public final class Settings {
     public boolean absorption = true, distance = true;
 
     public Target() {
+      layoutOrder = 44;
+      scale = 0.98274916f;
       anchorX = .5f;
       anchorY = .5f;
       offsetX = 0;
-      offsetY = 64;
+      offsetY = 102.99281f;
       width = 115;
       height = 36;
     }
   }
 
   public static final class CommandFix {
-    public boolean enabled = false;
+    public boolean enabled = true;
   }
 
   public static final class ItemScroller {
-    public boolean enabled = false;
+    public boolean enabled = true;
     public boolean dragMatching = true;
     public boolean dragOnlyMatching = false;
     public int dragCooldownMs = 0;
@@ -428,12 +442,12 @@ public final class Settings {
   }
 
   public static final class LowFire {
-    public boolean enabled = false, hidden = false;
+    public boolean enabled = true, hidden = false;
     public float offsetY = .45f;
   }
 
   public static final class NoRender {
-    public boolean enabled = false;
+    public boolean enabled = true;
     public boolean fire = true;
     public boolean hideFire = false;
     public float fireOffset = .45f;
@@ -442,14 +456,14 @@ public final class Settings {
     public boolean pumpkin = true;
     public boolean powderSnow = true;
     public boolean blockOverlay = true;
-    public boolean portal = false;
+    public boolean portal = true;
     public boolean nausea = true;
-    public boolean vignette = false;
-    public boolean bossBar = false;
+    public boolean vignette = true;
+    public boolean bossBar = true;
     public boolean waterOverlay = true;
-    public boolean waterFog = false;
-    public boolean lavaFog = false;
-    public boolean weather = false;
+    public boolean waterFog = true;
+    public boolean lavaFog = true;
+    public boolean weather = true;
   }
 
   public static final class ItemPhysics {
@@ -459,21 +473,21 @@ public final class Settings {
   }
 
   public static final class FullBright {
-    public boolean enabled = false;
+    public boolean enabled = true;
     public float strength = 1;
   }
 
   public static final class MainLeftFix {
-    public boolean enabled = false;
+    public boolean enabled = true;
   }
 
   public static final class OwnNametag {
-    public boolean enabled = false;
+    public boolean enabled = true;
   }
 
   public static final class InvisibleArmorNametag {
-    public boolean enabled = false;
-    public boolean hitbox = false;
+    public boolean enabled = true;
+    public boolean hitbox = true;
   }
 
   public static final class Tweaksy {
@@ -490,6 +504,7 @@ public final class Settings {
     public boolean enabled = false;
     public String profile = "performance";
     public boolean autoCompatibility = true;
+    public boolean renderProfiler = false;
     public boolean undergroundCaveCulling = true;
     public boolean retainedTerrainCache = true;
     public boolean leafCulling = true;
@@ -645,7 +660,7 @@ public final class Settings {
     public boolean enabled = false;
     public boolean crits = true;
     public boolean icons = true;
-    public float scale = 1.0f;
+    public float scale = 2.0f;
     public float duration = 1.2f;
     public String colorMode = "dynamic";
     public int color = 0xffff4c4c;
@@ -659,10 +674,12 @@ public final class Settings {
     public String font = "minecraft";
 
     public Scoreboard() {
+      layoutOrder = 32;
+      scale = 0.94999933f;
       anchorX = 1;
       anchorY = .5f;
-      offsetX = -10;
-      offsetY = 0;
+      offsetX = 0;
+      offsetY = -34.3916f;
       width = 140;
       height = 120;
     }
@@ -675,10 +692,12 @@ public final class Settings {
     public boolean background = true;
 
     public Keystrokes() {
+      layoutOrder = 8;
+      scale = 0.6985047f;
       anchorX = 0;
       anchorY = 0;
-      offsetX = 20;
-      offsetY = 20;
+      offsetX = 0;
+      offsetY = 269.67578f;
       width = 80;
       height = 70;
     }
@@ -688,10 +707,12 @@ public final class Settings {
     public boolean background = true;
 
     public Coordinates() {
+      layoutOrder = 41;
+      scale = 0.9173077f;
       anchorX = 0;
       anchorY = 1;
-      offsetX = 10;
-      offsetY = -10;
+      offsetX = 0;
+      offsetY = -136.23633f;
       width = 160;
       height = 24;
     }
@@ -703,12 +724,14 @@ public final class Settings {
 
     public Fps() {
       enabled = false;
+      layoutOrder = 40;
+      scale = 0.6130545f;
       width = 84;
       height = 20;
       anchorX = 0;
       anchorY = 0;
-      offsetX = 12;
-      offsetY = 38;
+      offsetX = 116;
+      offsetY = 0;
       opacity = 1;
     }
   }
@@ -719,10 +742,12 @@ public final class Settings {
     public boolean background = true;
 
     public Ping() {
+      layoutOrder = 18;
+      scale = 0.7064995f;
       anchorX = 1;
       anchorY = 0;
-      offsetX = -10;
-      offsetY = 10;
+      offsetX = 0;
+      offsetY = 0;
       width = 60;
       height = 20;
     }
@@ -761,6 +786,7 @@ public final class Settings {
     public boolean stun = true;
     public boolean explosiveTrap = true;
     public boolean trap = true;
+    public boolean snowball = true;
     public boolean jakeLuminaire = true;
     public boolean drillHelper = true;
     public int idleColor = 0xff38bdf8;
@@ -798,11 +824,11 @@ public final class Settings {
   }
 
   public static final class PlayerHealth {
-    public boolean enabled = false;
-    public String style = "pill";
+    public boolean enabled = true;
+    public String style = "hearts";
     public float height = 0.45f;
     public float scale = 1.0f;
-    public boolean showInvisible = false;
+    public boolean showInvisible = true;
     public boolean showAbsorption = true;
     public boolean showEnchanted = true;
     public int maxDistance = 64;
@@ -819,46 +845,52 @@ public final class Settings {
   }
 
   public static final class PlayerPing {
-    public boolean enabled = false;
+    public boolean enabled = true;
     public boolean inWorld = true;
-    public boolean inTab = false;
+    public boolean inTab = true;
     public boolean tabKeepBars = false;
-    public String style = "badge";
+    public String style = "text";
     public boolean colored = true;
-    public boolean showSelf = false;
+    public boolean showSelf = true;
     public boolean showInvisible = false;
-    public float height = 0.14f;
+    public float height = 0.0f;
     public float scale = 1.0f;
     public int maxDistance = 64;
   }
 
   public static final class SafeCtLeave {
-    public boolean enabled = false;
+    public boolean enabled = true;
+    public String mode = "bossbar";
     public boolean blockDisconnect = true;
     public boolean confirmDisconnect = true;
     public boolean blockWindowClose = true;
     public boolean blockCommands = true;
+    public boolean blockCommandsOutsideCombat = false;
     public boolean shiftBypass = true;
     public boolean detectPvpHits = true;
     public boolean dangerGuard = true;
     public float dangerRadius = 6.5f;
     public int fallbackSeconds = 15;
     public boolean showBanner = true;
+
+    public boolean isExtended() {
+      return "extended".equals(mode);
+    }
   }
 
   public static final class CursorFix {
-    public boolean enabled = false;
+    public boolean enabled = true;
   }
 
   public static final class SoundControl {
-    public boolean enabled = false;
-    public boolean muteBlocks = true;
+    public boolean enabled = true;
+    public boolean muteBlocks = false;
     public List<String> mutedBlocks = new ArrayList<String>();
     public float blockVolume = 0.0f;
-    public boolean filterStep = true;
-    public boolean filterBreak = true;
-    public boolean filterPlace = true;
-    public boolean filterHit = true;
+    public boolean filterStep = false;
+    public boolean filterBreak = false;
+    public boolean filterPlace = false;
+    public boolean filterHit = false;
     public boolean customTnt = false;
     public String tntFusePreset = "note_pling";
     public String tntExplodePreset = "vanilla";
@@ -869,7 +901,7 @@ public final class Settings {
     public float tntPitch = 1.35f;
     public boolean tntCountdownTicks = true;
     public boolean chatMention = true;
-    public String mentionPreset = "note_pling";
+    public String mentionPreset = "chime";
     public float mentionVolume = 1.0f;
     public float mentionPitch = 1.25f;
     public String mentionKeywords = "";
@@ -1030,10 +1062,11 @@ public final class Settings {
     public boolean hideSignatureBar = true;
 
     public BetterChat() {
+      layoutOrder = 1;
       anchorX = 0f;
       anchorY = 1f;
-      offsetX = 4f;
-      offsetY = -40f;
+      offsetX = 0f;
+      offsetY = 0f;
       width = 240f;
       height = 96f;
       scale = 1.0f;
@@ -1133,7 +1166,7 @@ public final class Settings {
     public boolean lockNorth = false;
     public boolean terrainShading = true;
     public String reliefStyle = "classic";
-    public float reliefStrength = 1.35f;
+    public float reliefStrength = 3.0f;
     public boolean biomeColors = true;
     public boolean blockLight = true;
     public boolean chunkGrid = false;
@@ -1141,7 +1174,7 @@ public final class Settings {
     public boolean showCoords = true;
     public boolean showWaypoints = true;
     public boolean offscreenWaypoints = true;
-    public String arrowStyle = "classic";
+    public String arrowStyle = "head";
     public float arrowScale = 1.0f;
     public int arrowColor = 0xffffffff;
     public String enlargeMode = "hold";
@@ -1168,11 +1201,12 @@ public final class Settings {
     public float frameOpacity = 0.85f;
 
     public Minimap() {
-      enabled = false;
+      enabled = true;
+      layoutOrder = 1;
       anchorX = 0f;
       anchorY = 0f;
-      offsetX = 10f;
-      offsetY = 10f;
+      offsetX = 0f;
+      offsetY = 0f;
       width = 116f;
       height = 132f;
       scale = 1.0f;
@@ -1231,6 +1265,40 @@ public final class Settings {
     public boolean armorHideVanilla = true;
     public int armorColor = 0xff38bdf8;
     public float armorScale = 1.0f;
+
+    public boolean spheresEnabled = false;
+    public String selectedSphere = dev.nightclient.cosmetics.HwSpheres.DEFAULT_SELECTED;
+    public Map<String, Boolean> sphereEnabled = defaultSphereEnabledMap();
+    public Map<String, String> sphereCustomPaths = new LinkedHashMap<String, String>();
+    public float sphereScale = 1.0f;
+    public float sphereGlow = 1.0f;
+    public boolean sphereFirstPerson = true;
+    public boolean sphereThirdPerson = true;
+    public boolean sphereInventory = false;
+    public boolean sphereOffhandOnHand = true;
+    public boolean sphereHandForVanilla = false;
+    public boolean sphereFloatAnim = true;
+
+    public static Map<String, Boolean> defaultSphereEnabledMap() {
+      Map<String, Boolean> map = new LinkedHashMap<String, Boolean>();
+      for (dev.nightclient.cosmetics.HwSpheres.Sphere s : dev.nightclient.cosmetics.HwSpheres.all()) {
+        map.put(s.id, Boolean.TRUE);
+      }
+      return map;
+    }
+
+    public boolean isSphereEnabled(String id) {
+      if (id == null) return false;
+      if (sphereEnabled == null) return true;
+      Boolean v = sphereEnabled.get(id);
+      return v == null || v.booleanValue();
+    }
+
+    public String customSpherePath(String id) {
+      if (id == null || sphereCustomPaths == null) return "";
+      String p = sphereCustomPaths.get(id);
+      return p == null ? "" : p.trim();
+    }
   }
 
   public static final class Atmosphere {
@@ -1249,7 +1317,6 @@ public final class Settings {
     public float haze = 50f;
     public float grade = 70f;
     public float vignette = 40f;
-    public String quality = "medium";
 
     public SnowCover snowCover = new SnowCover();
     public Snowfall snowfall = new Snowfall();
@@ -1260,24 +1327,23 @@ public final class Settings {
     public AutumnGround autumnGround = new AutumnGround();
     public AutumnAir autumnAir = new AutumnAir();
     public AutumnSky autumnSky = new AutumnSky();
-    public MysticSky mysticSky = new MysticSky();
-    public MysticFog mysticFog = new MysticFog();
-    public MysticWorld mysticWorld = new MysticWorld();
-    public MysticLens mysticLens = new MysticLens();
-    public MysticLife mysticLife = new MysticLife();
-    public MysticWind mysticWind = new MysticWind();
 
     public static final class SnowCover {
+      public boolean cornerFrost = true;
       public float frost = 40f;
-      public float shelter = 10f;
+      public float shelter = 15f;
       public float coldShadows = 60f;
-      public float drifts = 50f;
-      public float thickness = 50f;
-      public float texture = 50f;
+      public float drifts = 65f;
+      public float thickness = 65f;
+      public float texture = 55f;
       public float sparkle = 50f;
-      public float leaves = 60f;
+      public float leaves = 85f;
+      public float footprints = 85f;
+      public float entities = 65f;
+      public float warmMelt = 80f;
       public float ice = 85f;
       public float cloudShadows = 30f;
+      public boolean playerSnow = true;
       public boolean daytime = true;
     }
 
@@ -1340,60 +1406,6 @@ public final class Settings {
       public float mist = 35f;
       public float sunHeight = 17f;
       public float sunRays = 60f;
-    }
-
-    public static final class MysticSky {
-      public boolean moon = true;
-      public int moonColor = 0xfff3e6cc;
-      public float moonSize = 100f;
-      public float moonHeight = 18f;
-      public float halo = 40f;
-      public float moonRays = 45f;
-      public float stars = 50f;
-      public float meteors = 30f;
-      public float clouds = 45f;
-      public float cloudShadows = 60f;
-      public float lightning = 20f;
-      public float silhouettes = 60f;
-    }
-
-    public static final class MysticFog {
-      public float groundFog = 55f;
-      public float fogHeight = 2.0f;
-      public float fogTendrils = 50f;
-      public int fogColor = 0xff59667a;
-    }
-
-    public static final class MysticWorld {
-      public boolean alwaysNight = true;
-      public float moonlight = 100f;
-      public float coldShadows = 65f;
-      public float blueNight = 60f;
-      public float wither = 70f;
-      public float wetness = 45f;
-      public float puddles = 40f;
-      public float reflections = 70f;
-    }
-
-    public static final class MysticLens {
-      public float bokeh = 30f;
-      public float grain = 50f;
-    }
-
-    public static final class MysticLife {
-      public float bats = 40f;
-      public float batColony = 35f;
-      public boolean wisps = true;
-      public int wispsColor = 0xff8ce6ff;
-      public int wispCount = 3;
-      public float webs = 35f;
-      public float ghosts = 35f;
-    }
-
-    public static final class MysticWind {
-      public float gusts = 50f;
-      public float skitter = 50f;
-      public float leafSize = 100f;
     }
   }
 
@@ -1507,7 +1519,7 @@ public final class Settings {
 
   public static final class AccountSwitcher {
     public boolean enabled = true;
-    public String layout = "modern";
+    public String layout = "classic";
     public boolean titleScreen = true;
     public boolean multiplayerScreen = true;
     public String titlePosition = "auto";
@@ -1515,6 +1527,48 @@ public final class Settings {
     public String overlayPosition = "topLeft";
     public boolean closeOnSwitch = false;
     public boolean hideAltsInProtect = true;
+  }
+
+  public static final class DiscordRpc {
+    public boolean enabled = true;
+    public boolean showServer = true;
+    public boolean showMusic = true;
+    public boolean showTimestamp = true;
+    public boolean showButtons = true;
+  }
+
+  public static final class Music extends Panel {
+    public boolean tabEnabled = true;
+    public boolean sidebarMiniPlayer = true;
+    public String hudStyle = "island";
+    public boolean hideWhenIdle = true;
+    public boolean showArtwork = true;
+    public boolean showVisualizer = true;
+    public boolean ambientGlow = true;
+    public boolean showProgress = true;
+    public boolean islandAutoExpand = true;
+    public float volume = 0.65f;
+    public String repeatMode = "off";
+    public boolean autoRadio = true;
+    public boolean shuffle = false;
+    public boolean popoutOpen = false;
+    public boolean popoutCollapsed = false;
+    public float popoutX = 0.56f;
+    public float popoutY = 0.12f;
+    public float popoutWidth = 372f;
+    public float popoutHeight = 428f;
+
+    public Music() {
+      enabled = true;
+      anchorX = 0.5f;
+      anchorY = 0.0f;
+      offsetX = 0.0f;
+      offsetY = 10.0f;
+      width = 186f;
+      height = 50f;
+      scale = 1.0f;
+      opacity = 1.0f;
+    }
   }
 
   private static float finite(float v, float fallback, float min, float max) {
@@ -1735,6 +1789,8 @@ public final class Settings {
       opacity = betterChat.opacity;
     else if ("minimap".equals(id))
       opacity = minimap.opacity;
+    else if ("music".equals(id))
+      opacity = music.opacity;
     if (opacity >= 1) return resolved;
     Theme local = resolved.copy();
     local.backgroundOpacity *= Math.max(0, opacity);
@@ -1976,6 +2032,27 @@ public final class Settings {
       cosmetics.armorTrigger = "always";
     cosmetics.armorColor = opaque(cosmetics.armorColor, 0xff38bdf8);
     cosmetics.armorScale = finite(cosmetics.armorScale, 1.0f, 0.5f, 1.8f);
+
+    cosmetics.selectedSphere = cleanCosmeticValue(cosmetics.selectedSphere, 64);
+    if (dev.nightclient.cosmetics.HwSpheres.byId(cosmetics.selectedSphere) == null) {
+      cosmetics.selectedSphere = dev.nightclient.cosmetics.HwSpheres.DEFAULT_SELECTED;
+    }
+    Map<String, Boolean> cleanSphereEnabled = new LinkedHashMap<String, Boolean>();
+    for (dev.nightclient.cosmetics.HwSpheres.Sphere sp : dev.nightclient.cosmetics.HwSpheres.all()) {
+      Boolean existing = cosmetics.sphereEnabled == null ? null : cosmetics.sphereEnabled.get(sp.id);
+      cleanSphereEnabled.put(sp.id, existing == null ? Boolean.TRUE : existing);
+    }
+    cosmetics.sphereEnabled = cleanSphereEnabled;
+    Map<String, String> cleanSpherePaths = new LinkedHashMap<String, String>();
+    if (cosmetics.sphereCustomPaths != null) {
+      for (dev.nightclient.cosmetics.HwSpheres.Sphere sp : dev.nightclient.cosmetics.HwSpheres.all()) {
+        String p = cleanCosmeticValue(cosmetics.sphereCustomPaths.get(sp.id), 1024);
+        if (!p.isEmpty()) cleanSpherePaths.put(sp.id, p);
+      }
+    }
+    cosmetics.sphereCustomPaths = cleanSpherePaths;
+    cosmetics.sphereScale = finite(cosmetics.sphereScale, 1.0f, 0.4f, 1.8f);
+    cosmetics.sphereGlow = finite(cosmetics.sphereGlow, 1.0f, 0.0f, 2.0f);
     if (worldTime == null) worldTime = new WorldTime();
     if (!"off".equals(worldTime.time) && !"day".equals(worldTime.time)
         && !"night".equals(worldTime.time))
@@ -1998,6 +2075,9 @@ public final class Settings {
     validateTooltips(tooltips);
     if (minimap == null) minimap = new Minimap();
     validateMinimap(minimap);
+    if (music == null) music = new Music();
+    validateMusic(music);
+    if (discordRpc == null) discordRpc = new DiscordRpc();
     if (worldMap == null) worldMap = new WorldMap();
     validateWorldMap(worldMap);
     if (atmosphere == null) atmosphere = new Atmosphere();
@@ -2227,6 +2307,18 @@ public final class Settings {
   private static void validateWorldMap(WorldMap wm) {
   }
 
+  private static void validateMusic(Music m) {
+    validatePanel(m, 186f, 50f);
+    m.scale = finite(m.scale, 1.0f, 0.6f, 2.0f);
+    if (!"card".equals(m.hudStyle)) m.hudStyle = "island";
+    m.volume = finite(m.volume, 0.65f, 0.0f, 1.0f);
+    if (!"one".equals(m.repeatMode) && !"all".equals(m.repeatMode)) m.repeatMode = "off";
+    m.popoutX = finite(m.popoutX, 0.56f, 0.0f, 1.0f);
+    m.popoutY = finite(m.popoutY, 0.12f, 0.0f, 1.0f);
+    m.popoutWidth = finite(m.popoutWidth, 372f, 250f, 920f);
+    m.popoutHeight = finite(m.popoutHeight, 428f, 132f, 760f);
+  }
+
   private static void validatePlayerPing(PlayerPing pingCfg) {
     if (!"text".equals(pingCfg.style)) pingCfg.style = "badge";
     pingCfg.height = finite(pingCfg.height, 0.14f, -0.5f, 1.5f);
@@ -2235,6 +2327,7 @@ public final class Settings {
   }
 
   private static void validateSafeCtLeave(SafeCtLeave ct) {
+    if (!ct.isExtended()) ct.mode = "bossbar";
     ct.fallbackSeconds = Math.max(5, Math.min(30, ct.fallbackSeconds));
     ct.dangerRadius = finite(ct.dangerRadius, 6.5f, 3.0f, 16.0f);
   }
@@ -2275,9 +2368,7 @@ public final class Settings {
 
   private static void validateAtmosphere(Atmosphere a) {
     if ("japan".equals(a.mode)) a.mode = "sakura";
-    else if ("halloween".equals(a.mode)) a.mode = "mystic";
-    if (!Arrays.asList("dawn", "dust", "snow", "sakura", "autumn", "fireflies", "mystic")
-             .contains(a.mode))
+    if (!Arrays.asList("dawn", "snow", "sakura", "autumn").contains(a.mode))
       a.mode = "dawn";
     a.density = finite(a.density, 0.35f, 0.05f, 0.80f);
     a.scatterHeight = finite(a.scatterHeight, 76f, 60f, 120f);
@@ -2291,17 +2382,19 @@ public final class Settings {
     a.haze = finite(a.haze, 50f, 0f, 100f);
     a.grade = finite(a.grade, 70f, 0f, 100f);
     a.vignette = finite(a.vignette, 40f, 0f, 100f);
-    if (!Arrays.asList("low", "medium", "high").contains(a.quality)) a.quality = "medium";
 
     if (a.snowCover == null) a.snowCover = new Atmosphere.SnowCover();
     a.snowCover.frost = finite(a.snowCover.frost, 40f, 0f, 100f);
-    a.snowCover.shelter = finite(a.snowCover.shelter, 10f, 0f, 100f);
+    a.snowCover.shelter = finite(a.snowCover.shelter, 15f, 0f, 100f);
     a.snowCover.coldShadows = finite(a.snowCover.coldShadows, 60f, 0f, 100f);
-    a.snowCover.drifts = finite(a.snowCover.drifts, 50f, 0f, 100f);
-    a.snowCover.thickness = finite(a.snowCover.thickness, 50f, 0f, 100f);
-    a.snowCover.texture = finite(a.snowCover.texture, 50f, 0f, 100f);
+    a.snowCover.drifts = finite(a.snowCover.drifts, 65f, 0f, 100f);
+    a.snowCover.thickness = finite(a.snowCover.thickness, 65f, 0f, 100f);
+    a.snowCover.texture = finite(a.snowCover.texture, 55f, 0f, 100f);
     a.snowCover.sparkle = finite(a.snowCover.sparkle, 50f, 0f, 100f);
-    a.snowCover.leaves = finite(a.snowCover.leaves, 60f, 0f, 100f);
+    a.snowCover.leaves = finite(a.snowCover.leaves, 85f, 0f, 100f);
+    a.snowCover.footprints = finite(a.snowCover.footprints, 85f, 0f, 100f);
+    a.snowCover.entities = finite(a.snowCover.entities, 65f, 0f, 100f);
+    a.snowCover.warmMelt = finite(a.snowCover.warmMelt, 80f, 0f, 100f);
     a.snowCover.ice = finite(a.snowCover.ice, 85f, 0f, 100f);
     a.snowCover.cloudShadows = finite(a.snowCover.cloudShadows, 30f, 0f, 100f);
 
@@ -2352,51 +2445,6 @@ public final class Settings {
     a.autumnSky.mist = finite(a.autumnSky.mist, 35f, 0f, 100f);
     a.autumnSky.sunHeight = finite(a.autumnSky.sunHeight, 17f, 5f, 35f);
     a.autumnSky.sunRays = finite(a.autumnSky.sunRays, 60f, 0f, 100f);
-
-    if (a.mysticSky == null) a.mysticSky = new Atmosphere.MysticSky();
-    a.mysticSky.moonColor = opaque(a.mysticSky.moonColor, 0xfff3e6cc);
-    a.mysticSky.moonSize = finite(a.mysticSky.moonSize, 100f, 40f, 250f);
-    a.mysticSky.moonHeight = finite(a.mysticSky.moonHeight, 18f, 6f, 60f);
-    a.mysticSky.halo = finite(a.mysticSky.halo, 40f, 0f, 100f);
-    a.mysticSky.moonRays = finite(a.mysticSky.moonRays, 45f, 0f, 100f);
-    a.mysticSky.stars = finite(a.mysticSky.stars, 50f, 0f, 100f);
-    a.mysticSky.meteors = finite(a.mysticSky.meteors, 30f, 0f, 100f);
-    a.mysticSky.clouds = finite(a.mysticSky.clouds, 45f, 0f, 100f);
-    a.mysticSky.cloudShadows = finite(a.mysticSky.cloudShadows, 60f, 0f, 100f);
-    a.mysticSky.lightning = finite(a.mysticSky.lightning, 20f, 0f, 100f);
-    a.mysticSky.silhouettes = finite(a.mysticSky.silhouettes, 60f, 0f, 100f);
-
-    if (a.mysticFog == null) a.mysticFog = new Atmosphere.MysticFog();
-    a.mysticFog.groundFog = finite(a.mysticFog.groundFog, 55f, 0f, 100f);
-    a.mysticFog.fogHeight = finite(a.mysticFog.fogHeight, 2.0f, 0.5f, 6.0f);
-    a.mysticFog.fogTendrils = finite(a.mysticFog.fogTendrils, 50f, 0f, 100f);
-    a.mysticFog.fogColor = opaque(a.mysticFog.fogColor, 0xff59667a);
-
-    if (a.mysticWorld == null) a.mysticWorld = new Atmosphere.MysticWorld();
-    a.mysticWorld.moonlight = finite(a.mysticWorld.moonlight, 100f, 0f, 200f);
-    a.mysticWorld.coldShadows = finite(a.mysticWorld.coldShadows, 65f, 0f, 100f);
-    a.mysticWorld.blueNight = finite(a.mysticWorld.blueNight, 60f, 0f, 100f);
-    a.mysticWorld.wither = finite(a.mysticWorld.wither, 70f, 0f, 100f);
-    a.mysticWorld.wetness = finite(a.mysticWorld.wetness, 45f, 0f, 100f);
-    a.mysticWorld.puddles = finite(a.mysticWorld.puddles, 40f, 0f, 100f);
-    a.mysticWorld.reflections = finite(a.mysticWorld.reflections, 70f, 0f, 100f);
-
-    if (a.mysticLens == null) a.mysticLens = new Atmosphere.MysticLens();
-    a.mysticLens.bokeh = finite(a.mysticLens.bokeh, 30f, 0f, 100f);
-    a.mysticLens.grain = finite(a.mysticLens.grain, 50f, 0f, 100f);
-
-    if (a.mysticLife == null) a.mysticLife = new Atmosphere.MysticLife();
-    a.mysticLife.bats = finite(a.mysticLife.bats, 40f, 0f, 100f);
-    a.mysticLife.batColony = finite(a.mysticLife.batColony, 35f, 0f, 100f);
-    a.mysticLife.wispsColor = opaque(a.mysticLife.wispsColor, 0xff8ce6ff);
-    a.mysticLife.wispCount = Math.max(1, Math.min(4, a.mysticLife.wispCount));
-    a.mysticLife.webs = finite(a.mysticLife.webs, 35f, 0f, 100f);
-    a.mysticLife.ghosts = finite(a.mysticLife.ghosts, 35f, 0f, 100f);
-
-    if (a.mysticWind == null) a.mysticWind = new Atmosphere.MysticWind();
-    a.mysticWind.gusts = finite(a.mysticWind.gusts, 50f, 0f, 100f);
-    a.mysticWind.skitter = finite(a.mysticWind.skitter, 50f, 0f, 100f);
-    a.mysticWind.leafSize = finite(a.mysticWind.leafSize, 100f, 50f, 200f);
   }
 
   private static String cleanCosmeticValue(String value, int maxLen) {

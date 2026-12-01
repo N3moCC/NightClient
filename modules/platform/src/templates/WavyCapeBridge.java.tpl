@@ -17,6 +17,11 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 public final class WavyCapeBridge {
     private static final WavyCapeManager MANAGER = new WavyCapeManager();
     private static final WavyCapePose POSE = new WavyCapePose();
+    private static final boolean IRIS_LOADED = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("iris");
+    private static ConfigSnapshot configSnapshot;
+
+    private record ConfigSnapshot(
+            Settings.WavyCapes settings, long revision, WavyCapeConfig config) {}
 
     private WavyCapeBridge() {}
 
@@ -34,7 +39,13 @@ public final class WavyCapeBridge {
         if (runtime == null) return null;
         Settings.WavyCapes cfg = runtime.settings().wavyCapes;
         if (cfg == null || !cfg.enabled) return null;
-        return WavyCapeConfig.fromSettings(cfg);
+        long revision = runtime.settingsRevision();
+        ConfigSnapshot cached = configSnapshot;
+        if (cached == null || cached.settings() != cfg || cached.revision() != revision) {
+            cached = new ConfigSnapshot(cfg, revision, WavyCapeConfig.fromSettings(cfg));
+            configSnapshot = cached;
+        }
+        return cached.config();
     }
 
     private static void populateModelParts(HumanoidModel<?> model, WavyCapePose pose) {
@@ -79,6 +90,7 @@ public final class WavyCapeBridge {
         final float[] shade = mesh.shade;
         final int overlay = OverlayTexture.NO_OVERLAY;
         final int totalVerts = mesh.quadCount * 4;
+        @@WAVY_CAPE_FAST_EMIT@@
         for (int v = 0; v < totalVerts; v++) {
             int p = v * 3;
             int t = v * 2;

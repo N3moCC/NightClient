@@ -1,7 +1,10 @@
 package dev.nightclient.platform.mixin;
 
+import dev.nightclient.config.BuildCapabilities;
 import dev.nightclient.platform.GameBridge;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Options;
 import org.spongepowered.asm.mixin.Final;
@@ -18,10 +21,17 @@ public abstract class OptionsMixin {
 
   @Inject(method = "load()V", at = @At("HEAD"))
   private void nightclient$registerKey(CallbackInfo callback) {
-    for (KeyMapping key : new KeyMapping[] {GameBridge.menuKey(), GameBridge.zoomKey(),
-             GameBridge.freelookKey(), GameBridge.waypointKey(), GameBridge.worldMapKey(),
-             GameBridge.mapSettingsKey(), GameBridge.mapEnlargeKey(),
-             GameBridge.waypointsMenuKey()}) {
+    List<KeyMapping> keys = new ArrayList<KeyMapping>(Arrays.asList(
+        GameBridge.menuKey(), GameBridge.zoomKey(), GameBridge.freelookKey(),
+        GameBridge.waypointKey(), GameBridge.worldMapKey(), GameBridge.mapSettingsKey(),
+        GameBridge.mapEnlargeKey(), GameBridge.waypointsMenuKey()));
+    if (BuildCapabilities.MUSIC_PLAYER) {
+      keys.add(GameBridge.musicWindowKey());
+      keys.add(GameBridge.musicPlayPauseKey());
+      keys.add(GameBridge.musicNextKey());
+      keys.add(GameBridge.musicPrevKey());
+    }
+    for (KeyMapping key : keys) {
       boolean present = false;
       for (KeyMapping existing : keyMappings)
         if (existing == key) {

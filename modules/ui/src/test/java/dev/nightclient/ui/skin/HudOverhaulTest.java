@@ -57,7 +57,7 @@ class HudOverhaulTest {
     }
   }
   private static Settings settings() {
-    Settings s = new Settings();
+    Settings s = dev.nightclient.ui.ClassicHudFixtures.resetClassicHud(new Settings());
     s.language = "en";
     s.menu.animationSpeed = 1000000f;
     s.menu.hudScale = 1;
@@ -160,6 +160,39 @@ class HudOverhaulTest {
     Text prefix = sink.one("Balance: "), value = sink.one("100");
     assertEquals(prefix.y, value.y, .001f);
     assertEquals(prefix.x + sink.textWidth(prefix.text, prefix.size, false), value.x, .001f);
+  }
+
+  @Test
+  void targetHudAndArmorNamesPreserveLegacyAndRgbMinecraftColors() {
+    Settings s = new Settings();
+    s.menu.animationSpeed = 1000000f;
+    s.menu.hudScale = 1;
+    s.target.enabled = true;
+    s.target.style = "card";
+    s.armor.enabled = true;
+    s.armor.names = true;
+    SkinView view = new SkinView(DefaultSkin.document(), s, new SkinViewTest.Actions() {
+      @Override
+      public dev.nightclient.api.TargetView target() {
+        return new dev.nightclient.api.TargetView(
+            42, "uuid-color", "§x§f§f§5§5§0§0[TITAN] §bAlex", 16f, 20f, 2f, 3.2f, true);
+      }
+      @Override
+      public List<InventorySlot> armor() {
+        return Collections.singletonList(
+            new InventorySlot(103, "minecraft:netherite_helmet", "§x§5§5§f§f§a§aШлем", 1, 10, 407));
+      }
+    });
+    Sink targetSink = render(view, "target", false);
+    assertEquals(0xffff5500, targetSink.one("[TITAN] ").color);
+    assertEquals(0xff55ffff, targetSink.one("Alex").color);
+    assertTrue(targetSink.strings().stream().noneMatch(t -> t.indexOf('§') >= 0),
+        "Target HUD must not leak raw § color codes: " + targetSink.strings());
+
+    Sink armorSink = render(view, "armor", false);
+    assertEquals(0xff55ffaa, armorSink.one("Шлем").color);
+    assertTrue(armorSink.strings().stream().noneMatch(t -> t.indexOf('§') >= 0),
+        "Armor HUD must not leak raw § color codes: " + armorSink.strings());
   }
 
   @Test

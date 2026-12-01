@@ -14,7 +14,7 @@ import net.minecraft.client.Minecraft;
 
 public final class CustomModelBackend {
   private static final int MAX_CACHED_MESHES = 16;
-  private static final int MAX_UBO_SLOTS = 128;
+  private static final int MAX_UBO_SLOTS = 256;
 
   private static final class GpuMesh {
     int meshId;

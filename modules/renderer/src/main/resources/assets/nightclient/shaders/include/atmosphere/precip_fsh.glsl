@@ -31,8 +31,9 @@ vec4 autumnGroundFragment(float vignette) {
 
 void autumnFragment() {
     vec2 uv = clamp((precipClip.xy / max(abs(precipClip.w), 0.0001)) * 0.5 + 0.5, vec2(0.001), vec2(0.999));
-    vec2 corner = (uv - 0.5) * vec2(mix(1.0, Resolution.x / max(Resolution.y, 1.0), 0.65), 1.0);
-    float vignette = 1.0 - Vignette * smoothstep(0.4, 1.25, length(corner) * 1.35);
+    vec2 frameUv = (uv - 0.5) * 2.0;
+    float edge2 = dot(frameUv, frameUv) * 0.5;
+    float vignette = 1.0 - Vignette * 0.48 * edge2 * edge2;
     if (precipLook.y < 2.5 && precipLook.w > 0.5) {
         OutColor = autumnGroundFragment(vignette);
         return;
@@ -106,149 +107,9 @@ vec4 flakeLook(vec2 o) {
 }
 
 float vignetteAt(vec2 uv) {
-    vec2 corner = (uv - 0.5) * vec2(mix(1.0, Resolution.x / max(Resolution.y, 1.0), 0.65), 1.0);
-    return 1.0 - Vignette * smoothstep(0.4, 1.25, length(corner) * 1.35);
-}
-
-const float HALLOW_PI = 3.14159265;
-float hallowHash(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + vec3(33.33));
-    return fract((p3.x + p3.y) * p3.z);
-}
-float hallowNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = p - i;
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(hallowHash(i), hallowHash(i + vec2(1.0, 0.0)), f.x),
-        mix(hallowHash(i + vec2(0.0, 1.0)), hallowHash(i + vec2(1.0, 1.0)), f.x),
-        f.y);
-}
-vec4 hallowLeafLook(vec2 p) {
-    float seed = hallowLook.y;
-    float pixels = precipLook.y;
-    float species = fract(seed * 3.71);
-    float pixel = max(fwidth(p.x), fwidth(p.y));
-    vec3 albedo = witheredLeafPalette(fract(seed * 5.13));
-    float detail = smoothstep(2.0, 6.0, pixels);
-    p.x += 0.12 * (2.0 * seed - 1.0) * p.y;
-    float distance = spriteEllipse(p, vec2(0.48, 0.82));
-    if (detail > 0.0) {
-        float leaf = witheredLeaf(p, species, seed);
-        distance = mix(distance, leaf, detail);
-        albedo *= mix(1.0, botanicalLeafShade(p, species, distance, seed, pixel), detail);
-    }
-    float edge = spriteMask(abs(distance) - 0.05, pixel) * detail;
-    vec3 color = albedo * hallowLight;
-    color += precipLook.x * (vec3(0.40, 0.45, 0.53) * edge + 0.17 * albedo);
-    return vec4(color, spriteMask(distance, pixel) * 0.95);
-}
-
-vec4 hallowBatLook(vec2 o) {
-    float u = o.x;
-    float v = o.y;
-    float detail = smoothstep(2.0, 5.0, precipLook.y);
-    float silhouette = (1.0 - smoothstep(0.15, 0.83, abs(v))) * (1.0 - smoothstep(0.72, 1.0, u));
-    vec3 shadow = vec3(0.044, 0.033, 0.041);
-    if (detail <= 0.0) return vec4(shadow, silhouette * 0.88);
-    const vec2 WRIST = vec2(0.42, 0.54);
-    const vec2 TIP = vec2(1.0, 0.06);
-    float s;
-    float lead;
-    if (u < WRIST.x) {
-        s = u / WRIST.x;
-        lead = mix(0.38, WRIST.y, s) + 0.08 * sin(HALLOW_PI * s);
-    } else {
-        s = (u - WRIST.x) / (1.0 - WRIST.x);
-        lead = mix(WRIST.y, TIP.y, pow(s, 0.88)) + 0.04 * sin(HALLOW_PI * s);
-    }
-    float trail;
-    if (u < 0.42) {
-        s = u / 0.42;
-        trail = mix(-0.62, -0.56, s) + 0.19 * pow(max(sin(HALLOW_PI * s), 0.0), 0.8);
-    } else if (u < 0.72) {
-        s = (u - 0.42) / 0.30;
-        trail = mix(-0.56, -0.34, s) + 0.15 * pow(max(sin(HALLOW_PI * s), 0.0), 0.8);
-    } else {
-        s = (u - 0.72) / 0.28;
-        trail = mix(-0.34, TIP.y, s) + 0.11 * pow(max(sin(HALLOW_PI * s), 0.0), 0.8);
-    }
-    float membrane = min(min(lead - v, v - trail), (1.0 - u) * 2.0);
-    float body = (1.0 - length(vec2(u / 0.125, (v + 0.10) / 0.52))) * 0.10;
-    float head = (1.0 - length(vec2(u / 0.095, (v - 0.48) / 0.135))) * 0.08;
-    float ear  = (1.0 - length(vec2((u - 0.055) / 0.034, (v - 0.68) / 0.13))) * 0.045;
-    float solid = max(body, max(head, ear));
-    float inside = max(membrane, solid);
-    float fw = max(fwidth(inside), 0.001);
-    float cover = mix(silhouette * 0.88, smoothstep(-fw, fw, inside), detail);
-    if (cover <= 0.0) return vec4(0.0);
-    vec3 color = shadow * (0.45 + 1.2 * hallowLight);
-    float back = precipLook.x;
-    if (back > 0.002 && solid < 0.0) {
-        float bone = min(
-            min(spriteSegment(o, vec2(0.06, 0.38), WRIST), spriteSegment(o, WRIST, TIP)),
-            min(spriteSegment(o, WRIST, vec2(0.42, -0.56)), spriteSegment(o, WRIST, vec2(0.72, -0.34))));
-        float skin = smoothstep(0.016, 0.060, bone) * smoothstep(0.0, 0.09, membrane);
-        skin *= 0.65 + 0.35 * smoothstep(trail, lead, v);
-        color += back * skin * detail * vec3(0.43, 0.19, 0.15);
-    }
-    return vec4(color, cover);
-}
-
-vec4 hallowWebLook(vec2 o) {
-    float seed = hallowLook.y;
-    vec2 p = o - (vec2(fract(seed * 7.1), fract(seed * 3.3)) - 0.5) * 0.3;
-    float r = length(p);
-    float theta = atan(p.y, p.x + 0.00001);
-    float spokes = floor(10.0 + 6.0 * fract(seed * 11.7));
-    float sector = (theta / 6.2831853 + 1.0) * spokes + fract(seed * 5.9);
-    float sid = floor(sector);
-    float f = fract(sector) - 0.5 - (hallowHash(vec2(sid, seed * 29.0)) - 0.5) * 0.25;
-    float px = max(fwidth(r), 0.0005);
-    float thread = 0.0045;
-    float coverage = min(1.0, thread / px);
-    float line = px * 0.75 + thread * 0.5;
-    float rIn = 0.11;
-    float rOut = 0.82 + 0.1 * fract(seed * 2.7);
-    float spacing = (rOut - rIn) / 10.0;
-    float polygon = r * cos(HALLOW_PI / spokes - abs(f) * 6.2831853 / spokes) / cos(HALLOW_PI / spokes);
-    float sag = spacing * 0.65 * (1.0 - 4.0 * f * f) * (p.y / max(r, 0.001));
-    float wobble = 0.12 * sin(theta * 3.0 + seed * 40.0) + 0.08 * sin(theta * 7.0 + seed * 13.0);
-    float ring = (polygon + sag - rIn) / spacing + theta / 6.2831853 + wobble;
-    float toRing = abs(fract(ring + 0.5) - 0.5) * spacing;
-    float torn = hallowHash(vec2(sid, seed * 91.0)) < 0.12 || hallowHash(vec2(sid, floor(ring) + seed * 53.0)) < 0.06 ? 1.0 : 0.0;
-    float lines = smoothstep(2.5, 4.5, spacing / px);
-    float spiral = mix(min(1.0, 2.0 * line / spacing), 1.0 - smoothstep(0.0, line, toRing), lines)
-        * smoothstep(rIn - px, rIn + px, polygon) * (1.0 - smoothstep(rOut - px, rOut + px, polygon))
-        * (1.0 - torn * lines);
-    float toSpoke = abs(f) * 6.2831853 / spokes * r;
-    vec2 towards = p / max(r, 0.001);
-    float fast = hallowLook.z > 0.5 ? abs(towards.x) : abs(towards.y);
-    float anchor = fast > 0.6 && hallowHash(vec2(sid + 0.5, seed * 17.0)) < 0.4 ? 2.0 : rOut + spacing;
-    float spoke = (1.0 - smoothstep(0.0, line, toSpoke)) * (1.0 - smoothstep(anchor - px, anchor + px, polygon));
-    float frame = 1.0 - smoothstep(0.0, line * 1.6, abs(polygon - rOut - spacing));
-    float hub = (1.0 - smoothstep(rIn * 0.6, rIn, r)) * (0.25 + 0.3 * hallowNoise(p * 60.0));
-    float bead = 0.0;
-    if (fract(seed * 4.3) < 0.5 && lines > 0.0) {
-        float along = sector * 3.0 + floor(ring) * 0.37;
-        float spot = abs(fract(along) - 0.5) * spacing * 3.0;
-        float id = hallowHash(vec2(floor(along), floor(ring)));
-        bead = (1.0 - smoothstep(line, line + px, length(vec2(spot, toRing)) - 0.006)) * step(0.55, id) * spiral
-            * lines * min(1.0, 0.012 / px);
-        float shimmer = 0.5 + 0.5 * sin(precipLook.z * (0.6 + id) + id * 37.0);
-        bead *= 0.70 + 0.70 * shimmer * shimmer;
-    }
-    float cover = max(max(spiral, spoke), max(frame, hub)) * coverage + bead;
-    float shown = clamp(dot(hallowLight, vec3(0.2126, 0.7152, 0.0722)) * 5.0, 0.0, 1.0);
-    if (cover * shown <= 0.004) return vec4(0.0);
-    return vec4(hallowLight / max(shown, 0.05) * (1.0 + bead), clamp(cover * shown, 0.0, 1.0));
-}
-
-vec4 halloweenLook(vec2 o) {
-    float group = hallowLook.x;
-    vec4 look = group < 1.5 ? hallowLeafLook(o) : (group < 3.5 ? hallowBatLook(o) : hallowWebLook(o));
-    return vec4(look.rgb, look.a * hallowLook.w);
+    vec2 frameUv = (uv - 0.5) * 2.0;
+    float edge2 = dot(frameUv, frameUv) * 0.5;
+    return 1.0 - Vignette * 0.48 * edge2 * edge2;
 }
 
 vec4 clumpLook(vec2 o) {
@@ -287,22 +148,17 @@ vec4 snowLook(vec2 o) {
     return flakeLook(o);
 }
 
-float snowFrostEdge(vec2 corner) {
+float snowFrostEdge(vec2 frameUv) {
     float knob = FallDetail[1].y;
-    float reach = clamp(knob * 2.2, 0.0, 1.0) * (0.9 + 0.1 * sin(Time * 0.21));
-    float creep = max(knob - 0.45, 0.0) * 0.6;
-    float edge = smoothstep(0.42 - creep, 1.05 - creep, length(corner)) * reach;
-    return smoothstep(0.35, 0.9, clamp(edge * 1.4 - 0.25, 0.0, 1.0));
+    if (knob <= 0.001) return 0.0;
+    float reach = clamp(knob * 1.35, 0.0, 1.0) * (0.94 + 0.06 * sin(Time * 0.21));
+    float startR = mix(1.06, 0.76, clamp(knob, 0.0, 1.0));
+    float edge = pow(smoothstep(startR, 1.42, length(frameUv)), 1.25) * reach;
+    return smoothstep(0.06, 0.88, clamp(edge * 0.88, 0.0, 1.0));
 }
 
 void main() {
     vec2 uv = clamp((precipClip.xy / max(abs(precipClip.w), 0.0001)) * 0.5 + 0.5, vec2(0.001), vec2(0.999));
-    if (Kind == 6) {
-        vec4 hallow = halloweenLook(precipUv);
-        if (hallow.a < 0.004) discard;
-        OutColor = vec4(hallow.rgb * vignetteAt(uv), hallow.a);
-        return;
-    }
     if (Kind == 4) {
         autumnFragment();
         return;
@@ -323,7 +179,7 @@ void main() {
     float lit = 0.4 + 0.6 * dot(behind, vec3(0.2126, 0.7152, 0.0722));
     if (Kind == 1) {
         if (FallDetail[1].w > 0.0) lit = max(min(FallDetail[1].w * 1.1, 1.0), 0.15 + 0.85 * (lit - 0.4) / 0.6);
-        alpha *= 1.0 - 0.9 * snowFrostEdge((uv - 0.5) * vec2(mix(1.0, Resolution.x / max(Resolution.y, 1.0), 0.65), 1.0));
+        alpha *= 1.0 - 0.9 * snowFrostEdge((uv - 0.5) * 2.0);
     }
     if (Kind == 3) lit = 0.56 + 0.44 * (lit - 0.4) / 0.6;
     OutColor = vec4(look.rgb * lit * vignetteAt(uv), alpha);

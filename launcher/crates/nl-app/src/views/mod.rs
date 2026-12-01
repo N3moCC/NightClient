@@ -1,6 +1,7 @@
 pub mod account_dialogs;
 pub mod dialogs;
 pub mod home;
+pub mod home_landing;
 pub mod navigation;
 pub mod settings;
 pub mod welcome;
@@ -20,19 +21,36 @@ pub fn view_app(app: &App) -> Element<'_, Message> {
     let content_shell: Element<'_, Message> = if let Some(ref welcome_state) = app.welcome {
         welcome::view_welcome(app, welcome_state)
     } else {
-        let body: Element<'_, Message> = match app.page {
-            Page::Workspace => home::view_home(app),
-            Page::Settings => settings::view_settings(app),
-        };
-
         let sidebar = navigation::view_sidebar(app);
-        let right_canvas = container(
-            column![navigation::view_canvas_top_bar(app), body]
+        let right_canvas: Element<'_, Message> = if app.page == Page::Home {
+            let bg = home_landing::view_home_background(app);
+            let fg = column![
+                navigation::view_canvas_top_bar(app),
+                home_landing::view_home_landing(app),
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill);
+
+            container(stack![bg, fg])
                 .width(Length::Fill)
-                .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill);
+                .height(Length::Fill)
+                .clip(true)
+                .into()
+        } else {
+            let body: Element<'_, Message> = match app.page {
+                Page::Workspace => home::view_home(app),
+                Page::Settings => settings::view_settings(app),
+                Page::Home => unreachable!(),
+            };
+            container(
+                column![navigation::view_canvas_top_bar(app), body]
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+        };
 
         row![sidebar, vertical_hairline(p), right_canvas]
             .width(Length::Fill)

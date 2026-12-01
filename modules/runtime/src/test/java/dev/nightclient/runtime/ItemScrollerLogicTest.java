@@ -9,6 +9,8 @@ class ItemScrollerLogicTest {
   @Test
   void gestureGatesRequireBothModuleEnabledAndSpecificToggle() {
     Settings.ItemScroller cfg = new Settings.ItemScroller();
+    assertTrue(cfg.enabled);
+    cfg.enabled = false;
     assertFalse(ItemScrollerLogic.canDragMove(null));
     assertFalse(ItemScrollerLogic.canDragMove(cfg));
     assertFalse(ItemScrollerLogic.canMoveMatching(cfg));

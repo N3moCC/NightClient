@@ -1,23 +1,38 @@
 package dev.nightclient.platform;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.nightclient.config.FeaturePolicy;
+import dev.nightclient.config.Settings;
+import dev.nightclient.cosmetics.HwSpheres;
+import dev.nightclient.renderer.atmosphere.snow.SnowEntityMeshBuilder;
+import dev.nightclient.renderer.atmosphere.snow.SnowEntityTracker;
 import dev.nightclient.renderer.model.CosmeticModelMesh;
+import dev.nightclient.renderer.player.PlayerPreviewRenderer;
+import dev.nightclient.runtime.ClientRuntime;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelPart;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.item.ItemStack;
 @@CM_BRIDGE_IMPORTS@@
 
 public final class CustomModelBridge {
-  public static final int MAX_WORLD_DRAWS = 64;
+  public static final int MAX_WORLD_DRAWS = 192;
   public static final int MAX_HAND_DRAWS = 8;
   public static final int UBO_STRIDE = 256;
 
@@ -71,6 +86,59 @@ public final class CustomModelBridge {
     }
   }
 
+  public static final class SphereSnapshot {
+    public final boolean active;
+    public final Map<String, CosmeticModelMesh> meshes;
+    public final Map<String, Integer> colors;
+    public final float scale;
+    public final float glow;
+    public final boolean firstPerson;
+    public final boolean thirdPerson;
+    public final boolean inventory;
+    public final boolean offhandOnHand;
+    public final boolean handForVanilla;
+    public final boolean floatAnim;
+
+    SphereSnapshot(
+        boolean active,
+        Map<String, CosmeticModelMesh> meshes,
+        Map<String, Integer> colors,
+        float scale,
+        float glow,
+        boolean firstPerson,
+        boolean thirdPerson,
+        boolean inventory,
+        boolean offhandOnHand,
+        boolean handForVanilla,
+        boolean floatAnim) {
+      this.active = active && meshes != null && !meshes.isEmpty();
+      this.meshes = meshes == null ? Collections.<String, CosmeticModelMesh>emptyMap() : meshes;
+      this.colors = colors == null ? Collections.<String, Integer>emptyMap() : colors;
+      this.scale = scale;
+      this.glow = glow;
+      this.firstPerson = firstPerson;
+      this.thirdPerson = thirdPerson;
+      this.inventory = this.active && inventory;
+      this.offhandOnHand = offhandOnHand;
+      this.handForVanilla = handForVanilla;
+      this.floatAnim = floatAnim;
+    }
+  }
+
+  private static final class SphereIconEntry {
+    final @@CM_IDENTIFIER@@ id;
+    final DynamicTexture texture;
+    final int meshId;
+    final int glowBucket;
+
+    SphereIconEntry(@@CM_IDENTIFIER@@ id, DynamicTexture texture, int meshId, int glowBucket) {
+      this.id = id;
+      this.texture = texture;
+      this.meshId = meshId;
+      this.glowBucket = glowBucket;
+    }
+  }
+
   public static final class DrawCmd {
     public CosmeticModelMesh mesh;
     public int boneId;
@@ -83,6 +151,17 @@ public final class CustomModelBridge {
 
   private static volatile Snapshot current =
       new Snapshot(null, "swords", 0x38D4FF, 1.0f, true, true, null, "always", 0xF, true, 0x38D4FF, 1.0f);
+  private static volatile SphereSnapshot sphereCurrent =
+      new SphereSnapshot(
+          false,
+          Collections.<String, CosmeticModelMesh>emptyMap(),
+          Collections.<String, Integer>emptyMap(),
+          1.0f, 1.0f, true, true, false, true, false, true);
+  private static final Map<String, SphereIconEntry> GUI_SPHERE_ICONS =
+      new HashMap<String, SphereIconEntry>();
+  private static final int GUI_SPHERE_ICON_SIZE = 64;
+  private static final int[] GUI_SPHERE_PIXELS =
+      new int[GUI_SPHERE_ICON_SIZE * GUI_SPHERE_ICON_SIZE];
 
   public static final DrawCmd[] WORLD_DRAWS = new DrawCmd[MAX_WORLD_DRAWS];
   public static final DrawCmd[] HAND_DRAWS = new DrawCmd[MAX_HAND_DRAWS];
@@ -101,6 +180,7 @@ public final class CustomModelBridge {
   private static final float[] TMP_COMBINED = new float[16];
 
   private static ItemStack pendingFpStack = ItemStack.EMPTY;
+  private static InteractionHand pendingFpHand;
   private static boolean pendingFpRightHand = true;
   private static Object pending3pEntity;
   private static ItemStack pending3pStack = ItemStack.EMPTY;
@@ -148,6 +228,28 @@ public final class CustomModelBridge {
     return current;
   }
 
+  public static void updateSpheres(
+      boolean active,
+      Map<String, CosmeticModelMesh> meshes,
+      Map<String, Integer> colors,
+      float scale,
+      float glow,
+      boolean firstPerson,
+      boolean thirdPerson,
+      boolean inventory,
+      boolean offhandOnHand,
+      boolean handForVanilla,
+      boolean floatAnim) {
+    sphereCurrent =
+        new SphereSnapshot(
+            active, meshes, colors, scale, glow, firstPerson, thirdPerson, inventory,
+            offhandOnHand, handForVanilla, floatAnim);
+  }
+
+  public static SphereSnapshot sphereSnapshot() {
+    return sphereCurrent;
+  }
+
   public static void beginWorldPass(float[] projection) {
     worldDrawCount = 0;
     worldPassActive = true;
@@ -182,8 +284,141 @@ public final class CustomModelBridge {
     pendingFpRightHand = rightHand;
   }
 
+  public static void stashFirstPersonContext(
+      ItemStack stack, InteractionHand hand, boolean rightHand) {
+    pendingFpStack = stack == null ? ItemStack.EMPTY : stack;
+    pendingFpHand = hand;
+    pendingFpRightHand = rightHand;
+  }
+
+  public static void stashFirstPersonHand(InteractionHand hand) {
+    pendingFpHand = hand;
+  }
+
+  public static void clearFirstPersonHand() {
+    pendingFpHand = null;
+  }
+
   public static void clearFirstPersonContext() {
     pendingFpStack = ItemStack.EMPTY;
+    pendingFpHand = null;
+  }
+
+  public static boolean shouldRenderOffhandArmForSphere(InteractionHand hand, ItemStack stack) {
+    if (hand != InteractionHand.OFF_HAND || stack == null || stack.isEmpty()) return false;
+    SphereSnapshot sp = sphereCurrent;
+    if (!sp.offhandOnHand) return false;
+    if (sp.active && sp.firstPerson && resolveActiveSphereId(stack, sp) != null) return true;
+    return sp.handForVanilla && classifySphere(stack) != null;
+  }
+
+  public static void applyStraightArmTransform(
+      PoseStack poseStack, HumanoidArm arm, float equipProgress) {
+    if (poseStack == null) return;
+    boolean right = arm == HumanoidArm.RIGHT;
+    poseStack.translate(0.0F, equipProgress * -0.6F, 0.0F);
+    if (right) {
+      poseStack.translate(1.300099F, 0.120748F, 0.050952F);
+      rotatePose(
+          poseStack,
+          new org.joml.Quaternionf(-0.075413F, 0.358084F, -0.453183F, 0.812843F));
+    } else {
+      poseStack.translate(-1.300099F, 0.120748F, 0.050952F);
+      rotatePose(
+          poseStack,
+          new org.joml.Quaternionf(-0.075413F, -0.358084F, 0.453183F, 0.812843F));
+    }
+  }
+
+  private static void rotatePose(PoseStack poseStack, org.joml.Quaternionf q) {
+    @@CM_ROTATE_POSE@@
+  }
+
+  public static void applyVanillaSphereOnHandPose(
+      PoseStack poseStack, ItemStack stack, boolean rightHand) {
+    if (poseStack == null || stack == null || stack.isEmpty()) return;
+    SphereSnapshot sp = sphereCurrent;
+    if (!sp.handForVanilla || !sp.offhandOnHand) return;
+    if (!isFirstPersonOffhand(rightHand)) return;
+    if (sp.active && sp.firstPerson && resolveActiveSphereId(stack, sp) != null) return;
+    if (classifySphere(stack) == null) return;
+
+    float sign = rightHand ? 1.0F : -1.0F;
+    float s = 0.44F * clampSphereScale(sp.scale);
+    float timeSec = sp.floatAnim ? currentTimeSec() : 0.0F;
+    float bob = sp.floatAnim ? (float) (0.010 + 0.010 * Math.sin(timeSec * 2.3)) : 0.0F;
+    poseStack.translate(sign * -0.020F, 0.113F + 0.25F * s + bob, -0.078F);
+    if (sp.floatAnim) {
+      rotatePose(poseStack, new org.joml.Quaternionf().rotateY(timeSec * 0.65F));
+    }
+    poseStack.scale(s, s, s);
+    poseStack.translate(0.0F, 0.25F, 0.0F);
+  }
+
+  public static void applyPendingVanillaSphereOnHandPose(PoseStack poseStack) {
+    applyVanillaSphereOnHandPose(poseStack, pendingFpStack, pendingFpRightHand);
+  }
+
+  public static @@CM_IDENTIFIER@@ resolveGuiSphereTexture(ItemStack stack) {
+    SphereSnapshot sp = sphereCurrent;
+    if (!sp.active || !sp.inventory || stack == null || stack.isEmpty()) return null;
+    String sphereId = resolveActiveSphereId(stack, sp);
+    if (sphereId == null) return null;
+    CosmeticModelMesh mesh = sp.meshes.get(sphereId);
+    if (mesh == null) return null;
+    float glow = clampSphereGlow(sp.glow);
+    int glowBucket = Math.round(glow * 20.0F);
+    SphereIconEntry existing = GUI_SPHERE_ICONS.get(sphereId);
+    if (existing != null && existing.meshId == mesh.meshId && existing.glowBucket == glowBucket) {
+      return existing.id;
+    }
+    Minecraft mc = Minecraft.getInstance();
+    if (mc == null || mc.getTextureManager() == null) return null;
+    Integer colObj = sp.colors.get(sphereId);
+    int accent = colObj != null ? colObj.intValue() : 0x38D4FF;
+    PlayerPreviewRenderer.renderSphereIcon(mesh, accent, glow, GUI_SPHERE_ICON_SIZE, GUI_SPHERE_PIXELS);
+
+    final String label = "nightclient:cosmetics/sphere_icon_" + sphereId;
+    @@CM_IDENTIFIER@@ id = parseResourceId(label);
+    NativeImage image = new NativeImage(GUI_SPHERE_ICON_SIZE, GUI_SPHERE_ICON_SIZE, false);
+    DynamicTexture tex = null;
+    try {
+      for (int y = 0; y < GUI_SPHERE_ICON_SIZE; y++) {
+        int row = y * GUI_SPHERE_ICON_SIZE;
+        for (int x = 0; x < GUI_SPHERE_ICON_SIZE; x++) {
+          int pixel = GUI_SPHERE_PIXELS[row + x];
+          @@CM_SET_PIXEL@@
+        }
+      }
+      tex = new DynamicTexture(@@CM_DYN_ARGS@@ image);
+      tex.upload();
+      mc.getTextureManager().register(id, tex);
+      if (existing != null && existing.texture != null) {
+        try {
+          existing.texture.close();
+        } catch (Throwable ignored) {
+        }
+      }
+      GUI_SPHERE_ICONS.put(sphereId, new SphereIconEntry(id, tex, mesh.meshId, glowBucket));
+      return id;
+    } catch (Throwable failure) {
+      if (tex != null) {
+        try {
+          tex.close();
+        } catch (Throwable ignored) {
+        }
+      } else {
+        try {
+          image.close();
+        } catch (Throwable ignored) {
+        }
+      }
+      return null;
+    }
+  }
+
+  private static @@CM_IDENTIFIER@@ parseResourceId(String id) {
+    return @@CM_IDENTIFIER_PARSE@@;
   }
 
   public static boolean capturePendingFirstPerson(PoseStack poseStack, int packedLight) {
@@ -250,8 +485,41 @@ public final class CustomModelBridge {
 
   public static boolean captureFirstPersonWeapon(
       PoseStack poseStack, ItemStack stack, boolean rightHand, int packedLight) {
+    if (poseStack == null || stack == null || stack.isEmpty()) return false;
+
+    SphereSnapshot sp = sphereCurrent;
+    if (sp.active && sp.firstPerson) {
+      String sphereId = resolveActiveSphereId(stack, sp);
+      if (sphereId != null) {
+        CosmeticModelMesh mesh = sp.meshes.get(sphereId);
+        if (mesh != null) {
+          @@CM_READ_HAND_PROJ@@
+          readGlobalModelView(TMP_GLOBAL_MV);
+          readPoseMatrix(poseStack, TMP_POSE);
+          mulMat4(TMP_GLOBAL_MV, TMP_POSE, TMP_COMBINED);
+
+          boolean isOffhand = isFirstPersonOffhand(rightHand);
+          boolean onHand = isOffhand && sp.offhandOnHand;
+          float timeSec = sp.floatAnim ? currentTimeSec() : 0.0f;
+          float userScale = clampSphereScale(sp.scale);
+          buildFirstPersonSphereLocal(mesh, rightHand, onHand, sp.floatAnim, userScale, timeSec, TMP_LOCAL);
+
+          if (handDrawCount < MAX_HAND_DRAWS) {
+            DrawCmd cmd = HAND_DRAWS[handDrawCount++];
+            Integer colObj = sp.colors.get(sphereId);
+            int accent = colObj != null ? colObj.intValue() : 0x38D4FF;
+            float glow = clampSphereGlow(sp.glow);
+            fillDrawCmd(
+                cmd, mesh, CosmeticModelMesh.BONE_WEAPON, TMP_COMBINED, TMP_LOCAL,
+                packedLight, accent, 0f, glow, 0.28f + 0.88f * glow, sp.floatAnim);
+          }
+          return true;
+        }
+      }
+    }
+
     Snapshot s = current;
-    if (s.weaponMesh == null || !s.weaponFirstPerson || poseStack == null) return false;
+    if (s.weaponMesh == null || !s.weaponFirstPerson) return false;
     if (!matchesWeapon(stack, s.weaponTarget)) return false;
 
     @@CM_READ_HAND_PROJ@@
@@ -259,7 +527,7 @@ public final class CustomModelBridge {
     readPoseMatrix(poseStack, TMP_POSE);
     mulMat4(TMP_GLOBAL_MV, TMP_POSE, TMP_COMBINED);
 
-    float scale = 0.64f * clampScale(s.weaponScale);
+    float scale = 0.78f * clampScale(s.weaponScale);
     buildFirstPersonLocal(rightHand, scale, TMP_LOCAL);
 
     if (handDrawCount < MAX_HAND_DRAWS) {
@@ -275,17 +543,47 @@ public final class CustomModelBridge {
       HumanoidArm arm,
       ItemStack stack,
       int packedLight) {
-    if (!worldPassActive) return false;
-    Snapshot s = current;
-    if (s.weaponMesh == null || !s.weaponThirdPerson || poseStack == null) return false;
+    if (!worldPassActive || poseStack == null || stack == null || stack.isEmpty()) return false;
     if (!isLocalPlayer(entityOrState)) return false;
+
+    SphereSnapshot sp = sphereCurrent;
+    if (sp.active && sp.thirdPerson) {
+      String sphereId = resolveActiveSphereId(stack, sp);
+      if (sphereId != null) {
+        CosmeticModelMesh mesh = sp.meshes.get(sphereId);
+        if (mesh != null) {
+          readGlobalModelView(TMP_GLOBAL_MV);
+          readPoseMatrix(poseStack, TMP_POSE);
+          mulMat4(TMP_GLOBAL_MV, TMP_POSE, TMP_COMBINED);
+
+          float timeSec = sp.floatAnim ? currentTimeSec() : 0.0f;
+          float userScale = clampSphereScale(sp.scale);
+          buildThirdPersonSphereLocal(mesh, arm != HumanoidArm.LEFT, sp.floatAnim, userScale, timeSec, TMP_LOCAL);
+
+          if (worldDrawCount < MAX_WORLD_DRAWS) {
+            DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
+            Integer colObj = sp.colors.get(sphereId);
+            int accent = colObj != null ? colObj.intValue() : 0x38D4FF;
+            float glow = clampSphereGlow(sp.glow);
+            fillDrawCmd(
+                cmd, mesh, CosmeticModelMesh.BONE_WEAPON, TMP_COMBINED, TMP_LOCAL,
+                packedLight, accent, localPlayerHurtAlpha(), glow, 0.28f + 0.88f * glow,
+                sp.floatAnim);
+          }
+          return true;
+        }
+      }
+    }
+
+    Snapshot s = current;
+    if (s.weaponMesh == null || !s.weaponThirdPerson) return false;
     if (!matchesWeapon(stack, s.weaponTarget)) return false;
 
     readGlobalModelView(TMP_GLOBAL_MV);
     readPoseMatrix(poseStack, TMP_POSE);
     mulMat4(TMP_GLOBAL_MV, TMP_POSE, TMP_COMBINED);
 
-    float scale = 0.78f * clampScale(s.weaponScale);
+    float scale = 0.92f * clampScale(s.weaponScale);
     buildThirdPersonLocal(arm != HumanoidArm.LEFT, scale, TMP_LOCAL);
 
     if (worldDrawCount < MAX_WORLD_DRAWS) {
@@ -294,6 +592,85 @@ public final class CustomModelBridge {
     }
     return true;
   }
+
+  private static boolean isFirstPersonOffhand(boolean rightHand) {
+    if (pendingFpHand != null) return pendingFpHand == InteractionHand.OFF_HAND;
+    Minecraft mc = Minecraft.getInstance();
+    if (mc != null && mc.player != null) {
+      HumanoidArm renderedArm = rightHand ? HumanoidArm.RIGHT : HumanoidArm.LEFT;
+      return renderedArm != mc.player.getMainArm();
+    }
+    return !rightHand;
+  }
+
+  private static String resolveActiveSphereId(ItemStack stack, SphereSnapshot sp) {
+    if (stack == null || stack.isEmpty() || sp == null || !sp.active) return null;
+    HwSpheres.Sphere classified = classifySphere(stack);
+    if (classified == null) return null;
+    return sp.meshes.containsKey(classified.id) ? classified.id : null;
+  }
+
+  private static HwSpheres.Sphere classifySphere(ItemStack stack) {
+    if (stack == null || stack.isEmpty()) return null;
+    String rawPath = @@CM_ITEM_PATH_EXPR@@;
+    if (rawPath == null) return null;
+    String path = rawPath.toLowerCase(Locale.ROOT);
+    if (!"player_head".equals(path) && !"skull".equals(path)) return null;
+
+    net.minecraft.nbt.CompoundTag tag = extractStackTag(stack);
+    boolean isMascot = false;
+    String rank = "";
+    String serviceId = "";
+    if (tag != null) {
+      net.minecraft.nbt.CompoundTag se = nbtCompound(tag, "sphereEffect");
+      if (se != null && !se.isEmpty()) {
+        isMascot = nbtBool(se, "isMascot");
+        rank = nbtString(se, "rank");
+      }
+      net.minecraft.nbt.CompoundTag svc = nbtCompound(tag, "itemServiceId");
+      if (svc != null && !svc.isEmpty()) {
+        serviceId = nbtString(svc, "name");
+      }
+    }
+    if (isMascot) return null;
+
+    String displayName = "";
+    try {
+      displayName = stack.getHoverName().getString();
+    } catch (Throwable ignored) {
+    }
+
+    HwSpheres.Sphere direct =
+        HwSpheres.classify(path, false, rank, serviceId, displayName, null);
+    if (direct != null) return direct;
+
+    String texUrl = extractSkullTextureUrl(stack, tag);
+    if (texUrl == null || texUrl.isEmpty()) return null;
+    return HwSpheres.classify(path, false, rank, serviceId, displayName, texUrl);
+  }
+
+  private static net.minecraft.nbt.CompoundTag extractStackTag(ItemStack stack) {
+    return @@CM_EXTRACT_STACK_TAG@@;
+  }
+
+  private static String extractSkullTextureUrl(
+      ItemStack stack, net.minecraft.nbt.CompoundTag tag) {
+    try {
+      String b64 = extractSkullTextureB64(stack, tag);
+      if (b64 == null || b64.isEmpty()) return "";
+      byte[] decoded = Base64.getDecoder().decode(b64.trim());
+      return new String(decoded, StandardCharsets.UTF_8);
+    } catch (Throwable ignored) {
+      return "";
+    }
+  }
+
+  private static String extractSkullTextureB64(
+      ItemStack stack, net.minecraft.nbt.CompoundTag tag) {
+    @@CM_EXTRACT_SKULL_TEXTURE@@
+  }
+
+  @@CM_NBT_HELPERS@@
 
   public static int activeArmorSlotMaskForLocal(Object entityOrState) {
     return 0;
@@ -305,7 +682,128 @@ public final class CustomModelBridge {
 
   public static int captureArmorSet(
       PoseStack poseStack, Object entityOrState, HumanoidModel<?> model, int packedLight) {
+    if (!worldPassActive || poseStack == null || model == null || entityOrState == null) return 0;
+    if (worldDrawCount + 3 > MAX_WORLD_DRAWS) return 0;
+
+    ClientRuntime runtime = ClientRuntime.get();
+    if (runtime == null) return 0;
+    Settings settings = runtime.settings();
+    if (FeaturePolicy.isBlocked("atmosphere")
+        || settings == null || settings.atmosphere == null || !settings.atmosphere.enabled) return 0;
+    if (!"snow".equals(settings.atmosphere.mode)) return 0;
+    Settings.Atmosphere.SnowCover snow = settings.atmosphere.snowCover;
+    if (snow == null || snow.entities <= 1.0f || settings.atmosphere.ground <= 1.0f) return 0;
+    if (!AtmosphereWorldBridge.INSTANCE.isOverworld()
+        || AtmosphereWorldBridge.INSTANCE.cameraSubmerged()) return 0;
+
+    int entityId = Integer.MIN_VALUE;
+    boolean isPlayer = false;
+    boolean hasHelmet = false;
+    boolean hasChest = false;
+    boolean skipTarget = false;
+    float hurtAlpha = 0f;
+    @@CM_SNOW_ENTITY_EVAL@@
+    if (skipTarget) return 0;
+    if (isPlayer && !snow.playerSnow) return 0;
+
+    float entityStrength = Math.max(0f, Math.min(1f, snow.entities / 100.0f));
+    float load = AtmosphereBackend.humanoidSnowLoad(entityId) * entityStrength;
+    if (load <= 0.045f) return 0;
+    float thickScale = 0.08f + 0.55f * load;
+    float spread = 0.56f + 0.38f * load;
+
+    CosmeticModelMesh mesh = SnowEntityMeshBuilder.humanoidMesh(hasHelmet, hasChest);
+    if (mesh == null) return 0;
+
+    readGlobalModelView(TMP_GLOBAL_MV);
+
+    buildSnowArmorBoneLocal(SnowEntityMeshBuilder.headBaseY(hasHelmet), thickScale, spread, 0.0f, TMP_LOCAL);
+    captureSnowArmorBone(poseStack, model.head, mesh, CosmeticModelMesh.BONE_HEAD, packedLight, hurtAlpha);
+
+    if (load > 0.40f) {
+      float shoulder = SnowEntityMeshBuilder.shoulderBaseY(hasChest);
+      buildSnowArmorBoneLocal(shoulder, thickScale * 0.52f, spread * 0.86f, -0.06f, TMP_LOCAL);
+      captureSnowArmorBone(poseStack, model.rightArm, mesh, CosmeticModelMesh.BONE_RIGHT_ARM, packedLight, hurtAlpha);
+      buildSnowArmorBoneLocal(shoulder, thickScale * 0.44f, spread * 0.78f, 0.06f, TMP_LOCAL);
+      captureSnowArmorBone(poseStack, model.leftArm, mesh, CosmeticModelMesh.BONE_LEFT_ARM, packedLight, hurtAlpha);
+    }
     return 0;
+  }
+
+  private static void captureSnowArmorBone(
+      PoseStack poseStack,
+      ModelPart part,
+      CosmeticModelMesh mesh,
+      int boneId,
+      int packedLight,
+      float hurtAlpha) {
+    if (part == null || !part.visible || !mesh.hasBone(boneId) || worldDrawCount >= MAX_WORLD_DRAWS) return;
+    poseStack.pushPose();
+    try {
+      part.translateAndRotate(poseStack);
+      readPoseMatrix(poseStack, TMP_POSE);
+    } finally {
+      poseStack.popPose();
+    }
+    mulMat4(TMP_GLOBAL_MV, TMP_POSE, TMP_COMBINED);
+    DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
+    fillSnowDrawCmd(cmd, mesh, boneId, TMP_COMBINED, TMP_LOCAL, packedLight, hurtAlpha);
+  }
+
+  private static void fillSnowDrawCmd(
+      DrawCmd cmd,
+      CosmeticModelMesh mesh,
+      int boneId,
+      float[] parentMv,
+      float[] localMat,
+      int packedLight,
+      float hurtAlpha) {
+    cmd.mesh = mesh;
+    cmd.boneId = boneId;
+    mulMat4(parentMv, localMat, cmd.modelView);
+    computeNormalMatrix(cmd.modelView, cmd.normalMat);
+
+    int block = (packedLight & 0xFFFF) >> 4;
+    int sky = (packedLight >>> 20) & 0xF;
+    float bl = Math.max(0f, Math.min(1f, block / 15f));
+    float sl = Math.max(0f, Math.min(1f, sky / 15f));
+
+    long dayTime = AtmosphereWorldBridge.INSTANCE.dayTime();
+    float sunSin = (float) Math.sin(((dayTime % 24000L) / 24000.0) * (2.0 * Math.PI));
+    float dayT = (sunSin + 0.22f) / 0.50f;
+    if (dayT < 0f) dayT = 0f; else if (dayT > 1f) dayT = 1f;
+    dayT = dayT * dayT * (3f - 2f * dayT);
+
+    float skyR = sl * (0.28f + 0.74f * dayT);
+    float skyG = sl * (0.34f + 0.68f * dayT);
+    float skyB = sl * (0.48f + 0.56f * dayT);
+
+    float torchR = bl * bl * 1.04f;
+    float torchG = bl * bl * 0.84f;
+    float torchB = bl * bl * 0.58f;
+
+    cmd.lightR = Math.min(1.12f, Math.max(skyR, torchR) + 0.08f);
+    cmd.lightG = Math.min(1.10f, Math.max(skyG, torchG) + 0.09f);
+    cmd.lightB = Math.min(1.14f, Math.max(skyB, torchB) + 0.11f);
+    cmd.hurtAlpha = hurtAlpha;
+    cmd.accentR = 0.92f;
+    cmd.accentG = 0.96f;
+    cmd.accentB = 1.0f;
+    cmd.timeSec = 0.0f;
+    cmd.auraBoost = 0.0f;
+    cmd.emissiveBoost = 0.0f;
+  }
+
+  private static void buildSnowArmorBoneLocal(
+      float pivotY, float yScale, float spread, float pivotX, float[] out) {
+    for (int i = 0; i < 16; i++) out[i] = 0f;
+    out[0] = spread;
+    out[5] = -yScale;
+    out[10] = -spread;
+    out[12] = pivotX * (1.0f - spread);
+    out[13] = -pivotY * (1.0f - yScale);
+    out[14] = -0.025f;
+    out[15] = 1.0f;
   }
 
   private static void captureArmorBone(
@@ -338,6 +836,21 @@ public final class CustomModelBridge {
       int packedLight,
       int accentRgb,
       float hurtAlpha) {
+    fillDrawCmd(cmd, mesh, boneId, parentMv, localMat, packedLight, accentRgb, hurtAlpha, 1.0f, 1.0f, true);
+  }
+
+  private static void fillDrawCmd(
+      DrawCmd cmd,
+      CosmeticModelMesh mesh,
+      int boneId,
+      float[] parentMv,
+      float[] localMat,
+      int packedLight,
+      int accentRgb,
+      float hurtAlpha,
+      float auraBoost,
+      float emissiveBoost,
+      boolean animateTime) {
     cmd.mesh = mesh;
     cmd.boneId = boneId;
     mulMat4(parentMv, localMat, cmd.modelView);
@@ -357,9 +870,13 @@ public final class CustomModelBridge {
     cmd.accentR = ((accentRgb >>> 16) & 0xFF) / 255f;
     cmd.accentG = ((accentRgb >>> 8) & 0xFF) / 255f;
     cmd.accentB = (accentRgb & 0xFF) / 255f;
-    cmd.timeSec = (float) (((System.nanoTime() - START_NANOS) % 3_600_000_000_000L) * 1e-9d);
-    cmd.auraBoost = 1.0f;
-    cmd.emissiveBoost = 1.0f;
+    cmd.timeSec = animateTime ? currentTimeSec() : 0.0f;
+    cmd.auraBoost = auraBoost;
+    cmd.emissiveBoost = emissiveBoost;
+  }
+
+  private static float currentTimeSec() {
+    return (float) (((System.nanoTime() - START_NANOS) % 3_600_000_000_000L) * 1e-9d);
   }
 
   public static void packDrawUbo(
@@ -425,11 +942,138 @@ public final class CustomModelBridge {
     return Math.max(0.25f, Math.min(2.5f, s));
   }
 
+  private static float clampSphereScale(float s) {
+    if (Float.isNaN(s) || Float.isInfinite(s)) return 1f;
+    return Math.max(0.4f, Math.min(1.8f, s));
+  }
+
+  private static float clampSphereGlow(float g) {
+    if (Float.isNaN(g) || Float.isInfinite(g)) return 1f;
+    return Math.max(0f, Math.min(2.0f, g));
+  }
+
+  private static void buildFirstPersonSphereLocal(
+      CosmeticModelMesh mesh,
+      boolean rightHand,
+      boolean onHand,
+      boolean floatAnim,
+      float userScale,
+      float timeSec,
+      float[] out) {
+    float sign = rightHand ? 1.0f : -1.0f;
+    float baseCubeSize = (onHand ? 0.21f : 0.26f) * userScale;
+    float normScale = sphereNormScale(mesh);
+    float s = baseCubeSize * normScale;
+
+    float bob = floatAnim ? (float) (0.010 + 0.010 * Math.sin(timeSec * 2.3)) : 0f;
+    float tx, ty, tz;
+    if (onHand) {
+      tx = sign * -0.020f;
+      ty = 0.113f + 0.5f * baseCubeSize + bob;
+      tz = -0.078f;
+    } else {
+      tx = sign * 0.015f;
+      ty = 0.045f + bob;
+      tz = -0.045f;
+    }
+
+    float yaw = floatAnim
+        ? (sign * -0.22f + timeSec * 0.65f)
+        : (sign * -0.22f);
+    float pitch = floatAnim
+        ? (float) (0.08 + 0.05 * Math.sin(timeSec * 1.7))
+        : 0.08f;
+    float roll = floatAnim
+        ? (float) (0.04 * Math.cos(timeSec * 1.3))
+        : 0f;
+
+    composeCenteredTransform(mesh, tx, ty, tz, pitch, yaw, roll, s, out);
+  }
+
+  private static void buildThirdPersonSphereLocal(
+      CosmeticModelMesh mesh,
+      boolean rightHand,
+      boolean floatAnim,
+      float userScale,
+      float timeSec,
+      float[] out) {
+    float baseCubeSize = 0.25f * userScale;
+    float s = baseCubeSize * sphereNormScale(mesh);
+    float bob = floatAnim ? (float) (0.016 * Math.sin(timeSec * 2.3)) : 0f;
+    float yaw = floatAnim ? (timeSec * 0.75f) : 0f;
+
+    float cp = 0.9510565f;
+    float sp = -0.3090170f;
+    float cy = (float) Math.cos(yaw);
+    float sy = (float) Math.sin(yaw);
+
+    float tx = 0.0f;
+    float ty = 0.095f - sp * bob;
+    float tz = 0.025f + cp * bob;
+
+    float cx = mesh != null ? 0.5f * (mesh.minX + mesh.maxX) : 0f;
+    float cyM = mesh != null ? 0.5f * (mesh.minY + mesh.maxY) : 0f;
+    float cz = mesh != null ? 0.5f * (mesh.minZ + mesh.maxZ) : 0f;
+
+    out[0] = -cy * s;      out[1] = -cp * sy * s; out[2] = -sp * sy * s; out[3] = 0f;
+    out[4] = 0f;           out[5] = -sp * s;      out[6] = cp * s;       out[7] = 0f;
+    out[8] = -sy * s;      out[9] = cp * cy * s;  out[10] = sp * cy * s; out[11] = 0f;
+    out[12] = tx - (out[0] * cx + out[4] * cyM + out[8] * cz);
+    out[13] = ty - (out[1] * cx + out[5] * cyM + out[9] * cz);
+    out[14] = tz - (out[2] * cx + out[6] * cyM + out[10] * cz);
+    out[15] = 1f;
+  }
+
+  private static float sphereNormScale(CosmeticModelMesh mesh) {
+    if (mesh == null) return 1f;
+    float dx = mesh.maxX - mesh.minX;
+    float dy = mesh.maxY - mesh.minY;
+    float dz = mesh.maxZ - mesh.minZ;
+    float extent = Math.max(Math.max(dx, dy), dz);
+    if (extent <= 1e-4f) return 1f;
+    return (extent > 1.65f || extent < 0.55f) ? (1.0f / extent) : 1.0f;
+  }
+
+  private static void composeCenteredTransform(
+      CosmeticModelMesh mesh,
+      float tx, float ty, float tz,
+      float pitch, float yaw, float roll,
+      float scale,
+      float[] out) {
+    float cx = mesh != null ? 0.5f * (mesh.minX + mesh.maxX) : 0f;
+    float cy = mesh != null ? 0.5f * (mesh.minY + mesh.maxY) : 0f;
+    float cz = mesh != null ? 0.5f * (mesh.minZ + mesh.maxZ) : 0f;
+
+    float cp = (float) Math.cos(pitch), sp = (float) Math.sin(pitch);
+    float cyw = (float) Math.cos(yaw), syw = (float) Math.sin(yaw);
+    float cr = (float) Math.cos(roll), sr = (float) Math.sin(roll);
+
+    float r00 = cyw * cr + syw * sp * sr;
+    float r01 = -cyw * sr + syw * sp * cr;
+    float r02 = syw * cp;
+
+    float r10 = cp * sr;
+    float r11 = cp * cr;
+    float r12 = -sp;
+
+    float r20 = -syw * cr + cyw * sp * sr;
+    float r21 = syw * sr + cyw * sp * cr;
+    float r22 = cyw * cp;
+
+    out[0] = r00 * scale; out[1] = r10 * scale; out[2] = r20 * scale; out[3] = 0f;
+    out[4] = r01 * scale; out[5] = r11 * scale; out[6] = r21 * scale; out[7] = 0f;
+    out[8] = r02 * scale; out[9] = r12 * scale; out[10] = r22 * scale; out[11] = 0f;
+    out[12] = tx - (out[0] * cx + out[4] * cy + out[8] * cz);
+    out[13] = ty - (out[1] * cx + out[5] * cy + out[9] * cz);
+    out[14] = tz - (out[2] * cx + out[6] * cy + out[10] * cz);
+    out[15] = 1f;
+  }
+
   private static void buildFirstPersonLocal(boolean rightHand, float scale, float[] out) {
-    float tx = rightHand ? 0.05f : -0.05f;
-    float ty = -0.045f;
-    float tz = -0.05f;
-    float ax = (float) Math.toRadians(14.0);
+    float tx = rightHand ? 0.071f : -0.071f;
+    float ty = -0.082f;
+    float tz = -0.032f;
+    float ax = (float) Math.toRadians(20.0);
     float cx = (float) Math.cos(ax), sx = (float) Math.sin(ax);
     out[0] = scale;
     out[1] = 0f;
@@ -471,8 +1115,8 @@ public final class CustomModelBridge {
     out[11] = 0f;
 
     out[12] = 0f;
-    out[13] = -0.082f;
-    out[14] = 0.090f;
+    out[13] = -0.118f;
+    out[14] = 0.095f;
     out[15] = 1f;
   }
 

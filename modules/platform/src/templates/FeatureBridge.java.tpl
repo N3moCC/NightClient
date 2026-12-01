@@ -4,7 +4,9 @@ import dev.nightclient.api.InventorySlot;
 import dev.nightclient.api.TntView;
 import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.runtime.ClientRuntime;
+import dev.nightclient.runtime.TntFuseTracker;
 import dev.nightclient.platform.mixin.ChatScreenAccessor;
+import dev.nightclient.platform.mixin.PrimedTntFuseAccessor;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -18,8 +20,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.FormattedText;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.PrimedTnt;
@@ -40,6 +45,18 @@ public final class FeatureBridge {
         int distance=Double.compare(da,db);return distance==0?Integer.compare(a.getId(),b.getId()):distance;
     }};
     private static final PriorityQueue<PrimedTnt> candidates=new PriorityQueue<PrimedTnt>(32,Collections.reverseOrder(nearestTnt));
+    private static ClientLevel fuseLevel;
+    private static long tntWorldTick;
+    private static final class TrackedTnt {
+        final PrimedTnt entity;
+        final TntFuseTracker fuse = new TntFuseTracker();
+        TrackedTnt(PrimedTnt entity) { this.entity = entity; }
+    }
+    private static final Map<Integer, TrackedTnt> tntFuses = new LinkedHashMap<Integer, TrackedTnt>(32, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Integer, TrackedTnt> entry) {
+            return size() > 256;
+        }
+    };
     private static final ThreadLocal<LinkedHashMap<FormattedCharSequence,SequenceCache>> protectedSequences=new ThreadLocal<LinkedHashMap<FormattedCharSequence,SequenceCache>>(){
         @Override protected LinkedHashMap<FormattedCharSequence,SequenceCache> initialValue(){return new LinkedHashMap<FormattedCharSequence,SequenceCache>(64,.75f,true){
             @Override protected boolean removeEldestEntry(Map.Entry<FormattedCharSequence,SequenceCache> entry){return size()>256;}
@@ -60,6 +77,7 @@ public final class FeatureBridge {
 
         if(inventoryPlayer!=null && (inventoryPlayer!=mc.player || runtime==null || FeaturePolicy.isBlocked("inventory") || !runtime.settings().inventory.enabled))clearInventory();
         if(tntPlayer!=null && (tntPlayer!=mc.player || tntLevel!=mc.level || runtime==null || FeaturePolicy.isBlocked("tnt") || !runtime.settings().tnt.enabled))clearTnt();
+        syncTntFuseLevel(mc.level);
         if(runtime!=null)runtime.setZoomHeld(!FeaturePolicy.isBlocked("zoom") && runtime.settings().zoom.enabled && mc.level!=null && mc.player!=null && @@SCREEN@@==null && mc.isWindowActive() && zoomKey().isDown());
     }
     private static void clearInventory(){Arrays.fill(stacks,null);slots=Collections.emptyList();inventoryPlayer=null;inventoryTick=Integer.MIN_VALUE;}
@@ -207,6 +225,56 @@ public final class FeatureBridge {
         slots=Collections.unmodifiableList(next);
     }
 
+    private static void syncTntFuseLevel(ClientLevel level) {
+        if (fuseLevel == level) return;
+        fuseLevel = level;
+        tntWorldTick = 0L;
+        tntFuses.clear();
+    }
+
+    public static void tickTntClock(ClientLevel level) {
+        syncTntFuseLevel(level);
+        tntWorldTick++;
+    }
+
+    public static void observeTntFusePacket(ClientLevel level, ClientboundSetEntityDataPacket packet) {
+        if (level == null) return;
+        Entity entity = level.getEntity(packet.id());
+        if (!(entity instanceof PrimedTnt)) return;
+        int fuseKey = PrimedTntFuseAccessor.nightclient$fuseId().@@TNT_FUSE_KEY_ID@@();
+        for (SynchedEntityData.DataValue<?> value : packet.packedItems()) {
+            if (value.id() == fuseKey && value.value() instanceof Integer) {
+                fuseTracker(level, (PrimedTnt) entity).syncFromServer((Integer) value.value(), tntWorldTick);
+                return;
+            }
+        }
+    }
+
+    private static TntFuseTracker fuseTracker(ClientLevel level, PrimedTnt tnt) {
+        syncTntFuseLevel(level);
+        TrackedTnt entry = tntFuses.get(tnt.getId());
+        if (entry == null || entry.entity != tnt) {
+            entry = new TrackedTnt(tnt);
+            tntFuses.put(tnt.getId(), entry);
+        }
+        return entry.fuse;
+    }
+
+    public static int tntRemainingTicks(PrimedTnt tnt) {
+        return fuseTracker(Minecraft.getInstance().level, tnt).remainingTicks(tnt.@@TNT_FUSE@@(), tntWorldTick);
+    }
+
+    public static int tntInitialTicks(PrimedTnt tnt) {
+        return fuseTracker(Minecraft.getInstance().level, tnt).initialTicks();
+    }
+
+    public static float tntSeconds(int remainingTicks, float delta) {
+        Minecraft mc = Minecraft.getInstance();
+        float progress = mc.isPaused() || !Float.isFinite(delta)@@TNT_FROZEN_GUARD@@
+            ? 0f : Math.max(0f, Math.min(1f, delta));
+        return Math.max(0f, (remainingTicks - progress) / 20f);
+    }
+
     private static void prepareTnt(){
         Minecraft mc=Minecraft.getInstance();ClientRuntime runtime=ClientRuntime.get();
         if(mc.player==null || mc.level==null || runtime==null || FeaturePolicy.isBlocked("tnt") || !runtime.settings().tnt.enabled){clearTnt();return;}
@@ -232,11 +300,13 @@ public final class FeatureBridge {
         Vec3 player=mc.player.getPosition(delta);
         List<TntView> result=new ArrayList<TntView>(primed.size());
         for(PrimedTnt tnt:primed){
-            if(!tnt.isAlive() || tnt.@@TNT_FUSE@@()<=0)continue;
+            if(!tnt.isAlive())continue;
+            int fuse=tntRemainingTicks(tnt);
+            if(fuse<=0)continue;
             Vec3 position=tnt.getPosition(delta);
             double x=position.x()-player.x(),y=position.y()-player.y(),z=position.z()-player.z();
 
-            result.add(new TntView(tnt.getId(),0,0,Math.max(0,(tnt.@@TNT_FUSE@@()-delta)/20f),(float)Math.sqrt(x*x+y*y+z*z),false));
+            result.add(new TntView(tnt.getId(),0,0,tntSeconds(fuse,delta),(float)Math.sqrt(x*x+y*y+z*z),false));
         }
         return result;
     }

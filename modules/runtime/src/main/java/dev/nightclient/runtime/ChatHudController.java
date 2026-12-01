@@ -16,6 +16,7 @@ final class ChatHudController {
   private SkinDocument document;
   private SkinView chrome;
   private boolean pointerCaptured;
+  private boolean inlineDismissed;
 
   ChatHudController(Settings settings, UiActions actions, MenuController menu) {
     this.settings = settings;
@@ -23,8 +24,31 @@ final class ChatHudController {
     this.menu = menu;
   }
 
-  private boolean enabled() {
+  private boolean inlineMode() {
     return settings.menu == null || settings.menu.chatHudEditor;
+  }
+
+  private boolean inlineActive() {
+    return inlineMode() && !inlineDismissed;
+  }
+
+  private void syncMode() {
+    if (inlineMode()) {
+      if (owner != null && menu.isEditor()) {
+        menu.leaveEditor();
+        pointerCaptured = false;
+      }
+      if (!inlineDismissed) {
+        chrome = null;
+        document = null;
+      }
+    } else {
+      inlineDismissed = false;
+      if (menu.isInlineChatEditor()) {
+        menu.clearInlineChatEditor();
+        pointerCaptured = false;
+      }
+    }
   }
 
   private void owner(Object next) {
@@ -32,6 +56,7 @@ final class ChatHudController {
     if (owner != next) {
       close(owner);
       owner = next;
+      inlineDismissed = false;
     }
   }
 
@@ -42,7 +67,11 @@ final class ChatHudController {
       chrome = new SkinView(current, settings, actions);
       chrome.host(new SkinView.Host() {
         public boolean action(String action) {
-          if (!enabled() || !"chat-hud-edit".equals(action)) return false;
+          if (!"chat-hud-edit".equals(action)) return false;
+          if (inlineMode()) {
+            inlineDismissed = false;
+            return true;
+          }
           if (editing())
             menu.leaveEditor();
           else
@@ -59,37 +88,39 @@ final class ChatHudController {
   }
 
   boolean editing() {
-    if (!enabled()) {
-      if (owner != null) close(owner);
-      return false;
-    }
+    syncMode();
+    if (inlineMode()) return false;
     return owner != null && menu.isEditor();
   }
 
   boolean usesBackdrop() {
-    if (!enabled()) return false;
+    syncMode();
     SkinDocument current = actions.skinDocument();
+    if (inlineActive()) {
+      return current.usesComponentBackdrop("editor.chrome", settings.theme)
+          || (menu.hasInlineChatInspector()
+              && current.usesComponentBackdrop("editor.inspector", settings.theme));
+    }
     return editing() ? current.usesBackdrop(settings.theme)
                      : current.usesComponentBackdrop("chat.hud", settings.theme);
   }
 
   void renderEditor(
       Object next, Canvas canvas, int width, int height, float mouseX, float mouseY, double time) {
-    if (!enabled()) {
-      close(owner);
-      return;
-    }
+    syncMode();
+    if (inlineMode()) return;
     owner(next);
     if (editing()) menu.renderEditorOverlay(canvas, width, height, mouseX, mouseY, time);
   }
 
   void renderChrome(
       Object next, Canvas canvas, int width, int height, float mouseX, float mouseY, double time) {
-    if (!enabled()) {
-      close(owner);
+    syncMode();
+    owner(next);
+    if (inlineActive()) {
+      menu.renderInlineChatEditor(canvas, width, height, mouseX, mouseY, time);
       return;
     }
-    owner(next);
     SkinView view = chrome();
     view.beginFrame(mouseX, mouseY, time);
     view.renderComponent("chat.hud", canvas, 0, 0, width, height, time, null);
@@ -99,11 +130,16 @@ final class ChatHudController {
   }
 
   boolean mouseClicked(Object next, double x, double y, int button) {
-    if (!enabled()) {
-      close(owner);
-      return false;
-    }
+    syncMode();
     owner(next);
+    if (inlineActive()) {
+      boolean hit = menu.inlineChatMouseClicked(x, y, button);
+      if (menu.consumeInlineChatDone()) {
+        inlineDismissed = true;
+      }
+      pointerCaptured = hit;
+      return hit;
+    }
     if (chrome().mouseClicked((float) x, (float) y, button)) {
       pointerCaptured = true;
       return true;
@@ -116,11 +152,11 @@ final class ChatHudController {
   }
 
   boolean mouseDragged(Object next, double x, double y, int button, double dx, double dy) {
-    if (!enabled()) {
-      close(owner);
-      return false;
-    }
+    syncMode();
     owner(next);
+    if (inlineActive()) {
+      return menu.inlineChatMouseDragged(x, y, button, dx, dy);
+    }
     if (editing()) {
       menu.mouseDragged(x, y, button, dx, dy);
       return true;
@@ -130,13 +166,17 @@ final class ChatHudController {
   }
 
   boolean mouseReleased(Object next, double x, double y, int button) {
-    if (!enabled()) {
-      close(owner);
-      return false;
-    }
+    syncMode();
     owner(next);
     boolean used = pointerCaptured;
     pointerCaptured = false;
+    if (inlineActive()) {
+      boolean released = menu.inlineChatMouseReleased(x, y, button) || used;
+      if (menu.consumeInlineChatDone()) {
+        inlineDismissed = true;
+      }
+      return released;
+    }
     if (chrome != null) used |= chrome.mouseReleased(x, y, button);
     if (editing()) {
       menu.mouseReleased(x, y, button);
@@ -146,11 +186,11 @@ final class ChatHudController {
   }
 
   boolean mouseScrolled(Object next, double x, double y, double amount, int modifiers) {
-    if (!enabled()) {
-      close(owner);
-      return false;
-    }
+    syncMode();
     owner(next);
+    if (inlineActive()) {
+      return menu.inlineChatMouseScrolled(x, y, amount, modifiers);
+    }
     if (editing()) {
       menu.mouseScrolled(x, y, amount, modifiers);
       return true;
@@ -159,40 +199,44 @@ final class ChatHudController {
   }
 
   boolean keyPressed(Object next, int key, int modifiers) {
-    if (!enabled()) {
-      close(owner);
-      return false;
-    }
+    syncMode();
     owner(next);
+    if (inlineActive()) {
+      return menu.inlineChatKeyPressed(key, modifiers);
+    }
     if (!editing()) return false;
     menu.keyPressed(key, modifiers);
     return true;
   }
 
   boolean keyReleased(Object next, int key, int modifiers) {
-    if (!enabled()) {
-      close(owner);
-      return false;
-    }
+    syncMode();
     owner(next);
+    if (inlineActive()) {
+      return menu.inlineChatKeyReleased(key, modifiers);
+    }
     if (!editing()) return false;
     menu.keyReleased(key, modifiers);
     return true;
   }
 
   boolean charTyped(Object next, int codePoint) {
-    if (!enabled()) {
-      close(owner);
-      return false;
-    }
+    syncMode();
     owner(next);
+    if (inlineActive()) {
+      return menu.inlineChatCharTyped(codePoint);
+    }
     if (!editing()) return false;
     menu.charTyped(codePoint);
     return true;
   }
 
   float[] elementBounds(String id) {
-    if (!enabled()) return null;
+    syncMode();
+    if (inlineActive()) {
+      if ("chat-hud-edit".equals(id)) return null;
+      return menu.elementBounds(id);
+    }
     return chrome == null ? null : chrome.elementBounds(id);
   }
 
@@ -203,9 +247,11 @@ final class ChatHudController {
   void close(Object old) {
     if (owner == null || owner != old) return;
     if (menu.isEditor()) menu.leaveEditor();
+    if (menu.isInlineChatEditor()) menu.clearInlineChatEditor();
     owner = null;
     chrome = null;
     document = null;
     pointerCaptured = false;
+    inlineDismissed = false;
   }
 }

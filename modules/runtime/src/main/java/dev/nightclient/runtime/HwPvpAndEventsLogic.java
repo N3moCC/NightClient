@@ -431,7 +431,6 @@ public final class HwPvpAndEventsLogic {
   }
 
   private static final class TimerEntry {
-    String key;
     HwConsumableKind kind;
     double x, y, z;
     boolean personal;
@@ -439,6 +438,7 @@ public final class HwPvpAndEventsLogic {
     long lastSeenAtMs;
     long expiresAtMs;
     float totalSeconds;
+    float lastReportedSeconds;
   }
 
   private static final class PendingUse {
@@ -455,14 +455,22 @@ public final class HwPvpAndEventsLogic {
     private static final long HOLO_STALE_MS = 1200L;
 
     private final Map<String, TimerEntry> entries = new LinkedHashMap<String, TimerEntry>();
+    private final HwTrapStructureTracker explosiveTraps = new HwTrapStructureTracker(
+        HwTrapStructureTracker.Footprint.EXPLOSIVE);
+    private final HwTrapStructureTracker normalTraps = new HwTrapStructureTracker(
+        HwTrapStructureTracker.Footprint.NORMAL);
     private PendingUse pending;
     private boolean hadFreezeCombo = false;
+    private boolean holyWorldFreeze = false;
     private boolean hadPearlChorusLock = false;
 
     public synchronized void clear() {
       entries.clear();
+      explosiveTraps.clear();
+      normalTraps.clear();
       pending = null;
       hadFreezeCombo = false;
+      holyWorldFreeze = false;
       hadPearlChorusLock = false;
     }
 
@@ -521,6 +529,12 @@ public final class HwPvpAndEventsLogic {
         HwConsumableKind kind, double x, double y, double z, Settings.HwTimers cfg, long nowMs) {
       if (kind == null || cfg == null || !cfg.enabled || !isKindEnabled(cfg, kind)) return;
       if (hasNearbyHologram(kind, x, y, z, 36.0, nowMs)) return;
+      for (Map.Entry<String, TimerEntry> row : entries.entrySet()) {
+        TimerEntry observed = row.getValue();
+        if (observed.kind == kind && nowMs - observed.lastSeenAtMs < 700L
+            && (row.getKey().startsWith("blocks:") || row.getKey().startsWith("cast:"))
+            && distSq(observed.x, observed.y, observed.z, x, y, z) <= 25.0) return;
+      }
       float dur = defaultDuration(cfg, kind);
       String key = "own:" + kind.name();
       putOrUpdate(key, kind, x, y + 1.1, z, false, false, dur, dur, nowMs);
@@ -528,15 +542,27 @@ public final class HwPvpAndEventsLogic {
 
     public synchronized void onHologramText(
         String rawText, double x, double y, double z, Settings.HwTimers cfg, long nowMs) {
-      if (rawText == null || rawText.isEmpty() || cfg == null || !cfg.enabled) return;
-      String clean = SoundControlLogic.stripFormatting(rawText).trim();
-      if (clean.length() < 3 || clean.length() > 96) return;
+      onHologramText(null, rawText, x, y, z, cfg, nowMs);
+    }
+
+    public synchronized void onHologramText(int entityId, String rawText,
+        double x, double y, double z, Settings.HwTimers cfg, long nowMs) {
+      String key = "holo:" + entityId;
+      if (!onHologramText(key, rawText, x, y, z, cfg, nowMs)) entries.remove(key);
+    }
+
+    private boolean onHologramText(String key, String rawText,
+        double x, double y, double z, Settings.HwTimers cfg, long nowMs) {
+      if (rawText == null || rawText.isEmpty() || cfg == null || !cfg.enabled) return false;
+      String clean = SoundControlLogic.stripFormatting(rawText).replace('\u00a0', ' ')
+          .replace('\u202f', ' ').trim();
+      if (clean.length() < 3 || clean.length() > 96) return false;
       String lower = clean.toLowerCase(Locale.ROOT);
       if (lower.contains("ивент") || lower.contains("посылк") || lower.contains("корабл")
           || lower.contains("спавнер") || lower.contains("аукцион") || lower.contains("кейс")
           || lower.contains("восстанов") || lower.contains("осталось до")
           || lower.contains("до рестарт") || lower.contains("до вайп")) {
-        return;
+        return false;
       }
 
       HwConsumableKind kind = null;
@@ -551,10 +577,21 @@ public final class HwPvpAndEventsLogic {
       } else if (lower.contains("прощальн")) {
         kind = HwConsumableKind.FAREWELL;
       }
-      if (kind == null || !isKindEnabled(cfg, kind)) return;
+      if (kind == null || !isKindEnabled(cfg, kind)) return false;
 
       float secs = parseSeconds(lower);
-      if (secs <= 0.1f || secs > 60.0f) return;
+      if (secs < 0f || secs > 60.0f) return false;
+      if (key == null) {
+        int gx = (int) Math.round(x * 0.5);
+        int gy = (int) Math.round(y * 0.5);
+        int gz = (int) Math.round(z * 0.5);
+        key = "holo:" + kind.name() + ":" + gx + ":" + gy + ":" + gz;
+      }
+      if (secs == 0f) {
+        TimerEntry existing = entries.get(key);
+        if (existing != null && existing.kind == kind) entries.remove(key);
+        return true;
+      }
 
       String ownKey = "own:" + kind.name();
       TimerEntry own = entries.get(ownKey);
@@ -566,15 +603,72 @@ public final class HwPvpAndEventsLogic {
         pending = null;
       }
 
-      int gx = (int) Math.round(x * 0.5);
-      int gy = (int) Math.round(y * 0.5);
-      int gz = (int) Math.round(z * 0.5);
-      String key = "holo:" + kind.name() + ":" + gx + ":" + gy + ":" + gz;
+      TimerEntry existing = entries.get(key);
+      if (existing != null && existing.kind == kind && existing.lastReportedSeconds == secs) {
+        existing.x = x;
+        existing.y = y;
+        existing.z = z;
+        existing.lastSeenAtMs = nowMs;
+        return true;
+      }
+      if (existing != null && existing.kind != kind) entries.remove(key);
       float baseTotal = Math.max(secs, defaultDuration(cfg, kind));
       putOrUpdate(key, kind, x, y, z, false, true, secs, baseTotal, nowMs);
+      entries.get(key).lastReportedSeconds = secs;
+      return true;
+    }
+
+    public synchronized void removeHologram(int entityId) {
+      entries.remove("holo:" + entityId);
+    }
+
+    public synchronized void onStunCast(double x, double y, double z, Settings.HwTimers cfg,
+        long nowMs) {
+      if (cfg == null || !cfg.enabled || !cfg.stuns) return;
+      String key = "cast:STUN:" + Math.round(x * 8) + ':' + Math.round(y * 8) + ':' + Math.round(z * 8);
+      TimerEntry previous = entries.get(key);
+      if (previous != null && nowMs - previous.lastSeenAtMs < 250L) return;
+      String ownKey = "own:STUN";
+      TimerEntry own = entries.get(ownKey);
+      if (own != null && Math.abs(nowMs - own.lastSeenAtMs) < 700L
+          && distSq(own.x, own.y, own.z, x, y, z) <= 4.0) entries.remove(ownKey);
+      if (pending != null && pending.kind == HwConsumableKind.STUN && Math.abs(nowMs - pending.sentAtMs) < 700L
+          && distSq(pending.x, pending.y, pending.z, x, y, z) <= 4.0) pending = null;
+      putOrUpdate(key, HwConsumableKind.STUN, x, y + 2.15, z, false, false, 5f, 5f, nowMs);
+    }
+
+    public synchronized void onTrapBlock(int x, int y, int z, boolean obsidian, boolean ironBars,
+        Settings.HwTimers cfg, long nowMs) {
+      if (cfg.explosiveTraps) observeTrapBlock(explosiveTraps, x, y, z, obsidian, nowMs);
+      if (cfg.traps) observeTrapBlock(normalTraps, x, y, z, ironBars, nowMs);
+    }
+
+    private void observeTrapBlock(HwTrapStructureTracker tracker, int x, int y, int z,
+        boolean placed, long nowMs) {
+      if (!placed) {
+        HwTrapStructureTracker.Trap removed = tracker.onReplaced(x, y, z, nowMs);
+        if (removed != null) entries.remove(removed.key());
+        return;
+      }
+      HwTrapStructureTracker.Trap trap = tracker.onPlaced(x, y, z, nowMs);
+      if (trap == null) return;
+      double tx = trap.x + trap.footprint.centerOffset;
+      double ty = trap.y + trap.footprint.labelHeight;
+      double tz = trap.z + trap.footprint.centerOffset;
+      HwConsumableKind kind = trap.footprint.kind;
+      String ownKey = "own:" + kind.name();
+      TimerEntry own = entries.get(ownKey);
+      if (own != null && Math.abs(trap.startedAtMs - own.lastSeenAtMs) < 700L
+          && distSq(own.x, own.y, own.z, tx, ty, tz) <= 25.0) entries.remove(ownKey);
+      if (pending != null && pending.kind == kind && Math.abs(trap.startedAtMs - pending.sentAtMs) < 700L
+          && distSq(pending.x, pending.y, pending.z, tx, ty, tz) <= 36.0) pending = null;
+      float duration = HwTrapStructureTracker.LIFETIME_MS / 1000f;
+      putOrUpdate(trap.key(), kind, tx, ty, tz, false, false, duration, duration, trap.startedAtMs);
     }
 
     public synchronized void pruneMissingHolograms(long nowMs) {
+      explosiveTraps.prune(nowMs);
+      normalTraps.prune(nowMs);
       Iterator<Map.Entry<String, TimerEntry>> it = entries.entrySet().iterator();
       while (it.hasNext()) {
         TimerEntry e = it.next().getValue();
@@ -589,27 +683,38 @@ public final class HwPvpAndEventsLogic {
         long nowMs) {
       if (cfg == null || !cfg.enabled) {
         hadFreezeCombo = false;
+        holyWorldFreeze = false;
         hadPearlChorusLock = false;
         return;
       }
 
       float blindRem = 0f;
       float slowRem = 0f;
+      float freezeSlowRem = 0f;
+      boolean shortBlindness = false;
       if (potions != null) {
         for (int i = 0; i < potions.size(); i++) {
           PotionView p = potions.get(i);
           if (p == null || p.id == null || p.durationSeconds <= 0f) continue;
           String id = EffectAlertLogic.normalizeEffectId(p.id);
-          if ("blindness".equals(id)) blindRem = Math.max(blindRem, p.durationSeconds);
+          if ("blindness".equals(id)) {
+            blindRem = Math.max(blindRem, p.durationSeconds);
+            if (p.amplifier == 1 && p.durationSeconds <= 1.1f) shortBlindness = true;
+          }
           if (("slowness".equals(id) || "movement_slowdown".equals(id)) && p.amplifier >= 3) {
             slowRem = Math.max(slowRem, p.durationSeconds);
+            if (p.amplifier == 5 && p.durationSeconds <= 10.1f) {
+              freezeSlowRem = Math.max(freezeSlowRem, p.durationSeconds);
+            }
           }
         }
       }
-      boolean freezeNow = blindRem > 0.2f && slowRem > 0.2f;
+      holyWorldFreeze = freezeSlowRem > 0.04f
+          && (holyWorldFreeze || (shortBlindness && freezeSlowRem >= 8.5f));
+      boolean freezeNow = holyWorldFreeze || (blindRem > 0.2f && slowRem > 0.2f);
       if (freezeNow && cfg.snowball) {
-        float rem = Math.min(blindRem, slowRem);
-        float tot = Math.max(rem, cfg.snowballSeconds);
+        float rem = holyWorldFreeze ? freezeSlowRem : Math.min(blindRem, slowRem);
+        float tot = holyWorldFreeze ? 10f : Math.max(rem, cfg.snowballSeconds);
         putOrUpdate("self:SNOWBALL", HwConsumableKind.SNOWBALL, px, py + 1.2, pz, true, false, rem,
             tot, nowMs);
       } else if (!freezeNow && hadFreezeCombo) {
@@ -653,10 +758,11 @@ public final class HwPvpAndEventsLogic {
       while (it.hasNext()) {
         TimerEntry e = it.next().getValue();
         float rem = (e.expiresAtMs - nowMs) / 1000.0f;
-        if (rem <= 0.04f || !isKindEnabled(cfg, e.kind)) {
+        if (!isKindEnabled(cfg, e.kind) || (rem <= 0.04f && !e.fromHologram)) {
           it.remove();
           continue;
         }
+        if (rem <= 0.04f) continue;
         out.add(new HwActiveTimer(
             e.kind, e.x, e.y, e.z, e.personal, rem, Math.max(rem, e.totalSeconds)));
       }
@@ -691,7 +797,6 @@ public final class HwPvpAndEventsLogic {
           }
         }
         e = new TimerEntry();
-        e.key = key;
         e.totalSeconds = totalSec;
         entries.put(key, e);
       }
@@ -789,6 +894,26 @@ public final class HwPvpAndEventsLogic {
     return null;
   }
 
+  public static HwConsumableKind classifyHwZonePreview(String itemId, String displayName) {
+    if (itemId == null) return null;
+    switch (itemId) {
+      case "minecraft:nether_star":
+        return STUN_WORD.matcher(normalizeHwItemText(displayName)).find() ? HwConsumableKind.STUN : null;
+      case "minecraft:popped_chorus_fruit":
+      case "minecraft:prismarine_shard":
+        HwConsumableKind kind = classifyHwConsumable(itemId, normalizeHwItemText(displayName), "");
+        return kind == HwConsumableKind.TRAP || kind == HwConsumableKind.EXPLOSIVE_TRAP ? kind : null;
+      default:
+        return null;
+    }
+  }
+
+  public static boolean isHwSnowballPreview(String displayName, String lore, String customType) {
+    if ("SnowBall".equalsIgnoreCase(customType)) return true;
+    return classifyHwConsumable("minecraft:snowball", normalizeHwItemText(displayName).replace('\u00a0', ' '),
+        normalizeHwItemText(lore)) == HwConsumableKind.SNOWBALL;
+  }
+
   private static final Pattern TREASURE_COORDS_3 = Pattern.compile(
       "по\\s+координатам\\s*:?\\s*(-?\\d+)\\s*,\\s*(-?\\d+)\\s*,\\s*(-?\\d+)",
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -839,9 +964,7 @@ public final class HwPvpAndEventsLogic {
 
   public static int detectDrillLevel(
       String itemId, String customEnchantsRaw, String drillKeyRaw, String loreRaw) {
-    if (itemId == null || !itemId.toLowerCase(Locale.ROOT).endsWith("_pickaxe")) {
-      return 0;
-    }
+    if (!isDrillTool(itemId)) return 0;
     if (drillKeyRaw != null && !drillKeyRaw.trim().isEmpty()) {
       String d = drillKeyRaw.trim();
       if (d.startsWith("2")) return 2;
@@ -862,6 +985,20 @@ public final class HwPvpAndEventsLogic {
       if (DRILL_LORE_I.matcher(cleanLore).find()) return 1;
     }
     return 0;
+  }
+
+  public static boolean isDrillTool(String itemId) {
+    if (itemId == null) return false;
+    String id = itemId.toLowerCase(Locale.ROOT);
+    return id.endsWith("_pickaxe") || id.endsWith("_shovel");
+  }
+
+  public static int drillEnchantLevel(String enchantId, int level) {
+    if (enchantId == null || level <= 0) return 0;
+    String id = enchantId.toLowerCase(Locale.ROOT);
+    int namespace = id.indexOf(':');
+    if (namespace >= 0) id = id.substring(namespace + 1);
+    return "drill-enchant-custom".equals(id) || "drill".equals(id) ? Math.min(level, 2) : 0;
   }
 
   public static double[] computeDrillBox(
@@ -993,14 +1130,7 @@ public final class HwPvpAndEventsLogic {
     return new double[] {bx - 3.0, by - 3.0, bz - 3.0, bx + 4.0, by + 4.0, bz + 4.0};
   }
 
-  public static double[] computeExplosiveTrapMainBox(int bx, int by, int bz) {
-    return new double[] {
-        bx - 3.0 + ESP_WALL_INSET, by + ESP_FLOOR_LIFT, bz - 3.0 + ESP_WALL_INSET,
-        bx + 4.0 - ESP_WALL_INSET, by + 4.0 - ESP_WALL_INSET, bz + 4.0 - ESP_WALL_INSET
-    };
-  }
-
-  public static double[] computeExplosiveTrapLowerBox(int bx, int by, int bz) {
+  public static double[] computeExplosiveTrapPreviewBox(int bx, int by, int bz) {
     return new double[] {
         bx - 3.0 + ESP_WALL_INSET, by - 3.0 + ESP_WALL_INSET, bz - 3.0 + ESP_WALL_INSET,
         bx + 4.0 - ESP_WALL_INSET, by + ESP_FLOOR_LIFT, bz + 4.0 - ESP_WALL_INSET

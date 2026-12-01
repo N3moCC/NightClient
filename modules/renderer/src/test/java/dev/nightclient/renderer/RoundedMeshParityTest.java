@@ -2,6 +2,7 @@ package dev.nightclient.renderer;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.security.MessageDigest;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 class RoundedMeshParityTest {
   public static String digest() throws Exception {
@@ -32,5 +33,21 @@ class RoundedMeshParityTest {
   @Test
   void solidAndGradientMeshesPreservePackaged0114Coordinates() throws Exception {
     assertEquals("ca5b53af8a8d6d6b8bf929cb032b2a81af943b0528d154afcee6beeca8d5ddb7", digest());
+  }
+
+  @Test
+  void skinHeadKeepsBothTextureLayersInTheOriginalOrder() {
+    for (float radius : new float[] {0f, .35f, 2f, 6f}) {
+      float x = 11.25f, y = -2.5f, size = 9.8f;
+      int color = 0x9fb8e8ff;
+      float[] face = TexturedMesh.roundedRect(x, y, size, size, radius, color,
+          .125f, .125f, .25f, .25f);
+      float[] hat = TexturedMesh.roundedRect(x, y, size, size, radius, color,
+          .625f, .125f, .75f, .25f);
+      float[] combined = TexturedMesh.skinHead(x, y, size, radius, color);
+      assertEquals(face.length + hat.length, combined.length);
+      assertArrayEquals(face, Arrays.copyOf(combined, face.length));
+      assertArrayEquals(hat, Arrays.copyOfRange(combined, face.length, combined.length));
+    }
   }
 }

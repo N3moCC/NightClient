@@ -38,6 +38,10 @@ public final class GameBridge implements PlatformServices {
     private static KeyMapping mapSettingsKey;
     private static KeyMapping mapEnlargeKey;
     private static KeyMapping waypointsMenuKey;
+    private static KeyMapping musicWindowKey;
+    private static KeyMapping musicPlayPauseKey;
+    private static KeyMapping musicNextKey;
+    private static KeyMapping musicPrevKey;
     private static final Map<String,KeyMapping> moduleKeys=new HashMap<String,KeyMapping>();
     private static final Map<String,String> moduleKeyNames=new HashMap<String,String>();
     private final Map<Object, ItemInfo> groupItems = new HashMap<Object, ItemInfo>();
@@ -78,6 +82,22 @@ public final class GameBridge implements PlatformServices {
         if(waypointsMenuKey==null)waypointsMenuKey=@@WAYPOINTS_MENU_KEY_CONSTRUCTION@@;
         return waypointsMenuKey;
     }
+    public static KeyMapping musicWindowKey() {
+        if(musicWindowKey==null)musicWindowKey=@@MUSIC_WINDOW_KEY_CONSTRUCTION@@;
+        return musicWindowKey;
+    }
+    public static KeyMapping musicPlayPauseKey() {
+        if(musicPlayPauseKey==null)musicPlayPauseKey=@@MUSIC_PLAY_PAUSE_KEY_CONSTRUCTION@@;
+        return musicPlayPauseKey;
+    }
+    public static KeyMapping musicNextKey() {
+        if(musicNextKey==null)musicNextKey=@@MUSIC_NEXT_KEY_CONSTRUCTION@@;
+        return musicNextKey;
+    }
+    public static KeyMapping musicPrevKey() {
+        if(musicPrevKey==null)musicPrevKey=@@MUSIC_PREV_KEY_CONSTRUCTION@@;
+        return musicPrevKey;
+    }
     public static void pollMenuKey(){
         pollModuleKeys();
         while(menuKey().consumeClick()){
@@ -100,6 +120,27 @@ public final class GameBridge implements PlatformServices {
         while(waypointsMenuKey().consumeClick()){
             Minecraft mc=Minecraft.getInstance();
             if(!FeaturePolicy.isBlocked("waypoints") && @@SCREEN_ACCESS@@==null && mc.player!=null)openWaypointsMenuScreen();
+        }
+        if(dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER){
+            while(musicWindowKey().consumeClick()){
+                Minecraft mc=Minecraft.getInstance();
+                if(!FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null && mc.player!=null)openMusicWindow();
+            }
+            while(musicPlayPauseKey().consumeClick()){
+                Minecraft mc=Minecraft.getInstance();
+                ClientRuntime rt=ClientRuntime.get();
+                if(rt!=null && !FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null)rt.musicTogglePlayPause();
+            }
+            while(musicNextKey().consumeClick()){
+                Minecraft mc=Minecraft.getInstance();
+                ClientRuntime rt=ClientRuntime.get();
+                if(rt!=null && !FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null)rt.musicNext();
+            }
+            while(musicPrevKey().consumeClick()){
+                Minecraft mc=Minecraft.getInstance();
+                ClientRuntime rt=ClientRuntime.get();
+                if(rt!=null && !FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null)rt.musicPrev();
+            }
         }
         boolean enlargeClick=false;
         while(mapEnlargeKey().consumeClick())enlargeClick=true;
@@ -168,6 +209,16 @@ public final class GameBridge implements PlatformServices {
     public static void openMenu(){
         final Minecraft mc=Minecraft.getInstance();
         mc.execute(() -> {if(ClientRuntime.get()!=null && @@OVERLAY_ACCESS@@==null && !(@@SCREEN_ACCESS@@ instanceof NightScreen))@@SET_SCREEN_OPEN@@;});
+    }
+    public static void openMusicWindow(){
+        if(!dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER || FeaturePolicy.isBlocked("musicPlayer"))return;
+        final Minecraft mc=Minecraft.getInstance();
+        mc.execute(() -> {
+            ClientRuntime runtime=ClientRuntime.get();
+            if(FeaturePolicy.isBlocked("musicPlayer") || runtime==null || @@OVERLAY_ACCESS@@!=null)return;
+            if(!(@@SCREEN_ACCESS@@ instanceof NightScreen))@@SET_SCREEN_OPEN@@;
+            runtime.menu().openMusicWindowStandalone();
+        });
     }
     public static void openAccountManager(final Screen parent){
         if(FeaturePolicy.isBlocked("accountSwitcher"))return;
@@ -311,6 +362,10 @@ public final class GameBridge implements PlatformServices {
     @Override public void sendFeedback(String message){WorldFeatureBridge.sendChatMessage(message);}
     @Override public void sendCommandToServer(String command){WorldFeatureBridge.sendCommandToServer(command);}
     @Override public boolean sendPluginMessage(String channel,byte[] payload){return LiteApiBridge.send(channel,payload);}
+    @Override public boolean isNativeAudioReady(){return dev.nightclient.platform.opt.NightNative.isAudioDecoderReady();}
+    @Override public long openNativeAudioDecoder(byte[] initBytes,byte[] segBytes,int formatHint,int[] outMeta){return dev.nightclient.platform.opt.NightNative.openAudioDecoder(initBytes,segBytes,formatHint,outMeta);}
+    @Override public int readNativeAudioPcm(long handle,byte[] outPcm,int offset,int maxLen){return dev.nightclient.platform.opt.NightNative.readAudioPcm(handle,outPcm,offset,maxLen);}
+    @Override public void closeNativeAudioDecoder(long handle){dev.nightclient.platform.opt.NightNative.closeAudioDecoder(handle);}
     @Override public String lastChatMessage(){return WorldFeatureBridge.lastChatMessage();}
     @Override public Object lastChatToken(){return WorldFeatureBridge.lastChatToken();}
     @Override public boolean hasRecentChatMessage(String needle){return WorldFeatureBridge.hasRecentChatMessage(needle);}
@@ -318,6 +373,7 @@ public final class GameBridge implements PlatformServices {
     @Override public Path configDirectory(){return FabricLoader.getInstance().getConfigDir();}
     @Override public void updateCosmetics(int[] skinPixels,int skinW,int skinH,int skinRev,boolean capeOverride,boolean capeSuppressed,int[] capePixels,int capeW,int capeH,int capeRev,Boolean slimOverride){CosmeticsBridge.update(skinPixels,skinW,skinH,skinRev,capeOverride,capeSuppressed,capePixels,capeW,capeH,capeRev,slimOverride);}
     @Override public void updateCosmeticModels(dev.nightclient.renderer.model.CosmeticModelMesh weaponMesh,String weaponTarget,int weaponColor,float weaponScale,boolean weaponFirstPerson,boolean weaponThirdPerson,dev.nightclient.renderer.model.CosmeticModelMesh armorMesh,String armorTrigger,int armorSlotMask,boolean armorHideVanilla,int armorColor,float armorScale){CustomModelBridge.update(weaponMesh,weaponTarget,weaponColor,weaponScale,weaponFirstPerson,weaponThirdPerson,armorMesh,armorTrigger,armorSlotMask,armorHideVanilla,armorColor,armorScale);}
+    @Override public void updateCosmeticSpheres(boolean active,java.util.Map<String,dev.nightclient.renderer.model.CosmeticModelMesh> sphereMeshes,java.util.Map<String,Integer> sphereColors,float scale,float glow,boolean firstPerson,boolean thirdPerson,boolean inventory,boolean offhandOnHand,boolean handForVanilla,boolean floatAnim){CustomModelBridge.updateSpheres(active,sphereMeshes,sphereColors,scale,glow,firstPerson,thirdPerson,inventory,offhandOnHand,handForVanilla,floatAnim);}
     @Override public String chooseImageFile(String title){return CosmeticsBridge.chooseImageFile(title);}
     @Override public String chooseModelFile(String title){return CustomModelBridge.chooseModelFile(title);}
     @Override public String chooseAudioFile(String title){return CosmeticsBridge.chooseAudioFile(title);}
@@ -450,6 +506,7 @@ public final class GameBridge implements PlatformServices {
         if(!FeaturePolicy.isBlocked("keystrokes") && s.keystrokes!=null && s.keystrokes.enabled && SurfacePainter.usesBackdrop(s.styleTheme("keystrokes")))return true;
         if(!FeaturePolicy.isBlocked("ping") && s.ping!=null && s.ping.enabled && SurfacePainter.usesBackdrop(s.styleTheme("ping")))return true;
         if(!FeaturePolicy.isBlocked("fps") && s.fps!=null && s.fps.enabled && SurfacePainter.usesBackdrop(s.styleTheme("fps")))return true;
+        if(dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER && !FeaturePolicy.isBlocked("musicPlayer") && s.music!=null && s.music.enabled && (!s.music.hideWhenIdle || runtime.musicSnapshot().isActive()) && SurfacePainter.usesBackdrop(s.styleTheme("music")))return true;
         if(WorldFeatureBridge.betterChatNeedsBackdrop())return true;
         return !FeaturePolicy.isBlocked("tnt") && s.tnt.enabled && FeatureBridge.hasTnt() && SurfacePainter.usesBackdrop(s.styleTheme("tnt"));
     }

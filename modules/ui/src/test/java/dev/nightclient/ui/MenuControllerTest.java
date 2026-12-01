@@ -496,7 +496,7 @@ class MenuControllerTest {
 
   @Test
   void oversizedHudFitsSmallViewportWithoutChangingConfiguredScale() {
-    Settings settings = new Settings();
+    Settings settings = ClassicHudFixtures.resetClassicHud(new Settings());
     settings.menu.animationSpeed = 1000000f;
     settings.hud.width = 380;
     settings.hud.scale = 2;
@@ -509,7 +509,7 @@ class MenuControllerTest {
 
   @Test
   void hudUsesAllRowsThatFitAndNeverExceedsViewport() {
-    Settings settings = new Settings();
+    Settings settings = ClassicHudFixtures.resetClassicHud(new Settings());
     settings.menu.animationSpeed = 1000000f;
     settings.hud.spacing = 20;
     RecordingCanvas canvas = new RecordingCanvas();
@@ -628,7 +628,7 @@ class MenuControllerTest {
 
   @Test
   void nearestTntListIsBoundedByConfiguredPanelHeightAndFitsTheViewport() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.language = "en";
     s.menu.animationSpeed = 1000000f;
     s.tnt.enabled = true;
@@ -666,7 +666,7 @@ class MenuControllerTest {
 
   @Test
   void inventoryAndCrosshairStylesChangeGeometryIndependently() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.inventory.offsetX = 40;
     float[] original = FeatureHudRenderer.inventoryBounds(s, 1000, 700),
@@ -720,7 +720,7 @@ class MenuControllerTest {
     h.replace("Лунный 🎮");
     h.menu.keyPressed(Keys.ENTER, 0);
     assertEquals("Лунный 🎮", h.settings.protect.replacement);
-    assertFalse(h.settings.protect.enabled);
+    assertTrue(h.settings.protect.enabled);
   }
   @Test
   void featuresHudAndVisualOnlyViewmodelEditorHaveSeparateEntries() {
@@ -942,6 +942,7 @@ class MenuControllerTest {
   @Test
   void selectingViewmodelDoesNotPreventPickingAndDraggingAnotherHudWidget() {
     Harness h = new Harness();
+    ClassicHudFixtures.resetClassicHud(h.settings);
     h.editor();
     h.click("editor-target-viewmodel");
     float[] before = h.bounds("tnt", 1000, 700);
@@ -1009,6 +1010,7 @@ class MenuControllerTest {
   @Test
   void firstMoveOfFittedDefaultPanelPreservesItsRenderedSize() {
     Harness h = new Harness();
+    ClassicHudFixtures.resetClassicHud(h.settings);
     h.settings.hud.snap = false;
     h.editor();
     h.canvas.clear();
@@ -1039,6 +1041,7 @@ class MenuControllerTest {
   @Test
   void compactEditorToolbarNeverCoversTheTopDefaultWidgets() {
     Harness h = new Harness();
+    ClassicHudFixtures.resetClassicHud(h.settings);
     h.editor();
     for (int[] viewport : new int[][] {{320, 200}, {640, 400}, {1000, 700}}) {
       h.canvas.clear();
@@ -1110,6 +1113,7 @@ class MenuControllerTest {
   @Test
   void hudEditorResizesOnlyTheSelectedWidget() {
     Harness h = new Harness();
+    ClassicHudFixtures.resetClassicHud(h.settings);
     h.editor();
     h.click("editor-target-crosshair");
     h.menu.mouseScrolled(900, 650, 3);

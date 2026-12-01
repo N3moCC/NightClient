@@ -47,6 +47,7 @@ public abstract class GeometryCanvas implements Canvas {
   private int used;
   private float[] roundedVertices;
   private int roundedUsed;
+  private int analyticBatchDepth;
   private static final ThreadLocal<float[]> ROUNDED_SCRATCH = new ThreadLocal<float[]>();
   private static final ThreadLocal<float[]> GLYPH_SCRATCH = new ThreadLocal<float[]>();
   private static final ThreadLocal<float[][]> CLIP_SCRATCH = new ThreadLocal<float[][]>();
@@ -213,7 +214,7 @@ public abstract class GeometryCanvas implements Canvas {
         vertices = null;
         roundedVertices = null;
         glyphVertices = null;
-        used = roundedUsed = glyphUsed = clipDepth = 0;
+        used = roundedUsed = glyphUsed = clipDepth = analyticBatchDepth = 0;
         clips = EMPTY_CLIPS;
       }
     }
@@ -241,10 +242,40 @@ public abstract class GeometryCanvas implements Canvas {
     }
   }
 
+  @Override
+  public void beginAnalyticBatch() {
+    if (usesGpuRounded()) analyticBatchDepth++;
+  }
+
+  @Override
+  public void endAnalyticBatch() {
+    if (analyticBatchDepth > 0 && --analyticBatchDepth == 0) flushRounded();
+  }
+
+  @Override
+  public boolean opaqueHealthHeart(float x, float y, float size, int fill, boolean absorption) {
+    if (analyticBatchDepth == 0 || size < 1.75f || !Float.isFinite(size)
+        || !Float.isFinite(x) || !Float.isFinite(y) || fill < 0 || fill > 2) return false;
+    if (!clipVisible()) return true;
+    reserveRounded(RoundedQuadMesh.QUAD_FLOATS);
+    float density = rasterDensity();
+    roundedUsed = RoundedQuadMesh.appendOpaqueHeart(roundedVertices, roundedUsed, x, y, size,
+        Float.isFinite(density) ? Math.max(1f, density) : 1f, fill, absorption);
+    return true;
+  }
+
   private boolean gpuRounded(float x, float y, float w, float h, float radius, float stroke, int tl,
       int tr, int bl, int br) {
     if (!usesGpuRounded() || radius < .25f || stroke >= radius) return false;
     if (!clipVisible()) return true;
+    reserveRounded(RoundedQuadMesh.MAX_FLOATS);
+    roundedUsed = RoundedQuadMesh.append(
+        roundedVertices, roundedUsed, x, y, w, h, radius, stroke, rasterDensity(), tl, tr, bl, br);
+    return true;
+  }
+
+  private void reserveRounded(int required) {
+    if (vertices == null) throw new IllegalStateException("Canvas is finished");
     flushText();
     if (used > 0) {
       draw(vertices, used, clip());
@@ -255,13 +286,10 @@ public abstract class GeometryCanvas implements Canvas {
       ROUNDED_SCRATCH.set(null);
       if (roundedVertices == null) roundedVertices = new float[4096];
     }
-    if (roundedUsed + RoundedQuadMesh.MAX_FLOATS > MAX_BATCH_FLOATS) flushRounded();
-    if (roundedUsed + RoundedQuadMesh.MAX_FLOATS > roundedVertices.length)
+    if (roundedUsed + required > MAX_BATCH_FLOATS) flushRounded();
+    if (roundedUsed + required > roundedVertices.length)
       roundedVertices =
           Arrays.copyOf(roundedVertices, Math.min(MAX_BATCH_FLOATS, roundedVertices.length * 2));
-    roundedUsed = RoundedQuadMesh.append(
-        roundedVertices, roundedUsed, x, y, w, h, radius, stroke, rasterDensity(), tl, tr, bl, br);
-    return true;
   }
 
   private void vertex(float x, float y, int argb) {
@@ -296,7 +324,14 @@ public abstract class GeometryCanvas implements Canvas {
 
   @Override
   public void fillTriangle(float ax, float ay, float bx, float by, float cx, float cy, int argb) {
-    if ((argb >>> 24) != 0 && clipVisible()) triangle(ax, ay, argb, bx, by, argb, cx, cy, argb);
+    if ((argb >>> 24) == 0 || !clipVisible()) return;
+    if (analyticBatchDepth == 0) {
+      triangle(ax, ay, argb, bx, by, argb, cx, cy, argb);
+      return;
+    }
+    reserveRounded(RoundedQuadMesh.TRIANGLE_FLOATS);
+    roundedUsed = RoundedQuadMesh.appendSolidTriangle(
+        roundedVertices, roundedUsed, ax, ay, bx, by, cx, cy, argb);
   }
 
   @Override
@@ -527,7 +562,20 @@ public abstract class GeometryCanvas implements Canvas {
 
   @Override
   public void circle(float x, float y, float radius, int color) {
-    roundedRect(x - radius, y - radius, radius * 2, radius * 2, radius, color);
+    float left = x - radius, top = y - radius, size = radius * 2;
+    if (analyticBatchDepth == 0) {
+      roundedRect(left, top, size, size, radius, color);
+      return;
+    }
+    if (radius <= 0f || (color >>> 24) == 0 || !clipVisible()) return;
+    reserveRounded(RoundedQuadMesh.QUAD_FLOATS);
+    if (radius < .25f) {
+      roundedUsed =
+          RoundedQuadMesh.appendSolidRect(roundedVertices, roundedUsed, left, top, size, size, color);
+    } else {
+      roundedUsed = RoundedQuadMesh.appendCircle(
+          roundedVertices, roundedUsed, left, top, radius, rasterDensity(), color);
+    }
   }
 
   @Override

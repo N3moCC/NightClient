@@ -82,9 +82,10 @@ class ChatHudLifecycleTest {
   }
 
   @Test
-  void sameChatOwnsEditorAndEscapeReturnsInputWithoutClosingScreen() throws Exception {
+  void buttonModeOwnsEditorAndEscapeReturnsInputWithoutClosingScreen() throws Exception {
     Platform platform = new Platform(directory);
     ClientRuntime runtime = runtime(platform);
+    runtime.settings().menu.chatHudEditor = false;
     Object chat = new Object();
     try {
       paint(runtime, chat);
@@ -116,6 +117,7 @@ class ChatHudLifecycleTest {
   void staleChatRemovalCannotCloseANewerChatEditor() throws Exception {
     Platform platform = new Platform(directory);
     ClientRuntime runtime = runtime(platform);
+    runtime.settings().menu.chatHudEditor = false;
     Object first = new Object(), second = new Object();
     try {
       paint(runtime, first);
@@ -140,6 +142,7 @@ class ChatHudLifecycleTest {
   void chatButtonHitRegionComesFromReplaceableNcInsteadOfNativeCoordinates() throws Exception {
     Platform platform = new Platform(directory);
     ClientRuntime runtime = runtime(platform);
+    runtime.settings().menu.chatHudEditor = false;
     Object chat = new Object();
     try {
       Path file = directory.resolve("nightclient/skin.nc");
@@ -167,6 +170,7 @@ class ChatHudLifecycleTest {
   void disconnectReleasesEditorAndPendingPointerWithoutAffectingNativeChat() throws Exception {
     Platform platform = new Platform(directory);
     ClientRuntime runtime = runtime(platform);
+    runtime.settings().menu.chatHudEditor = false;
     Object chat = new Object();
     try {
       paint(runtime, chat);
@@ -201,6 +205,7 @@ class ChatHudLifecycleTest {
   void customChatGlassRequestsItsOwnBackdropWhenOrdinaryMenuBlurIsDisabled() throws Exception {
     Platform platform = new Platform(directory);
     ClientRuntime runtime = runtime(platform);
+    runtime.settings().menu.chatHudEditor = false;
     Object chat = new Object();
     try {
       Path file = directory.resolve("nightclient/skin.nc");
@@ -221,31 +226,80 @@ class ChatHudLifecycleTest {
   }
 
   @Test
-  void disablingChatHudEditorSettingHidesChromeAndExitsActiveEditor() throws Exception {
+  void enabledInlineModeDragsAndResizesHudDirectlyInChatWhileKeepingKeyboardInChat() throws Exception {
     Platform platform = new Platform(directory);
     ClientRuntime runtime = runtime(platform);
     Object chat = new Object();
     try {
       assertTrue(runtime.settings().menu.chatHudEditor, "chatHudEditor must default to enabled");
+      runtime.settings().fps.enabled = true;
+      runtime.settings().fps.layoutOrder = 1;
+      runtime.settings().fps.anchorX = 0f;
+      runtime.settings().fps.anchorY = 0f;
+      runtime.settings().fps.offsetX = 40f;
+      runtime.settings().fps.offsetY = 30f;
+      runtime.settings().fps.scale = 1.0f;
+
       paint(runtime, chat);
-      assertNotNull(runtime.chatHudElementBounds("chat-hud-edit"));
-      toggle(runtime, chat);
-      assertTrue(runtime.isChatHudEditing());
-      assertTrue(platform.editing);
+      assertFalse(runtime.isChatHudEditing(), "Inline chat HUD editor must not hide chat or steal focus");
+      assertFalse(platform.editing);
+      assertNull(runtime.chatHudElementBounds("chat-hud-edit"),
+          "Inline mode must not render the legacy chat-hud-edit button while toolbar is active");
+      assertNotNull(runtime.chatHudElementBounds("editor-toolbar"),
+          "Inline chat HUD editor must render the real HUD editor toolbar");
+      assertNotNull(runtime.chatHudElementBounds("editor-done"),
+          "Inline chat HUD editor must expose the real Done button");
+
+      assertFalse(runtime.chatHudCharTyped(chat, 'h'));
+      assertFalse(runtime.chatHudKeyPressed(chat, Keys.ENTER, 0));
+      assertFalse(runtime.chatHudKeyPressed(chat, Keys.ESCAPE, 0));
+
+      assertFalse(runtime.chatHudMouseClicked(chat, 320, 350, 0));
+      assertFalse(runtime.chatHudMouseDragged(chat, 330, 350, 0, 10, 0));
+      assertFalse(runtime.chatHudMouseReleased(chat, 330, 350, 0));
+
+      float beforeX = runtime.settings().fps.offsetX;
+      float beforeY = runtime.settings().fps.offsetY;
+      assertTrue(runtime.chatHudMouseClicked(chat, 55, 38, 0));
+      assertTrue(runtime.chatHudMouseDragged(chat, 135, 98, 0, 80, 60));
+      assertTrue(runtime.chatHudMouseReleased(chat, 135, 98, 0));
+      assertTrue(runtime.settings().fps.offsetX > beforeX + 40f,
+          "Dragging FPS widget inline in chat must update offsetX, got " + runtime.settings().fps.offsetX);
+      assertTrue(runtime.settings().fps.offsetY > beforeY + 30f,
+          "Dragging FPS widget inline in chat must update offsetY, got " + runtime.settings().fps.offsetY);
+
+      paint(runtime, chat);
+      assertNotNull(runtime.chatHudElementBounds("editor-inspector"),
+          "Selecting a HUD widget in inline chat editor must open the real inspector");
+      float beforeScale = runtime.settings().fps.scale;
+      assertFalse(runtime.chatHudMouseScrolled(chat, 320, 350, 1.0, 0),
+          "Scrolling outside selected HUD widget and inspector must scroll chat history");
+      assertTrue(runtime.chatHudMouseScrolled(chat,
+          runtime.settings().fps.offsetX + 12, runtime.settings().fps.offsetY + 8, 1.0, 0),
+          "Scrolling over selected HUD widget must resize it");
+      assertTrue(runtime.settings().fps.scale > beforeScale);
+
+      float[] doneBox = runtime.chatHudElementBounds("editor-done");
+      assertNotNull(doneBox);
+      assertTrue(runtime.chatHudMouseClicked(chat, doneBox[0] + doneBox[2] / 2, doneBox[1] + doneBox[3] / 2, 0));
+      assertTrue(runtime.chatHudMouseReleased(chat, doneBox[0] + doneBox[2] / 2, doneBox[1] + doneBox[3] / 2, 0));
+      paint(runtime, chat);
+      assertNotNull(runtime.chatHudElementBounds("chat-hud-edit"),
+          "Clicking Done in inline chat editor must collapse toolbar and offer reopen button");
 
       runtime.settings().menu.chatHudEditor = false;
+      paint(runtime, chat);
+      assertNotNull(runtime.chatHudElementBounds("chat-hud-edit"),
+          "Disabling inline chat HUD editor must show the classic chat-hud-edit button");
+      toggle(runtime, chat);
+      assertTrue(runtime.isChatHudEditing());
+
+      runtime.settings().menu.chatHudEditor = true;
       assertFalse(runtime.isChatHudEditing());
       assertFalse(platform.editing);
-      assertFalse(runtime.chatHudUsesBackdrop());
+      paint(runtime, chat);
       assertNull(runtime.chatHudElementBounds("chat-hud-edit"));
-      assertFalse(runtime.chatHudMouseClicked(chat, 100, 100, 0));
-      assertFalse(runtime.chatHudKeyPressed(chat, Keys.ESCAPE, 0));
-      assertFalse(runtime.chatHudCharTyped(chat, 'a'));
-
-      Object secondChat = new Object();
-      paint(runtime, secondChat);
-      assertNull(runtime.chatHudElementBounds("chat-hud-edit"));
-      assertFalse(runtime.isChatHudEditing());
+      assertNotNull(runtime.chatHudElementBounds("editor-toolbar"));
       assertEquals(0, platform.closed);
     } finally {
       runtime.shutdown();

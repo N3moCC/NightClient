@@ -45,12 +45,12 @@ class ModuleSearchTest {
         "Searching module title directly should not force-expand the card");
 
     setSearch(view, "fullbright", 2);
-    assertNotNull(view.elementBounds("all-tweaksy"));
+    assertNotNull(view.layoutBounds("all-tweaksy"));
     assertNotNull(view.elementBounds("toggle.tweaksy.fullBright.enabled"),
         "Tweaks card must auto-expand when searching for FullBright");
 
     setSearch(view, "brightness level", 3);
-    assertNotNull(view.elementBounds("all-tweaksy"));
+    assertNotNull(view.layoutBounds("all-tweaksy"));
     assertNotNull(view.elementBounds("slider.tweaksy.fullBright.strength"),
         "Conditional setting matching search must be revealed inside expanded card");
     assertFalse(s.tweaksy.fullBright.enabled, "Search must never mutate user settings");
@@ -63,10 +63,10 @@ class ModuleSearchTest {
         "Nested sub-module accordion must auto-expand and scroll matched slider into view");
     assertEquals("dawn", s.atmosphere.mode, "Search must not overwrite atmosphere.mode");
 
-    setSearch(view, "цвет луны", 5);
-    assertNotNull(view.layoutBounds("atmo.mysticSky"));
-    assertNotNull(view.elementBounds("atmosphere.mysticSky.moonColor.hex"),
-        "3-level nested inline color picker must auto-expand and scroll into view");
+    setSearch(view, "цвет сакуры", 5);
+    assertNotNull(view.layoutBounds("atmo.sakura"));
+    assertNotNull(view.elementBounds("atmosphere.sakura.blossomColor"),
+        "Nested mode-gated Atmosphere color control must auto-expand and scroll into view");
 
     setSearch(view, "лед", 6);
     assertNotNull(view.elementBounds("enchantGlint.preset"),

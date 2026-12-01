@@ -15,7 +15,7 @@ class NoRenderAndI18nUpgradeTest {
   void noRenderDefaultsValidateAndClampFireOffset() {
     Settings s = new Settings();
     assertNotNull(s.noRender);
-    assertFalse(s.noRender.enabled);
+    assertTrue(s.noRender.enabled);
     assertTrue(s.noRender.fire);
     assertEquals(0.45f, s.noRender.fireOffset, 0.001f);
     assertFalse(s.crosshair.thirdPerson);

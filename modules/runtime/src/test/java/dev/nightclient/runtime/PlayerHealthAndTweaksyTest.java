@@ -97,9 +97,9 @@ class PlayerHealthAndTweaksyTest {
     assertEquals(128, settings.playerHealth.maxDistance);
     assertNotNull(settings.tweaksy.ownNametag);
     assertNotNull(settings.tweaksy.invisibleArmorNametag);
-    assertFalse(settings.tweaksy.ownNametag.enabled);
-    assertFalse(settings.tweaksy.invisibleArmorNametag.enabled);
-    assertFalse(settings.tweaksy.invisibleArmorNametag.hitbox);
+    assertTrue(settings.tweaksy.ownNametag.enabled);
+    assertTrue(settings.tweaksy.invisibleArmorNametag.enabled);
+    assertTrue(settings.tweaksy.invisibleArmorNametag.hitbox);
   }
 
   @Test
@@ -123,7 +123,9 @@ class PlayerHealthAndTweaksyTest {
       s.coordinates.enabled = false;
       s.ping.enabled = false;
       s.fps.enabled = false;
+      s.minimap.enabled = false;
       s.playerHealth.enabled = true;
+      s.playerHealth.style = "pill";
       s.playerHealth.showAbsorption = true;
       s.playerHealth.showEnchanted = true;
       s.playerHealth.showInvisible = true;
@@ -177,6 +179,9 @@ class PlayerHealthAndTweaksyTest {
       s.coordinates.enabled = false;
       s.ping.enabled = false;
       s.fps.enabled = false;
+      s.minimap.enabled = false;
+      s.playerPing.enabled = false;
+      s.safeCtLeave.enabled = false;
       s.playerHealth.enabled = true;
       s.playerHealth.style = "hearts";
       s.playerHealth.showAbsorption = true;
@@ -187,9 +192,13 @@ class PlayerHealthAndTweaksyTest {
 
       final int[] triangles = new int[1];
       final int[] roundedRects = new int[1];
+      final List<String> batchCalls = new ArrayList<>();
       final List<Integer> fillColors = new ArrayList<Integer>();
       Canvas canvas = (Canvas) Proxy.newProxyInstance(
           getClass().getClassLoader(), new Class<?>[] {Canvas.class}, (p, m, a) -> {
+            if ("beginAnalyticBatch".equals(m.getName()) || "endAnalyticBatch".equals(m.getName())) {
+              batchCalls.add(m.getName());
+            }
             if ("fillTriangle".equals(m.getName())) {
               triangles[0]++;
               fillColors.add((Integer) a[a.length - 1]);
@@ -210,12 +219,46 @@ class PlayerHealthAndTweaksyTest {
       runtime.prepareHudFrame(0f, 1280, 720);
       runtime.renderHud(canvas, 1280, 720, 0f);
 
+      assertEquals(List.of("beginAnalyticBatch", "endAnalyticBatch"), batchCalls);
       assertEquals(0, roundedRects[0], "Hearts style must not draw a translucent glow background box");
       assertTrue(triangles[0] >= 12, "Heart shapes draw triangles for base + absorption hearts");
       boolean hasRed = fillColors.stream().anyMatch(c -> (c & 0xffffff) == 0xff4258);
       boolean hasGold = fillColors.stream().anyMatch(c -> (c & 0xffffff) == 0xfacc15);
       assertTrue(hasRed, "Base red hearts drawn");
       assertTrue(hasGold, "Golden absorption hearts drawn");
+    } finally {
+      runtime.close();
+    }
+  }
+
+  @Test
+  void projectedHealthPreservesInputOrderAtEqualDepthAfterReusingEntries() throws Exception {
+    PlayerHealthView left = new PlayerHealthView(1, -1, 64, 8, 1.8f, 13f, 20f, 0f, false, false);
+    PlayerHealthView right = new PlayerHealthView(2, 1, 64, 8, 1.8f, 17f, 20f, 0f, false, false);
+    PlayerHealthView far = new PlayerHealthView(3, 0, 64, 12, 1.8f, 19f, 20f, 0f, false, false);
+    List<PlayerHealthView> views = new ArrayList<>(List.of(left, right, far));
+    ClientRuntime runtime = createRuntime(views);
+    try {
+      runtime.settings().playerHealth.enabled = true;
+      runtime.settings().playerHealth.style = "pill";
+      List<String> labels = new ArrayList<>();
+      Canvas canvas = (Canvas) Proxy.newProxyInstance(
+          getClass().getClassLoader(), new Class<?>[] {Canvas.class}, (p, m, a) -> {
+            if ("textFamily".equals(m.getName()) && List.of("13", "17", "19").contains(a[1])) {
+              labels.add((String) a[1]);
+            }
+            if (m.getReturnType() == float.class) return 20f;
+            if (m.getReturnType() == boolean.class) return false;
+            return null;
+          });
+
+      runtime.renderHud(canvas, 1280, 720, 0f);
+      assertEquals(List.of("19", "19", "13", "13", "17", "17"), labels);
+
+      Collections.swap(views, 0, 1);
+      labels.clear();
+      runtime.renderHud(canvas, 1280, 720, 0f);
+      assertEquals(List.of("19", "19", "17", "17", "13", "13"), labels);
     } finally {
       runtime.close();
     }

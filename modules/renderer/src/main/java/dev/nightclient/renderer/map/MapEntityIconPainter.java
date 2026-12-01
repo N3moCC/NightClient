@@ -10,6 +10,9 @@ import java.util.Map;
 public final class MapEntityIconPainter {
   private static final int SPRITE_SIZE = 16;
   private static final int OUTLINE_COL = 0xE80A0C12;
+  private static final int ICON_TYPE_CACHE_SIZE = 512;
+  private static final ThreadLocal<IconType[]> ICON_TYPES =
+      ThreadLocal.withInitial(() -> new IconType[ICON_TYPE_CACHE_SIZE]);
   private static final Map<String, int[]> SPRITE_CACHE = new HashMap<String, int[]>();
 
   private MapEntityIconPainter() {}
@@ -21,35 +24,29 @@ public final class MapEntityIconPainter {
     boolean explosive =
         m.kind == MapRadarModels.MOB_TNT || m.kind == MapRadarModels.MOB_CRYSTAL;
     boolean boss = m.kind == MapRadarModels.MOB_BOSS;
-    float pulse = 0.72f + 0.28f * (float) Math.sin(timeSeconds * 7.5);
-
     if (!iconStyle && !explosive) {
       int col = categoryColor(m.kind);
       float r = (boss ? 3.4f : (m.kind == MapRadarModels.MOB_OTHER ? 1.85f : 2.25f)) * scale;
       if (boss) {
-        canvas.circle(sx, sy, r + 2.0f * scale * pulse, Colors.alpha(col, alpha * 0.35f));
+        canvas.circle(sx, sy, r + 2.0f * scale * auraPulse(timeSeconds),
+            Colors.alpha(col, alpha * 0.35f));
       }
       canvas.circle(sx, sy, r + 0.75f * scale, Colors.alpha(0xDC080B12, alpha));
       canvas.circle(sx, sy, r, Colors.alpha(col, alpha));
       return;
     }
 
-    String id = normalizeType(m.entityType);
-    String spriteKey = resolveSpriteKey(id, m.kind);
     boolean hasComposed = m.composedPixels != null && m.composedSize > 0
         && m.composedPixels.length == m.composedSize * m.composedSize;
-    boolean xpOrb = "experience_orb".equals(id);
-    boolean compactProjectile = "arrow".equals(id) || "spectral_arrow".equals(id)
-        || "snowball".equals(id) || "egg".equals(id) || "fishing_bobber".equals(id)
-        || "llama_spit".equals(id) || "shulker_bullet".equals(id);
+    IconType icon = iconType(m.entityType, m.kind);
     float baseSize;
     if (boss) {
       baseSize = hasComposed ? 18.0f : 15.0f;
     } else if (explosive) {
       baseSize = 13.0f;
-    } else if (xpOrb) {
+    } else if (icon.xpOrb) {
       baseSize = hasComposed ? 12.0f : 9.0f;
-    } else if (compactProjectile) {
+    } else if (icon.compactProjectile) {
       baseSize = hasComposed ? 13.0f : 10.5f;
     } else if (hasComposed) {
       baseSize = 15.5f;
@@ -69,9 +66,10 @@ public final class MapEntityIconPainter {
 
     if (explosive) {
       int aura = m.kind == MapRadarModels.MOB_TNT ? 0xFFF97316 : 0xFFE879F9;
-      canvas.circle(sx, sy, size * 0.58f + 1.8f * scale * pulse, Colors.alpha(aura, alpha * 0.34f));
+      canvas.circle(sx, sy, size * 0.58f + 1.8f * scale * auraPulse(timeSeconds),
+          Colors.alpha(aura, alpha * 0.34f));
     } else if (boss) {
-      canvas.circle(sx, sy, size * 0.50f + 1.8f * scale * pulse,
+      canvas.circle(sx, sy, size * 0.50f + 1.8f * scale * auraPulse(timeSeconds),
           Colors.alpha(0xFFE879F9, alpha * 0.30f));
     }
 
@@ -87,7 +85,7 @@ public final class MapEntityIconPainter {
       canvas.circle(sx, sy + size * 0.08f, size * 0.32f, Colors.alpha(0x38000000, iconAlpha));
       int tint = (Math.round(Math.max(0f, Math.min(1f, iconAlpha)) * 255f) << 24)
           | (m.tintRgb & 0xFFFFFF);
-      String key = m.composedKey.isEmpty() ? ("ent24_" + spriteKey) : m.composedKey;
+      String key = m.composedKey.isEmpty() ? icon.composedKey : m.composedKey;
       long rev = m.composedRevision > 0L ? m.composedRevision : 1L;
       boolean useNearest = size >= m.composedSize;
       canvas.mapQuad(key, rev, m.composedPixels, m.composedSize, m.composedSize, x, y, size, size,
@@ -97,7 +95,7 @@ public final class MapEntityIconPainter {
 
     if (!drawnAuthentic && m.textureId != null && !m.textureId.isEmpty()
         && m.u1 > m.u0 && m.v1 > m.v0) {
-      if (xpOrb) {
+      if (icon.xpOrb) {
         canvas.circle(sx, sy, size * 0.45f, Colors.alpha(0x66081208, iconAlpha));
         boolean ok = canvas.textureRegion(m.textureId, x, y, size, size, 0f,
             m.u0, m.v0, m.u1, m.v1, iconAlpha, m.tintRgb);
@@ -136,9 +134,9 @@ public final class MapEntityIconPainter {
     if (!drawnAuthentic) {
       canvas.roundedRect(x + 1.0f, y + 1.5f, size - 2.0f, size - 1.5f,
           Math.max(1.5f, size * 0.16f), Colors.alpha(0x55000000, iconAlpha));
-      int[] pixels = getOrBuildSprite(spriteKey, id, m.kind);
+      int[] pixels = getOrBuildSprite(icon.spriteKey, icon.id, m.kind);
       int tint = (Math.round(Math.max(0f, Math.min(1f, iconAlpha)) * 255f) << 24) | 0xFFFFFF;
-      canvas.mapQuad("mob16_" + spriteKey, 2L, pixels, SPRITE_SIZE, SPRITE_SIZE, x, y, size, size,
+      canvas.mapQuad(icon.fallbackKey, 2L, pixels, SPRITE_SIZE, SPRITE_SIZE, x, y, size, size,
           0f, 0.5f, 0.5f, 0.5f, 0.5f, 0f, true, tint);
     }
 
@@ -154,6 +152,41 @@ public final class MapEntityIconPainter {
       canvas.textFamily("studio-sans-medium", label, px + 1.8f * scale, py + 0.8f * scale, nfs,
           Colors.alpha(boss ? 0xFFF0ABFC : 0xFFE2E8F0, iconAlpha), false, 0f);
     }
+  }
+
+  private static float auraPulse(double timeSeconds) {
+    return 0.72f + 0.28f * (float) Math.sin(timeSeconds * 7.5);
+  }
+
+  private static IconType iconType(String type, int kind) {
+    IconType[] cache = ICON_TYPES.get();
+    int slot = (type.hashCode() * 31 + kind) & (ICON_TYPE_CACHE_SIZE - 1);
+    IconType entry = cache[slot];
+    if (entry == null || entry.kind != kind || !entry.type.equals(type)) {
+      entry = new IconType(type, kind);
+      cache[slot] = entry;
+    }
+    return entry;
+  }
+
+  private static final class IconType {
+    final String type, id, spriteKey, fallbackKey, composedKey;
+    final int kind;
+    final boolean xpOrb, compactProjectile;
+
+    IconType(String type, int kind) {
+      this.type = type;
+      this.kind = kind;
+      id = normalizeType(type);
+      spriteKey = resolveSpriteKey(id, kind);
+      fallbackKey = "mob16_" + spriteKey;
+      composedKey = "ent24_" + spriteKey;
+      xpOrb = "experience_orb".equals(id);
+      compactProjectile = "arrow".equals(id) || "spectral_arrow".equals(id)
+          || "snowball".equals(id) || "egg".equals(id) || "fishing_bobber".equals(id)
+          || "llama_spit".equals(id) || "shulker_bullet".equals(id);
+    }
+
   }
 
   private static int categoryBorderColor(int kind) {

@@ -67,7 +67,7 @@ public abstract class OptFastModelCubeMixin {
       int color,
       CallbackInfo ci) {
     if (!OptimizationBridge.opt116FastModelCube) return;
-    @@FAST_MODEL_SODIUM_GUARD@@
+    if (OptimizationBridge.sodiumLoaded) return;
     if (!(consumer instanceof FastEntityVertexWriter)) return;
     float[] flat = this.nightclient$ensureFlat();
     if (flat == null) return;

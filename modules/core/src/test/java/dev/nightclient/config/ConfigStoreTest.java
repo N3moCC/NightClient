@@ -56,6 +56,31 @@ class ConfigStoreTest {
       assertNotNull(imported.hud);
     }
   }
+
+  @Test
+  void safeCtLeaveDefaultsToBossBarForExistingProfiles() {
+    try (ConfigStore store = new ConfigStore(folder)) {
+      Settings s = store.decode("{\"safeCtLeave\":{\"enabled\":true,\"confirmDisconnect\":false,"
+          + "\"dangerGuard\":true}}");
+      assertEquals("bossbar", s.safeCtLeave.mode);
+      assertFalse(s.safeCtLeave.isExtended());
+      assertTrue(s.safeCtLeave.enabled);
+      assertTrue(s.safeCtLeave.blockDisconnect);
+      assertTrue(s.safeCtLeave.blockCommands);
+      assertFalse(s.safeCtLeave.blockCommandsOutsideCombat);
+      assertFalse(s.safeCtLeave.confirmDisconnect);
+      assertTrue(s.safeCtLeave.dangerGuard);
+
+      s.safeCtLeave.mode = "extended";
+      s.safeCtLeave.blockCommandsOutsideCombat = true;
+      Settings restored = store.decode(store.encode(s));
+      assertTrue(restored.safeCtLeave.isExtended());
+      assertTrue(restored.safeCtLeave.blockCommandsOutsideCombat);
+      assertEquals("bossbar", store.decode("{\"safeCtLeave\":{\"mode\":null}}").safeCtLeave.mode);
+      assertEquals("bossbar", store.decode("{\"safeCtLeave\":{\"mode\":\"invalid\"}}").safeCtLeave.mode);
+    }
+  }
+
   @Test
   void localProfilesRoundTripAndCannotEscapeTheirDirectory() {
     try (ConfigStore store = new ConfigStore(folder)) {

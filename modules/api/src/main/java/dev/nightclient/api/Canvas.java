@@ -11,6 +11,14 @@ public interface Canvas {
 
   default void viewmodelOutline(String hand, int argb) {}
 
+  default void beginAnalyticBatch() {}
+
+  default void endAnalyticBatch() {}
+
+  default boolean opaqueHealthHeart(float x, float y, float size, int fill, boolean absorption) {
+    return false;
+  }
+
   void rect(float x, float y, float width, float height, int argb);
 
   default void fillTriangle(float ax, float ay, float bx, float by, float cx, float cy, int argb) {}

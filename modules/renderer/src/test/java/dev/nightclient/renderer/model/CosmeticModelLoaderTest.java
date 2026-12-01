@@ -152,6 +152,44 @@ class CosmeticModelLoaderTest {
     assertTrue(diffs > 200, "Distinct form/material cards must produce visibly distinct renders");
   }
 
+  @Test
+  void buildsAllMaterialPreviewIconsAndCurvesKatanaScimitarBackward() {
+    int iw = 64, ih = 64;
+    int[] buf = new int[iw * ih];
+    for (CosmeticModels.Material mat : CosmeticModels.materials()) {
+      CosmeticModelMesh icon = PixelSwordMeshBuilder.buildMaterialIcon(mat.id);
+      assertNotNull(icon, "Missing material icon mesh for " + mat.id);
+      assertValidIndicesAndBounds("mat:" + mat.id, icon);
+      assertTrue(icon.triangleCount >= 120, "Material icon too sparse for " + mat.id);
+      PlayerSkinData card = PlayerSkinData.forMaterialCard(icon, mat.primaryColor);
+      assertTrue(PlayerPreviewRenderer.hasModelCard(card));
+      assertEquals(PlayerSkinData.CARD_MATERIAL, card.cardStyle);
+      PlayerPreviewRenderer.renderCosmeticCard(card, iw, ih, buf);
+      int opaque = countOpaque(buf);
+      assertTrue(opaque > 250, "Material icon " + mat.id + " must render visibly, got " + opaque);
+    }
+
+    for (String curvedId : new String[] {"katana", "scimitar"}) {
+      CosmeticModelMesh mesh = PixelSwordMeshBuilder.build(curvedId, "diamond");
+      float[] pos = mesh.preview.positions;
+      float tipY = Float.NEGATIVE_INFINITY;
+      float tipZSum = 0f;
+      int tipCount = 0;
+      for (int i = 0; i < pos.length; i += 3) {
+        if (pos[i + 1] > tipY) tipY = pos[i + 1];
+      }
+      for (int i = 0; i < pos.length; i += 3) {
+        if (pos[i + 1] >= tipY - 0.08f) {
+          tipZSum += pos[i + 2];
+          tipCount++;
+        }
+      }
+      float avgTipZ = tipZSum / Math.max(1, tipCount);
+      assertTrue(avgTipZ > 0.02f,
+          curvedId + " blade tip should curve backward toward +Z spine, got avgTipZ=" + avgTipZ);
+    }
+  }
+
   private static int countOpaque(int[] pixels) {
     int count = 0;
     for (int p : pixels) {

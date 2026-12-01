@@ -9,6 +9,7 @@ import java.util.Map;
 
 public final class PixelSwordMeshBuilder {
   public static final int GRID_SIZE = 24;
+  public static final int ICON_SIZE = 16;
   private static final float INV_SQRT2 = 0.70710678f;
 
   private enum PatternStyle {
@@ -133,6 +134,7 @@ public final class PixelSwordMeshBuilder {
 
   private static final Map<String, FormSpec> FORMS;
   private static final Map<String, MaterialPalette> MATERIALS;
+  private static final Map<String, String[]> MATERIAL_ICONS;
 
   static {
     Map<String, FormSpec> f = new LinkedHashMap<String, FormSpec>();
@@ -192,21 +194,21 @@ public final class PixelSwordMeshBuilder {
     }));
 
     f.put("katana", new FormSpec("katana", 4.6f, 4.6f, 0.0372f, 0.036f, new String[] {
-      ".............ooo........",
-      "............ohho........",
-      "...........ohlmo........",
-      "..........ohlmo.........",
-      "..........ohmdo.........",
+      "........................",
+      "........................",
+      "........................",
+      "...................oooo.",
+      ".................oohhhlo",
+      "...............oohhlmdoo",
+      "..............ohhlmdoo..",
+      ".............ohhlmdo....",
+      "............ohhamdo.....",
+      "...........ohhlmdo......",
+      "..........ohlmdo........",
       ".........ohamdo.........",
-      ".........ohmdo..........",
-      "........ohmdo...........",
-      "........ohamdo..........",
-      "........ohmdo...........",
-      ".......ohmdo............",
-      ".......ohmdo............",
-      ".......ohmdo............",
-      "......ohmdo.............",
-      "......ohlmo.............",
+      "........ohlmdo..........",
+      ".......ohlmdo...........",
+      "......ohlmdo............",
       ".....GGhmdo.............",
       ".....GtgGdo.............",
       "....WwsgtgG.............",
@@ -246,19 +248,19 @@ public final class PixelSwordMeshBuilder {
     }));
 
     f.put("scimitar", new FormSpec("scimitar", 4.8f, 4.8f, 0.0368f, 0.042f, new String[] {
-      "..............ooooo.....",
-      "............oohhhhlo....",
-      "...........ohhhllmmmo...",
-      "..........ohhlalmmddo...",
-      "..........ohhlalmddo....",
-      ".........ohhlalmddo.....",
-      ".........ohlalmddo......",
-      ".........ohlalmdo.......",
-      ".........ohlmdo.........",
-      ".........ohlmdo.........",
-      "........ohlmdo..........",
-      "........ohlmdo..........",
-      "....GG..ohlmdo..........",
+      "........................",
+      "........................",
+      "........................",
+      "...............oooooo...",
+      ".............oohhhhhloo.",
+      "...........oohhhlllmhhho",
+      "..........ohhhllammddooo",
+      ".........ohhlalmmddoo...",
+      "........ohhlalmddo......",
+      "........ohlalmddo.......",
+      ".......ohlalmdo.........",
+      ".......ohlmdo...........",
+      "....GG.ohlmdo...........",
       "...GtgGohlmdo...........",
       "....Ggtgaldo............",
       ".....Ggtgdo.............",
@@ -502,6 +504,184 @@ public final class PixelSwordMeshBuilder {
         0.50f, 0.26f));
 
     MATERIALS = Collections.unmodifiableMap(m);
+
+    Map<String, String[]> icons = new LinkedHashMap<String, String[]>();
+
+    String[] ingotPlain = new String[] {
+      "................",
+      "................",
+      "........ooooo...",
+      "......oohhhllo..",
+      "....oohhhlllmmo.",
+      "...ohhhlhllmmmdo",
+      "..ohhhlllllmmdmo",
+      ".ohhllllllmmmdmo",
+      ".ohlllmmmmddmdo.",
+      ".olmmmmmddmmdo..",
+      ".ommmmmddmmdo...",
+      ".ommddddmmdo....",
+      "..oodddmmdo.....",
+      "....oodddo......",
+      "......ooo.......",
+      "................",
+    };
+
+    icons.put("diamond", new String[] {
+      "................",
+      ".....oooooo.....",
+      "...oohhhllloo...",
+      "..ohhhhllllmmo..",
+      ".ohhhlhlllammdo.",
+      ".ohhlhlaaammmdo.",
+      ".ohhlllaaaamddo.",
+      ".ohllmlaaaamddo.",
+      "..ollmmmaamddo..",
+      "..olmmmmmmdddo..",
+      "...ommmmmdddo...",
+      "....ommmdddo....",
+      ".....ommddo.....",
+      "......oddo......",
+      ".......oo.......",
+      "................",
+    });
+
+    icons.put("netherite", new String[] {
+      "................",
+      "................",
+      "........ooooo...",
+      "......oohhhllo..",
+      "....oohhhaalmmo.",
+      "...ohhhlhaammmdo",
+      "..ohhhllaaammdmo",
+      ".ohhlllaaammmdmo",
+      ".ohlllaammddmdo.",
+      ".olmmmaaddmmdo..",
+      ".ommmmmddmmdo...",
+      ".ommddddmmdo....",
+      "..oodddmmdo.....",
+      "....oodddo......",
+      "......ooo.......",
+      "................",
+    });
+
+    icons.put("emerald", new String[] {
+      "................",
+      ".....oooooo.....",
+      "....ohhhlllo....",
+      "...ohhhlhlmmo...",
+      "..ohhhlaallmdo..",
+      "..ohhlhaalmddo..",
+      "..ohllaaalmddo..",
+      "..ohllaaammddo..",
+      "..ollmaammdddo..",
+      "..olmmmmmddddo..",
+      "..ommmmmdddddo..",
+      "...ommmdddddo...",
+      "....omdddddo....",
+      ".....oddddo.....",
+      "......oooo......",
+      "................",
+    });
+
+    icons.put("gold", ingotPlain);
+    icons.put("iron", ingotPlain);
+
+    icons.put("amethyst", new String[] {
+      "................",
+      "..........ooo...",
+      ".........ohhho..",
+      "........ohhhllo.",
+      ".......ohhlalmo.",
+      "......ohhlaalmo.",
+      "...ooohhlhaamdo.",
+      "..ohhhoohlaamdo.",
+      "..ohhlhohlamddo.",
+      "..ohlllmhlmddo..",
+      "...ollmmamddo...",
+      "...olmmmmdmdo...",
+      "....ommmdddo....",
+      ".....omdddo.....",
+      "......oooo......",
+      "................",
+    });
+
+    icons.put("copper", new String[] {
+      "................",
+      "................",
+      "........ooooo...",
+      "......oohhaalo..",
+      "....oohhhlalmmo.",
+      "...ohhhlhllmmmdo",
+      "..ohhhllllmmmdmo",
+      ".oahllllllmmmdmo",
+      ".oaallmmmmddmdo.",
+      ".olmmmmmddmmdo..",
+      ".ommmmmddamdo...",
+      ".ommddddaado....",
+      "..oodddaado.....",
+      "....oodddo......",
+      "......ooo.......",
+      "................",
+    });
+
+    icons.put("redstone", new String[] {
+      "................",
+      ".......ooo......",
+      "......ohaho.....",
+      ".....ohaaaho....",
+      "...ooohalhmoo...",
+      "..ohhhlhaamhho..",
+      "..ohaaalhaaaaho.",
+      ".ohhalmmhaammdo.",
+      ".olmmammmamdddo.",
+      ".ommmmaaaamdddo.",
+      "..ommmmmmmdddo..",
+      "..oommmdddddoo..",
+      "....ooodddoo....",
+      "......ooooo.....",
+      "................",
+      "................",
+    });
+
+    icons.put("prismarine", new String[] {
+      "................",
+      ".........ooo....",
+      "........ohhlo...",
+      ".......ohhlmmo..",
+      ".....oohhlammmo.",
+      "....ohhllaaamdo.",
+      "...ohhlhaaammddo",
+      "..ohlllaammdddo.",
+      "..olmmaaammddo..",
+      "...olmmmmdddo...",
+      "..ooolmmddddo...",
+      ".ohllmmddddo....",
+      ".olmmmddddo.....",
+      "..oommddoo......",
+      "....oooo........",
+      "................",
+    });
+
+    icons.put("sculk", new String[] {
+      "................",
+      ".........ooo....",
+      "........ohaho...",
+      ".......ohaaado..",
+      "......ohmadmdo..",
+      ".....ohmaamddo..",
+      "....ohmaaaamddo.",
+      "...ohmdaaamdddo.",
+      "...omddaamddddo.",
+      "..omddaaamdddo..",
+      "..omdddamdddo...",
+      "..WWddamdddWW...",
+      "..WswWaaaWswW...",
+      "...WwswWwswW....",
+      "....WWW.WWW.....",
+      "................",
+    });
+
+    MATERIAL_ICONS = Collections.unmodifiableMap(icons);
   }
 
   private PixelSwordMeshBuilder() {}
@@ -512,6 +692,14 @@ public final class PixelSwordMeshBuilder {
     MaterialPalette mat = MATERIALS.get(materialId);
     if (mat == null) mat = MATERIALS.get(CosmeticModels.DEFAULT_MATERIAL);
     return buildInternal(form, mat);
+  }
+
+  public static CosmeticModelMesh buildMaterialIcon(String materialId) {
+    MaterialPalette mat = MATERIALS.get(materialId);
+    if (mat == null) mat = MATERIALS.get(CosmeticModels.DEFAULT_MATERIAL);
+    String[] rows = MATERIAL_ICONS.get(mat.id);
+    if (rows == null) rows = MATERIAL_ICONS.get(CosmeticModels.DEFAULT_MATERIAL);
+    return buildIconInternal(rows, mat);
   }
 
   public static boolean hasForm(String formId) {
@@ -834,6 +1022,116 @@ public final class PixelSwordMeshBuilder {
           emitQuad(vb, indices, pPos, pNrm, pCol, pBone, pMat, cursors,
               -halfT, y01, z01, -halfT, y11, z11, halfT, y11, z11, halfT, y01, z01,
               0f, INV_SQRT2, -INV_SQRT2, props, 0.92f);
+        }
+      }
+    }
+
+    CosmeticModelMesh.SubMesh[] subMeshes = new CosmeticModelMesh.SubMesh[] {
+        new CosmeticModelMesh.SubMesh(
+            CosmeticModelMesh.BONE_WEAPON, 0, totalIndices, CosmeticModelMesh.BLEND_OPAQUE, false)
+    };
+    CosmeticModelMesh.PreviewMesh preview = new CosmeticModelMesh.PreviewMesh(
+        totalTris, pPos, pNrm, pCol, pBone, pMat);
+
+    return new CosmeticModelMesh(
+        vertexBytes,
+        indices,
+        totalVerts,
+        subMeshes,
+        new int[] {0xFFFFFFFF},
+        1,
+        1,
+        minX, minY, minZ,
+        maxX, maxY, maxZ,
+        preview);
+  }
+
+  private static char iconPixelAt(String[] rows, int u, int v) {
+    if (u < 0 || u >= ICON_SIZE || v < 0 || v >= ICON_SIZE) return '.';
+    return rows[ICON_SIZE - 1 - v].charAt(u);
+  }
+
+  private static CosmeticModelMesh buildIconInternal(String[] rows, MaterialPalette mat) {
+    int quadCount = 0;
+    for (int v = 0; v < ICON_SIZE; v++) {
+      for (int u = 0; u < ICON_SIZE; u++) {
+        if (iconPixelAt(rows, u, v) == '.') continue;
+        quadCount += 2;
+        if (iconPixelAt(rows, u - 1, v) == '.') quadCount++;
+        if (iconPixelAt(rows, u + 1, v) == '.') quadCount++;
+        if (iconPixelAt(rows, u, v - 1) == '.') quadCount++;
+        if (iconPixelAt(rows, u, v + 1) == '.') quadCount++;
+      }
+    }
+
+    int totalVerts = quadCount * 4;
+    int totalTris = quadCount * 2;
+    int totalIndices = totalTris * 3;
+
+    byte[] vertexBytes = new byte[totalVerts * CosmeticModelMesh.VERTEX_STRIDE];
+    ByteBuffer vb = ByteBuffer.wrap(vertexBytes).order(ByteOrder.nativeOrder());
+    int[] indices = new int[totalIndices];
+
+    float[] pPos = new float[totalTris * 9];
+    float[] pNrm = new float[totalTris * 9];
+    int[] pCol = new int[totalTris];
+    byte[] pBone = new byte[totalTris];
+    int[] pMat = new int[totalTris];
+
+    float px = 0.0625f;
+    float halfT = 0.056f;
+
+    float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY, minZ = Float.POSITIVE_INFINITY;
+    float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY, maxZ = Float.NEGATIVE_INFINITY;
+
+    int[] cursors = new int[3];
+    PixelProps props = new PixelProps();
+
+    for (int v = 0; v < ICON_SIZE; v++) {
+      for (int u = 0; u < ICON_SIZE; u++) {
+        char code = iconPixelAt(rows, u, v);
+        if (code == '.') continue;
+        resolvePixel(code, u + 4, v + 4, mat, props);
+
+        float z0 = (u - ICON_SIZE * 0.5f) * px;
+        float z1 = z0 + px;
+        float y0 = (v - ICON_SIZE * 0.5f) * px;
+        float y1 = y0 + px;
+
+        if (-halfT < minX) minX = -halfT;
+        if (halfT > maxX) maxX = halfT;
+        if (y0 < minY) minY = y0;
+        if (y1 > maxY) maxY = y1;
+        if (z0 < minZ) minZ = z0;
+        if (z1 > maxZ) maxZ = z1;
+
+        emitQuad(vb, indices, pPos, pNrm, pCol, pBone, pMat, cursors,
+            halfT, y0, z0, halfT, y1, z0, halfT, y1, z1, halfT, y0, z1,
+            1f, 0f, 0f, props, 1.00f);
+
+        emitQuad(vb, indices, pPos, pNrm, pCol, pBone, pMat, cursors,
+            -halfT, y0, z0, -halfT, y0, z1, -halfT, y1, z1, -halfT, y1, z0,
+            -1f, 0f, 0f, props, 1.00f);
+
+        if (iconPixelAt(rows, u - 1, v) == '.') {
+          emitQuad(vb, indices, pPos, pNrm, pCol, pBone, pMat, cursors,
+              -halfT, y0, z0, -halfT, y1, z0, halfT, y1, z0, halfT, y0, z0,
+              0f, 0f, -1f, props, 0.84f);
+        }
+        if (iconPixelAt(rows, u + 1, v) == '.') {
+          emitQuad(vb, indices, pPos, pNrm, pCol, pBone, pMat, cursors,
+              -halfT, y0, z1, halfT, y0, z1, halfT, y1, z1, -halfT, y1, z1,
+              0f, 0f, 1f, props, 0.88f);
+        }
+        if (iconPixelAt(rows, u, v - 1) == '.') {
+          emitQuad(vb, indices, pPos, pNrm, pCol, pBone, pMat, cursors,
+              -halfT, y0, z0, halfT, y0, z0, halfT, y0, z1, -halfT, y0, z1,
+              0f, -1f, 0f, props, 0.72f);
+        }
+        if (iconPixelAt(rows, u, v + 1) == '.') {
+          emitQuad(vb, indices, pPos, pNrm, pCol, pBone, pMat, cursors,
+              -halfT, y1, z0, -halfT, y1, z1, halfT, y1, z1, halfT, y1, z0,
+              0f, 1f, 0f, props, 0.94f);
         }
       }
     }

@@ -82,8 +82,10 @@ jobs:
       - name: Cache Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run common unit tests
-        run: ./gradlew --console=plain -PcommonOnly=true test
+      - name: Run common unit tests (full & modrinth profiles)
+        run: |
+          ./gradlew --console=plain -PcommonOnly=true test
+          ./gradlew --console=plain -PcommonOnly=true -PbuildProfile=modrinth test
 
       - name: Run standalone generator and compatibility checks
         run: |

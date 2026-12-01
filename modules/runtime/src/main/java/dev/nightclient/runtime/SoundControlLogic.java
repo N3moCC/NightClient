@@ -263,24 +263,28 @@ public final class SoundControlLogic {
   public static boolean matchesChatMention(
       String rawMessage, String ownNick, String customKeywordsCsv) {
     if (rawMessage == null || rawMessage.isEmpty()) return false;
-    String clean = stripFormatting(rawMessage).trim();
+    String clean = stripLeadingTimestamp(stripFormatting(rawMessage).trim());
     if (clean.isEmpty()) return false;
 
+    String nick = ownNick == null ? "" : ownNick.trim();
+    int dmOutcome = classifyDirectMessage(clean, nick);
+    if (dmOutcome < 0) return false;
+    if (dmOutcome > 0) return true;
+
     String body = clean;
-    if (ownNick != null && !ownNick.isEmpty()) {
-      int sep = findChatAuthorSeparator(clean);
-      if (sep > 0) {
-        String header = clean.substring(0, sep);
-        if (containsWholeTokenIgnoreCase(header, ownNick)
-            && !header.toLowerCase(Locale.ROOT).contains("->")
-            && !header.toLowerCase(Locale.ROOT).contains("вам")) {
-          return false;
-        }
-        body = clean.substring(sep + 1).trim();
+    int sep = findChatAuthorSeparator(clean);
+    if (sep > 0) {
+      String header = clean.substring(0, sep);
+      if (!nick.isEmpty() && containsWholeTokenIgnoreCase(header, nick)) {
+        return false;
       }
-      if (containsWholeTokenIgnoreCase(body, ownNick)) {
-        return true;
-      }
+      body = clean.substring(sep + 1).trim();
+    } else if (!nick.isEmpty() && looksLikeOwnUnseparatedPrefix(clean, nick)) {
+      return false;
+    }
+
+    if (!nick.isEmpty() && containsWholeTokenIgnoreCase(body, nick)) {
+      return true;
     }
 
     if (customKeywordsCsv != null && !customKeywordsCsv.trim().isEmpty()) {
@@ -296,13 +300,368 @@ public final class SoundControlLogic {
     return false;
   }
 
+  public static String extractOutgoingChatBody(String rawInput) {
+    if (rawInput == null) return "";
+    String trimmed = rawInput.trim();
+    if (trimmed.isEmpty()) return "";
+    if (trimmed.startsWith("/")) {
+      int sp = trimmed.indexOf(' ');
+      if (sp <= 1) return "";
+      String cmd = trimmed.substring(1, sp).toLowerCase(Locale.ROOT);
+      int colon = cmd.lastIndexOf(':');
+      if (colon >= 0) cmd = cmd.substring(colon + 1);
+      String rest = trimmed.substring(sp + 1).trim();
+      if (rest.isEmpty()) return "";
+      if ("m".equals(cmd) || "msg".equals(cmd) || "w".equals(cmd) || "tell".equals(cmd)
+          || "whisper".equals(cmd) || "pm".equals(cmd) || "dm".equals(cmd)) {
+        int msgStart = rest.indexOf(' ');
+        if (msgStart <= 0) return "";
+        return normalizeEchoText(rest.substring(msgStart + 1));
+      }
+      if ("r".equals(cmd) || "reply".equals(cmd) || "g".equals(cmd) || "global".equals(cmd)
+          || "l".equals(cmd) || "local".equals(cmd) || "cc".equals(cmd) || "sc".equals(cmd)
+          || "tc".equals(cmd) || "me".equals(cmd) || "say".equals(cmd) || "shout".equals(cmd)) {
+        if ("l".equals(cmd) && rest.indexOf(' ') < 0) return "";
+        return normalizeEchoText(rest);
+      }
+      return "";
+    }
+    if (trimmed.startsWith("!")) {
+      String afterBang = trimmed.substring(1).trim();
+      if (!afterBang.isEmpty()) return normalizeEchoText(afterBang);
+    }
+    return normalizeEchoText(trimmed);
+  }
+
+  public static boolean isOwnOutgoingEcho(
+      String rawIncoming, String ownNick, String outgoingBody) {
+    if (rawIncoming == null || outgoingBody == null || outgoingBody.isEmpty()) return false;
+    String clean = stripLeadingTimestamp(stripFormatting(rawIncoming).trim());
+    if (clean.isEmpty()) return false;
+    String normIncoming = normalizeEchoText(clean);
+    if (normIncoming.isEmpty()) return false;
+    if (normIncoming.equals(outgoingBody)) return true;
+    if (!normIncoming.endsWith(outgoingBody)) return false;
+    int prefixEnd = normIncoming.length() - outgoingBody.length();
+    if (prefixEnd > 0 && isNickChar(normIncoming.charAt(prefixEnd - 1))) return false;
+    String prefix = normIncoming.substring(0, prefixEnd).trim();
+    if (prefix.isEmpty()) return true;
+    String nick = ownNick == null ? "" : ownNick.trim();
+    if (!nick.isEmpty() && containsWholeTokenIgnoreCase(prefix, nick)) return true;
+    if (classifyDirectMessage(clean, nick) < 0) return true;
+    return false;
+  }
+
+  private static String normalizeEchoText(String value) {
+    if (value == null || value.isEmpty()) return "";
+    StringBuilder out = new StringBuilder(value.length());
+    boolean space = true;
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (Character.isWhitespace(c)) {
+        if (!space) {
+          out.append(' ');
+          space = true;
+        }
+      } else {
+        out.append(Character.toLowerCase(c));
+        space = false;
+      }
+    }
+    int len = out.length();
+    if (len > 0 && out.charAt(len - 1) == ' ') out.setLength(len - 1);
+    return out.toString();
+  }
+
+  private static String stripLeadingTimestamp(String s) {
+    int i = 0;
+    int len = s.length();
+    while (i < len) {
+      while (i < len && Character.isWhitespace(s.charAt(i))) i++;
+      if (i >= len) break;
+      int next = matchTimestampAt(s, i);
+      if (next > i) {
+        i = next;
+        continue;
+      }
+      break;
+    }
+    return i > 0 ? s.substring(i).trim() : s;
+  }
+
+  private static int matchTimestampAt(String s, int start) {
+    int len = s.length();
+    int i = start;
+    char close = 0;
+    if (i < len && (s.charAt(i) == '[' || s.charAt(i) == '(')) {
+      close = s.charAt(i) == '[' ? ']' : ')';
+      i++;
+    }
+    int d1 = countDigits(s, i);
+    if (d1 < 1 || d1 > 2) return start;
+    i += d1;
+    if (i >= len || s.charAt(i) != ':') return start;
+    i++;
+    int d2 = countDigits(s, i);
+    if (d2 != 2) return start;
+    i += d2;
+    if (i < len && s.charAt(i) == ':') {
+      int d3 = countDigits(s, i + 1);
+      if (d3 != 2) return start;
+      i += 1 + d3;
+    }
+    if (close != 0) {
+      if (i >= len || s.charAt(i) != close) return start;
+      i++;
+    } else if (i < len && !Character.isWhitespace(s.charAt(i))) {
+      return start;
+    }
+    return i;
+  }
+
+  private static int countDigits(String s, int idx) {
+    int n = 0;
+    while (idx + n < s.length() && s.charAt(idx + n) >= '0' && s.charAt(idx + n) <= '9') n++;
+    return n;
+  }
+
+  private static int classifyDirectMessage(String clean, String ownNick) {
+    int scanLimit = Math.min(clean.length(), 110);
+    String prefix = clean.substring(0, scanLimit);
+    String lower = prefix.toLowerCase(Locale.ROOT);
+
+    if (lower.startsWith("you whisper to ") || lower.startsWith("вы шепчете ")) {
+      return -1;
+    }
+    int whispersIdx = lower.indexOf(" whispers to you:");
+    if (whispersIdx > 0) {
+      String sender = prefix.substring(0, whispersIdx);
+      return (!ownNick.isEmpty() && containsWholeTokenIgnoreCase(sender, ownNick)) ? -1 : 1;
+    }
+    int ruWhisperIdx = lower.indexOf(" шепчет вам:");
+    if (ruWhisperIdx > 0) {
+      String sender = prefix.substring(0, ruWhisperIdx);
+      return (!ownNick.isEmpty() && containsWholeTokenIgnoreCase(sender, ownNick)) ? -1 : 1;
+    }
+
+    int arrowPos = -1;
+    int arrowLen = 0;
+    boolean inBracket = false;
+    boolean seenWordOutside = false;
+    int bracketStart = -1;
+    int bracketEnd = -1;
+    for (int i = 0; i < scanLimit; i++) {
+      char c = prefix.charAt(i);
+      if (c == '[' || c == '(') {
+        inBracket = true;
+        bracketStart = i;
+        continue;
+      }
+      if (c == ']' || c == ')') {
+        if (arrowPos >= 0 && bracketEnd < 0 && arrowPos > bracketStart) {
+          bracketEnd = i;
+          break;
+        }
+        inBracket = false;
+        bracketStart = -1;
+        continue;
+      }
+      if (!inBracket && isNickChar(c)) {
+        seenWordOutside = true;
+      }
+      if (arrowPos < 0) {
+        if (c == '-' && i + 1 < scanLimit && prefix.charAt(i + 1) == '>') {
+          arrowPos = i;
+          arrowLen = 2;
+        } else if (c == '→' || c == '➡'
+            || (inBracket && (c == '➝' || c == '⇨' || c == '➔' || c == '➜' || c == '»'))) {
+          arrowPos = i;
+          arrowLen = 1;
+        } else if (!inBracket && seenWordOutside
+            && ((c == ':' && !isTimeColon(prefix, i))
+                || (isStrongSeparator(c) && !(c == '>' && i > 0 && prefix.charAt(i - 1) == '-')))) {
+          break;
+        }
+      } else if (!inBracket && (c == ':' || c == '»' || c == '⇨' || c == '➔' || c == '➜')) {
+        bracketEnd = i;
+        break;
+      }
+    }
+    if (arrowPos > 0) {
+      int leftStart = (bracketStart >= 0 && bracketStart < arrowPos) ? bracketStart + 1 : 0;
+      int rightEnd = bracketEnd > arrowPos ? bracketEnd : scanLimit;
+      if (bracketEnd < 0) {
+        int colonAfter = prefix.indexOf(':', arrowPos + arrowLen);
+        if (colonAfter > arrowPos + arrowLen && !isTimeColon(prefix, colonAfter)) {
+          rightEnd = colonAfter;
+        } else if (arrowLen == 1) {
+          rightEnd = -1;
+        }
+      }
+      if (rightEnd > arrowPos + arrowLen) {
+        String sender = stripLeadingBrackets(prefix.substring(leftStart, arrowPos)).trim();
+        String recipient = prefix.substring(arrowPos + arrowLen, rightEnd).trim();
+        boolean senderIsSelf = isSelfActor(sender, ownNick);
+        boolean recipientIsSelf = isSelfRecipient(recipient, ownNick);
+        if (senderIsSelf) return -1;
+        if (recipientIsSelf) return 1;
+      }
+    }
+
+    int sep = findChatAuthorSeparator(clean);
+    if (sep > 0) {
+      String header = clean.substring(0, sep);
+      String strippedHeader = stripLeadingBrackets(header).trim();
+      String lowerHeader = strippedHeader.toLowerCase(Locale.ROOT);
+      if (lowerHeader.startsWith("кому ") || lowerHeader.startsWith("для ")
+          || lowerHeader.startsWith("to ")) {
+        return -1;
+      }
+      if (lowerHeader.startsWith("от ") || lowerHeader.startsWith("from ")) {
+        String sender = strippedHeader.substring(strippedHeader.indexOf(' ') + 1);
+        return (!ownNick.isEmpty() && containsWholeTokenIgnoreCase(sender, ownNick)) ? -1 : 1;
+      }
+    }
+    return 0;
+  }
+
+  private static String stripLeadingBrackets(String s) {
+    int i = 0;
+    int len = s.length();
+    while (i < len) {
+      while (i < len && Character.isWhitespace(s.charAt(i))) i++;
+      if (i < len && (s.charAt(i) == '[' || s.charAt(i) == '(' || s.charAt(i) == '{')) {
+        char close = s.charAt(i) == '[' ? ']' : s.charAt(i) == '(' ? ')' : '}';
+        int end = s.indexOf(close, i + 1);
+        if (end > i) {
+          i = end + 1;
+          continue;
+        }
+      }
+      break;
+    }
+    return s.substring(i);
+  }
+
+  private static boolean isSelfActor(String text, String ownNick) {
+    if (text == null || text.isEmpty()) return false;
+    if (!ownNick.isEmpty() && containsWholeTokenIgnoreCase(text, ownNick)) return true;
+    return containsWholeTokenIgnoreCase(text, "я")
+        || containsWholeTokenIgnoreCase(text, "вы")
+        || containsWholeTokenIgnoreCase(text, "me")
+        || containsWholeTokenIgnoreCase(text, "you");
+  }
+
+  private static boolean isSelfRecipient(String text, String ownNick) {
+    if (text == null || text.isEmpty()) return false;
+    if (!ownNick.isEmpty() && containsWholeTokenIgnoreCase(text, ownNick)) return true;
+    return containsWholeTokenIgnoreCase(text, "я")
+        || containsWholeTokenIgnoreCase(text, "мне")
+        || containsWholeTokenIgnoreCase(text, "вам")
+        || containsWholeTokenIgnoreCase(text, "вы")
+        || containsWholeTokenIgnoreCase(text, "me")
+        || containsWholeTokenIgnoreCase(text, "you");
+  }
+
+  private static boolean looksLikeOwnUnseparatedPrefix(String clean, String ownNick) {
+    String rest = stripLeadingBrackets(clean).trim();
+    if (rest.isEmpty()) return false;
+    int idx = 0;
+    while (idx < rest.length() && !isNickChar(rest.charAt(idx))) {
+      char c = rest.charAt(idx);
+      if (c == '@' || c == ',') return false;
+      idx++;
+    }
+    if (idx >= rest.length()) return false;
+    int end = idx + ownNick.length();
+    if (end > rest.length()) return false;
+    if (!rest.regionMatches(true, idx, ownNick, 0, ownNick.length())) return false;
+    if (end < rest.length() && isNickChar(rest.charAt(end))) return false;
+    if (end < rest.length() && Character.isWhitespace(rest.charAt(end))) {
+      String after = rest.substring(end).trim();
+      if (!after.isEmpty() && !containsWholeTokenIgnoreCase(after, ownNick)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static int findChatAuthorSeparator(String clean) {
-    int limit = Math.min(clean.length(), 48);
+    int limit = Math.min(clean.length(), 128);
+    int bracketDepth = 0;
+    boolean seenWordOutsideBrackets = false;
+    boolean justClosedBracket = false;
+    int firstWeak = -1;
+    int firstPua = -1;
+
     for (int i = 0; i < limit; i++) {
       char c = clean.charAt(i);
-      if (c == '>' || c == ':' || c == '»' || c == '➝') return i;
+      if (c == '[' || c == '(' || c == '{') {
+        bracketDepth++;
+        justClosedBracket = false;
+        continue;
+      }
+      if ((c == ']' || c == ')' || c == '}') && bracketDepth > 0) {
+        bracketDepth--;
+        justClosedBracket = bracketDepth == 0;
+        continue;
+      }
+      if (bracketDepth > 0) continue;
+
+      if (isNickChar(c)) {
+        seenWordOutsideBrackets = true;
+        justClosedBracket = false;
+        continue;
+      }
+
+      if (c == ':' && !isTimeColon(clean, i)) {
+        if (seenWordOutsideBrackets || justClosedBracket) return i;
+      }
+      if (isStrongSeparator(c)) {
+        if (seenWordOutsideBrackets && !(c == '>' && i > 0 && clean.charAt(i - 1) == '-')) {
+          return i;
+        }
+      }
+      if (seenWordOutsideBrackets && firstWeak < 0 && isWeakSeparator(clean, i)) {
+        firstWeak = i;
+      }
+      if (seenWordOutsideBrackets && firstPua < 0 && isPuaSeparator(clean, i)) {
+        firstPua = i;
+      }
+      if (!Character.isWhitespace(c)) {
+        justClosedBracket = false;
+      }
     }
-    return -1;
+    if (firstWeak >= 0) return firstWeak;
+    return firstPua;
+  }
+
+  private static boolean isTimeColon(String s, int i) {
+    return i > 0 && i + 1 < s.length()
+        && Character.isDigit(s.charAt(i - 1))
+        && Character.isDigit(s.charAt(i + 1));
+  }
+
+  private static boolean isStrongSeparator(char c) {
+    return c == '>' || c == '»' || c == '›' || c == '➝' || c == '⇨' || c == '➔'
+        || c == '➜' || c == '➤' || c == '▸' || c == '❯' || c == '⇒' || c == '→' || c == '➡';
+  }
+
+  private static boolean isWeakSeparator(String s, int i) {
+    char c = s.charAt(i);
+    if (c != '|' && c != '┃' && c != '│' && c != '—' && c != '–' && c != '-') return false;
+    boolean spaceBefore = i > 0 && Character.isWhitespace(s.charAt(i - 1));
+    boolean spaceAfter = i + 1 < s.length() && Character.isWhitespace(s.charAt(i + 1));
+    if (c == '-') return spaceBefore && spaceAfter;
+    return spaceAfter || spaceBefore;
+  }
+
+  private static boolean isPuaSeparator(String s, int i) {
+    char c = s.charAt(i);
+    if (c < '\uE000' || c > '\uF8FF') return false;
+    boolean spaceBefore = i > 0 && Character.isWhitespace(s.charAt(i - 1));
+    boolean spaceAfter = i + 1 < s.length() && Character.isWhitespace(s.charAt(i + 1));
+    return spaceBefore && spaceAfter;
   }
 
   static boolean containsWholeTokenIgnoreCase(String text, String token) {
@@ -321,8 +680,8 @@ public final class SoundControlLogic {
   }
 
   private static boolean isNickChar(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'
-        || (c >= 'а' && c <= 'я') || c == 'ё';
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+        || (c >= 'а' && c <= 'я') || (c >= 'А' && c <= 'Я') || c == 'ё' || c == 'Ё';
   }
 
   public static String stripFormatting(String s) {
@@ -331,12 +690,24 @@ public final class SoundControlLogic {
     for (int i = 0; i < s.length(); i++) {
       char c = s.charAt(i);
       if (c == '§' && i + 1 < s.length()) {
+        char next = s.charAt(i + 1);
+        if (next == '#' && i + 7 < s.length() && isHex6(s, i + 2)) {
+          i += 7;
+          continue;
+        }
         i++;
         continue;
       }
       out.append(c);
     }
     return out.toString();
+  }
+
+  private static boolean isHex6(String s, int start) {
+    for (int k = 0; k < 6; k++) {
+      if (Character.digit(s.charAt(start + k), 16) < 0) return false;
+    }
+    return true;
   }
 
   private static String normalizeSoundPath(String soundId) {

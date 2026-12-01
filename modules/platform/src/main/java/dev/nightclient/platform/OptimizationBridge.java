@@ -33,6 +33,7 @@ public final class OptimizationBridge {
   public static boolean opt147StaticVramBatch;
   public static boolean opt165NativeGpuInstancing;
   public static boolean opt166NativePboUploads;
+  public static boolean opt169ModernBakedQuad;
   public static volatile boolean opt167NativePacketCodec;
   public static boolean anyEntityEarlyOpt;
   public static boolean anyBeEarlyOpt;
@@ -71,6 +72,10 @@ public final class OptimizationBridge {
       lastTerrainMeshBits = -1;
       chunkRebuildRequested = false;
     }
+  }
+
+  public static boolean isOcclusionWorldCurrent(Object world) {
+    return world != null && world == lastWorldRef;
   }
 
   public static boolean consumeChunkRebuildRequest() {
@@ -291,6 +296,7 @@ public final class OptimizationBridge {
       opt062ScoreboardCache = any && resolved.has(OptimizationFlags.OPT_062_RETAINED_VANILLA_HUD_TAB);
       opt116FastModelCube = any && resolved.has(OptimizationFlags.OPT_116_FAST_MODEL_CUBE_EMIT);
       opt117FastBulkQuad = any && resolved.has(OptimizationFlags.OPT_117_FAST_BAKED_QUAD_EMIT);
+      opt169ModernBakedQuad = any && resolved.has(OptimizationFlags.OPT_169_MODERN_BAKED_QUAD_WRITE);
       opt119RetainedHud = any && resolved.has(OptimizationFlags.OPT_119_RETAINED_HUD_FBO_CACHE);
       opt132HorizonOcclusion = any && resolved.has(OptimizationFlags.OPT_132_ALL_ALTITUDE_HORIZON_OCCLUSION);
       int terrainMeshBits = opt011LeafCull ? 1 : 0;
@@ -367,6 +373,7 @@ public final class OptimizationBridge {
     opt062ScoreboardCache = false;
     opt116FastModelCube = false;
     opt117FastBulkQuad = false;
+    opt169ModernBakedQuad = false;
     opt119RetainedHud = false;
     opt132HorizonOcclusion = false;
     opt144TextDisplayCache = false;

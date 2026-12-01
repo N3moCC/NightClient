@@ -205,13 +205,39 @@ pub fn build_jvm_args(
     memory_mb: u32,
     extra_jvm_args: &str,
 ) -> Vec<String> {
+    build_jvm_args_for_launch(runtime, profile, memory_mb, extra_jvm_args, None).0
+}
+
+pub fn build_jvm_args_for_launch(
+    runtime: &JavaRuntime,
+    profile: PerformanceProfile,
+    memory_mb: u32,
+    extra_jvm_args: &str,
+    available_mb: Option<u64>,
+) -> (Vec<String>, Option<u32>) {
+    let extra_args = split_shell_args(extra_jvm_args);
     let mem = memory_mb.max(1024);
-    let xms = match profile {
+    let initial = match profile {
         PerformanceProfile::Stock => (mem / 2).clamp(512, 2048).min(mem),
         PerformanceProfile::Smooth
         | PerformanceProfile::PeakFps
         | PerformanceProfile::ZeroPause => mem.min(8192),
     };
+    let reserve_mb = u64::from((mem / 4).clamp(768, 2048));
+    let adjusted = available_mb
+        .filter(|_| !extra_args.iter().any(|arg| {
+            arg.starts_with("-Xms") || arg.starts_with("-Xmx")
+                || arg.starts_with("-XX:InitialHeapSize=")
+                || arg.starts_with("-XX:MinHeapSize=")
+                || arg.starts_with("-XX:MaxHeapSize=")
+                || arg.starts_with("-XX:InitialRAMPercentage=")
+                || arg.starts_with("-XX:MinRAMPercentage=")
+                || arg.starts_with("-XX:MaxRAMPercentage=")
+        }))
+        .map(|available| available.saturating_sub(reserve_mb) / 256 * 256)
+        .map(|budget| budget.max(512).min(u64::from(initial)) as u32)
+        .filter(|budget| *budget < initial);
+    let xms = adjusted.unwrap_or(initial);
 
     let mut args = vec![
         format!("-Xms{xms}M"),
@@ -227,9 +253,11 @@ pub fn build_jvm_args(
         args.extend([
             "-XX:+UnlockExperimentalVMOptions".to_string(),
             "-XX:+DisableExplicitGC".to_string(),
-            "-XX:+AlwaysPreTouch".to_string(),
             "-XX:+PerfDisableSharedMem".to_string(),
         ]);
+        if adjusted.is_none() {
+            args.push("-XX:+AlwaysPreTouch".to_string());
+        }
         #[cfg(target_os = "linux")]
         args.push("-XX:+UseTransparentHugePages".to_string());
     }
@@ -256,7 +284,9 @@ pub fn build_jvm_args(
                 if runtime.major < 24 {
                     args.push("-XX:+ZGenerational".to_string());
                 }
-                args.push("-XX:-ZUncommit".to_string());
+                if adjusted.is_none() {
+                    args.push("-XX:-ZUncommit".to_string());
+                }
             } else if runtime.supports_shenandoah {
                 args.push("-XX:+UseShenandoahGC".to_string());
                 if runtime.supports_gen_shenandoah {
@@ -271,10 +301,8 @@ pub fn build_jvm_args(
         }
     }
 
-    for token in split_shell_args(extra_jvm_args) {
-        args.push(token);
-    }
-    args
+    args.extend(extra_args);
+    (args, adjusted)
 }
 
 fn append_tuned_g1(
@@ -784,6 +812,52 @@ mod tests {
             assert!(has(&args_12g, "-Xms8192M"));
             assert!(has(&args_12g, "-Xmx12288M"));
         }
+    }
+
+    #[test]
+    fn available_memory_reduces_initial_heap_under_pressure() {
+        let rt = runtime_fixture(25, true, true, true, true);
+        let (args, adjusted) = build_jvm_args_for_launch(
+            &rt, PerformanceProfile::ZeroPause, 6144, "", Some(3400),
+        );
+        assert_eq!(adjusted, Some(1792));
+        assert!(has(&args, "-Xms1792M"));
+        assert!(has(&args, "-Xmx6144M"));
+        assert!(has(&args, "-XX:+UseZGC"));
+        assert!(!has(&args, "-XX:+AlwaysPreTouch"));
+        assert!(!has(&args, "-XX:-ZUncommit"));
+
+        let (args, adjusted) = build_jvm_args_for_launch(
+            &rt, PerformanceProfile::Stock, 2048, "", Some(0),
+        );
+        assert_eq!(adjusted, Some(512));
+        assert!(has(&args, "-Xms512M"));
+        assert!(has(&args, "-Xmx2048M"));
+    }
+
+    #[test]
+    fn launch_headroom_preserves_explicit_heap_and_flags() {
+        let rt = runtime_fixture(25, true, true, true, true);
+        let normal = build_jvm_args(&rt, PerformanceProfile::Smooth, 4096, "");
+        let (plenty, adjusted) = build_jvm_args_for_launch(
+            &rt, PerformanceProfile::Smooth, 4096, "", Some(16384),
+        );
+        assert_eq!(adjusted, None);
+        assert_eq!(plenty, normal);
+
+        let explicit = "-Xms2500M -XX:MaxHeapSize=4g -XX:-AlwaysPreTouch";
+        let (args, adjusted) = build_jvm_args_for_launch(
+            &rt, PerformanceProfile::Smooth, 4096, explicit, Some(700),
+        );
+        assert_eq!(adjusted, None);
+        assert!(args.ends_with(&split_shell_args(explicit)));
+
+        let (args, adjusted) = build_jvm_args_for_launch(
+            &rt, PerformanceProfile::Smooth, 4096, "-XX:+AlwaysPreTouch", Some(2048),
+        );
+        assert_eq!(adjusted, Some(1024));
+        assert_eq!(count_prefix(&args, "-XX:+AlwaysPreTouch"), 1);
+        assert_eq!(args.last().map(String::as_str), Some("-XX:+AlwaysPreTouch"));
     }
 
     #[test]

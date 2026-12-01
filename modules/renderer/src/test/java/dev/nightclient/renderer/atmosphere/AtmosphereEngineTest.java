@@ -154,7 +154,7 @@ final class AtmosphereEngineTest {
   }
 
   @Test
-  void engineProducesValidPlansAcrossAllSevenModes() {
+  void engineProducesValidPlansAcrossAllFourModes() {
     Settings s = new Settings();
     FakeWorld world = new FakeWorld();
     AtmosphereEngine engine = new AtmosphereEngine();
@@ -165,7 +165,7 @@ final class AtmosphereEngineTest {
     assertFalse(disabledPlan.active);
 
     s.atmosphere.enabled = true;
-    String[] modes = {"dawn", "dust", "snow", "sakura", "autumn", "fireflies", "mystic"};
+    String[] modes = {"dawn", "snow", "sakura", "autumn"};
     for (String mode : modes) {
       s.atmosphere.mode = mode;
       AtmosphereEngine.FramePlan plan =
@@ -175,26 +175,17 @@ final class AtmosphereEngineTest {
       if ("dawn".equals(mode)) {
         assertTrue(plan.isDawn);
         assertEquals(AtmosphereEngine.DAWN_UBO_BYTES, plan.dawnUbo.remaining());
+        assertFalse(plan.drawPrecip);
+        assertFalse(plan.runBokeh);
       } else {
         assertFalse(plan.isDawn);
         assertEquals(AtmosphereEngine.MOOD_UBO_BYTES, plan.moodUbo.remaining());
-      }
-      if ("snow".equals(mode) || "sakura".equals(mode) || "autumn".equals(mode)
-          || "mystic".equals(mode)) {
         assertTrue(plan.drawPrecip, mode + " should emit procedural precipitation");
         assertTrue(plan.precipVertexCount > 0);
         assertEquals(AtmosphereEngine.PRECIP_UBO_BYTES, plan.precipUbo.remaining());
-      }
-      if ("sakura".equals(mode) || "fireflies".equals(mode) || "mystic".equals(mode)) {
-        assertTrue(plan.runBokeh, mode + " should run quarter-res bokeh");
+        assertEquals("sakura".equals(mode), plan.runBokeh, mode + " bokeh expectation");
       }
     }
-
-    s.atmosphere.mode = "mystic";
-    assertTrue(AtmosphereEngine.shouldForceNight(s, true));
-    assertFalse(AtmosphereEngine.shouldForceNight(s, false));
-    s.atmosphere.mysticWorld.alwaysNight = false;
-    assertFalse(AtmosphereEngine.shouldForceNight(s, true));
   }
 
   @Test
@@ -270,8 +261,7 @@ final class AtmosphereEngineTest {
   }
 
   @Test
-  void mysticMoonSizeReversedDepthAndPresetsMatchParityContracts() {
-    assertTrue(AtmospherePresets.DUST.skyMix >= 0.75f);
+  void reversedDepthAndPresetsMatchParityContracts() {
     assertTrue(AtmospherePresets.AUTUMN.skyMix >= 0.75f);
 
     Settings s = new Settings();
@@ -286,14 +276,11 @@ final class AtmosphereEngineTest {
           s, world, 1920, 1080, 0.5, 65.6, 0.5, 0f, 0f, identityMat4(), perspectiveMat4(), depthMode);
       assertEquals((float) depthMode, dawnPlan.dawnUbo.getFloat(31 * 4), 1.0e-5f);
 
-      s.atmosphere.mode = "mystic";
-      s.atmosphere.mysticSky.moon = true;
-      s.atmosphere.mysticSky.moonSize = 100f;
-      AtmosphereEngine.FramePlan mysticPlan = engine.prepareFrame(
+      s.atmosphere.mode = "sakura";
+      AtmosphereEngine.FramePlan sakuraPlan = engine.prepareFrame(
           s, world, 1920, 1080, 0.5, 65.6, 0.5, 0f, 0f, identityMat4(), perspectiveMat4(), depthMode);
-      assertEquals((float) depthMode, mysticPlan.moodUbo.getFloat(51 * 4), 1.0e-5f);
-      assertEquals(0.042f, mysticPlan.moodUbo.getFloat(96 * 4), 1.0e-5f);
-      assertEquals((float) depthMode, mysticPlan.precipUbo.getFloat(31 * 4), 1.0e-5f);
+      assertEquals((float) depthMode, sakuraPlan.moodUbo.getFloat(47 * 4), 1.0e-5f);
+      assertEquals((float) depthMode, sakuraPlan.precipUbo.getFloat(31 * 4), 1.0e-5f);
     }
   }
 
@@ -401,6 +388,7 @@ final class AtmosphereEngineTest {
   @Test
   void worldTimeAndWeatherPoliciesRespectModesAndDimensions() {
     Settings s = new Settings();
+    s.noRender.enabled = false;
     assertEquals(-1L, AtmosphereEngine.forcedOverworldTime(s, true));
     assertFalse(AtmosphereEngine.shouldClearWeather(s, true));
 
@@ -421,15 +409,6 @@ final class AtmosphereEngineTest {
     s.worldTime.noRain = true;
     assertEquals(-1L, AtmosphereEngine.forcedOverworldTime(s, true));
     assertTrue(AtmosphereEngine.shouldClearWeather(s, true));
-
-    s.atmosphere.enabled = true;
-    s.atmosphere.mode = "mystic";
-    s.atmosphere.mysticWorld.alwaysNight = true;
-    s.worldTime.time = "day";
-    assertEquals(AtmosphereEngine.FORCED_DAY_TICKS, AtmosphereEngine.forcedOverworldTime(s, true));
-
-    s.worldTime.time = "off";
-    assertEquals(AtmosphereEngine.FORCED_NIGHT_TICKS, AtmosphereEngine.forcedOverworldTime(s, true));
   }
 
   @Test
@@ -438,6 +417,7 @@ final class AtmosphereEngineTest {
     FakeWorld world = new FakeWorld();
     AtmosphereEngine engine = new AtmosphereEngine();
 
+    s.noRender.enabled = false;
     s.noRender.weather = true;
     assertFalse(AtmosphereEngine.shouldClearWeather(s, true));
     s.noRender.enabled = true;

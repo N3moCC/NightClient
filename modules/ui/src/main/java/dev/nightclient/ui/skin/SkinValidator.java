@@ -35,6 +35,8 @@ public final class SkinValidator implements SkinManager.Validator {
       "cosmetics-skin-nick", "cosmetics-skin-browse", "cosmetics-skin-path", "cosmetics-skin-reset",
       "cosmetics-weapon-reset", "cosmetics-weapon-browse", "cosmetics-weapon-path",
       "cosmetics-armor-reset", "cosmetics-armor-browse", "cosmetics-armor-path",
+      "cosmetics-spheres-enable-all", "cosmetics-spheres-disable-all",
+      "cosmetics-sphere-browse", "cosmetics-sphere-path", "cosmetics-sphere-reset-model",
       "chat-hud-edit", "world-map-open", "map-settings-open", "waypoints-menu-open",
       "map-clear-world-cache", "map-clear-all-cache",
       "account-manager-open", "account-manager-close", "account-manager-noop",
@@ -58,7 +60,7 @@ public final class SkinValidator implements SkinManager.Validator {
           "playerModules", "hudModules", "filteredHudModules", "controls", "styleControls",
           "allStyleControls", "choiceOptions", "targetEquipment", "menuControls", "editorControls",
           "profiles", "savedWaypoints", "savedAccounts", "officialCapes", "cosmeticWeapons",
-          "cosmeticWeaponMaterials", "cosmeticArmors",
+          "cosmeticWeaponMaterials", "cosmeticArmors", "cosmeticSpheres",
           "hwEvents", "mutedBlocks", "popularSoundBlocks",
           "cooldownRows", "inventoryCells", "tntRows",
           "armorSlots", "potionRows", "targetRows", "scoreboardData.lines",
@@ -81,7 +83,8 @@ public final class SkinValidator implements SkinManager.Validator {
       "(?:page|module|open-module|toggle-module|bind-module|editor-target|profile-load|profile-"
       + "delete|bind-key|viewmodel-hand|viewmodel-mode|viewmodel-axis|waypoint-edit|waypoint-"
       + "remove|waypoint-visibility|waypoint-bind-world|cosmetics-cape-select|"
-      + "cosmetics-weapon-select|cosmetics-weapon-material|cosmetics-armor-select|account-select|account-switch|"
+      + "cosmetics-weapon-select|cosmetics-weapon-material|cosmetics-armor-select|"
+      + "cosmetics-sphere-select|cosmetics-sphere-toggle|account-select|account-switch|"
       + "account-pin|account-edit|account-remove|account-copy|hw-event-join|sound-block-toggle|"
       + "sound-block-remove):.*");
   private static final java.util.regex.Pattern STATIC_ACTION = java.util.regex.Pattern.compile(
@@ -97,7 +100,8 @@ public final class SkinValidator implements SkinManager.Validator {
       + "[A-Za-z0-9_-]{1,48}|cosmetics-skin-model:(?:auto|classic|slim)|cosmetics-weapon-select:"
       + "[A-Za-z0-9_-]{1,48}|cosmetics-weapon-material:[A-Za-z0-9_-]{1,48}|cosmetics-weapon-target:(?:swords|weapons|tools|all)|"
       + "cosmetics-weapon-color:#?[0-9A-Fa-f]{6,8}|cosmetics-armor-select:[A-Za-z0-9_-]{1,48}|"
-      + "cosmetics-armor-trigger:(?:always|equipped)|cosmetics-armor-color:#?[0-9A-Fa-f]{6,8}");
+      + "cosmetics-armor-trigger:(?:always|equipped)|cosmetics-armor-color:#?[0-9A-Fa-f]{6,8}|"
+      + "cosmetics-sphere-select:[A-Za-z0-9_-]{1,48}|cosmetics-sphere-toggle:[A-Za-z0-9_-]{1,48}");
   private static final java.util.regex.Pattern HEX_COLOR =
       java.util.regex.Pattern.compile("#[0-9A-Fa-f]{3,8}");
   private static final java.util.regex.Pattern VARIABLE_NAME =
@@ -108,7 +112,8 @@ public final class SkinValidator implements SkinManager.Validator {
       + "waypointDraftY|waypointDraftZ|waypointDraftColor|waypointDraftDimension|"
       + "waypointScope|waypointDeleteConfirm|cosmeticsTab|cosmeticsCapeFilter|cosmeticsCapeQuery|"
       + "cosmeticsNickDraft|cosmeticsCapePathDraft|cosmeticsSkinPathDraft|"
-      + "cosmeticsWeaponPathDraft|cosmeticsArmorPathDraft|accountManager|accountSearch|"
+      + "cosmeticsWeaponPathDraft|cosmeticsArmorPathDraft|cosmeticsSpherePathDraft|"
+      + "accountManager|accountSearch|"
       + "accountSelectedId|accountDraftId|accountDraftName|accountDraftNote|accountDraftSkin|"
       + "soundBlockDraft)");
   private static final java.util.regex.Pattern FIELD_NAME =
@@ -158,6 +163,8 @@ public final class SkinValidator implements SkinManager.Validator {
       "hwEventsEmpty", "hwEventsLoading", "hwEventsSummary", "soundMutedEmpty",
       "tntFuseMp3Loaded", "tntExplodeMp3Loaded", "tntFuseMp3Label", "tntExplodeMp3Label",
       "editorToolbarMinimapLabel", "editorToolbarMinimapTooltip",
+      "editorToolbarMusicLabel", "editorToolbarMusicTooltip",
+      "musicTabVisible", "musicSidebarMiniVisible",
       "colorPopupPadding", "colorPopupGap",
       "colorTitleHeight", "colorStripHeight", "colorFieldHeight", "colorDoneHeight",
       "moreStyleLabel", "alphaLabel", "vanillaBlurLabel", "viewmodelRotationLabel",
@@ -169,7 +176,10 @@ public final class SkinValidator implements SkinManager.Validator {
       "editorToolbarLowFireLabel", "editorToolbarLowFireTooltip", "editorToolbarY", "fireVisible",
       "lowFireDragLabel", "lowFireAbsentLabel", "lowFireHiddenLabel", "lowFireHeightLabel",
       "cosmeticsSkinSummary", "cosmeticsCapeSummary", "cosmeticsWeaponSummary",
-      "cosmeticsArmorSummary", "cosmeticsError", "cosmeticsLoading", "cosmeticsCapesEmpty",
+      "cosmeticsArmorSummary", "cosmeticsSpheresSummary",
+      "cosmeticsSelectedSphereName", "cosmeticsSelectedSphereCustom",
+      "cosmeticsSelectedSphereEnabled",
+      "cosmeticsError", "cosmeticsLoading", "cosmeticsCapesEmpty",
       "officialCapesEnabled",
       "accountStandalone", "accountActiveName", "accountActiveSkin", "accountIsLauncher",
       "accountLauncherName", "accountLauncherSkin", "accountSelectedIsLauncher",
@@ -218,6 +228,8 @@ public final class SkinValidator implements SkinManager.Validator {
 
   private static final class CosmeticMaterialRow {}
 
+  private static final class CosmeticSphereRow {}
+
   private static final class AccountRow {}
 
   private static final class HwEventRow {}
@@ -263,7 +275,11 @@ public final class SkinValidator implements SkinManager.Validator {
             "id", "previewSource", "name", "subtitle", "polys", "accent", "selected")));
     MAP_FIELDS.put(CosmeticMaterialRow.class,
         new HashSet<String>(Arrays.asList(
-            "id", "name", "primary", "secondary", "selected")));
+            "id", "previewSource", "name", "primary", "secondary", "selected")));
+    MAP_FIELDS.put(CosmeticSphereRow.class,
+        new HashSet<String>(Arrays.asList(
+            "id", "previewSource", "name", "subtitle", "rank", "primary", "secondary",
+            "selected", "enabled", "custom")));
     MAP_FIELDS.put(AccountRow.class,
         new HashSet<String>(Arrays.asList("id", "name", "displayName", "note", "hasNote", "meta",
             "skinSource", "uuidShort", "pinned", "active", "selected")));
@@ -596,6 +612,7 @@ public final class SkinValidator implements SkinManager.Validator {
     if ("cosmeticWeapons".equals(source) || "cosmeticArmors".equals(source))
       return CosmeticModelRow.class;
     if ("cosmeticWeaponMaterials".equals(source)) return CosmeticMaterialRow.class;
+    if ("cosmeticSpheres".equals(source)) return CosmeticSphereRow.class;
     if ("armorSlots".equals(source)) return ArmorSlot.class;
     if ("potionRows".equals(source)) return PotionRow.class;
     if ("targetRows".equals(source)) return TargetRow.class;

@@ -49,14 +49,16 @@ class WorldMapAndMinimapUiTest {
     Settings s = new Settings();
     s.validate();
     assertEquals("square", s.minimap.shape);
-    assertEquals(1.35f, s.minimap.reliefStrength);
+    assertEquals(3.0f, s.minimap.reliefStrength);
+    assertEquals("head", s.minimap.arrowStyle);
+    assertTrue(s.minimap.enabled);
     s.minimap.reliefStrength = 0.1f;
     s.validate();
     assertEquals(0.5f, s.minimap.reliefStrength);
     s.minimap.reliefStrength = 3.2f;
     s.validate();
     assertEquals(3.2f, s.minimap.reliefStrength);
-    s.minimap.reliefStrength = 1.35f;
+    s.minimap.reliefStrength = 3.0f;
     assertEquals(0f, s.minimap.anchorX);
     assertEquals(0f, s.minimap.anchorY);
     assertTrue(s.minimap.showInvisiblePlayers);
@@ -109,9 +111,9 @@ class WorldMapAndMinimapUiTest {
       RecordingCanvas square = new RecordingCanvas();
       MinimapRenderer.renderLive(square, s, cache, radar, 960, 540, 1.5);
       assertEquals(2, square.mapQuads);
-      assertEquals(2, square.skinHeads);
+      assertEquals(3, square.skinHeads);
       assertEquals(2, square.inventoryItems);
-      assertTrue(square.triangles >= 4);
+      assertTrue(square.triangles >= 1);
 
       s.minimap.showInvisiblePlayers = false;
       s.minimap.shape = "circle";
@@ -119,7 +121,7 @@ class WorldMapAndMinimapUiTest {
       RecordingCanvas circle = new RecordingCanvas();
       MinimapRenderer.renderLive(circle, s, cache, radar, 960, 540, 2.0);
       assertEquals(2, circle.mapQuads);
-      assertEquals(1, circle.skinHeads);
+      assertEquals(2, circle.skinHeads);
       assertEquals(1, circle.inventoryItems);
     } finally {
       cache.shutdown();

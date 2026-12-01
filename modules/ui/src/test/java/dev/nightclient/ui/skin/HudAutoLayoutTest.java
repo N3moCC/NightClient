@@ -49,11 +49,12 @@ class HudAutoLayoutTest {
     return doc;
   }
   private static Settings settings() {
-    Settings s = new Settings();
+    Settings s = dev.nightclient.ui.ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.hudScale = 1;
     s.menu.animationSpeed = 1000000f;
     for (Settings.Panel p : new Settings.Panel[] {s.inventory, s.tnt, s.potions}) {
       p.enabled = true;
+      p.layoutOrder = 0;
       p.offsetX = 20;
       p.offsetY = 20;
       p.anchorX = p.anchorY = 0;
@@ -266,7 +267,7 @@ class HudAutoLayoutTest {
   @Test
   void bundledWidgetDroppedAtLegacyDefaultOffsetsKeepsItsExactPositionAfterReleaseExitAndReload()
       throws Exception {
-    Settings s = new Settings();
+    Settings s = dev.nightclient.ui.ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.hud.snap = false;
     s.tnt.enabled = true;
@@ -303,7 +304,7 @@ class HudAutoLayoutTest {
           Collections.emptyList(), actions.tnts()));
       assertArrayEquals(moving, fresh.hudBounds("tnt", 960, 540, 4, false), .01f);
       Settings reset = store.decode(store.encode(new Settings()));
-      assertEquals(0, reset.tnt.layoutOrder, "Reset returns legacy automatic placement");
+      assertEquals(5, reset.tnt.layoutOrder, "Reset returns configured default placement");
     }
   }
 }

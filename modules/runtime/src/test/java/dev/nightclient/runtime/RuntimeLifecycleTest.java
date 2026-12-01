@@ -59,7 +59,7 @@ class RuntimeLifecycleTest {
       runtime.changed();
       String original = runtime.exportProfile();
       runtime.reset();
-      assertFalse(runtime.settings().tweaksy.commandFix.enabled);
+      assertTrue(runtime.settings().tweaksy.commandFix.enabled);
       assertFalse(runtime.settings().viewmodel.enabled);
       assertTrue(runtime.settings().moduleBindings.isEmpty());
       runtime.undo();
@@ -141,6 +141,13 @@ class RuntimeLifecycleTest {
   void defaultEmptyHudDoesNotCaptureSceneAndFoodWithoutWorldDoesNotDraw() throws Exception {
     ClientRuntime runtime = runtime();
     try {
+      runtime.settings().armor.enabled = false;
+      runtime.settings().food.enabled = false;
+      runtime.settings().minimap.enabled = false;
+      runtime.settings().playerHealth.enabled = false;
+      runtime.settings().playerPing.enabled = false;
+      runtime.settings().safeCtLeave.enabled = false;
+      runtime.changed();
       assertFalse(runtime.shouldRenderHud());
       assertFalse(runtime.skinHudUsesBackdrop());
       runtime.settings().theme.effects.backgroundBlur = true;
@@ -167,6 +174,12 @@ class RuntimeLifecycleTest {
     data.add(new Cooldown("a", "Shield", "minecraft:shield", 2, 10));
     ClientRuntime runtime = runtime(data);
     try {
+      runtime.settings().armor.enabled = false;
+      runtime.settings().food.enabled = false;
+      runtime.settings().minimap.enabled = false;
+      runtime.settings().playerHealth.enabled = false;
+      runtime.settings().playerPing.enabled = false;
+      runtime.settings().safeCtLeave.enabled = false;
       runtime.settings().theme.effects.backgroundBlur = true;
       dev.nightclient.api.Canvas canvas =
           (dev.nightclient.api.Canvas) java.lang.reflect.Proxy.newProxyInstance(

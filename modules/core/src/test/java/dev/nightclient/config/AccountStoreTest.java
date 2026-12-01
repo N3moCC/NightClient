@@ -63,7 +63,7 @@ class AccountStoreTest {
       String exported = configStore.encode(settings);
       assertFalse(exported.contains("FrostBlade99"));
       assertFalse(exported.contains("SolarWisp"));
-      assertEquals("modern", settings.accountSwitcher.layout);
+      assertEquals("classic", settings.accountSwitcher.layout);
       assertTrue(settings.accountSwitcher.enabled);
 
       Files.write(store.file(), "{not valid json".getBytes(StandardCharsets.UTF_8));

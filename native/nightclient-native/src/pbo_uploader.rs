@@ -1,4 +1,5 @@
 use crate::gl_api::*;
+use crate::gpu_fences::GpuFences;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,8 +16,9 @@ pub struct PboUploader {
     pbo: GLuint,
     mapped: *mut u8,
     persistent: bool,
-    cursor: usize,
-    segment_fences: [GLsync; RING_SEGMENTS],
+    segment: Option<usize>,
+    segment_offset: usize,
+    fences: GpuFences<RING_SEGMENTS>,
 }
 
 unsafe impl Send for PboUploader {}
@@ -55,6 +57,10 @@ impl PboUploader {
                 if !ptr_void.is_null() {
                     mapped = ptr_void as *mut u8;
                     persistent = true;
+                } else {
+                    (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, prev_pbo as GLuint);
+                    (gl.glDeleteBuffers)(1, &pbo);
+                    return None;
                 }
             }
         }
@@ -74,18 +80,14 @@ impl PboUploader {
             pbo,
             mapped,
             persistent,
-            cursor: 0,
-            segment_fences: [ptr::null_mut(); RING_SEGMENTS],
+            segment: None,
+            segment_offset: 0,
+            fences: GpuFences::new(),
         })
     }
 
     pub unsafe fn destroy(&mut self, gl: &GlApi) {
-        for f in &mut self.segment_fences {
-            if !f.is_null() {
-                (gl.glDeleteSync)(*f);
-                *f = ptr::null_mut();
-            }
-        }
+        self.fences.destroy(gl);
         if self.pbo != 0 {
             if self.persistent {
                 let mut prev_pbo: GLint = 0;
@@ -142,6 +144,15 @@ impl PboUploader {
             return false;
         }
 
+        let ring_offset = if self.persistent {
+            let Some(offset) = self.try_reserve_range(gl, total_bytes) else {
+                return false;
+            };
+            Some(offset)
+        } else {
+            None
+        };
+
         let mut prev_pbo: GLint = 0;
         let mut prev_active_tex: GLint = 0;
         let mut prev_tex_2d: GLint = 0;
@@ -167,32 +178,7 @@ impl PboUploader {
         let src_row_stride_bytes = src_stride_px * components;
         let src_base = src_ptr.add(src_y * src_row_stride_bytes + src_x * components);
 
-        if self.persistent && !self.mapped.is_null() {
-            let prev_seg = (self.cursor / SEGMENT_SIZE).min(RING_SEGMENTS - 1);
-            let aligned = (self.cursor + 63) & !63;
-            let offset = if aligned >= RING_SIZE {
-                self.fence_segment(gl, prev_seg);
-                self.wait_segment(gl, 0);
-                0
-            } else {
-                let cur_seg = aligned / SEGMENT_SIZE;
-                if cur_seg != prev_seg {
-                    self.fence_segment(gl, prev_seg);
-                    self.wait_segment(gl, cur_seg);
-                    aligned
-                } else if aligned + total_bytes > (cur_seg + 1) * SEGMENT_SIZE {
-                    self.fence_segment(gl, cur_seg);
-                    let next_seg = (cur_seg + 1) % RING_SEGMENTS;
-                    self.wait_segment(gl, next_seg);
-                    next_seg * SEGMENT_SIZE
-                } else {
-                    if !self.segment_fences[cur_seg].is_null() {
-                        self.wait_segment(gl, cur_seg);
-                    }
-                    aligned
-                }
-            };
-
+        let uploaded = if let Some(offset) = ring_offset {
             let dst_base = self.mapped.add(offset);
             copy_rect(src_base, dst_base, row_bytes, src_row_stride_bytes, height as usize);
 
@@ -207,13 +193,7 @@ impl PboUploader {
                 GL_UNSIGNED_BYTE,
                 offset as *const c_void,
             );
-            let next_cursor = offset + total_bytes;
-            if next_cursor >= RING_SIZE {
-                self.fence_segment(gl, RING_SEGMENTS - 1);
-                self.cursor = 0;
-            } else {
-                self.cursor = next_cursor;
-            }
+            true
         } else {
             (gl.glBufferData)(
                 GL_PIXEL_UNPACK_BUFFER,
@@ -228,34 +208,33 @@ impl PboUploader {
                 GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT | GL_MAP_UNSYNCHRONIZED_BIT,
             );
             if ptr_void.is_null() {
-                (gl.glPixelStorei)(GL_UNPACK_ROW_LENGTH, prev_row_len);
-                (gl.glPixelStorei)(GL_UNPACK_SKIP_ROWS, prev_skip_rows);
-                (gl.glPixelStorei)(GL_UNPACK_SKIP_PIXELS, prev_skip_px);
-                (gl.glPixelStorei)(GL_UNPACK_ALIGNMENT, prev_align);
-                (gl.glBindTexture)(GL_TEXTURE_2D, prev_tex_2d as GLuint);
-                (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, prev_pbo as GLuint);
-                return false;
+                false
+            } else {
+                copy_rect(
+                    src_base,
+                    ptr_void as *mut u8,
+                    row_bytes,
+                    src_row_stride_bytes,
+                    height as usize,
+                );
+                if (gl.glUnmapBuffer)(GL_PIXEL_UNPACK_BUFFER) == GL_TRUE {
+                    (gl.glTexSubImage2D)(
+                        GL_TEXTURE_2D,
+                        mip_level,
+                        dst_x,
+                        dst_y,
+                        width,
+                        height,
+                        gl_format,
+                        GL_UNSIGNED_BYTE,
+                        ptr::null(),
+                    );
+                    true
+                } else {
+                    false
+                }
             }
-            copy_rect(
-                src_base,
-                ptr_void as *mut u8,
-                row_bytes,
-                src_row_stride_bytes,
-                height as usize,
-            );
-            (gl.glUnmapBuffer)(GL_PIXEL_UNPACK_BUFFER);
-            (gl.glTexSubImage2D)(
-                GL_TEXTURE_2D,
-                mip_level,
-                dst_x,
-                dst_y,
-                width,
-                height,
-                gl_format,
-                GL_UNSIGNED_BYTE,
-                ptr::null(),
-            );
-        }
+        };
 
         (gl.glPixelStorei)(GL_UNPACK_ROW_LENGTH, prev_row_len);
         (gl.glPixelStorei)(GL_UNPACK_SKIP_ROWS, prev_skip_rows);
@@ -265,30 +244,27 @@ impl PboUploader {
         (gl.glActiveTexture)(prev_active_tex as GLenum);
         (gl.glBindBuffer)(GL_PIXEL_UNPACK_BUFFER, prev_pbo as GLuint);
 
-        PBO_UPLOADS.fetch_add(1, Ordering::Relaxed);
-        PBO_BYTES.fetch_add(total_bytes as u64, Ordering::Relaxed);
-        true
-    }
-
-    #[inline]
-    unsafe fn fence_segment(&mut self, gl: &GlApi, seg: usize) {
-        if !self.segment_fences[seg].is_null() {
-            (gl.glDeleteSync)(self.segment_fences[seg]);
+        if uploaded {
+            PBO_UPLOADS.fetch_add(1, Ordering::Relaxed);
+            PBO_BYTES.fetch_add(total_bytes as u64, Ordering::Relaxed);
         }
-        self.segment_fences[seg] = (gl.glFenceSync)(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        uploaded
     }
 
-    #[inline]
-    unsafe fn wait_segment(&mut self, gl: &GlApi, seg: usize) {
-        let fence = self.segment_fences[seg];
-        if !fence.is_null() {
-            let status = (gl.glClientWaitSync)(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 50_000_000);
-            if status != GL_ALREADY_SIGNALED && status != GL_CONDITION_SATISFIED {
-                let _ = (gl.glClientWaitSync)(fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000);
+    unsafe fn try_reserve_range(&mut self, gl: &GlApi, bytes: usize) -> Option<usize> {
+        if let Some(segment) = self.segment {
+            let aligned = (self.segment_offset + 63) & !63;
+            if aligned + bytes <= SEGMENT_SIZE {
+                self.segment_offset = aligned + bytes;
+                return Some(segment * SEGMENT_SIZE + aligned);
             }
-            (gl.glDeleteSync)(fence);
-            self.segment_fences[seg] = ptr::null_mut();
+            self.fences.seal(gl, segment);
+            self.segment = None;
         }
+        let segment = self.fences.try_acquire(gl)?;
+        self.segment = Some(segment);
+        self.segment_offset = bytes;
+        Some(segment * SEGMENT_SIZE)
     }
 }
 

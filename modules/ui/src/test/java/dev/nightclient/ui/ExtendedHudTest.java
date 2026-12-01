@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 
 class ExtendedHudTest {
   private static Settings settings() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.menu.hudScale = 1;
     s.armor.enabled = s.potions.enabled = s.target.enabled = s.tnt.enabled = true;

@@ -1,8 +1,8 @@
 use crate::app::{App, Message, Page};
 use crate::icons::{
-    SVG_CHEVRONS_UP_DOWN, SVG_DOWNLOAD, SVG_NIGHTCLIENT, SVG_PLUS, SVG_REFRESH, SVG_SEARCH,
-    SVG_SETTINGS, SVG_SHIELD_CHECK, SVG_SORT, SVG_USER, SVG_WIN_CLOSE, SVG_WIN_MAXIMIZE,
-    SVG_WIN_MINIMIZE, SVG_WIN_RESTORE, icon_svg, loader_icon_svg,
+    SVG_CHEVRONS_UP_DOWN, SVG_DOWNLOAD, SVG_HOME, SVG_NIGHTCLIENT, SVG_PLUS, SVG_REFRESH,
+    SVG_SEARCH, SVG_SETTINGS, SVG_SHIELD_CHECK, SVG_SORT, SVG_USER, SVG_WIN_CLOSE,
+    SVG_WIN_MAXIMIZE, SVG_WIN_MINIMIZE, SVG_WIN_RESTORE, icon_svg, loader_icon_svg,
 };
 use crate::theme::{TextExt, truncate_ellipsis};
 use crate::widgets::{hairline_divider, player_skin_badge, vcenter};
@@ -10,7 +10,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::widget::{
     Button, Column, Space, column, container, mouse_area, row, scrollable, stack, text, text_input,
 };
-use iced::{Alignment, Background, Border, Element, Length, Padding};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use nl_auth::AccountKind;
 use nl_core::{InstanceRecord, InstanceSort};
 use nl_night::VisualsCompatibility;
@@ -32,9 +32,15 @@ pub fn view_canvas_top_bar(app: &App) -> Element<'_, Message> {
     let drag_area = mouse_area(container(Space::new()).width(Length::Fill).height(Length::Fill))
         .on_press(Message::TitleBarPressed);
 
+    let icon_color = if app.page == Page::Home {
+        Color::from_rgba(0.95, 0.96, 0.98, 0.82)
+    } else {
+        p.text_muted
+    };
+
     let win_btn = |ic: &'static str, msg: Message, is_close: bool| {
         Button::new(
-            container(icon_svg(ic, 12.0, p.text_muted))
+            container(icon_svg(ic, 12.0, icon_color))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .align_x(Horizontal::Center)
@@ -244,7 +250,56 @@ pub fn view_sidebar(app: &App) -> Element<'_, Message> {
         .padding(Padding::new(10.0).left(12.0).right(12.0).bottom(12.0))
         .width(Length::Fill);
 
-    let mut body = column![header_row].spacing(6).width(Length::Fill);
+    let on_home = app.page == Page::Home;
+    let home_icon_col = if on_home {
+        p.text_primary
+    } else {
+        p.text_muted
+    };
+    let home_tile = container(icon_svg(SVG_HOME, 14.0, home_icon_col))
+        .width(26)
+        .height(26)
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center)
+        .style(p.monogram_tile_style(on_home, 6.5));
+    let home_label = if on_home {
+        text(app.tr("sidebar.home"))
+            .size(13)
+            .medium()
+            .nowrap()
+            .color(p.text_primary)
+    } else {
+        text(app.tr("sidebar.home"))
+            .size(13)
+            .nowrap()
+            .color(p.text_secondary)
+    };
+    let home_nav = container(
+        Button::new(
+            vcenter(
+                row![home_tile, home_label, Space::new().width(Length::Fill)]
+                    .spacing(10)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+            )
+            .width(Length::Fill),
+        )
+        .on_press(Message::SelectPage(Page::Home))
+        .style(p.sidebar_instance(on_home))
+        .padding(Padding::new(0.0).left(8.0).right(10.0))
+        .height(Length::Fixed(38.0))
+        .width(Length::Fill),
+    )
+    .padding(Padding::new(0.0).left(12.0).right(12.0))
+    .width(Length::Fill);
+
+    let mut body = column![
+        header_row,
+        home_nav,
+        container(hairline_divider(p)).padding(Padding::new(2.0).left(12.0).right(12.0)),
+    ]
+    .spacing(6)
+    .width(Length::Fill);
     if let Some(fb) = filter_bar {
         body = body.push(fb);
     }
@@ -320,7 +375,7 @@ fn sidebar_instance_row<'a>(
     meta_budget: usize,
 ) -> Element<'a, Message> {
     let p = app.palette;
-    let is_selected = app.page != Page::Settings
+    let is_selected = app.page == Page::Workspace
         && app.selected_instance_id.as_deref() == Some(inst.config.id.as_str());
     let elapsed = app.elapsed_secs(&inst.config.id);
     let nc_armed = inst.config.nightclient_enabled
@@ -488,7 +543,7 @@ fn view_sidebar_footer(app: &App, sidebar_w: f32) -> Element<'_, Message> {
 
     let on_settings = app.page == Page::Settings;
     let next_page = if on_settings {
-        Page::Workspace
+        app.last_non_settings_page
     } else {
         Page::Settings
     };

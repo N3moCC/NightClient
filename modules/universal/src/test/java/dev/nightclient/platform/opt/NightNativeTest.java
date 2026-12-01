@@ -2,21 +2,14 @@ package dev.nightclient.platform.opt;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import org.junit.jupiter.api.Test;
 
 class NightNativeTest {
 
-  private static long addressOf(ByteBuffer bb) throws Exception {
-    try {
-      Field f = java.nio.Buffer.class.getDeclaredField("address");
-      f.setAccessible(true);
-      return f.getLong(bb);
-    } catch (Throwable ignored) {
-      return NightNative.directBufferAddress(bb);
-    }
+  private static long addressOf(ByteBuffer bb) {
+    return NightNative.directBufferAddress(bb);
   }
 
   @Test
@@ -25,6 +18,7 @@ class NightNativeTest {
         NightNative.ensureLoaded(),
         "Expected nightclient-native to load; status=" + NightNative.statusLabel());
     assertTrue(NightNative.isLoaded());
+    assertTrue(NightNative.isAudioDecoderReady(), "Expected native audio decoder ABI ready");
 
     byte[] payload = new byte[32768];
     for (int i = 0; i < payload.length; i++) {
@@ -40,9 +34,9 @@ class NightNativeTest {
     long srcAddr = addressOf(src);
     long compAddr = addressOf(comp);
     long dstAddr = addressOf(dst);
-    if (srcAddr == 0L || compAddr == 0L || dstAddr == 0L) {
-      return;
-    }
+    assertTrue(srcAddr != 0L, "Expected JNI directBufferAddress to resolve on JDK 21+");
+    assertTrue(compAddr != 0L);
+    assertTrue(dstAddr != 0L);
 
     NightNative.resetStats();
     int cLen = NightNative.zlibDeflate(srcAddr, payload.length, compAddr, bound, 4);
@@ -59,5 +53,8 @@ class NightNativeTest {
     assertTrue(stats[6] >= 1, "Expected packetsInflated >= 1");
     assertEquals(payload.length, stats[7], "Expected bytesInflated == payload.length");
     assertTrue(stats[8] >= 1, "Expected packetsDeflated >= 1");
+
+    int[] meta = new int[2];
+    assertEquals(0L, NightNative.openAudioDecoder(null, "not audio".getBytes(), 0, meta));
   }
 }

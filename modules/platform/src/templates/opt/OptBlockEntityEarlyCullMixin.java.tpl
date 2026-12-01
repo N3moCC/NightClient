@@ -3,7 +3,6 @@ package dev.nightclient.platform.mixin;
 import dev.nightclient.config.OptimizationFlags;
 import dev.nightclient.platform.BenchmarkDirector;
 import dev.nightclient.platform.OptimizationBridge;
-import dev.nightclient.platform.WorldOcclusionSampler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.core.BlockPos;

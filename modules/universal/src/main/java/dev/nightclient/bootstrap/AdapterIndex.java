@@ -39,7 +39,7 @@ final class AdapterIndex {
     required(properties, "modVersion");
     Set<String> versions = new LinkedHashSet<String>(csv(required(properties, "versions")));
     if (!versions.equals(SUPPORTED.keySet()))
-      throw invalid("Index must contain the exact 24 supported Minecraft releases");
+      throw invalid("Index must contain the exact 13 supported Minecraft releases");
     Map<String, Adapter> result = new LinkedHashMap<String, Adapter>();
     Set<String> allowedKeys =
         new LinkedHashSet<String>(Arrays.asList("schemaVersion", "modVersion", "versions"));
@@ -79,7 +79,7 @@ final class AdapterIndex {
     Adapter adapter = adapters.get(minecraft);
     if (adapter == null)
       throw invalid("Unsupported Minecraft release '" + minecraft
-          + "'; this build supports 1.20 through 26.3 stable releases only");
+          + "'; this build supports 1.21.4 through 26.3 stable releases only");
     if (javaFeature < adapter.javaFeature)
       throw invalid("Minecraft " + minecraft + " requires Java " + adapter.javaFeature
           + " or newer; running Java " + javaFeature);
@@ -104,7 +104,7 @@ final class AdapterIndex {
       throw invalid("Invalid Java specification version: " + specification);
     try {
       int value = Integer.parseInt(feature);
-      if (value < 17) throw invalid("Java 17 or newer is required");
+      if (value < 21) throw invalid("Java 21 or newer is required");
       return value;
     } catch (NumberFormatException exception) {
       throw invalid("Invalid Java specification version: " + specification);
@@ -135,9 +135,7 @@ final class AdapterIndex {
 
   private static Map<String, Integer> supported() {
     Map<String, Integer> result = new LinkedHashMap<String, Integer>();
-    for (String version : new String[] {"1.20", "1.20.1", "1.20.2", "1.20.3", "1.20.4"})
-      result.put(version, 17);
-    for (String version : new String[] {"1.20.5", "1.20.6", "1.21", "1.21.1", "1.21.2", "1.21.3",
+    for (String version : new String[] {
              "1.21.4", "1.21.5", "1.21.6", "1.21.7", "1.21.8", "1.21.9", "1.21.10", "1.21.11"})
       result.put(version, 21);
     for (String version : new String[] {"26.1", "26.1.1", "26.1.2", "26.2", "26.3"})

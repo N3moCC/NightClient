@@ -83,7 +83,7 @@ public final class NativeCanvas extends GeometryCanvas {
         if(texture==0)return false;
         flush();
         int tint=Math.round(Math.max(0,Math.min(1,alpha))*255)<<24|0xffffff;
-        for(float u:new float[]{.125f,.625f})LegacyUiRenderer.drawTextureNearest(TexturedMesh.roundedRect(x,y,size,size,0,tint,u,.125f,u+.125f,.25f),texture,clip());
+        LegacyUiRenderer.drawTextureNearest(TexturedMesh.skinHead(x,y,size,0,tint),texture,clip());
         return true;
     }
     @Override public boolean skinHead(String skinTextureId,float x,float y,float size,float radius,float alpha,int tintRgb){
@@ -93,7 +93,7 @@ public final class NativeCanvas extends GeometryCanvas {
         if(texture==0)return false;
         flush();
         int tint=(Math.round(Math.max(0,Math.min(1,alpha))*255)<<24)|(tintRgb&0xffffff);
-        for(float u:new float[]{.125f,.625f})LegacyUiRenderer.drawTextureNearest(TexturedMesh.roundedRect(x,y,size,size,radius,tint,u,.125f,u+.125f,.25f),texture,clip());
+        LegacyUiRenderer.drawTextureNearest(TexturedMesh.skinHead(x,y,size,radius,tint),texture,clip());
         return true;
     }
     @Override public boolean textureRegion(String textureId,float x,float y,float w,float h,float radius,float u0,float v0,float u1,float v1,float alpha,int tintRgb){

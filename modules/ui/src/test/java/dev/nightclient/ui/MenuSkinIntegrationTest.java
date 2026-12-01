@@ -7,11 +7,13 @@ import dev.nightclient.api.Cooldown;
 import dev.nightclient.api.InventorySlot;
 import dev.nightclient.api.Keys;
 import dev.nightclient.config.Settings;
+import dev.nightclient.i18n.I18n;
 import dev.nightclient.skin.DefaultSkin;
 import dev.nightclient.skin.SkinDocument;
 import dev.nightclient.skin.SkinParser;
 import dev.nightclient.skin.NcParser;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -229,6 +231,25 @@ class MenuSkinIntegrationTest {
       render();
     }
   }
+
+  @Test
+  void renderProfilerControlIsDevOnlyAndIndependentOfOptimization() throws Exception {
+    Harness h = new Harness(new String(DefaultSkin.source(), StandardCharsets.UTF_8), true);
+    h.search("optimization");
+    h.click("expand.optimization");
+    assertFalse(h.settings.optimization.enabled);
+    assertFalse(h.settings.optimization.renderProfiler);
+    if (Boolean.getBoolean("nightclient.test.devRenderProfiler")) {
+      h.click("optimization.renderProfiler");
+      assertTrue(h.settings.optimization.renderProfiler);
+      assertFalse(h.settings.optimization.enabled);
+      assertEquals("performance", h.settings.optimization.profile);
+      h.click("optimization.renderProfiler");
+      assertFalse(h.settings.optimization.renderProfiler);
+    } else {
+      assertNull(h.menu.elementBounds("optimization.renderProfiler"));
+    }
+  }
   @Test
   void unifiedSettingsSwitchesPalettesAndPreservesModuleState() throws Exception {
     Harness h = new Harness("theme { }", false);
@@ -276,7 +297,7 @@ class MenuSkinIntegrationTest {
     h.menu.keyPressed('A', Keys.MOD_CONTROL);
     for (int cp : "Игрок 🌙".codePoints().toArray()) h.menu.charTyped(cp);
     assertEquals("Игрок 🌙", h.settings.protect.replacement);
-    assertFalse(h.settings.protect.enabled);
+    assertTrue(h.settings.protect.enabled);
   }
   @Test
   void typeClassAndSpecificBindingSelectorsShareOneNativeCascade() throws Exception {
@@ -309,7 +330,7 @@ class MenuSkinIntegrationTest {
     h.menu.keyPressed(Keys.BACKSPACE, 0);
     assertEquals("Игрок ", h.settings.protect.replacement);
     h.click("guard");
-    assertTrue(h.settings.protect.enabled);
+    assertFalse(h.settings.protect.enabled);
     h.click("done");
     assertEquals(1, h.actions.closed);
     assertNotNull(h.settings.skinDocument.hud());
@@ -437,6 +458,53 @@ class MenuSkinIntegrationTest {
     assertEquals(crosshair[1], zoom[1], 0.5f, "Row 0 cards should align");
     assertEquals(freelook[1], aspect[1], 0.5f, "Row 1 cards should align");
     assertTrue(swing[1] > freelook[1], "Row 2 card should sit directly below Row 1 left card");
+  }
+
+  @Test
+  void holyWorldSnowballPreviewCanBeToggledIndependentlyOfItsTimer() throws Exception {
+    Harness h = new Harness("theme { }", false);
+    h.player();
+    h.click("expand.hwhelper");
+
+    h.seek("hwhelper.esp.snowball");
+    h.click("hwhelper.esp.snowball");
+    assertFalse(h.settings.hwhelper.esp.snowball);
+    assertTrue(h.settings.hwhelper.timers.snowball);
+  }
+
+  @Test
+  void safeCtLeaveDefaultSkinShowsControlsForTheSelectedMode() throws Exception {
+    Harness h = new Harness("theme { }", false);
+    h.player();
+    h.search("Safe CT Leave");
+    h.click("expand.safeCtLeave");
+
+    assertEquals("bossbar", h.settings.safeCtLeave.mode);
+    assertNull(h.menu.elementBounds("safeCtLeave.confirmDisconnect"));
+    assertNull(h.menu.elementBounds("safeCtLeave.blockWindowClose"));
+    h.click("safeCtLeave.blockCommandsOutsideCombat");
+    assertTrue(h.settings.safeCtLeave.blockCommandsOutsideCombat);
+    h.click("safeCtLeave.blockCommands");
+    assertNull(h.menu.elementBounds("safeCtLeave.blockCommandsOutsideCombat"));
+    h.click("safeCtLeave.blockCommands");
+
+    h.click("safeCtLeave.mode");
+    h.text(I18n.text(h.settings.language, "choice.safeCtLeave.mode.extended"));
+    assertEquals("extended", h.settings.safeCtLeave.mode);
+    assertNull(h.menu.elementBounds("safeCtLeave.blockCommandsOutsideCombat"));
+    assertNotNull(h.menu.elementBounds("safeCtLeave.blockWindowClose"));
+
+    h.click("safeCtLeave.confirmDisconnect");
+    assertFalse(h.settings.safeCtLeave.confirmDisconnect);
+
+    h.click("safeCtLeave.blockDisconnect");
+    assertFalse(h.settings.safeCtLeave.blockDisconnect);
+    assertNull(h.menu.elementBounds("safeCtLeave.confirmDisconnect"));
+
+    h.click("safeCtLeave.blockDisconnect");
+    assertTrue(h.settings.safeCtLeave.blockDisconnect);
+    h.click("safeCtLeave.confirmDisconnect");
+    assertTrue(h.settings.safeCtLeave.confirmDisconnect);
   }
 
   @Test

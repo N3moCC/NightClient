@@ -6,7 +6,7 @@
   },
   "strings": {
     "app.title": "NightClient",
-
+    "sidebar.home": "Главная",
     "sidebar.filter_placeholder": "Фильтр…",
     "sidebar.sort.recent": "Недавние",
     "sidebar.sort.name": "А–Я",
@@ -16,12 +16,11 @@
     "sidebar.account_none": "Войти",
     "sidebar.account_microsoft": "Microsoft",
     "sidebar.account_offline": "Оффлайн",
-
+    "home.welcome_title": "Добро пожаловать в NightClient",
     "empty.title": "Инстансов пока нет",
     "empty.subtitle": "Создайте профиль или импортируйте готовый архив .mrpack",
     "empty.import_mrpack": "Импорт .mrpack…",
     "empty.new_instance": "Новый инстанс",
-
     "header.mods_count": "{count} модов",
     "header.memory_gb": "{gb} ГБ",
     "header.play": "Играть",
@@ -30,13 +29,11 @@
     "header.stop_elapsed": "Стоп · {elapsed}",
     "header.stopping": "Остановка…",
     "header.force_kill": "Завершить",
-
     "nc.title": "Визуалы NightClient",
     "nc.status.needs_upgrade": "Нужен Fabric {required}+",
     "nc.action.upgrade_fabric": "Обновить Fabric",
     "nc.shared_profile": "Общий профиль",
     "nc.isolated_profile": "Отдельный профиль",
-
     "tab.mods": "Моды",
     "tab.packs": "Паки",
     "tab.shaders": "Шейдеры",
@@ -44,7 +41,6 @@
     "tab.screenshots": "Скриншоты",
     "tab.console": "Консоль",
     "tab.options": "Параметры",
-
     "content.filter.mods": "Фильтр модов…",
     "content.filter.packs": "Фильтр ресурспаков…",
     "content.filter.shaders": "Фильтр шейдеров…",
@@ -60,7 +56,6 @@
     "content.empty.shaders": "Шейдеры не установлены",
     "content.empty.no_matches": "Совпадений нет",
     "content.empty.hint": "Перетащите .jar, .zip, .mrpack или .nc в окно или откройте Modrinth",
-
     "browse.back": "Назад",
     "browse.search_placeholder": "Поиск в Modrinth…",
     "browse.search": "Найти",
@@ -92,26 +87,22 @@
     "browse.detail.release": "Релиз",
     "browse.detail.beta": "Бета",
     "browse.detail.alpha": "Альфа",
-
     "themes.import": "Импорт .nc",
     "themes.shared_configs": "Общий профиль конфигов",
     "themes.sync_palette": "Синхронизировать акцент",
     "themes.active": "Активна",
     "themes.apply": "Применить",
     "themes.empty": "Темы .nc не найдены",
-
     "screenshots.open_folder": "Открыть папку",
     "screenshots.refresh": "Обновить",
     "screenshots.copy": "Копировать",
     "screenshots.delete": "Удалить",
     "screenshots.empty": "Скриншотов пока нет",
     "screenshots.empty_hint": "Нажмите F2 в игре, чтобы снимки появились в этом разделе",
-
     "console.filter_placeholder": "Фильтр строк лога…",
     "console.copy": "Копировать",
     "console.clear": "Очистить",
     "console.empty": "Вывод консоли пока пуст",
-
     "options.loader_section": "Лоадер и версия",
     "options.loader": "Модлоадер",
     "options.loader_version": "Версия {loader}",
@@ -137,7 +128,6 @@
     "options.clone": "Клонировать на версию",
     "options.export": "Экспорт .mrpack",
     "options.delete": "Удалить инстанс",
-
     "settings.title": "Настройки",
     "settings.subtitle": "Глобальные параметры языка, хранилища, Java и NightClient",
     "settings.done": "Готово",
@@ -148,6 +138,8 @@
     "settings.theme_desc": "Переключение между темным графитом и светлой темой",
     "settings.theme.dark": "Темная",
     "settings.theme.light": "Светлая",
+    "settings.home_animated_bg": "Живой фон на главной",
+    "settings.home_animated_bg_desc": "Плавная ночная 3D-сцена 1080p 60 fps на вкладке «Главная» (ставится на паузу в игре)",
     "settings.minimize": "Сворачивать при запуске",
     "settings.minimize_desc": "Скрывать окно лаунчера во время запуска игры",
     "settings.data_dir": "Каталог данных",
@@ -160,7 +152,6 @@
     "settings.shortcut.macos": "Ярлык в Программы",
     "settings.shortcut_desc.macos": "Добавить ярлык в папку Applications",
     "settings.install_shortcut": "Создать ярлык",
-
     "settings.section.java": "Java и память",
     "settings.default_memory": "ОЗУ по умолчанию",
     "settings.default_memory_desc": "Лимит кучи для инстансов с глобальным ОЗУ",
@@ -169,7 +160,6 @@
     "settings.java_auto": "Автовыбор (рекомендуется)",
     "settings.java_install": "Скачать Temurin",
     "settings.java_installing": "Установка {major}…",
-
     "settings.section.launch": "Запуск и железо",
     "settings.perf_profile": "Профиль производительности",
     "settings.perf.smooth": "Smooth",
@@ -191,7 +181,6 @@
     "settings.gamemode_desc": "Обернуть запуск в gamemoderun",
     "settings.mangohud": "MangoHud",
     "settings.mangohud_desc": "Включить оверлей мониторинга MangoHud",
-
     "settings.section.nightclient": "NightClient и сеть",
     "settings.channel": "Канал обновлений",
     "settings.channel_desc": "Релизы GitHub (N3moCC/NightClient) для мода и лаунчера",
@@ -206,7 +195,6 @@
     "settings.updates_install": "Обновить",
     "settings.proxy": "HTTP / SOCKS5 прокси",
     "settings.proxy_placeholder": "socks5://127.0.0.1:1080",
-
     "update.sidebar_banner": "Обновление v{version}",
     "update.modal.title": "Обновление лаунчера",
     "update.modal.title_changelog": "Список изменений",
@@ -224,7 +212,6 @@
     "toast.update_up_to_date": "Установлена последняя версия лаунчера (v{version})",
     "toast.update_found": "Доступно обновление v{version}",
     "toast.update_offline": "Не удалось проверить GitHub Releases",
-
     "account.local_placeholder": "Оффлайн никнейм",
     "account.sign_in_microsoft": "Войти через Microsoft",
     "account.device_code_btn": "По коду",
@@ -238,7 +225,6 @@
     "account.ms_modal.open": "Открыть",
     "account.ms_modal.copy": "Копировать",
     "account.ms_modal.cancel": "Отмена",
-
     "modal.create.title": "Новый инстанс",
     "modal.create.name_placeholder": "{loader} {version} (необязательно)",
     "modal.create.version_filter": "Фильтр версий…",
@@ -250,17 +236,14 @@
     "modal.create.nc_label": "Визуалы NightClient",
     "modal.create.import_mrpack": "Импорт .mrpack…",
     "modal.create.submit": "Создать",
-
     "modal.rename.title": "Переименовать инстанс",
     "modal.rename.placeholder": "Название инстанса",
     "modal.rename.save": "Сохранить",
-
     "modal.clone.title": "Клонировать на версию",
     "modal.clone.from": "Из {name} · {mc} / {loader}",
     "modal.clone.name_placeholder": "Название копии",
     "modal.clone.migrate_mods": "Мигрировать совместимые моды Modrinth по SHA-1",
     "modal.clone.submit": "Клонировать",
-
     "modal.context.launch": "Играть",
     "modal.context.open_folder": "Открыть папку",
     "modal.context.rename": "Переименовать",
@@ -268,17 +251,14 @@
     "modal.context.clone": "Клонировать на версию",
     "modal.context.export": "Экспорт .mrpack",
     "modal.context.delete": "Удалить инстанс",
-
     "confirm.delete.title": "Подтверждение удаления",
     "confirm.delete.instance": "Удалить инстанс «{name}» и все его файлы? Это действие необратимо.",
     "confirm.delete.mod": "Удалить «{name}» из этого инстанса?",
     "confirm.delete.screenshot": "Удалить скриншот «{name}»?",
     "confirm.delete.account": "Удалить аккаунт «{name}» из лаунчера?",
     "confirm.delete.confirm": "Удалить",
-
     "modal.cancel": "Отмена",
     "modal.close": "Закрыть",
-
     "crash.title": "Игра завершилась с ошибкой",
     "crash.upload_logs": "Загрузить на mclo.gs",
     "crash.fix.increase_ram": "Увеличить ОЗУ до {mb} МБ",
@@ -286,13 +266,12 @@
     "crash.fix.remove_dup_nc": "Удалить дубликат NightClient JAR",
     "crash.fix.upgrade_fabric": "Обновить Fabric Loader",
     "crash.fix.open_mods": "Открыть папку mods",
-
     "crash.oom.title": "Нехватка памяти",
     "crash.oom.summary": "Minecraft исчерпал выделенный лимит памяти JVM",
     "crash.java.title": "Неподходящая версия Java",
     "crash.java.summary": "Для этой версии Minecraft требуется более свежая Java",
     "crash.dup_nc.title": "Дубликат NightClient JAR",
-    "crash.dup_nc.summary": "В папке mods/ найден лишний JAR NightClient при активной инъекции лаунчера",
+    "crash.dup_nc.summary": "В папке mods/ найдено несколько копий NightClient JAR",
     "crash.fabric.title": "Устаревший Fabric Loader",
     "crash.fabric.summary": "NightClient или установленные моды требуют более новую версию Fabric Loader",
     "crash.mod_conflict.title": "Конфликт модов",
@@ -301,7 +280,6 @@
     "crash.opengl.summary": "Не удалось создать контекст OpenGL или Vulkan на выбранном GPU",
     "crash.unknown.title": "Неожиданное завершение (код {code})",
     "crash.unknown.summary": "Проверьте консоль или отправьте лог на mclo.gs для диагностики",
-
     "stage.resolving_manifest": "Загрузка манифеста версии",
     "stage.resolving_loader": "Загрузка метаданных {loader}",
     "stage.verifying_client": "Проверка клиента Minecraft",
@@ -310,11 +288,9 @@
     "stage.preparing_java": "Подготовка Java {major}",
     "stage.preparing_nightclient": "Подготовка визуалов NightClient",
     "stage.launching": "Запуск Minecraft",
-
     "mem_warn.exceeds_total": "Выделено {alloc} МБ — это больше 75% объёма ОЗУ ({total} МБ)",
     "mem_warn.leaves_low_os": "Системе остается меньше 2 ГБ свободной памяти",
     "mem_warn.very_high": "Выше 12 ГБ паузы сборщика мусора могут усилиться",
-
     "unit.gb": "ГБ",
     "unit.sec": "с",
     "unit.min": "м",
@@ -388,6 +364,13 @@
     "welcome.done_summary": "Создан инстанс «{name}», скопировано {files} файлов ({mb} МБ).",
     "welcome.done_skipped_nc": "Пропущено старых NightClient JAR в mods/: {count} (защита от дубликатов).",
     "welcome.import_another": "Перенести ещё сборку",
-    "welcome.open_launcher": "Открыть лаунчер"
+    "welcome.open_launcher": "Открыть лаунчер",
+    "settings.discord_rpc": "Discord Rich Presence",
+    "settings.discord_rpc_desc": "Статус лаунчера и кнопки GitHub/Discord в Discord (уступает моду NightClient в игре)",
+    "rpc.browsing": "Выбор сборки",
+    "rpc.configuring": "Настройка сборки",
+    "rpc.in_settings": "В настройках",
+    "rpc.launching_mc": "Запуск Minecraft",
+    "rpc.playing_mc": "Играет в Minecraft"
   }
 }

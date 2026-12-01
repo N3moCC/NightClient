@@ -9,7 +9,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 final class AdapterIndexTest {
-  static final String ID = "mc1_20";
+  static final String ID = "mc1_21_4";
 
   static String indexText() {
     return indexText(ID);
@@ -45,7 +45,7 @@ final class AdapterIndexTest {
   @Test
   void everyStableReleaseHasItsExactJavaFloorAndOnlyItsSelectedMixinNames() throws Exception {
     AdapterIndex index = read(indexText());
-    assertEquals(24, AdapterIndex.supportedVersions().size());
+    assertEquals(13, AdapterIndex.supportedVersions().size());
     for (Map.Entry<String, Integer> entry : AdapterIndex.supportedVersions().entrySet()) {
       AdapterIndex.Adapter adapter = index.select(entry.getKey(), entry.getValue());
       assertEquals(entry.getKey(), adapter.minecraft);
@@ -60,16 +60,17 @@ final class AdapterIndexTest {
   @Test
   void snapshotsLegacyVersionsFuturePatchesAndFriendlyVersionAliasesAreRejected() throws Exception {
     AdapterIndex index = read(indexText());
-    for (String version : new String[] {"1.16.5", "1.19.4", "1.21.12", "26.3.1", "26.4",
-             "26.3-snapshot-1", "26.3-pre-1", "26.3-rc-1", "Minecraft 26.3", "26.3 ", ""}) {
+    for (String version : new String[] {"1.16.5", "1.19.4", "1.20", "1.20.1", "1.21.1", "1.21.3",
+             "1.21.12", "26.3.1", "26.4", "26.3-snapshot-1", "26.3-pre-1", "26.3-rc-1",
+             "Minecraft 26.3", "26.3 ", ""}) {
       assertThrows(IllegalStateException.class, () -> index.select(version, 25), version);
     }
   }
 
   @Test
-  void selectedJavaSeventeenAdapterDoesNotRequireJavaTwentyFive() throws Exception {
+  void selectedJavaTwentyOneAdapterDoesNotRequireJavaTwentyFive() throws Exception {
     AdapterIndex index = read(indexText());
-    assertEquals(17, index.select("1.20", 17).javaFeature);
+    assertEquals(21, index.select("1.21.4", 21).javaFeature);
     assertEquals(25, index.select("26.3", 25).javaFeature);
     assertEquals(index.select("26.3", 25), index.select("26.3", 26));
   }
@@ -78,9 +79,9 @@ final class AdapterIndexTest {
   void incompleteOrDuplicatedIndexCannotSilentlyFallBack() {
     assertThrows(IllegalStateException.class, () -> AdapterIndex.read(null));
     assertThrows(IllegalStateException.class,
-        () -> read(indexText().replace("versions=1.20,", "versions=")));
+        () -> read(indexText().replace("versions=1.21.4,", "versions=")));
     assertThrows(IllegalStateException.class,
-        () -> read(indexText().replace("versions=1.20,", "versions=1.20,1.20,")));
+        () -> read(indexText().replace("versions=1.21.4,", "versions=1.21.4,1.21.4,")));
     assertThrows(IllegalStateException.class, () -> read(indexText() + "schemaVersion=1\n"));
     assertThrows(IllegalStateException.class,
         () -> read(indexText().replace("schemaVersion=1", "schemaVersion=2")));
@@ -98,7 +99,7 @@ final class AdapterIndexTest {
             indexText().replaceFirst("mixins=FrameMixin,InputMixin", "mixins=other.OtherMixin"),
             indexText().replaceFirst(
                 "mixins=FrameMixin,InputMixin", "mixins=FrameMixin,FrameMixin"),
-            indexText().replaceFirst("compatibilityLevel=JAVA_17", "compatibilityLevel=JAVA_25")})
+            indexText().replaceFirst("compatibilityLevel=JAVA_21", "compatibilityLevel=JAVA_25")})
       assertThrows(IllegalStateException.class, () -> read(malformed));
   }
 
@@ -109,20 +110,19 @@ final class AdapterIndexTest {
       read(indexText(alias));
     }
     for (String malformed : new String[] {
-             "a0123456789ab", "m26_3", "mc9_99_9", "mc1_16_5", "mc1_20.shared", "MC1_20", "1_20",
-             ""}) {
+             "a0123456789ab", "m26_3", "mc9_99_9", "mc1_16_5", "mc1_20", "mc1_21_3",
+             "mc1_21_4.shared", "MC1_21_4", "1_21_4", ""}) {
       String variant = indexText(malformed);
       assertThrows(IllegalStateException.class, () -> read(variant), malformed);
     }
   }
 
   @Test
-  void javaSpecificationParserRequiresJavaSeventeenOrNewer() {
-    assertEquals(17, AdapterIndex.javaFeature("17"));
+  void javaSpecificationParserRequiresJavaTwentyOneOrNewer() {
     assertEquals(21, AdapterIndex.javaFeature("21"));
     assertEquals(25, AdapterIndex.javaFeature("25"));
     for (String version :
-        new String[] {"1.8", "16", "17.0.2", "25-ea", "", "999999999999999999999"}) {
+        new String[] {"1.8", "16", "17", "20", "21.0.2", "25-ea", "", "999999999999999999999"}) {
       assertThrows(IllegalStateException.class, () -> AdapterIndex.javaFeature(version));
     }
   }

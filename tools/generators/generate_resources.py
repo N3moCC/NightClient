@@ -31,10 +31,10 @@ def generate(version, output):
     if version not in profiles:
         raise ValueError('Minecraft release is outside the verified support matrix')
     v = tuple(int(part) for part in version.split('.'))
-    has_location = v >= (1, 20, 5)
-    metadata = 'MetadataSectionType' if v >= (1, 21, 4) else 'MetadataSectionSerializer'
+    has_location = True
+    metadata = 'MetadataSectionType'
     identifier = profiles[version]['identifierType']
-    make_id = identifier + '.parse("nightclient:"+path)' if v >= (1, 21) else 'new '+identifier+'("nightclient",path)'
+    make_id = identifier + '.parse("nightclient:"+path)'
     imports = [
         'java.io.FileNotFoundException', 'java.io.IOException', 'java.io.InputStream',
         'java.util.Arrays', 'java.util.Collections', 'java.util.LinkedHashSet', 'java.util.Set',
@@ -68,7 +68,6 @@ def generate(version, output):
 
 @@IMPORTS@@
 
-/** Built-in, client-only assets supplied directly by this mod's classloader. */
 public final class NightPackResources implements PackResources {
     private static final Set<String> FILES=Collections.unmodifiableSet(new LinkedHashSet<String>(Arrays.asList(
         @@ASSETS@@)));
@@ -85,9 +84,7 @@ public final class NightPackResources implements PackResources {
     }
 @@METHODS@@
     @Override public Set<String> getNamespaces(PackType type) {return type==PackType.CLIENT_RESOURCES?NAMESPACES:Collections.emptySet();}
-    /** No pack-level metadata; texture metadata is served as its .mcmeta asset. */
     @Override public <T> T getMetadataSection(@@METADATA@@<T> section) {return null;}
-    /** Resource callers own their streams; this pack holds no file/zip handles. */
     @Override public void close() {}
 }
 '''
@@ -112,7 +109,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 
-/** Loader-only mounting on every client reload, including startup and F3+T. */
 @Mixin(@@MANAGER@@.class)
 public abstract class ResourcePacksMixin {
     @Shadow @Final private PackType type;

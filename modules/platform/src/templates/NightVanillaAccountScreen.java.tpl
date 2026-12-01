@@ -2,6 +2,7 @@ package dev.nightclient.platform;
 
 import dev.nightclient.api.Keys;
 import dev.nightclient.config.DisplayProtection;
+import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.SavedAccount;
 import dev.nightclient.config.Settings;
 import dev.nightclient.i18n.I18n;
@@ -118,6 +119,7 @@ public final class NightVanillaAccountScreen extends Screen {
         if (rt == null || rt.settings() == null) return name;
         Settings s = rt.settings();
         if (s.accountSwitcher != null && s.accountSwitcher.hideAltsInProtect
+                && !FeaturePolicy.isBlocked("protect")
                 && s.protect != null && s.protect.enabled && s.protect.hideNickname) {
             return DisplayProtection.maskNickname(name, name, s.protect);
         }

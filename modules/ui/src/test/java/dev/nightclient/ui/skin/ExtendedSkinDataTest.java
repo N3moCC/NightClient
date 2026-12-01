@@ -48,7 +48,7 @@ class ExtendedSkinDataTest {
   }
   @Test
   void aLocallyPlacedArmorWidgetDoesNotReuseTheGlobalHudOffsets() throws Exception {
-    Settings settings = new Settings();
+    Settings settings = dev.nightclient.ui.ClassicHudFixtures.resetClassicHud(new Settings());
     settings.armor.enabled = true;
     settings.armor.offsetX = 999;
     settings.armor.offsetY = 999;

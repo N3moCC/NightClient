@@ -12,12 +12,14 @@ pub use github::{
     version_gt,
 };
 pub use inject::{
-    InjectionPlan, cleanup_managed_mod, detect_duplicate_nightclient_jars, plan_injection,
+    detect_duplicate_nightclient_jars, has_nightclient_mod, install_mod_jar,
+    remove_all_nightclient_mods, remove_managed_mod,
 };
 pub use manifest::{
     JarResolveRequest, NightClientChannel, NightClientManifest, NightClientRelease,
     VisualsCompatibility, default_embedded_manifest, evaluate_compatibility,
-    fetch_or_cached_manifest, resolve_or_download_jar, verify_ed25519_signature, version_gte,
+    fetch_or_cached_manifest, find_cached_jar, resolve_or_download_jar, verify_ed25519_signature,
+    version_gte,
 };
 pub use profile_sync::{sync_after_exit, sync_before_launch};
 pub use theme::{

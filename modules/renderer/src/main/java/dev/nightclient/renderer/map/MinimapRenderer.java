@@ -265,12 +265,17 @@ public final class MinimapRenderer {
             canvas, cx, cy, innerSize, shape, playerX, playerZ, halfBlocks, cosA, sinA, alpha);
       }
       if (hasLiveWorld) {
-        drawMobs(canvas, cfg, radar.mobs, cx, cy, innerSize, shape, playerX, playerY, playerZ,
-            halfBlocks, cosA, sinA, uiS, alpha, timeSeconds);
-        drawItems(canvas, cfg, radar.items, cx, cy, innerSize, shape, playerX, playerZ, halfBlocks,
-            cosA, sinA, uiS, alpha);
-        drawPlayers(canvas, cfg, theme, radar.players, cx, cy, innerSize, shape, playerX, playerZ,
-            halfBlocks, cosA, sinA, uiS, alpha, timeSeconds);
+        canvas.beginAnalyticBatch();
+        try {
+          drawMobs(canvas, cfg, radar.mobs, cx, cy, innerSize, shape, playerX, playerY, playerZ,
+              halfBlocks, cosA, sinA, uiS, alpha, timeSeconds);
+          drawItems(canvas, cfg, radar.items, cx, cy, innerSize, shape, playerX, playerZ, halfBlocks,
+              cosA, sinA, uiS, alpha);
+          drawPlayers(canvas, cfg, theme, radar.players, cx, cy, innerSize, shape, playerX, playerZ,
+              halfBlocks, cosA, sinA, uiS, alpha, timeSeconds);
+        } finally {
+          canvas.endAnalyticBatch();
+        }
       } else {
         drawDemoEntities(canvas, cfg, theme, cx, cy, innerSize, uiS, alpha, timeSeconds);
       }
@@ -405,6 +410,8 @@ public final class MinimapRenderer {
       double playerX, double playerY, double playerZ, float halfBlocks, float cosA, float sinA,
       float s, float alpha, double timeSeconds) {
     if (mobs == null || mobs.isEmpty()) return;
+    int visibleKinds = visibleMobKinds(cfg);
+    if (visibleKinds == 0) return;
     float halfPx = innerSize * 0.5f;
     boolean iconStyle = !"dots".equals(cfg.mobIconStyle);
     float densityFactor = clamp(innerSize / 150f, 0.68f, 0.90f);
@@ -412,7 +419,9 @@ public final class MinimapRenderer {
 
     for (int i = 0; i < mobs.size(); i++) {
       MapRadarModels.MobEntry m = mobs.get(i);
-      if (!isMobVisible(cfg, m.kind)) continue;
+      int kind = m.kind >= MapRadarModels.MOB_HOSTILE && m.kind <= MapRadarModels.MOB_OTHER
+          ? m.kind : MapRadarModels.MOB_OTHER;
+      if ((visibleKinds & (1 << kind)) == 0) continue;
 
       float dx = (float) ((m.x - playerX) / halfBlocks);
       float dz = (float) ((m.z - playerZ) / halfBlocks);
@@ -426,23 +435,17 @@ public final class MinimapRenderer {
     }
   }
 
-  static boolean isMobVisible(Settings.Minimap cfg, int kind) {
-    switch (kind) {
-      case MapRadarModels.MOB_TNT:
-      case MapRadarModels.MOB_CRYSTAL:
-        return !FeaturePolicy.isBlocked("minimap.explosives") && cfg.showExplosives;
-      case MapRadarModels.MOB_BOSS:
-      case MapRadarModels.MOB_HOSTILE:
-        return !FeaturePolicy.isBlocked("minimap.mobs") && cfg.showHostileMobs;
-      case MapRadarModels.MOB_NEUTRAL:
-        return !FeaturePolicy.isBlocked("minimap.mobs") && cfg.showNeutralMobs;
-      case MapRadarModels.MOB_PASSIVE:
-        return !FeaturePolicy.isBlocked("minimap.mobs") && cfg.showPassiveMobs;
-      case MapRadarModels.MOB_OTHER:
-        return !FeaturePolicy.isBlocked("minimap.mobs") && cfg.showOtherEntities;
-      default:
-        return !FeaturePolicy.isBlocked("minimap.mobs") && cfg.showOtherEntities;
+  private static int visibleMobKinds(Settings.Minimap cfg) {
+    int kinds = 0;
+    if (cfg.showExplosives && !FeaturePolicy.isBlocked("minimap.explosives")) {
+      kinds = (1 << MapRadarModels.MOB_TNT) | (1 << MapRadarModels.MOB_CRYSTAL);
     }
+    if (FeaturePolicy.isBlocked("minimap.mobs")) return kinds;
+    if (cfg.showHostileMobs) kinds |= (1 << MapRadarModels.MOB_HOSTILE) | (1 << MapRadarModels.MOB_BOSS);
+    if (cfg.showNeutralMobs) kinds |= 1 << MapRadarModels.MOB_NEUTRAL;
+    if (cfg.showPassiveMobs) kinds |= 1 << MapRadarModels.MOB_PASSIVE;
+    if (cfg.showOtherEntities) kinds |= 1 << MapRadarModels.MOB_OTHER;
+    return kinds;
   }
 
   private static void drawItems(Canvas canvas, Settings.Minimap cfg,
@@ -519,13 +522,15 @@ public final class MinimapRenderer {
     if (FeaturePolicy.isBlocked("minimap.players") || !cfg.showPlayers || players == null || players.isEmpty()) return;
     float halfPx = innerSize * 0.5f;
     float densityFactor = clamp(innerSize / 140f, 0.78f, 0.96f);
-    float headSize = 10.2f * s * cfg.playerScale * densityFactor;
+    float snappedHead = Math.max(7.5f, 10.2f * s * cfg.playerScale * densityFactor);
+    float nfs = 4.6f * s * Math.max(0.8f, Math.min(1.2f, cfg.playerScale));
     float invisPulse = 0.68f + 0.32f * (float) Math.sin(timeSeconds * 5.0);
+    boolean showInvisible = cfg.showInvisiblePlayers && !FeaturePolicy.isBlocked("minimap.invisibles");
 
     for (int i = 0; i < players.size(); i++) {
       MapRadarModels.PlayerEntry p = players.get(i);
       if (p.self) continue;
-      if (p.invisible && (!cfg.showInvisiblePlayers || FeaturePolicy.isBlocked("minimap.invisibles"))) continue;
+      if (p.invisible && !showInvisible) continue;
 
       float dx = (float) ((p.x - playerX) / halfBlocks);
       float dz = (float) ((p.z - playerZ) / halfBlocks);
@@ -536,7 +541,6 @@ public final class MinimapRenderer {
       float sy = cy + ny * halfPx;
 
       float pAlpha = p.invisible ? alpha * 0.80f : (p.sneaking ? alpha * 0.85f : alpha);
-      float snappedHead = Math.max(7.5f, headSize);
       float hx = sx - snappedHead * 0.5f;
       float hy = sy - snappedHead * 0.5f;
       float framePad = 1.0f;
@@ -574,7 +578,6 @@ public final class MinimapRenderer {
       }
 
       if (cfg.showPlayerNames && !p.name.isEmpty()) {
-        float nfs = 4.6f * s * Math.max(0.8f, Math.min(1.2f, cfg.playerScale));
         String label = p.name.length() > 14 ? p.name.substring(0, 14) : p.name;
         float nw = canvas.textWidthFamily("studio-sans-medium", label, nfs, false, 0f);
         float pillW = nw + 3.4f * s;

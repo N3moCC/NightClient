@@ -2,6 +2,7 @@ package dev.nightclient.runtime;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.nightclient.config.BuildCapabilities;
 import dev.nightclient.config.SavedAccount;
 import dev.nightclient.config.Settings;
 import java.io.ByteArrayOutputStream;
@@ -95,6 +96,15 @@ class AccountManagerTest {
       assertEquals("TwinkTwo", manager.accounts().get(0).name);
 
       assertEquals("", manager.switchSaved(two.id));
+      if (!BuildCapabilities.ACCOUNT_SWITCHER) {
+        assertTrue(manager.isLauncherActive());
+        assertEquals("RealLicense", manager.activeNickname());
+        assertEquals(0, changed[0]);
+        assertEquals("", manager.quickSwitch("QuickAlt99"));
+        assertEquals("RealLicense", manager.activeNickname());
+        assertFalse(manager.restoreLauncher());
+        return;
+      }
       assertFalse(manager.isLauncherActive());
       assertEquals("TwinkTwo", manager.activeNickname());
       assertEquals(SavedAccount.offlineUuid("TwinkTwo"), platform.activeUuid);

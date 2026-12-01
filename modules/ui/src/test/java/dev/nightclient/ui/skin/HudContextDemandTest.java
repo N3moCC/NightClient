@@ -54,6 +54,9 @@ class HudContextDemandTest {
       }
     };
     Settings settings = new Settings();
+    settings.armor.enabled = false;
+    settings.minimap.enabled = false;
+    settings.food.enabled = false;
     SkinView view = new SkinView(DefaultSkin.document(), settings, actions);
     java.util.Arrays.fill(requests, 0);
     for (int frame = 0; frame < 5; frame++)

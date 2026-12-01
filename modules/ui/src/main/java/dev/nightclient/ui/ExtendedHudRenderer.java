@@ -119,6 +119,14 @@ public final class ExtendedHudRenderer {
       } finally {
         host.minimap = prev;
       }
+    } else if (panel instanceof Settings.Music) {
+      Settings.Music prev = host.music;
+      host.music = (Settings.Music) panel;
+      try {
+        return HudRenderer.widgetBounds(host, "music", width, height, true);
+      } finally {
+        host.music = prev;
+      }
     } else
       return new float[] {0, 0, 0, 0, 1};
   }

@@ -1,11 +1,14 @@
+#![recursion_limit = "256"]
 #![windows_subsystem = "windows"]
 
 mod app;
 mod blur;
+mod discord_rpc;
 mod i18n;
 mod icons;
 mod markdown_view;
 mod theme;
+mod video_bg;
 mod views;
 mod widgets;
 

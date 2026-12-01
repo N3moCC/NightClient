@@ -224,6 +224,22 @@ public interface UiActions {
 
   default void setCosmeticsArmorColor(int argb) {}
 
+  default void selectCosmeticsSphere(String id) {}
+
+  default void toggleCosmeticsSphere(String id) {}
+
+  default void enableAllCosmeticsSpheres() {}
+
+  default void disableAllCosmeticsSpheres() {}
+
+  default void applyCustomSpherePath(String path) {}
+
+  default void browseCustomSphere() {}
+
+  default void resetCustomSphereModel() {}
+
+  default void setCosmeticsSpheresTabActive(boolean active) {}
+
   default boolean cosmeticsLoading() {
     return false;
   }
@@ -245,6 +261,10 @@ public interface UiActions {
   }
 
   default String cosmeticsArmorSummary() {
+    return "";
+  }
+
+  default String cosmeticsSpheresSummary() {
     return "";
   }
 
@@ -373,6 +393,68 @@ public interface UiActions {
   default void browseTntMp3(boolean explode) {}
 
   default void clearTntMp3(boolean explode) {}
+
+  default dev.nightclient.config.MusicSnapshot musicSnapshot() {
+    return dev.nightclient.config.MusicSnapshot.EMPTY;
+  }
+
+  default dev.nightclient.config.MusicSnapshot.Artwork musicArtwork(String artworkUrl) {
+    return null;
+  }
+
+  default void musicSearch(String query) {}
+
+  default void musicSearchPlaylists(String query) {}
+
+  default void musicPlayFromList(List<dev.nightclient.config.MusicTrack> list, int index) {}
+
+  default void musicPlayQueueIndex(int index) {}
+
+  default void musicAddToQueue(dev.nightclient.config.MusicTrack track) {}
+
+  default void musicRemoveFromQueue(int index) {}
+
+  default void musicClearQueue() {}
+
+  default void musicClearRecent() {}
+
+  default void musicRemoveRecent(long trackId) {}
+
+  default void musicCreatePlaylist(String name) {}
+
+  default void musicRenamePlaylist(String playlistId, String name) {}
+
+  default void musicDeletePlaylist(String playlistId) {}
+
+  default void musicAddTrackToPlaylist(String playlistId, dev.nightclient.config.MusicTrack track) {}
+
+  default void musicRemoveTrackFromPlaylist(String playlistId, long trackId) {}
+
+  default void musicPlayPlaylist(String playlistId, int startIndex) {}
+
+  default void musicSaveQueueAsPlaylist(String name) {}
+
+  default void musicPlaySoundCloudPlaylist(dev.nightclient.config.MusicPlaylist playlist) {}
+
+  default void musicSaveSoundCloudPlaylist(dev.nightclient.config.MusicPlaylist playlist) {}
+
+  default void musicTogglePlayPause() {}
+
+  default void musicNext() {}
+
+  default void musicPrev() {}
+
+  default void musicSeek(float fraction) {}
+
+  default void musicSetVolume(float volume) {}
+
+  default void musicToggleFavorite(dev.nightclient.config.MusicTrack track) {}
+
+  default void musicCycleRepeat() {}
+
+  default void musicToggleShuffle() {}
+
+  default void musicToggleAutoRadio() {}
 
   String saveStatus();
 }

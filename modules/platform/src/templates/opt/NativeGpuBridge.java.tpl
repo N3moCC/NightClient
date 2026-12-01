@@ -46,6 +46,7 @@ public final class NativeGpuBridge {
   private static final int ENTITY_INSTANCE_BYTES = 112;
   private static final int MAX_TEXT_INSTANCES = 16384;
   private static final int TEXT_INSTANCE_BYTES = 96;
+  private static final int MAX_INDIRECT_COMMANDS = 8192;
   private static final int FRAME_PARAMS_BYTES = 144;
 
   private static long entityBufAddr;
@@ -57,6 +58,8 @@ public final class NativeGpuBridge {
   private static int entityCount;
   private static int textCount;
   private static int flushCounter;
+  private static boolean nativeFrameReserved;
+  private static long lastUnavailableFrame = Long.MIN_VALUE;
 
   private static boolean glInitAttempted;
   private static boolean irisChecked;
@@ -209,6 +212,7 @@ public final class NativeGpuBridge {
       TEXT_RT_CACHE.clear();
       entityCount = 0;
       textCount = 0;
+      nativeFrameReserved = false;
       meshGen = ng;
     }
     return meshGen;
@@ -219,6 +223,7 @@ public final class NativeGpuBridge {
     TEXT_RT_CACHE.clear();
     entityCount = 0;
     textCount = 0;
+    nativeFrameReserved = false;
     NightNative.resetGpuMeshes();
     meshGen = NightNative.meshGeneration();
   }
@@ -299,17 +304,28 @@ public final class NativeGpuBridge {
   }
 
   public static boolean isEntityInstancingActive() {
-    if (!OptimizationBridge.opt165NativeGpuInstancing) return false;
-    if (!ensureGlInit() || entityBufAddr == 0L) return false;
-    return !isIrisShaderActive();
+    return tryReserveNativeFrame();
   }
 
   public static boolean isTextInstancingActive() {
-    if (!OptimizationBridge.opt165NativeGpuInstancing) {
-      return false;
+    return tryReserveNativeFrame();
+  }
+
+  private static boolean tryReserveNativeFrame() {
+    if (!OptimizationBridge.opt165NativeGpuInstancing) return false;
+    if (nativeFrameReserved) return true;
+    long frame = OptimizationBridge.frameIndex;
+    if (lastUnavailableFrame == frame || isIrisShaderActive()) return false;
+    try {
+      meshGeneration();
+      if (ensureGlInit() && prepareFrameParams() && NightNative.tryReserveGpuFrame()) {
+        nativeFrameReserved = true;
+        return true;
+      }
+    } catch (RuntimeException | LinkageError ignored) {
     }
-    if (!ensureGlInit() || textBufAddr == 0L) return false;
-    return !isIrisShaderActive();
+    lastUnavailableFrame = frame;
+    return false;
   }
 
   public static EntityRtMeta resolveEntityRt(RenderType rt) {
@@ -527,7 +543,10 @@ public final class NativeGpuBridge {
   public static boolean submitEntityPart(
       int meshId, Matrix4fc pose, int packedLight, int packedOverlay, int argbColor) {
     int idx = entityCount;
-    if (idx >= MAX_ENTITY_INSTANCES || curGlTexId <= 0 || entityBufAddr == 0L) return false;
+    if (!nativeFrameReserved || idx >= MAX_ENTITY_INSTANCES
+        || idx + textCount >= MAX_INDIRECT_COMMANDS || curGlTexId <= 0 || entityBufAddr == 0L) {
+      return false;
+    }
     long p = entityBufAddr + (long) idx * ENTITY_INSTANCE_BYTES;
     pose.getToAddress(p);
     MemoryUtil.memPutFloat(p + 64L, curU0);
@@ -610,7 +629,7 @@ public final class NativeGpuBridge {
       TextQuadCache.Bucket b, Matrix4fc pose, int lightCoords) {
     if (!isTextInstancingActive() || b == null || b.quadCount <= 0) return false;
     int idx = textCount;
-    if (idx >= MAX_TEXT_INSTANCES) return false;
+    if (idx >= MAX_TEXT_INSTANCES || idx + entityCount >= MAX_INDIRECT_COMMANDS) return false;
 
     TextRtMeta meta = resolveTextRt(b.renderType, b.hasUv);
     if (meta == null) return false;
@@ -660,86 +679,90 @@ public final class NativeGpuBridge {
     return NightNative.registerTextMesh(dst, vertCount);
   }
 
+  private static boolean prepareFrameParams() {
+    GpuDevice rawDev = RenderSystem.tryGetDevice();
+    if (!(rawDev instanceof GlDevice)) return false;
+    GlDevice device = (GlDevice) rawDev;
+
+    Minecraft mc = Minecraft.getInstance();
+    RenderTarget target = mc.getMainRenderTarget();
+    if (target == null) return false;
+    GpuTextureView colorView = RenderSystem.outputColorTextureOverride != null
+        ? RenderSystem.outputColorTextureOverride : target.getColorTextureView();
+    GpuTextureView depthView = target.useDepth
+        ? (RenderSystem.outputDepthTextureOverride != null
+            ? RenderSystem.outputDepthTextureOverride : target.getDepthTextureView())
+        : null;
+    if (!(colorView instanceof GlTextureView) || colorView.isClosed()) return false;
+    int fboId = ((GlTextureView) colorView).getFbo(
+        device.directStateAccess(),
+        depthView != null ? depthView.texture() : null);
+    int vpW = colorView.getWidth(0);
+    int vpH = colorView.getHeight(0);
+
+    GpuBufferSlice projSlice = RenderSystem.getProjectionMatrixBuffer();
+    GpuBufferSlice lightSlice = RenderSystem.getShaderLights();
+    GpuBufferSlice fogSlice = RenderSystem.getShaderFog();
+    if (projSlice == null || !(projSlice.buffer() instanceof GlBuffer)) return false;
+
+    int projUbo = ((OptGlBufferAccessor) (Object) projSlice.buffer()).nightclient$handle();
+    long projOff = projSlice.offset();
+    long projLen = projSlice.length();
+
+    int lightUbo = 0;
+    long lightOff = 0L, lightLen = 0L;
+    if (lightSlice != null && lightSlice.buffer() instanceof GlBuffer) {
+      lightUbo = ((OptGlBufferAccessor) (Object) lightSlice.buffer()).nightclient$handle();
+      lightOff = lightSlice.offset();
+      lightLen = lightSlice.length();
+    }
+
+    int fogUbo = 0;
+    long fogOff = 0L, fogLen = 0L;
+    if (fogSlice != null && fogSlice.buffer() instanceof GlBuffer) {
+      fogUbo = ((OptGlBufferAccessor) (Object) fogSlice.buffer()).nightclient$handle();
+      fogOff = fogSlice.offset();
+      fogLen = fogSlice.length();
+    }
+
+    GameRenderer gr = mc.gameRenderer;
+    if (gr == null) return false;
+    GpuTextureView ovView = gr.overlayTexture().getTextureView();
+    GpuTextureView lmView = gr.lightTexture().getTextureView();
+    if (!(ovView instanceof GlTextureView) || !(lmView instanceof GlTextureView)) return false;
+    int overlayTexId = ((GlTextureView) ovView).texture().glId();
+    int lightmapTexId = ((GlTextureView) lmView).texture().glId();
+
+    long p = paramsBufAddr;
+    MemoryUtil.memPutLong(p, projOff);
+    MemoryUtil.memPutLong(p + 8L, projLen);
+    MemoryUtil.memPutLong(p + 16L, lightOff);
+    MemoryUtil.memPutLong(p + 24L, lightLen);
+    MemoryUtil.memPutLong(p + 32L, fogOff);
+    MemoryUtil.memPutLong(p + 40L, fogLen);
+    MemoryUtil.memPutInt(p + 48L, fboId);
+    MemoryUtil.memPutInt(p + 52L, vpW);
+    MemoryUtil.memPutInt(p + 56L, vpH);
+    MemoryUtil.memPutInt(p + 60L, projUbo);
+    MemoryUtil.memPutInt(p + 64L, lightUbo);
+    MemoryUtil.memPutInt(p + 68L, fogUbo);
+    MemoryUtil.memPutInt(p + 72L, overlayTexId);
+    MemoryUtil.memPutInt(p + 76L, lightmapTexId);
+    RenderSystem.getModelViewMatrix().getToAddress(p + 80L);
+
+    return true;
+  }
+
   public static void flushFrame() {
     int ec = entityCount;
     int tc = textCount;
     entityCount = 0;
     textCount = 0;
-    if ((ec <= 0 && tc <= 0) || paramsBufAddr == 0L || !NightNative.isGpuInstancerReady()) {
-      return;
-    }
+    boolean reserved = nativeFrameReserved;
+    nativeFrameReserved = false;
+    if (!reserved || (ec == 0 && tc == 0)) return;
     try {
-      GpuDevice rawDev = RenderSystem.tryGetDevice();
-      if (!(rawDev instanceof GlDevice)) return;
-      GlDevice device = (GlDevice) rawDev;
-
-      Minecraft mc = Minecraft.getInstance();
-      RenderTarget target = mc.getMainRenderTarget();
-      if (target == null) return;
-      GpuTextureView colorView = RenderSystem.outputColorTextureOverride != null
-          ? RenderSystem.outputColorTextureOverride : target.getColorTextureView();
-      GpuTextureView depthView = target.useDepth
-          ? (RenderSystem.outputDepthTextureOverride != null
-              ? RenderSystem.outputDepthTextureOverride : target.getDepthTextureView())
-          : null;
-      if (!(colorView instanceof GlTextureView) || colorView.isClosed()) return;
-      int fboId = ((GlTextureView) colorView).getFbo(
-          device.directStateAccess(),
-          depthView != null ? depthView.texture() : null);
-      int vpW = colorView.getWidth(0);
-      int vpH = colorView.getHeight(0);
-
-      GpuBufferSlice projSlice = RenderSystem.getProjectionMatrixBuffer();
-      GpuBufferSlice lightSlice = RenderSystem.getShaderLights();
-      GpuBufferSlice fogSlice = RenderSystem.getShaderFog();
-      if (projSlice == null || !(projSlice.buffer() instanceof GlBuffer)) return;
-
-      int projUbo = ((OptGlBufferAccessor) (Object) projSlice.buffer()).nightclient$handle();
-      long projOff = projSlice.offset();
-      long projLen = projSlice.length();
-
-      int lightUbo = 0;
-      long lightOff = 0L, lightLen = 0L;
-      if (lightSlice != null && lightSlice.buffer() instanceof GlBuffer) {
-        lightUbo = ((OptGlBufferAccessor) (Object) lightSlice.buffer()).nightclient$handle();
-        lightOff = lightSlice.offset();
-        lightLen = lightSlice.length();
-      }
-
-      int fogUbo = 0;
-      long fogOff = 0L, fogLen = 0L;
-      if (fogSlice != null && fogSlice.buffer() instanceof GlBuffer) {
-        fogUbo = ((OptGlBufferAccessor) (Object) fogSlice.buffer()).nightclient$handle();
-        fogOff = fogSlice.offset();
-        fogLen = fogSlice.length();
-      }
-
-      GameRenderer gr = mc.gameRenderer;
-      if (gr == null) return;
-      GpuTextureView ovView = gr.overlayTexture().getTextureView();
-      GpuTextureView lmView = gr.lightTexture().getTextureView();
-      if (!(ovView instanceof GlTextureView) || !(lmView instanceof GlTextureView)) return;
-      int overlayTexId = ((GlTextureView) ovView).texture().glId();
-      int lightmapTexId = ((GlTextureView) lmView).texture().glId();
-
-      long p = paramsBufAddr;
-      MemoryUtil.memPutLong(p, projOff);
-      MemoryUtil.memPutLong(p + 8L, projLen);
-      MemoryUtil.memPutLong(p + 16L, lightOff);
-      MemoryUtil.memPutLong(p + 24L, lightLen);
-      MemoryUtil.memPutLong(p + 32L, fogOff);
-      MemoryUtil.memPutLong(p + 40L, fogLen);
-      MemoryUtil.memPutInt(p + 48L, fboId);
-      MemoryUtil.memPutInt(p + 52L, vpW);
-      MemoryUtil.memPutInt(p + 56L, vpH);
-      MemoryUtil.memPutInt(p + 60L, projUbo);
-      MemoryUtil.memPutInt(p + 64L, lightUbo);
-      MemoryUtil.memPutInt(p + 68L, fogUbo);
-      MemoryUtil.memPutInt(p + 72L, overlayTexId);
-      MemoryUtil.memPutInt(p + 76L, lightmapTexId);
-      RenderSystem.getModelViewMatrix().getToAddress(p + 80L);
-
-      NightNative.flushFrame(p, entityBufAddr, ec, textBufAddr, tc);
+      NightNative.flushFrame(paramsBufAddr, entityBufAddr, ec, textBufAddr, tc);
       if (++flushCounter == 120
           && (Boolean.getBoolean("nightclient.native.debug")
               || System.getProperty("nightclient.bench.spec") != null)) {

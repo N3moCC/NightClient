@@ -74,6 +74,22 @@ public final class FormattedText {
             nextStyle = 0;
             consumed = 14;
           }
+        } else if (code == '#' && i + 8 <= value.length()) {
+          int rgb = 0;
+          boolean valid = true;
+          for (int n = 0; n < 6; n++) {
+            int digit = Character.digit(value.charAt(i + 2 + n), 16);
+            if (digit < 0) {
+              valid = false;
+              break;
+            }
+            rgb = (rgb << 4) | digit;
+          }
+          if (valid) {
+            nextColor = (baseColor & 0xff000000) | rgb;
+            nextStyle = 0;
+            consumed = 8;
+          }
         } else if (code == 'r') {
           nextColor = baseColor;
           nextStyle = 0;

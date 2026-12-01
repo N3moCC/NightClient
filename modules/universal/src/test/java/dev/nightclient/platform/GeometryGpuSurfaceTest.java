@@ -10,6 +10,65 @@ import org.junit.jupiter.api.Test;
 
 class GeometryGpuSurfaceTest {
   @Test
+  void scopedShapesKeepPainterOrderAndShareOneSubmissionUntilTheClipChanges() {
+    Capture c = new Capture();
+    c.rect(2, 2, 4, 4, 0xffffffff);
+    c.beginAnalyticBatch();
+    c.circle(33, 42, 2, 0x804080ff);
+    c.beginAnalyticBatch();
+    c.fillTriangle(8, 9, 14, 14, 18, 9, 0x807755ff);
+    c.endAnalyticBatch();
+    assertEquals(List.of("flat:6:none"), c.commands);
+    c.pushClip(8, 8, 20, 20);
+    c.circle(13, 17, .125f, 0x80ffffff);
+    c.popClip();
+    c.endAnalyticBatch();
+    c.fillTriangle(8, 9, 14, 14, 18, 9, 0x807755ff);
+    c.finish();
+
+    assertEquals(List.of("flat:6:none", "gpu:9:none", "gpu:6:clip", "flat:3:none"),
+        c.commands);
+    float[] batch = c.rounded.get(0);
+    assertEquals(30.25f, batch[0]);
+    assertEquals(39.25f, batch[1]);
+    assertEquals(-1.375f, batch[2]);
+    assertEquals(128 / 255f, batch[7]);
+    assertEquals(8f, batch[48]);
+    assertEquals(18f, batch[56]);
+    assertEquals(14f, batch[64]);
+    for (int i = 48; i < batch.length; i += 8) {
+      assertEquals(0f, batch[i + 2]);
+      assertEquals(0f, batch[i + 3]);
+    }
+    for (int i = 0; i < c.rounded.get(1).length; i += 8) {
+      assertEquals(0f, Math.abs(c.rounded.get(1)[i + 2]));
+      assertEquals(0f, Math.abs(c.rounded.get(1)[i + 3]));
+    }
+  }
+
+  @Test
+  void compactCircleUsesSameUvMappingAsTheOriginalQuadrants() {
+    float[] original = new float[RoundedQuadMesh.MAX_FLOATS];
+    float[] compact = new float[RoundedQuadMesh.QUAD_FLOATS];
+    float x = 10.125f, y = -12.875f, radius = 3.275f, density = 2f;
+    int color = 0x8034a1f5;
+    int count = RoundedQuadMesh.append(original, 0, x, y, radius * 2, radius * 2, radius, 0f,
+        density, color, color, color, color);
+    assertEquals(compact.length,
+        RoundedQuadMesh.appendCircle(compact, 0, x, y, radius, density, color));
+    for (int i = 0; i < count; i += 8) {
+      float u = compact[2] + (original[i] - compact[0]) * (compact[10] - compact[2])
+          / (compact[8] - compact[0]);
+      float v = compact[3] + (original[i + 1] - compact[1]) * (compact[19] - compact[3])
+          / (compact[17] - compact[1]);
+      assertEquals(original[i + 2], u, 0.00001f);
+      assertEquals(original[i + 3], v, 0.00001f);
+      for (int component = 4; component < 8; component++)
+        assertEquals(original[i + component], compact[component]);
+    }
+  }
+
+  @Test
   void analyticAndFallbackBatchesKeepPainterOrderAndClips() {
     Capture c = new Capture();
     c.roundedRect(10, 10, 80, 30, 8, 0x8060a0ff);
@@ -22,6 +81,28 @@ class GeometryGpuSurfaceTest {
     assertEquals(Arrays.asList("gpu:108:none", "flat:6:none", "gpu:54:clip"), c.commands);
     assertEquals(20, c.clipped[0]);
     assertEquals(50, c.clipped[2]);
+  }
+
+  @Test
+  void opaqueHeartsPackOneRectangleAndPreserveTheirOrder() {
+    Capture c = new Capture();
+    assertFalse(c.opaqueHealthHeart(30, 40, 7, 2, false));
+    c.beginAnalyticBatch();
+    assertTrue(c.opaqueHealthHeart(30, 40, 7, 2, false));
+    assertTrue(c.opaqueHealthHeart(38, 40, 2, 1, true));
+    c.endAnalyticBatch();
+    c.finish();
+
+    assertEquals(List.of("gpu:12:none"), c.commands);
+    float[] batch = c.rounded.get(0);
+    int rectangle = RoundedQuadMesh.QUAD_FLOATS;
+    for (int i = 0; i < batch.length; i += 8) {
+      assertTrue(batch[i + 3] > 15f);
+      assertEquals(1f, batch[i + 7]);
+      assertEquals(i < rectangle ? 2 : 13, Math.round(batch[i + 6] * 255));
+    }
+    assertEquals(Math.round(.55f / 7f * 65535f),
+        Math.round(batch[4] * 255) * 256 + Math.round(batch[5] * 255));
   }
   @Test
   void asymmetricAndVeryThickBordersKeepAnExplicitPortableFallback() {
@@ -67,6 +148,7 @@ class GeometryGpuSurfaceTest {
   }
   private static final class Capture extends GeometryCanvas {
     final List<String> commands = new ArrayList<String>();
+    final List<float[]> rounded = new ArrayList<>();
     float[] clipped;
     Capture() {
       super(100, 100);
@@ -76,6 +158,7 @@ class GeometryGpuSurfaceTest {
     }
     protected void drawRounded(float[] v, int length, float[] clip) {
       commands.add("gpu:" + length / 8 + ":" + (clip == null ? "none" : "clip"));
+      rounded.add(Arrays.copyOf(v, length));
       if (clip != null) clipped = clip.clone();
     }
     protected void draw(float[] v, int length, float[] clip) {

@@ -41,6 +41,23 @@ class HudFrameCacheTest {
   }
 
   @Test
+  void newHudViewReusesOnlyTheThemeAnalysis() throws Exception {
+    Settings settings = settings();
+    SkinDocument doc = document("hud { panel { width=200px; height=100px; text 'Hello' } }");
+    SkinView first = new SkinView(doc, settings, new Data());
+    DigestCanvas oldCanvas = new DigestCanvas();
+    first.renderHud(oldCanvas, 800, 600, 1, null, null, null);
+    first.renderHud(new DigestCanvas(), 800, 600, 2, null, null, null);
+    assertEquals(1, first.hudFrameCacheHits());
+
+    SkinView nextWorld = new SkinView(doc, settings, new Data());
+    DigestCanvas nextCanvas = new DigestCanvas();
+    nextWorld.renderHud(nextCanvas, 800, 600, 3, null, null, null);
+    assertEquals(0, nextWorld.hudFrameCacheHits());
+    assertEquals(oldCanvas.digest(), nextCanvas.digest());
+  }
+
+  @Test
   void dataSettingsThemeLanguageResizeAndMetricsInvalidate() throws Exception {
     Settings settings = settings();
     Data data = new Data();

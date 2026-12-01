@@ -60,9 +60,21 @@ public final class Waypoint {
   }
 
   public static String normalizeWorld(String value) {
+    if (value == null || value.isEmpty()) return "";
+    if (value.length() <= WORLD_LIMIT && validWorld(value)) return value;
     String normalized = tidy(value).toLowerCase(Locale.ROOT);
     if (normalized.length() > WORLD_LIMIT) normalized = normalized.substring(0, WORLD_LIMIT);
-    return normalized.matches("[a-z0-9_.:/@-]{0,160}") ? normalized : "";
+    return validWorld(normalized) ? normalized : "";
+  }
+
+  private static boolean validWorld(String value) {
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+          || c == '_' || c == '.' || c == ':' || c == '/' || c == '@' || c == '-') continue;
+      return false;
+    }
+    return true;
   }
 
   public static String normalizeWorldLabel(String value) {

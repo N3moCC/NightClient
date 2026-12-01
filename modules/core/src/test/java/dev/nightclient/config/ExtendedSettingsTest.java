@@ -104,12 +104,23 @@ class ExtendedSettingsTest {
   void tweaksyDefaultsDisableAllAndNoRenderDefaultsLeaveModuleDisabled() {
     Settings s = new Settings();
     assertTrue(s.tweaksy.enabled);
-    assertFalse(s.tweaksy.mainLeftFix.enabled);
-    assertFalse(s.tweaksy.commandFix.enabled);
-    assertFalse(s.tweaksy.cursorFix.enabled);
-    assertFalse(s.tweaksy.fullBright.enabled);
-    assertFalse(s.noRender.enabled);
+    assertTrue(s.tweaksy.mainLeftFix.enabled);
+    assertTrue(s.tweaksy.commandFix.enabled);
+    assertTrue(s.tweaksy.cursorFix.enabled);
+    assertTrue(s.tweaksy.fullBright.enabled);
+    assertTrue(s.tweaksy.ownNametag.enabled);
+    assertTrue(s.tweaksy.invisibleArmorNametag.enabled);
+    assertTrue(s.tweaksy.invisibleArmorNametag.hitbox);
+    assertTrue(s.noRender.enabled);
     assertTrue(s.noRender.hurtCam);
+    assertTrue(s.noRender.portal);
+    assertTrue(s.noRender.vignette);
+    assertTrue(s.noRender.bossBar);
+    assertTrue(s.noRender.waterFog);
+    assertTrue(s.noRender.lavaFog);
+    assertTrue(s.noRender.weather);
+    assertFalse(s.damageSplash.enabled);
+    assertEquals(2.0f, s.damageSplash.scale, 0.001f);
   }
   @Test
   void legacyStandaloneTweaksAndAtmosphereMigrateIntoCanonicalFields() {
@@ -119,7 +130,8 @@ class ExtendedSettingsTest {
           + "\"waterOverlay\":false,\"waterFog\":false,\"lavaFog\":true},"
           + "\"fullBright\":{\"enabled\":true,\"strength\":0.4},"
           + "\"atmosphere\":{\"mode\":\"japan\",\"japanSky\":{\"clouds\":62},"
-          + "\"halloweenWorld\":{\"alwaysNight\":false},\"halloweenLife\":{\"wispCount\":3}}}");
+          + "\"quality\":\"high\",\"halloweenWorld\":{\"alwaysNight\":false},"
+          + "\"halloweenLife\":{\"wispCount\":3},\"mysticSky\":{\"moon\":true}}}");
       assertTrue(legacy.tweaksy.commandFix.enabled);
       assertTrue(legacy.noRender.enabled);
       assertFalse(legacy.noRender.waterOverlay);
@@ -129,8 +141,21 @@ class ExtendedSettingsTest {
       assertEquals(0.4f, legacy.tweaksy.fullBright.strength);
       assertEquals("sakura", legacy.atmosphere.mode);
       assertEquals(62f, legacy.atmosphere.sakuraSky.clouds);
-      assertFalse(legacy.atmosphere.mysticWorld.alwaysNight);
-      assertEquals(3, legacy.atmosphere.mysticLife.wispCount);
+      for (String removed : new String[] {
+          "quality", "mysticSky", "mysticFog", "mysticWorld", "mysticLens", "mysticLife", "mysticWind"}) {
+        assertFalse(java.util.Arrays.stream(Settings.Atmosphere.class.getFields())
+                .anyMatch(field -> field.getName().equals(removed)), removed);
+      }
+      com.google.gson.JsonObject atmoJson = new com.google.gson.JsonParser()
+                                                .parse(store.encode(legacy))
+                                                .getAsJsonObject()
+                                                .getAsJsonObject("atmosphere");
+      assertFalse(atmoJson.has("quality"));
+      assertFalse(atmoJson.has("mysticSky"));
+      assertFalse(atmoJson.has("mysticWorld"));
+      assertFalse(atmoJson.has("mysticLife"));
+      assertFalse(atmoJson.has("halloweenWorld"));
+      assertFalse(atmoJson.has("halloweenLife"));
 
       Settings intermediate = store.decode(
           "{\"tweaksy\":{\"enabled\":true,\"noHurtCam\":{\"enabled\":true},"

@@ -131,7 +131,7 @@ class SkinBindingLifecycleTest {
       assertEquals(changes + 1, actions.changes, id);
       assertEquals(checkpoints + 1, actions.checkpoints, id);
     }
-    assertTrue(settings.protect.enabled);
+    assertFalse(settings.protect.enabled);
     assertTrue(settings.inventory.enabled);
     assertEquals("zakohp", settings.target.style);
     int changes = actions.changes, checkpoints = actions.checkpoints;

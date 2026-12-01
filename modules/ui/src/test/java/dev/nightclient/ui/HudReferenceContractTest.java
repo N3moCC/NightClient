@@ -50,7 +50,7 @@ class HudReferenceContractTest {
   }
   @Test
   void armorUsesFourRoundedSlotsAndKeepsDurabilityBelowTheRealItems() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.menu.hudScale = 1;
     s.armor.enabled = true;
@@ -92,7 +92,7 @@ class HudReferenceContractTest {
   }
   @Test
   void emptyEditorListsAreHeaderOnlyAndNeverInventAnExtraBodyRow() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.menu.hudScale = 1;
     s.hud.enabled = s.potions.enabled = s.tnt.enabled = true;
@@ -111,7 +111,7 @@ class HudReferenceContractTest {
   }
   @Test
   void cooldownRowsKeepTheExactContainerInsetsInsteadOfCenteringInAnOversizedCard() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.menu.hudScale = 1;
     s.hud.anchorX = 0;
@@ -139,7 +139,7 @@ class HudReferenceContractTest {
   }
   @Test
   void nativeArmorSizeDoesNotFollowTheContainerHudSizeButKeepsItsUniformEditorScale() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.menu.hudScale = 2;
     s.armor.enabled = true;
@@ -155,7 +155,7 @@ class HudReferenceContractTest {
   }
   @Test
   void targetAvatarNameHealthAndEquipmentUseTheSameDesignCoordinateSystem() {
-    Settings s = new Settings();
+    Settings s = ClassicHudFixtures.resetClassicHud(new Settings());
     s.menu.animationSpeed = 1000000f;
     s.menu.hudScale = 1;
     s.target.enabled = true;

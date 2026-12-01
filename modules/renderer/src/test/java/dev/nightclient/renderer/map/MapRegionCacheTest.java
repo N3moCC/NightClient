@@ -6,7 +6,12 @@ import dev.nightclient.renderer.TexturedMesh;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class MapRegionCacheTest {
 
@@ -67,6 +72,80 @@ class MapRegionCacheTest {
     assertTrue(reloaded.isChunkPopulated(4, 7));
     assertEquals(tile.heightAtLocal(localX, localZ), reloaded.heightAtLocal(localX, localZ));
     assertEquals(tile.argbAtLocal(localX, localZ), reloaded.argbAtLocal(localX, localZ));
+  }
+
+  @Test
+  void leavingAWorldDoesNotWaitForDiskAndRapidReturnKeepsBothVisits(@TempDir Path directory)
+      throws Exception {
+    ExecutorService io = Executors.newSingleThreadExecutor();
+    ExecutorService game = Executors.newSingleThreadExecutor();
+    CountDownLatch allowIo = new CountDownLatch(1);
+    io.submit(() -> {
+      allowIo.await();
+      return null;
+    });
+    RegionCacheManager cache = new RegionCacheManager(directory, io);
+    try {
+      game.submit(() -> {
+        String dim = "minecraft:overworld";
+        int[] colors = new int[256];
+        Arrays.fill(colors, 0x709A50);
+        short[] heights = new short[256];
+        byte[] lights = new byte[256];
+
+        cache.beginWorldSession(true, "", "rapid", "Rapid", dim, 8L, "");
+        Arrays.fill(heights, (short) 65);
+        cache.ingestChunk(0, 0, colors, heights, lights);
+        cache.ingestChunk(1, 0, colors, heights, lights);
+        cache.clearSession();
+        assertFalse(cache.identity().isActive());
+        assertEquals(0, cache.loadedRegionCount());
+
+        cache.beginWorldSession(true, "", "rapid", "Rapid", dim, 8L, "");
+        Arrays.fill(heights, (short) 70);
+        cache.ingestChunk(0, 0, colors, heights, lights);
+        cache.ingestChunk(2, 0, colors, heights, lights);
+        cache.clearSession();
+      }).get(2, TimeUnit.SECONDS);
+    } finally {
+      allowIo.countDown();
+      game.shutdownNow();
+      cache.shutdown();
+    }
+
+    MapRegionTile saved = cache.store().loadRegion(
+        "sp_rapid", "world", "minecraft:overworld", 0, 0, true, true);
+    assertNotNull(saved);
+    assertEquals(70, saved.heightAtLocal(0, 0));
+    assertEquals(65, saved.heightAtLocal(16, 0));
+    assertEquals(70, saved.heightAtLocal(32, 0));
+  }
+
+  @Test
+  void unresolvedWorldChunksAreSavedUnderTheOldIdentity(@TempDir Path directory) {
+    RegionCacheManager cache = new RegionCacheManager(directory);
+    String dimension = "minecraft:overworld";
+    try {
+      cache.beginWorldSession(false, "previous.example", "", "", dimension, 8L, "");
+      assertEquals(WorldIdentityEngine.State.PROVISIONAL, cache.identity().state());
+      int[] colors = new int[256];
+      Arrays.fill(colors, 0x709A50);
+      short[] heights = new short[256];
+      Arrays.fill(heights, (short) 65);
+      cache.ingestChunk(0, 0, colors, heights, new byte[256]);
+      cache.clearSession();
+
+      cache.beginWorldSession(false, "next.example", "", "", dimension, 8L, "");
+      assertEquals(MapColorShading.UNEXPLORED_HEIGHT, cache.heightAt(0, 0));
+    } finally {
+      cache.shutdown();
+    }
+
+    MapRegionTile saved = cache.store().loadRegion(
+        "mp_previous.example", "s_8", dimension, 0, 0, true, true);
+    assertNotNull(saved);
+    assertEquals(65, saved.heightAtLocal(0, 0));
+    assertNull(cache.store().loadRegion("mp_next.example", "s_8", dimension, 0, 0, true, true));
   }
 
   @Test

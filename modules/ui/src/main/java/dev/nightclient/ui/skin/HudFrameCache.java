@@ -22,6 +22,7 @@ import java.util.RandomAccess;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class HudFrameCache {
@@ -351,6 +352,10 @@ final class HudFrameCache {
   private static final class Scanner {
     private final SkinDocument document;
     private final Function<SkinDocument.Node, SkinDocument.Node> components;
+    private final Matcher dynamic = DYNAMIC.matcher("");
+    private final Matcher random = RANDOM.matcher("");
+    private final Map<String, Boolean> inspectedValues = new HashMap<>();
+    private final IdentityHashMap<Map<String, String>, Boolean> inspectedMaps = new IdentityHashMap<>();
 
     Scanner(SkinDocument document, Function<SkinDocument.Node, SkinDocument.Node> components) {
       this.document = document;
@@ -386,17 +391,28 @@ final class HudFrameCache {
       }
     }
 
-    private static boolean safe(Map<String, String> values) {
+    private boolean safe(Map<String, String> values) {
       if (values == null || values.isEmpty()) return true;
+      Boolean inspected = inspectedMaps.get(values);
+      if (inspected != null) return inspected;
       for (Map.Entry<String, String> entry : values.entrySet()) {
-        if (!safe(entry.getKey()) || !safe(entry.getValue())) return false;
+        if (!safe(entry.getKey()) || !safe(entry.getValue())) {
+          inspectedMaps.put(values, false);
+          return false;
+        }
       }
+      inspectedMaps.put(values, true);
       return true;
     }
 
-    private static boolean safe(String value) {
+    private boolean safe(String value) {
       if (value == null || value.isEmpty()) return true;
-      return !DYNAMIC.matcher(value).find() && !RANDOM.matcher(value).find();
+      Boolean inspected = inspectedValues.get(value);
+      if (inspected != null) return inspected;
+      boolean result = !dynamic.reset(value).find()
+          && (!value.contains("random") || !random.reset(value).find());
+      inspectedValues.put(value, result);
+      return result;
     }
   }
 

@@ -43,7 +43,7 @@ def generate_camera_features(version,output):
   projection_setup='ViewmodelCachedProjectionAccessor cachedProjection=(ViewmodelCachedProjectionAccessor)(Object)((ViewmodelGameRendererAccessor)(Object)Minecraft.getInstance().gameRenderer).nightclient$hudProjection();'
   projection='cachedProjection.nightclient$matrix(cachedProjection.nightclient$width(),cachedProjection.nightclient$height(),cachedProjection.nightclient$fov())'
  else:projection='RenderSystem.getProjectionMatrix()'
- modelview='RenderSystem.getModelViewStack()' if v>=(1,20,5) else 'RenderSystem.getModelViewMatrix()'
+ modelview='RenderSystem.getModelViewStack()'
  values['PROJECT_HAND']=projection_setup+'new org.joml.Matrix4f('+projection+').mul('+modelview+').mul(pose.last().pose()).get(matrix);'
  cap=p['capture'];args=signature(cap['args']);argnames=calls(cap['args'])
  accessor='package dev.nightclient.platform.mixin;\nimport net.minecraft.client.renderer.GameRenderer;\nimport org.spongepowered.asm.mixin.Mixin;\nimport org.spongepowered.asm.mixin.gen.Accessor;\nimport org.spongepowered.asm.mixin.gen.Invoker;\n@Mixin(GameRenderer.class) public interface ViewmodelGameRendererAccessor {\n @Invoker("renderItemInHand") void nightclient$replay('+args+');\n'
@@ -104,7 +104,7 @@ import org.spongepowered.asm.mixin.gen.Invoker;
    argnames='a0,a1,CameraFeatureBridge.depthForPick(a2)'
  else:
   values['IMPORTS']='import org.lwjgl.opengl.GL11;\nimport org.lwjgl.opengl.GL21;\nimport org.lwjgl.opengl.GL30;\nimport org.lwjgl.BufferUtils;\nimport java.nio.ByteBuffer;\nimport java.nio.IntBuffer;\nimport java.nio.FloatBuffer;\n'
-  values['TARGET_CREATE']='new com.mojang.blaze3d.pipeline.TextureTarget(main.width,main.height,true'+(',false' if v<(1,21,2) else '')+')'
+  values['TARGET_CREATE']='new com.mojang.blaze3d.pipeline.TextureTarget(main.width,main.height,true)'
   values['BEFORE_CAPTURE']='''((ViewmodelGameRendererAccessor)(Object)renderer).nightclient$buffers().bufferSource().endBatch();
         final int drawFbo=GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING),readFbo=GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         legacyViewportBuf.clear();GL11.glGetIntegerv(GL11.GL_VIEWPORT,legacyViewportBuf);
@@ -152,7 +152,7 @@ import org.spongepowered.asm.mixin.gen.Invoker;
   body+=' @ModifyArg(method="createProjectionMatrixForCulling",at=@At(value="INVOKE",target="Lorg/joml/Matrix4f;perspective(FFFFZ)Lorg/joml/Matrix4f;"),index=1) private float nightclient$cullingAspect(float original){return CameraFeatureBridge.aspect(original);}'
   owner='net.minecraft.client.Camera'
  else:
-  owner='net.minecraft.client.renderer.GameRenderer';target='Lorg/joml/Matrix4f;setPerspective(FFFF)Lorg/joml/Matrix4f;' if v<(1,20,5) else 'Lorg/joml/Matrix4f;perspective(FFFF)Lorg/joml/Matrix4f;'
+  owner='net.minecraft.client.renderer.GameRenderer';target='Lorg/joml/Matrix4f;perspective(FFFF)Lorg/joml/Matrix4f;'
   body=' @ModifyArg(method="getProjectionMatrix",at=@At(value="INVOKE",target="'+target+'"),index=1) private float nightclient$aspect(float original){return CameraFeatureBridge.aspect(original);}'
  write(output,'AspectRatioMixin',mixin('AspectRatioMixin',owner,body))
  duration='getModifiedSwingDuration(Lnet/minecraft/world/item/component/SwingAnimation;)I' if sdl else 'getCurrentSwingDuration()I'

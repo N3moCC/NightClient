@@ -3,7 +3,7 @@ state {
   scriptsOpen = false; profileCreateOpen = false
   waypointManager = ""; waypointDraftId = ""; waypointDraftName = ""; waypointDraftX = ""; waypointDraftY = ""; waypointDraftZ = ""; waypointDraftColor = "#BBF7D0FF"; waypointDraftDimension = "minecraft:overworld"; waypointScope = "world"; waypointDeleteConfirm = false
   accountManager = ""; accountSearch = ""; accountSelectedId = ""; accountDraftId = ""; accountDraftName = ""; accountDraftNote = ""; accountDraftSkin = ""
-  cosmeticsTab = "capes"; cosmeticsCapeFilter = "all"; cosmeticsCapeQuery = ""; cosmeticsNickDraft = ""; cosmeticsCapePathDraft = ""; cosmeticsSkinPathDraft = ""; cosmeticsWeaponPathDraft = ""; cosmeticsArmorPathDraft = ""
+  cosmeticsTab = "capes"; cosmeticsCapeFilter = "all"; cosmeticsCapeQuery = ""; cosmeticsNickDraft = ""; cosmeticsCapePathDraft = ""; cosmeticsSkinPathDraft = ""; cosmeticsWeaponPathDraft = ""; cosmeticsArmorPathDraft = ""; cosmeticsSpherePathDraft = ""
 }
 
 style element menu {
@@ -196,13 +196,15 @@ menu (id = "menu") {
     animateLayout = true; transitionDuration = 190ms; easing = "cubic-bezier(0.22,1,0.36,1)"
 
     column (id = "sidebar-scroll") {
-      position = absolute; x = 0px; y = 2px; width = 100%; height = "{{= max(0,boxHeight-44)}}"
+      position = absolute; x = 0px; y = 2px; width = 100%; height = "{{= max(0,boxHeight-(musicSidebarMiniVisible && !vars.m_compact ? 104 : 44))}}"
       padding = 0px; overflow = scroll; scrollbarWidth = 0px; scrollStep = 28px; scrollDuration = 180ms
       panel {
-        width = 100%; height = "{{= (hwhelper.enabled && hwhelper.events.enabled ? 9.4 : 8.4)*vars.m_nav_step}}"; layout = absolute
+        let m-ev = "(hwhelper.enabled && hwhelper.events.enabled) ? 1 : 0"
+        let m-mu = "musicTabVisible ? 1 : 0"
+        width = 100%; height = "{{= (8.4 + vars.m_ev + vars.m_mu)*vars.m_nav_step}}"; layout = absolute
         panel (id = "sidebar-selection", if = "{{= page!='cosmetics'}}") {
           position = absolute; x = 8px
-          y = "{{= (page=='all' ? 0 : page=='features' ? 1 : page=='camera' ? 2 : page=='world' ? 3 : page=='player' ? 4 : page=='waypoints' ? 5.32 : page=='events' ? 6.32 : page=='hud' ? (hwhelper.enabled && hwhelper.events.enabled ? 7.32 : 6.32) : (hwhelper.enabled && hwhelper.events.enabled ? 8.32 : 7.32))*vars.m_nav_step}}"
+          y = "{{= (page=='all' ? 0 : page=='features' ? 1 : page=='camera' ? 2 : page=='world' ? 3 : page=='player' ? 4 : page=='waypoints' ? 5.32 : page=='events' ? 6.32 : page=='music' ? (6.32 + vars.m_ev) : page=='hud' ? (6.32 + vars.m_ev + vars.m_mu) : (7.32 + vars.m_ev + vars.m_mu))*vars.m_nav_step}}"
           width = "{{= max(0,boxWidth-16)}}"; height = 26px; borderRadius = "{{= vars.r_ctrl}}"
           background = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.08) : theme.mode=='light' ? '#FFFFFF' : '#FFFFFF12')}}"; borderWidth = .55px; borderColor = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.12) : theme.mode=='light' ? '#18181B18' : '#FFFFFF18')}}"
           animateLayout = true; transitionDuration = 170ms; easing = "cubic-bezier(0.22,1,0.36,1)"
@@ -239,15 +241,24 @@ menu (id = "menu") {
           icon (src = "events") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='events' ? vars.d_text : vars.d_muted}}" }
           text "{{i18n.hwEvents.tab}}" (style = "nc-nav-label") { color = "{{= page=='events' ? vars.d_text : (theme.mode=='custom' ? lerpColor(theme.text,theme.surface,.3) : theme.mode=='light' ? '#52525B' : '#A3A3AA')}}" }
         }
-        button (id = "nav2", action = "page:hud", style = "nc-nav-btn", tooltip = "{{i18n.section.hud}}") { y = "{{= vars.m_nav_step*(hwhelper.enabled && hwhelper.events.enabled ? 7.32 : 6.32)}}"
+        button (id = "nav-music", if = "musicTabVisible", action = "page:music", style = "nc-nav-btn", tooltip = "{{i18n.music.tab}}") { y = "{{= vars.m_nav_step*(6.32 + vars.m_ev)}}"
+          icon (src = "music") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='music' ? vars.d_text : vars.d_muted}}" }
+          text "{{i18n.music.tab}}" (style = "nc-nav-label") { color = "{{= page=='music' ? vars.d_text : (theme.mode=='custom' ? lerpColor(theme.text,theme.surface,.3) : theme.mode=='light' ? '#52525B' : '#A3A3AA')}}" }
+        }
+        button (id = "nav2", action = "page:hud", style = "nc-nav-btn", tooltip = "{{i18n.section.hud}}") { y = "{{= vars.m_nav_step*(6.32 + vars.m_ev + vars.m_mu)}}"
           icon (src = "layout") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='hud' ? vars.d_text : vars.d_muted}}" }
           text "{{i18n.section.hud}}" (style = "nc-nav-label") { color = "{{= page=='hud' ? vars.d_text : (theme.mode=='custom' ? lerpColor(theme.text,theme.surface,.3) : theme.mode=='light' ? '#52525B' : '#A3A3AA')}}" }
         }
-        button (id = "nav-settings", action = "page:settings", style = "nc-nav-btn", tooltip = "{{i18n.ui.settings}}") { y = "{{= vars.m_nav_step*(hwhelper.enabled && hwhelper.events.enabled ? 8.32 : 7.32)}}"
+        button (id = "nav-settings", action = "page:settings", style = "nc-nav-btn", tooltip = "{{i18n.ui.settings}}") { y = "{{= vars.m_nav_step*(7.32 + vars.m_ev + vars.m_mu)}}"
           icon (src = "sliders") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='settings' ? vars.d_text : vars.d_muted}}" }
           text "{{i18n.ui.settings}}" (style = "nc-nav-label") { color = "{{= page=='settings' ? vars.d_text : (theme.mode=='custom' ? lerpColor(theme.text,theme.surface,.3) : theme.mode=='light' ? '#52525B' : '#A3A3AA')}}" }
         }
       }
+    }
+
+    panel (id = "music-sidebar-mini", if = "{{= musicSidebarMiniVisible && !vars.m_compact}}") {
+      position = absolute; x = 8px; bottom = 46px; width = "{{= max(0,boxWidth-16)}}"; height = 52px
+      layout = absolute; padding = 0px; background = #00000000; borderWidth = 0px
     }
 
     button (id = "local-profile", action = "cosmetics-open", tooltip = "{{i18n.ui.cosmetics}}") {
@@ -279,13 +290,13 @@ menu (id = "menu") {
       layoutReflow = true; position = absolute; x = 0px; y = 0px; width = 100%; height = 44px; layout = absolute; padding = 0px
       animateLayout = true; transitionDuration = 190ms; easing = "cubic-bezier(0.22,1,0.36,1)"
 
-      text "{{= page=='all' ? i18n.ui.all : page=='features' ? i18n.ui.visuals : page=='camera' ? i18n.ui.camera : page=='world' ? i18n.ui.world : page=='player' ? i18n.ui.player : page=='waypoints' ? i18n.module.waypoints.label : page=='events' ? i18n.hwEvents.title : page=='hud' ? i18n.nav.hud : page=='cosmetics' ? i18n.cosmetics.title : i18n.ui.settings}}" (id = "page-title") {
+      text "{{= page=='all' ? i18n.ui.all : page=='features' ? i18n.ui.visuals : page=='camera' ? i18n.ui.camera : page=='world' ? i18n.ui.world : page=='player' ? i18n.ui.player : page=='waypoints' ? i18n.module.waypoints.label : page=='events' ? i18n.hwEvents.title : page=='music' ? i18n.music.title : page=='hud' ? i18n.nav.hud : page=='cosmetics' ? i18n.cosmetics.title : i18n.ui.settings}}" (id = "page-title") {
         position = absolute; x = 14px; y = 0px
-        width = "{{= max(0, boxWidth - (page=='settings' ? min(244,boxWidth-16) : page=='hud' ? min(278,boxWidth-16) : (page=='cosmetics' || page=='waypoints' || page=='events') ? 28 : min(198,boxWidth-16)))}}"
+        width = "{{= max(0, boxWidth - (page=='settings' ? min(244,boxWidth-16) : page=='hud' ? min(278,boxWidth-16) : (page=='cosmetics' || page=='waypoints' || page=='events' || page=='music') ? 28 : min(198,boxWidth-16)))}}"
         height = 100%; fontFamily = studio-sans-medium; fontSize = 11.2px; color = "{{= vars.d_text}}"
       }
 
-      panel (id = "search-wrap", if = "{{= page!='settings' && page!='cosmetics' && page!='waypoints' && page!='events'}}") {
+      panel (id = "search-wrap", if = "{{= page!='settings' && page!='cosmetics' && page!='waypoints' && page!='events' && page!='music'}}") {
         position = absolute; right = "{{= page=='hud' ? (boxWidth<240 ? 78 : 96) : 14}}"; y = 10px
         width = "{{= min(168,max(64,boxWidth-(page=='hud' ? (boxWidth<240 ? 92 : 178) : 112)))}}"; height = 24px; layout = absolute
         input (id = "module-search", bind = "ui.search", placeholder = "{{i18n.ui.find_a_feature}}", maxlength = "96", search-input = "true", search-pages = "all features camera world player hud", search-page = "all") {
@@ -323,7 +334,7 @@ menu (id = "menu") {
       rect { position = absolute; x = 0px; bottom = 0px; width = 100%; height = .55px; fill = "{{= vars.d_border}}" }
     }
 
-    column (id = "modules-list", if = "{{= page!='settings' && page!='cosmetics' && page!='waypoints' && page!='events'}}", style = "nc-scroll") {
+    column (id = "modules-list", if = "{{= page!='settings' && page!='cosmetics' && page!='waypoints' && page!='events' && page!='music'}}", style = "nc-scroll") {
       text "{{i18n.ui.no_results}}" (if = "{{= retainedCount('categoryModules')==0}}", style = "nc-caption") { height = 28px; fontSize = 7.2px; textAlign = center }
       repeat (source = "categoryModules", as = "module", key = "{{module.id}}") {
         width = 100%; layout = masonry; columns = 2; minCellWidth = 180px; masonryStable = true; gap = 8px; padding = "0px 0px 8px 0px"
@@ -514,19 +525,19 @@ menu (id = "menu") {
                   }
                 }
                 column (if = "module.id=atmosphere", style = "nc-controls") {
-                  choice "{{i18n.field.atmosphere.mode}}" (id = "atmosphere.mode", bind = "atmosphere.mode", options = "dawn|dust|snow|sakura|autumn|fireflies|mystic", option-labels = "{{i18n.choice.atmosphere.mode.dawn}}|{{i18n.choice.atmosphere.mode.dust}}|{{i18n.choice.atmosphere.mode.snow}}|{{i18n.choice.atmosphere.mode.sakura}}|{{i18n.choice.atmosphere.mode.autumn}}|{{i18n.choice.atmosphere.mode.fireflies}}|{{i18n.choice.atmosphere.mode.mystic}}", tooltip = "{{i18n.desc.atmosphere.mode}}")
+                  choice "{{i18n.field.atmosphere.mode}}" (id = "atmosphere.mode", bind = "atmosphere.mode", options = "dawn|snow|sakura|autumn", option-labels = "{{i18n.choice.atmosphere.mode.dawn}}|{{i18n.choice.atmosphere.mode.snow}}|{{i18n.choice.atmosphere.mode.sakura}}|{{i18n.choice.atmosphere.mode.autumn}}", tooltip = "{{i18n.desc.atmosphere.mode}}")
                   slider "{{i18n.field.atmosphere.density}}" (id = "atmosphere.density", if = "atmosphere.mode=dawn", bind = "atmosphere.density", min = "0.05", max = "0.8", step = "0.01", tooltip = "{{i18n.desc.atmosphere.density}}")
                   slider "{{i18n.field.atmosphere.scatterHeight}}" (id = "atmosphere.scatterHeight", if = "atmosphere.mode=dawn", bind = "atmosphere.scatterHeight", min = "60", max = "120", step = "1", tooltip = "{{i18n.desc.atmosphere.scatterHeight}}")
                   slider "{{i18n.field.atmosphere.godRays}}" (id = "atmosphere.godRays", if = "atmosphere.mode=dawn", bind = "atmosphere.godRays", min = "0", max = "100", step = "1", tooltip = "{{i18n.desc.atmosphere.godRays}}")
                   slider "{{i18n.field.atmosphere.softness}}" (id = "atmosphere.softness", if = "atmosphere.mode=dawn", bind = "atmosphere.softness", min = "0", max = "100", step = "1", tooltip = "{{i18n.desc.atmosphere.softness}}")
                   color "{{i18n.field.atmosphere.dawnColor}}" (id = "atmosphere.dawnColor", if = "atmosphere.mode=dawn", bind = "atmosphere.dawnColor", tooltip = "{{i18n.desc.atmosphere.dawnColor}}")
                   slider "{{i18n.field.atmosphere.amount}}" (id = "atmosphere.amount", if = "{{= atmosphere.mode!='dawn'}}", bind = "atmosphere.amount", min = "0", max = "100", step = "1", tooltip = "{{i18n.desc.atmosphere.amount}}")
-                  slider "{{i18n.field.atmosphere.ground}}" (id = "atmosphere.ground", if = "{{= atmosphere.mode=='snow' || atmosphere.mode=='sakura' || atmosphere.mode=='autumn' || atmosphere.mode=='mystic'}}", bind = "atmosphere.ground", min = "0", max = "200", step = "5", tooltip = "{{i18n.desc.atmosphere.ground}}")
+                  slider "{{i18n.field.atmosphere.ground}}" (id = "atmosphere.ground", if = "{{= atmosphere.mode!='dawn'}}", bind = "atmosphere.ground", min = "0", max = "200", step = "5", tooltip = "{{i18n.desc.atmosphere.ground}}")
+                  slider "{{i18n.field.atmosphere.snowCover.thickness}}" (id = "atmosphere.snowCover.thickness", if = "atmosphere.mode=snow", bind = "atmosphere.snowCover.thickness", min = "0", max = "100", step = "1", tooltip = "{{i18n.desc.atmosphere.snowCover.thickness}}")
                   slider "{{i18n.field.atmosphere.speed}}" (id = "atmosphere.speed", if = "{{= atmosphere.mode!='dawn'}}", bind = "atmosphere.speed", min = "10", max = "300", step = "5", tooltip = "{{i18n.desc.atmosphere.speed}}")
                   slider "{{i18n.field.atmosphere.haze}}" (id = "atmosphere.haze", if = "{{= atmosphere.mode!='dawn'}}", bind = "atmosphere.haze", min = "0", max = "100", step = "1", tooltip = "{{i18n.desc.atmosphere.haze}}")
                   slider "{{i18n.field.atmosphere.grade}}" (id = "atmosphere.grade", if = "{{= atmosphere.mode!='dawn'}}", bind = "atmosphere.grade", min = "0", max = "100", step = "1", tooltip = "{{i18n.desc.atmosphere.grade}}")
                   slider "{{i18n.field.atmosphere.vignette}}" (id = "atmosphere.vignette", if = "{{= atmosphere.mode!='dawn'}}", bind = "atmosphere.vignette", min = "0", max = "100", step = "1", tooltip = "{{i18n.desc.atmosphere.vignette}}")
-                  choice "{{i18n.field.atmosphere.quality}}" (id = "atmosphere.quality", if = "atmosphere.mode=mystic", bind = "atmosphere.quality", options = "low|medium|high", option-labels = "{{i18n.choice.atmosphere.quality.low}}|{{i18n.choice.atmosphere.quality.medium}}|{{i18n.choice.atmosphere.quality.high}}", tooltip = "{{i18n.desc.atmosphere.quality}}")
                   panel (id = "atmo.snowCover", if = "atmosphere.mode=snow", scope = "atmo.snowCover", selection-state = "expanded", style = "nc-sub") {
                     button (id = "atmo.head.snowCover", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", tooltip = "{{i18n.group.atmosphere.snowCover.desc}}") { width = 100%; height = 24px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; background = #00000000
                       text "{{i18n.group.atmosphere.snowCover.title}}" { position = absolute; x = 2px; y = 1px; width = "{{= max(0,boxWidth-20)}}"; height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
@@ -534,16 +545,20 @@ menu (id = "menu") {
                       icon (src = "{{= local.expanded ? 'arrow-up' : 'chevron-down'}}") { position = absolute; right = 3px; y = 7.5px; width = 8px; height = 8px; color = "{{= vars.d_muted}}" }
                     }
                     column (if = "local.expanded", style = "nc-controls") { padding = "3px 0px 1px 0px"; gap = 8px
-                      slider "{{i18n.field.atmosphere.snowCover.frost}}" (id = "atmosphere.snowCover.frost", bind = "atmosphere.snowCover.frost", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.frost}}")
+                      toggle "{{i18n.field.atmosphere.snowCover.cornerFrost}}" (id = "atmosphere.snowCover.cornerFrost", bind = "atmosphere.snowCover.cornerFrost", tooltip = "{{i18n.desc.atmosphere.snowCover.cornerFrost}}", visual = "compact")
+                      slider "{{i18n.field.atmosphere.snowCover.frost}}" (id = "atmosphere.snowCover.frost", if = "atmosphere.snowCover.cornerFrost=true", bind = "atmosphere.snowCover.frost", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.frost}}")
                       slider "{{i18n.field.atmosphere.snowCover.shelter}}" (id = "atmosphere.snowCover.shelter", bind = "atmosphere.snowCover.shelter", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.shelter}}")
                       slider "{{i18n.field.atmosphere.snowCover.coldShadows}}" (id = "atmosphere.snowCover.coldShadows", bind = "atmosphere.snowCover.coldShadows", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.coldShadows}}")
                       slider "{{i18n.field.atmosphere.snowCover.drifts}}" (id = "atmosphere.snowCover.drifts", bind = "atmosphere.snowCover.drifts", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.drifts}}")
-                      slider "{{i18n.field.atmosphere.snowCover.thickness}}" (id = "atmosphere.snowCover.thickness", bind = "atmosphere.snowCover.thickness", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.thickness}}")
                       slider "{{i18n.field.atmosphere.snowCover.texture}}" (id = "atmosphere.snowCover.texture", bind = "atmosphere.snowCover.texture", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.texture}}")
                       slider "{{i18n.field.atmosphere.snowCover.sparkle}}" (id = "atmosphere.snowCover.sparkle", bind = "atmosphere.snowCover.sparkle", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.sparkle}}")
                       slider "{{i18n.field.atmosphere.snowCover.leaves}}" (id = "atmosphere.snowCover.leaves", bind = "atmosphere.snowCover.leaves", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.leaves}}")
+                      slider "{{i18n.field.atmosphere.snowCover.footprints}}" (id = "atmosphere.snowCover.footprints", bind = "atmosphere.snowCover.footprints", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.footprints}}")
+                      slider "{{i18n.field.atmosphere.snowCover.entities}}" (id = "atmosphere.snowCover.entities", bind = "atmosphere.snowCover.entities", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.entities}}")
+                      slider "{{i18n.field.atmosphere.snowCover.warmMelt}}" (id = "atmosphere.snowCover.warmMelt", bind = "atmosphere.snowCover.warmMelt", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.warmMelt}}")
                       slider "{{i18n.field.atmosphere.snowCover.ice}}" (id = "atmosphere.snowCover.ice", bind = "atmosphere.snowCover.ice", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.ice}}")
                       slider "{{i18n.field.atmosphere.snowCover.cloudShadows}}" (id = "atmosphere.snowCover.cloudShadows", bind = "atmosphere.snowCover.cloudShadows", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.snowCover.cloudShadows}}")
+                      toggle "{{i18n.field.atmosphere.snowCover.playerSnow}}" (id = "atmosphere.snowCover.playerSnow", bind = "atmosphere.snowCover.playerSnow", tooltip = "{{i18n.desc.atmosphere.snowCover.playerSnow}}", visual = "compact")
                       toggle "{{i18n.field.atmosphere.snowCover.daytime}}" (id = "atmosphere.snowCover.daytime", bind = "atmosphere.snowCover.daytime", tooltip = "{{i18n.desc.atmosphere.snowCover.daytime}}", visual = "compact")
                     }
                   }
@@ -656,123 +671,12 @@ menu (id = "menu") {
                       slider "{{i18n.field.atmosphere.autumnSky.sunRays}}" (id = "atmosphere.autumnSky.sunRays", bind = "atmosphere.autumnSky.sunRays", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.autumnSky.sunRays}}")
                     }
                   }
-                  panel (id = "atmo.mysticSky", if = "atmosphere.mode=mystic", scope = "atmo.mysticSky", selection-state = "expanded", style = "nc-sub") {
-                    button (id = "atmo.head.mysticSky", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", tooltip = "{{i18n.group.atmosphere.mysticSky.desc}}") { width = 100%; height = 24px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; background = #00000000
-                      text "{{i18n.group.atmosphere.mysticSky.title}}" { position = absolute; x = 2px; y = 1px; width = "{{= max(0,boxWidth-20)}}"; height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
-                      text "{{i18n.group.atmosphere.mysticSky.desc}}" { position = absolute; x = 2px; y = 13px; width = "{{= max(0,boxWidth-20)}}"; height = 9px; fontSize = 6.1px; color = "{{= vars.d_muted}}" }
-                      icon (src = "{{= local.expanded ? 'arrow-up' : 'chevron-down'}}") { position = absolute; right = 3px; y = 7.5px; width = 8px; height = 8px; color = "{{= vars.d_muted}}" }
-                    }
-                    column (if = "local.expanded", style = "nc-controls") { padding = "3px 0px 1px 0px"; gap = 8px
-                      panel (id = "atmo.pair.mysticSky.moon", scope = "atmo.pair.mysticSky.moon") { width = 100%; layout = column; gap = 5px; padding = 0px
-                        panel { width = 100%; height = 22px; layout = absolute
-                          toggle "{{i18n.field.atmosphere.mysticSky.moon}}" (id = "atmosphere.mysticSky.moon", bind = "atmosphere.mysticSky.moon", tooltip = "{{i18n.desc.atmosphere.mysticSky.moon}}", visual = "compact") { position = absolute; x = 0px; y = 0px; width = "{{= max(0,boxWidth-34)}}"; height = 22px }
-                          button (id = "atmosphere.mysticSky.moonColor.btn", action = "local-toggle:expanded", tooltip = "{{i18n.desc.atmosphere.mysticSky.moon}}") { position = absolute; right = 2px; y = 2.5px; width = 28px; height = 17px; padding = 0px; borderRadius = 7px; borderWidth = .5px; borderColor = "{{= vars.d_border}}"; background = "{{= vars.d_well}}"
-                            color-swatch (id = "atmosphere.mysticSky.moonColor.preview", bind = "atmosphere.mysticSky.moonColor") { position = absolute; x = 2px; y = 2px; width = 24px; height = 13px; borderRadius = 5px }
-                          }
-                        }
-                        column (if = "local.expanded") { width = 100%; padding = "6px 7px"; gap = 5px; background = "{{= vars.d_well}}"; borderRadius = 8px; borderWidth = .5px; borderColor = "{{= vars.d_border}}"
-                          color-plane (id = "atmosphere.mysticSky.moonColor.plane", bind = "atmosphere.mysticSky.moonColor") { width = 100%; height = 56px; borderRadius = 6px; hoverScale = 1; pressScale = 1 }
-                          hue-strip (id = "atmosphere.mysticSky.moonColor.hue", bind = "atmosphere.mysticSky.moonColor") { width = 100%; height = 7px; borderRadius = 3.5px; hoverScale = 1; pressScale = 1 }
-                          input (id = "atmosphere.mysticSky.moonColor.hex", bind = "atmosphere.mysticSky.moonColor", format = "hex", maxlength = "9") { width = 100%; height = 20px; fontSize = 6.7px; borderRadius = 7px; background = "{{= vars.d_raised}}"; color = "{{= vars.d_text}}" }
-                        }
-                      }
-                      slider "{{i18n.field.atmosphere.mysticSky.moonSize}}" (id = "atmosphere.mysticSky.moonSize", if = "atmosphere.mysticSky.moon", bind = "atmosphere.mysticSky.moonSize", min = "40", max = "250", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticSky.moonSize}}")
-                      slider "{{i18n.field.atmosphere.mysticSky.moonHeight}}" (id = "atmosphere.mysticSky.moonHeight", if = "atmosphere.mysticSky.moon", bind = "atmosphere.mysticSky.moonHeight", min = "6", max = "60", step = "1", tooltip = "{{i18n.desc.atmosphere.mysticSky.moonHeight}}")
-                      slider "{{i18n.field.atmosphere.mysticSky.halo}}" (id = "atmosphere.mysticSky.halo", if = "atmosphere.mysticSky.moon", bind = "atmosphere.mysticSky.halo", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticSky.halo}}")
-                      slider "{{i18n.field.atmosphere.mysticSky.moonRays}}" (id = "atmosphere.mysticSky.moonRays", if = "atmosphere.mysticSky.moon", bind = "atmosphere.mysticSky.moonRays", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticSky.moonRays}}")
-                      slider "{{i18n.field.atmosphere.mysticSky.stars}}" (id = "atmosphere.mysticSky.stars", bind = "atmosphere.mysticSky.stars", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticSky.stars}}")
-                      slider "{{i18n.field.atmosphere.mysticSky.meteors}}" (id = "atmosphere.mysticSky.meteors", bind = "atmosphere.mysticSky.meteors", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticSky.meteors}}")
-                      slider "{{i18n.field.atmosphere.mysticSky.clouds}}" (id = "atmosphere.mysticSky.clouds", bind = "atmosphere.mysticSky.clouds", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticSky.clouds}}")
-                      slider "{{i18n.field.atmosphere.mysticSky.cloudShadows}}" (id = "atmosphere.mysticSky.cloudShadows", if = "{{= atmosphere.mysticSky.moon && atmosphere.mysticSky.clouds>0}}", bind = "atmosphere.mysticSky.cloudShadows", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticSky.cloudShadows}}")
-                      slider "{{i18n.field.atmosphere.mysticSky.lightning}}" (id = "atmosphere.mysticSky.lightning", bind = "atmosphere.mysticSky.lightning", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticSky.lightning}}")
-                      slider "{{i18n.field.atmosphere.mysticSky.silhouettes}}" (id = "atmosphere.mysticSky.silhouettes", bind = "atmosphere.mysticSky.silhouettes", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticSky.silhouettes}}")
-                    }
-                  }
-                  panel (id = "atmo.mysticFog", if = "atmosphere.mode=mystic", scope = "atmo.mysticFog", selection-state = "expanded", style = "nc-sub") {
-                    button (id = "atmo.head.mysticFog", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", tooltip = "{{i18n.group.atmosphere.mysticFog.desc}}") { width = 100%; height = 24px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; background = #00000000
-                      text "{{i18n.group.atmosphere.mysticFog.title}}" { position = absolute; x = 2px; y = 1px; width = "{{= max(0,boxWidth-20)}}"; height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
-                      text "{{i18n.group.atmosphere.mysticFog.desc}}" { position = absolute; x = 2px; y = 13px; width = "{{= max(0,boxWidth-20)}}"; height = 9px; fontSize = 6.1px; color = "{{= vars.d_muted}}" }
-                      icon (src = "{{= local.expanded ? 'arrow-up' : 'chevron-down'}}") { position = absolute; right = 3px; y = 7.5px; width = 8px; height = 8px; color = "{{= vars.d_muted}}" }
-                    }
-                    column (if = "local.expanded", style = "nc-controls") { padding = "3px 0px 1px 0px"; gap = 8px
-                      slider "{{i18n.field.atmosphere.mysticFog.groundFog}}" (id = "atmosphere.mysticFog.groundFog", bind = "atmosphere.mysticFog.groundFog", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticFog.groundFog}}")
-                      slider "{{i18n.field.atmosphere.mysticFog.fogHeight}}" (id = "atmosphere.mysticFog.fogHeight", if = "{{= atmosphere.mysticFog.groundFog>0}}", bind = "atmosphere.mysticFog.fogHeight", min = "0.5", max = "6", step = "0.5", tooltip = "{{i18n.desc.atmosphere.mysticFog.fogHeight}}")
-                      slider "{{i18n.field.atmosphere.mysticFog.fogTendrils}}" (id = "atmosphere.mysticFog.fogTendrils", if = "{{= atmosphere.mysticFog.groundFog>0}}", bind = "atmosphere.mysticFog.fogTendrils", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticFog.fogTendrils}}")
-                      color "{{i18n.field.atmosphere.mysticFog.fogColor}}" (id = "atmosphere.mysticFog.fogColor", bind = "atmosphere.mysticFog.fogColor", tooltip = "{{i18n.desc.atmosphere.mysticFog.fogColor}}")
-                    }
-                  }
-                  panel (id = "atmo.mysticWorld", if = "atmosphere.mode=mystic", scope = "atmo.mysticWorld", selection-state = "expanded", style = "nc-sub") {
-                    button (id = "atmo.head.mysticWorld", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", tooltip = "{{i18n.group.atmosphere.mysticWorld.desc}}") { width = 100%; height = 24px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; background = #00000000
-                      text "{{i18n.group.atmosphere.mysticWorld.title}}" { position = absolute; x = 2px; y = 1px; width = "{{= max(0,boxWidth-20)}}"; height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
-                      text "{{i18n.group.atmosphere.mysticWorld.desc}}" { position = absolute; x = 2px; y = 13px; width = "{{= max(0,boxWidth-20)}}"; height = 9px; fontSize = 6.1px; color = "{{= vars.d_muted}}" }
-                      icon (src = "{{= local.expanded ? 'arrow-up' : 'chevron-down'}}") { position = absolute; right = 3px; y = 7.5px; width = 8px; height = 8px; color = "{{= vars.d_muted}}" }
-                    }
-                    column (if = "local.expanded", style = "nc-controls") { padding = "3px 0px 1px 0px"; gap = 8px
-                      toggle "{{i18n.field.atmosphere.mysticWorld.alwaysNight}}" (id = "atmosphere.mysticWorld.alwaysNight", bind = "atmosphere.mysticWorld.alwaysNight", tooltip = "{{i18n.desc.atmosphere.mysticWorld.alwaysNight}}", visual = "compact")
-                      slider "{{i18n.field.atmosphere.mysticWorld.moonlight}}" (id = "atmosphere.mysticWorld.moonlight", bind = "atmosphere.mysticWorld.moonlight", min = "0", max = "200", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticWorld.moonlight}}")
-                      slider "{{i18n.field.atmosphere.mysticWorld.coldShadows}}" (id = "atmosphere.mysticWorld.coldShadows", bind = "atmosphere.mysticWorld.coldShadows", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticWorld.coldShadows}}")
-                      slider "{{i18n.field.atmosphere.mysticWorld.blueNight}}" (id = "atmosphere.mysticWorld.blueNight", bind = "atmosphere.mysticWorld.blueNight", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticWorld.blueNight}}")
-                      slider "{{i18n.field.atmosphere.mysticWorld.wither}}" (id = "atmosphere.mysticWorld.wither", bind = "atmosphere.mysticWorld.wither", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticWorld.wither}}")
-                      slider "{{i18n.field.atmosphere.mysticWorld.wetness}}" (id = "atmosphere.mysticWorld.wetness", bind = "atmosphere.mysticWorld.wetness", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticWorld.wetness}}")
-                      slider "{{i18n.field.atmosphere.mysticWorld.puddles}}" (id = "atmosphere.mysticWorld.puddles", if = "{{= atmosphere.mysticWorld.wetness>0}}", bind = "atmosphere.mysticWorld.puddles", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticWorld.puddles}}")
-                      slider "{{i18n.field.atmosphere.mysticWorld.reflections}}" (id = "atmosphere.mysticWorld.reflections", bind = "atmosphere.mysticWorld.reflections", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticWorld.reflections}}")
-                    }
-                  }
-                  panel (id = "atmo.mysticLens", if = "atmosphere.mode=mystic", scope = "atmo.mysticLens", selection-state = "expanded", style = "nc-sub") {
-                    button (id = "atmo.head.mysticLens", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", tooltip = "{{i18n.group.atmosphere.mysticLens.desc}}") { width = 100%; height = 24px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; background = #00000000
-                      text "{{i18n.group.atmosphere.mysticLens.title}}" { position = absolute; x = 2px; y = 1px; width = "{{= max(0,boxWidth-20)}}"; height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
-                      text "{{i18n.group.atmosphere.mysticLens.desc}}" { position = absolute; x = 2px; y = 13px; width = "{{= max(0,boxWidth-20)}}"; height = 9px; fontSize = 6.1px; color = "{{= vars.d_muted}}" }
-                      icon (src = "{{= local.expanded ? 'arrow-up' : 'chevron-down'}}") { position = absolute; right = 3px; y = 7.5px; width = 8px; height = 8px; color = "{{= vars.d_muted}}" }
-                    }
-                    column (if = "local.expanded", style = "nc-controls") { padding = "3px 0px 1px 0px"; gap = 8px
-                      slider "{{i18n.field.atmosphere.mysticLens.bokeh}}" (id = "atmosphere.mysticLens.bokeh", bind = "atmosphere.mysticLens.bokeh", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticLens.bokeh}}")
-                      slider "{{i18n.field.atmosphere.mysticLens.grain}}" (id = "atmosphere.mysticLens.grain", bind = "atmosphere.mysticLens.grain", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticLens.grain}}")
-                    }
-                  }
-                  panel (id = "atmo.mysticLife", if = "atmosphere.mode=mystic", scope = "atmo.mysticLife", selection-state = "expanded", style = "nc-sub") {
-                    button (id = "atmo.head.mysticLife", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", tooltip = "{{i18n.group.atmosphere.mysticLife.desc}}") { width = 100%; height = 24px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; background = #00000000
-                      text "{{i18n.group.atmosphere.mysticLife.title}}" { position = absolute; x = 2px; y = 1px; width = "{{= max(0,boxWidth-20)}}"; height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
-                      text "{{i18n.group.atmosphere.mysticLife.desc}}" { position = absolute; x = 2px; y = 13px; width = "{{= max(0,boxWidth-20)}}"; height = 9px; fontSize = 6.1px; color = "{{= vars.d_muted}}" }
-                      icon (src = "{{= local.expanded ? 'arrow-up' : 'chevron-down'}}") { position = absolute; right = 3px; y = 7.5px; width = 8px; height = 8px; color = "{{= vars.d_muted}}" }
-                    }
-                    column (if = "local.expanded", style = "nc-controls") { padding = "3px 0px 1px 0px"; gap = 8px
-                      slider "{{i18n.field.atmosphere.mysticLife.bats}}" (id = "atmosphere.mysticLife.bats", bind = "atmosphere.mysticLife.bats", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticLife.bats}}")
-                      slider "{{i18n.field.atmosphere.mysticLife.batColony}}" (id = "atmosphere.mysticLife.batColony", bind = "atmosphere.mysticLife.batColony", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticLife.batColony}}")
-                      panel (id = "atmo.pair.mysticLife.wisps", scope = "atmo.pair.mysticLife.wisps") { width = 100%; layout = column; gap = 5px; padding = 0px
-                        panel { width = 100%; height = 22px; layout = absolute
-                          toggle "{{i18n.field.atmosphere.mysticLife.wisps}}" (id = "atmosphere.mysticLife.wisps", bind = "atmosphere.mysticLife.wisps", tooltip = "{{i18n.desc.atmosphere.mysticLife.wisps}}", visual = "compact") { position = absolute; x = 0px; y = 0px; width = "{{= max(0,boxWidth-34)}}"; height = 22px }
-                          button (id = "atmosphere.mysticLife.wispsColor.btn", action = "local-toggle:expanded", tooltip = "{{i18n.desc.atmosphere.mysticLife.wisps}}") { position = absolute; right = 2px; y = 2.5px; width = 28px; height = 17px; padding = 0px; borderRadius = 7px; borderWidth = .5px; borderColor = "{{= vars.d_border}}"; background = "{{= vars.d_well}}"
-                            color-swatch (id = "atmosphere.mysticLife.wispsColor.preview", bind = "atmosphere.mysticLife.wispsColor") { position = absolute; x = 2px; y = 2px; width = 24px; height = 13px; borderRadius = 5px }
-                          }
-                        }
-                        column (if = "local.expanded") { width = 100%; padding = "6px 7px"; gap = 5px; background = "{{= vars.d_well}}"; borderRadius = 8px; borderWidth = .5px; borderColor = "{{= vars.d_border}}"
-                          color-plane (id = "atmosphere.mysticLife.wispsColor.plane", bind = "atmosphere.mysticLife.wispsColor") { width = 100%; height = 56px; borderRadius = 6px; hoverScale = 1; pressScale = 1 }
-                          hue-strip (id = "atmosphere.mysticLife.wispsColor.hue", bind = "atmosphere.mysticLife.wispsColor") { width = 100%; height = 7px; borderRadius = 3.5px; hoverScale = 1; pressScale = 1 }
-                          input (id = "atmosphere.mysticLife.wispsColor.hex", bind = "atmosphere.mysticLife.wispsColor", format = "hex", maxlength = "9") { width = 100%; height = 20px; fontSize = 6.7px; borderRadius = 7px; background = "{{= vars.d_raised}}"; color = "{{= vars.d_text}}" }
-                        }
-                      }
-                      slider "{{i18n.field.atmosphere.mysticLife.wispCount}}" (id = "atmosphere.mysticLife.wispCount", if = "atmosphere.mysticLife.wisps", bind = "atmosphere.mysticLife.wispCount", min = "1", max = "4", step = "1", tooltip = "{{i18n.desc.atmosphere.mysticLife.wispCount}}")
-                      slider "{{i18n.field.atmosphere.mysticLife.webs}}" (id = "atmosphere.mysticLife.webs", bind = "atmosphere.mysticLife.webs", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticLife.webs}}")
-                      slider "{{i18n.field.atmosphere.mysticLife.ghosts}}" (id = "atmosphere.mysticLife.ghosts", bind = "atmosphere.mysticLife.ghosts", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticLife.ghosts}}")
-                    }
-                  }
-                  panel (id = "atmo.mysticWind", if = "atmosphere.mode=mystic", scope = "atmo.mysticWind", selection-state = "expanded", style = "nc-sub") {
-                    button (id = "atmo.head.mysticWind", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", tooltip = "{{i18n.group.atmosphere.mysticWind.desc}}") { width = 100%; height = 24px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; background = #00000000
-                      text "{{i18n.group.atmosphere.mysticWind.title}}" { position = absolute; x = 2px; y = 1px; width = "{{= max(0,boxWidth-20)}}"; height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
-                      text "{{i18n.group.atmosphere.mysticWind.desc}}" { position = absolute; x = 2px; y = 13px; width = "{{= max(0,boxWidth-20)}}"; height = 9px; fontSize = 6.1px; color = "{{= vars.d_muted}}" }
-                      icon (src = "{{= local.expanded ? 'arrow-up' : 'chevron-down'}}") { position = absolute; right = 3px; y = 7.5px; width = 8px; height = 8px; color = "{{= vars.d_muted}}" }
-                    }
-                    column (if = "local.expanded", style = "nc-controls") { padding = "3px 0px 1px 0px"; gap = 8px
-                      slider "{{i18n.field.atmosphere.mysticWind.gusts}}" (id = "atmosphere.mysticWind.gusts", bind = "atmosphere.mysticWind.gusts", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticWind.gusts}}")
-                      slider "{{i18n.field.atmosphere.mysticWind.skitter}}" (id = "atmosphere.mysticWind.skitter", bind = "atmosphere.mysticWind.skitter", min = "0", max = "100", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticWind.skitter}}")
-                      slider "{{i18n.field.atmosphere.mysticWind.leafSize}}" (id = "atmosphere.mysticWind.leafSize", bind = "atmosphere.mysticWind.leafSize", min = "50", max = "200", step = "5", tooltip = "{{i18n.desc.atmosphere.mysticWind.leafSize}}")
-                    }
-                  }
                 }
                 column (if = "module.id=optimization", style = "nc-controls") {
                   panel (style = "nc-sub") {
                     choice "{{i18n.field.optimization.profile}}" (id = "optimization.profile", bind = "optimization.profile", options = "lossless|performance|competitive|custom", option-labels = "{{i18n.choice.optimization.profile.lossless}}|{{i18n.choice.optimization.profile.performance}}|{{i18n.choice.optimization.profile.competitive}}|{{i18n.choice.optimization.profile.custom}}", tooltip = "{{i18n.desc.optimization.profile}}")
                     toggle "{{i18n.field.optimization.autoCompatibility}}" (id = "optimization.autoCompatibility", bind = "optimization.autoCompatibility", tooltip = "{{i18n.desc.optimization.autoCompatibility}}", visual = "compact")
+                    toggle "{{i18n.field.optimization.renderProfiler}}" (id = "optimization.renderProfiler", bind = "optimization.renderProfiler", tooltip = "{{i18n.desc.optimization.renderProfiler}}", visual = "compact")
                   }
                   panel (id = "opt.world", scope = "opt.world", selection-state = "expanded", style = "nc-sub") {
                     button (id = "opt.head.world", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", tooltip = "{{i18n.group.optimization.world.desc}}") { width = 100%; height = 24px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; background = #00000000
@@ -885,12 +789,17 @@ menu (id = "menu") {
                 }
                 column (if = "module.id=safeCtLeave", style = "nc-controls") {
                   panel (style = "nc-sub") {
+                    choice "{{i18n.field.safeCtLeave.mode}}" (id = "safeCtLeave.mode", bind = "safeCtLeave.mode", options = "bossbar|extended", option-labels = "{{i18n.choice.safeCtLeave.mode.bossbar}}|{{i18n.choice.safeCtLeave.mode.extended}}")
                     toggle "{{i18n.field.safeCtLeave.blockDisconnect}}" (id = "safeCtLeave.blockDisconnect", bind = "safeCtLeave.blockDisconnect", visual = "compact")
-                    toggle "{{i18n.field.safeCtLeave.blockWindowClose}}" (id = "safeCtLeave.blockWindowClose", bind = "safeCtLeave.blockWindowClose", visual = "compact")
                     toggle "{{i18n.field.safeCtLeave.blockCommands}}" (id = "safeCtLeave.blockCommands", bind = "safeCtLeave.blockCommands", visual = "compact")
+                    toggle "{{i18n.field.safeCtLeave.blockCommandsOutsideCombat}}" (id = "safeCtLeave.blockCommandsOutsideCombat", bind = "safeCtLeave.blockCommandsOutsideCombat", if = "safeCtLeave.mode=bossbar && safeCtLeave.blockCommands", visual = "compact")
+                  }
+                  panel (if = "safeCtLeave.mode=extended", style = "nc-sub") {
+                    toggle "{{i18n.field.safeCtLeave.confirmDisconnect}}" (id = "safeCtLeave.confirmDisconnect", bind = "safeCtLeave.confirmDisconnect", if = "safeCtLeave.blockDisconnect", visual = "compact")
+                    toggle "{{i18n.field.safeCtLeave.blockWindowClose}}" (id = "safeCtLeave.blockWindowClose", bind = "safeCtLeave.blockWindowClose", visual = "compact")
                     toggle "{{i18n.field.safeCtLeave.shiftBypass}}" (id = "safeCtLeave.shiftBypass", bind = "safeCtLeave.shiftBypass", visual = "compact")
                   }
-                  panel (style = "nc-sub") {
+                  panel (if = "safeCtLeave.mode=extended", style = "nc-sub") {
                     toggle "{{i18n.field.safeCtLeave.showBanner}}" (id = "safeCtLeave.showBanner", bind = "safeCtLeave.showBanner", visual = "compact")
                     toggle "{{i18n.field.safeCtLeave.detectPvpHits}}" (id = "safeCtLeave.detectPvpHits", bind = "safeCtLeave.detectPvpHits", visual = "compact")
                     slider "{{i18n.field.safeCtLeave.fallbackSeconds}}" (id = "safeCtLeave.fallbackSeconds", if = "safeCtLeave.detectPvpHits", bind = "safeCtLeave.fallbackSeconds", min = "5", max = "30", step = "1")
@@ -1134,6 +1043,21 @@ menu (id = "menu") {
                     slider "{{i18n.field.hwhelper.events.pollIntervalSeconds}}" (id = "hwhelper.events.pollIntervalSeconds", if = "hwhelper.events.enabled", bind = "hwhelper.events.pollIntervalSeconds", min = "10", max = "60", step = "5")
                   }
                   panel (style = "nc-sub") {
+                    text "{{i18n.hwhelper.group.previews}}" (style = "nc-section")
+                    toggle "{{i18n.field.hwhelper.esp.enabled}}" (id = "hwhelper.esp.enabled", bind = "hwhelper.esp.enabled", visual = "compact")
+                    toggle "{{i18n.field.hwhelper.esp.stun}}" (id = "hwhelper.esp.stun", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.stun", visual = "compact")
+                    toggle "{{i18n.field.hwhelper.esp.explosiveTrap}}" (id = "hwhelper.esp.explosiveTrap", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.explosiveTrap", visual = "compact")
+                    toggle "{{i18n.field.hwhelper.esp.trap}}" (id = "hwhelper.esp.trap", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.trap", visual = "compact")
+                    toggle "{{i18n.field.hwhelper.esp.snowball}}" (id = "hwhelper.esp.snowball", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.snowball", visual = "compact")
+                    toggle "{{i18n.field.hwhelper.esp.jakeLuminaire}}" (id = "hwhelper.esp.jakeLuminaire", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.jakeLuminaire", visual = "compact")
+                    toggle "{{i18n.field.hwhelper.esp.drillHelper}}" (id = "hwhelper.esp.drillHelper", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.drillHelper", visual = "compact")
+                    color "{{i18n.field.hwhelper.esp.idleColor}}" (id = "hwhelper.esp.idleColor", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.idleColor")
+                    color "{{i18n.field.hwhelper.esp.enemyColor}}" (id = "hwhelper.esp.enemyColor", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.enemyColor")
+                    color "{{i18n.field.hwhelper.esp.drillColor}}" (id = "hwhelper.esp.drillColor", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.drillColor")
+                    slider "{{i18n.field.hwhelper.esp.fillOpacity}}" (id = "hwhelper.esp.fillOpacity", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.fillOpacity", min = "0", max = ".45", step = ".01")
+                    slider "{{i18n.field.hwhelper.esp.lineWidth}}" (id = "hwhelper.esp.lineWidth", if = "hwhelper.esp.enabled", bind = "hwhelper.esp.lineWidth", min = ".8", max = "5", step = ".1")
+                  }
+                  panel (style = "nc-sub") {
                     text "{{i18n.hwhelper.group.timers}}" (style = "nc-section")
                     toggle "{{i18n.field.hwhelper.timers.enabled}}" (id = "hwhelper.timers.enabled", bind = "hwhelper.timers.enabled", visual = "compact")
                     toggle "{{i18n.field.hwhelper.timers.traps}}" (id = "hwhelper.timers.traps", if = "hwhelper.timers.enabled", bind = "hwhelper.timers.traps", visual = "compact")
@@ -1316,7 +1240,7 @@ menu (id = "menu") {
         position = absolute; x = 10px; y = 8px; width = "{{= vars.cos_stage_w}}"; height = "{{= boxWidth >= 310 ? max(0, boxHeight - 16) : 132}}"
         layout = absolute; background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = .6px; borderColor = "{{= vars.d_border}}"
         rect { position = absolute; x = 1px; y = 1px; width = "{{= max(0,boxWidth-2)}}"; height = "{{= max(0,boxHeight-2)}}"; radius = "{{= max(0,vars.r_card-1)}}"; fill = "{{= alphaColor(vars.d_text,.015)}}" }
-        text "{{= ui.cosmeticsTab=='weapons' ? cosmeticsWeaponSummary : cosmeticsCapeSummary}}" (id = "cosmetics-stage-status") { position = absolute; x = 9px; y = 9px; width = "{{= max(0, boxWidth - 60)}}"; height = 11px; fontSize = 6.2px; fontFamily = studio-sans-medium; color = "{{= vars.d_muted}}" }
+        text "{{= ui.cosmeticsTab=='weapons' ? cosmeticsWeaponSummary : ui.cosmeticsTab=='spheres' ? cosmeticsSpheresSummary : cosmeticsCapeSummary}}" (id = "cosmetics-stage-status") { position = absolute; x = 9px; y = 9px; width = "{{= max(0, boxWidth - 60)}}"; height = 11px; fontSize = 6.2px; fontFamily = studio-sans-medium; color = "{{= vars.d_muted}}" }
         button (id = "cosmetics-auto-btn", action = "cosmetics-auto", style = "nc-mini-icon", tooltip = "{{i18n.cosmetics.auto}}") { position = absolute; right = 29px; y = 6px; borderColor = "{{= previewAuto ? vars.d_accent : vars.d_border}}"; icon (src = "motion") { width = 9px; height = 9px; color = "{{= previewAuto ? vars.d_text : vars.d_muted}}" } }
         button (id = "cosmetics-reset-btn", action = "cosmetics-reset", style = "nc-mini-icon", tooltip = "{{i18n.cosmetics.reset}}") { position = absolute; right = 7px; y = 6px; icon (src = "reset") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" } }
         player-preview (id = "player-showcase") { position = absolute; x = 4px; y = 24px; width = "{{= max(0, boxWidth - 8)}}"; height = "{{= max(0, boxHeight - 58)}}" }
@@ -1332,6 +1256,7 @@ menu (id = "menu") {
           button "{{i18n.cosmetics.tab.capes}}" (id = "cosmetics-tab-capes", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:capes") { fontSize = 6.7px; background = "{{= ui.cosmeticsTab=='capes' ? vars.d_accent : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='capes' ? vars.d_on_accent : vars.d_muted}}" }
           button "{{i18n.cosmetics.tab.skins}}" (id = "cosmetics-tab-skins", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:skins") { fontSize = 6.7px; background = "{{= ui.cosmeticsTab=='skins' ? vars.d_accent : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='skins' ? vars.d_on_accent : vars.d_muted}}" }
           button "{{i18n.cosmetics.tab.weapons}}" (id = "cosmetics-tab-weapons", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:weapons") { fontSize = 6.7px; background = "{{= ui.cosmeticsTab=='weapons' ? vars.d_accent : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='weapons' ? vars.d_on_accent : vars.d_muted}}" }
+          button "{{i18n.cosmetics.tab.spheres}}" (id = "cosmetics-tab-spheres", if = "hwhelper.enabled", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:spheres") { fontSize = 6.7px; background = "{{= ui.cosmeticsTab=='spheres' ? vars.d_accent : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='spheres' ? vars.d_on_accent : vars.d_muted}}" }
         }
         row (if = "{{= cosmeticsError!='' || cosmeticsLoading}}") { width = 100%; height = 16px; padding = "0px 7px"; background = "{{= cosmeticsError!='' ? '#E5565624' : alphaColor(vars.d_accent,.12)}}"; borderRadius = "{{= vars.r_sm}}"; align = center
           text "{{= cosmeticsError!='' ? cosmeticsError : i18n.cosmetics.status.loading}}" { width = 100%; height = 10px; fontSize = 6.4px; color = "{{= cosmeticsError!='' ? (theme.mode=='light' ? '#DC2626' : '#E55656') : vars.d_text}}" }
@@ -1416,12 +1341,14 @@ menu (id = "menu") {
           text "{{i18n.cosmetics.weapon_materials_title}}" { height = 10px; fontSize = 6.7px; fontFamily = studio-sans-medium; color = "{{= vars.d_muted}}" }
           repeat (source = "cosmeticWeaponMaterials", as = "mat", key = "{{mat.id}}", style = "nc-cape-grid") {
             button (id = "weapon-mat-{{mat.id}}", style = "nc-cape-card", action = "cosmetics-weapon-material:{{mat.id}}") {
-              height = 24px
+              height = 36px
               borderColor = "{{= mat.selected ? vars.d_accent : vars.d_border}}"
               background = "{{= mat.selected ? (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.045) : theme.mode=='light' ? '#FFFFFF' : '#242429') : vars.d_raised}}"
-              rect { position = absolute; x = 5px; y = 5px; width = 14px; height = 14px; radius = "{{= vars.r_sm}}"; fill = "{{= mat.primary}}" }
-              rect { position = absolute; x = 12px; y = 12px; width = 7px; height = 7px; radius = 2px; fill = "{{= mat.secondary}}" }
-              text "{{mat.name}}" { position = absolute; x = 24px; y = 7px; width = "{{= max(0, boxWidth - 30)}}"; height = 10px; fontSize = 6.6px; fontFamily = studio-sans-medium; color = "{{= mat.selected ? vars.d_text : vars.d_muted}}" }
+              rect { position = absolute; x = 4px; y = 4px; width = 28px; height = 28px; radius = "{{= vars.r_sm}}"; fill = "{{= mat.selected ? alphaColor(vars.d_accent,.14) : vars.d_well}}" }
+              cape-preview (source = "{{mat.previewSource}}") { position = absolute; x = 5px; y = 5px; width = 26px; height = 26px }
+              text "{{mat.name}}" { position = absolute; x = 37px; y = 8px; width = "{{= max(0, boxWidth - 43)}}"; height = 10px; fontSize = 6.7px; fontFamily = studio-sans-medium; color = "{{= mat.selected ? vars.d_text : vars.d_muted}}" }
+              rect { position = absolute; x = 37px; y = 22px; width = 12px; height = 3.5px; radius = 1.75px; fill = "{{= mat.primary}}" }
+              rect { position = absolute; x = 51px; y = 22px; width = 8px; height = 3.5px; radius = 1.75px; fill = "{{= mat.secondary}}" }
             }
           }
           text "{{i18n.cosmetics.weapon_shapes_title}}" { height = 10px; fontSize = 6.7px; fontFamily = studio-sans-medium; color = "{{= vars.d_muted}}" }
@@ -1469,6 +1396,64 @@ menu (id = "menu") {
             row { width = 100%; height = 22px; layout = row; gap = 4px
               input (id = "cosmetics-weapon-path-input", bind = "ui.cosmeticsWeaponPathDraft", placeholder = "{{i18n.cosmetics.model_path_placeholder}}", maxlength = "512") { grow = 1; height = 22px; fontSize = 6.5px }
               button "{{i18n.ui.apply}}" (id = "cosmetics-weapon-path-btn", style = "nc-btn", action = "cosmetics-weapon-path") { grow = 0; height = 22px; padding = "0px 8px"; fontSize = 6.5px }
+            }
+          }
+        }
+
+        column (id = "cosmetics-spheres-pane", if = "{{= ui.cosmeticsTab=='spheres' && hwhelper.enabled}}") { width = 100%; height = 0px; grow = 1; layout = column; gap = 6px; padding = 0px; overflow = scroll; scrollbarWidth = 2px; scrollStep = 34px; scrollDuration = 180ms; animateEnter = true; enterOpacity = 0%; enterOffsetY = 3px; enterDuration = 160ms
+          panel (id = "cosmetics-spheres-header", style = "nc-card") { padding = "7px 9px"; gap = 5px
+            toggle "{{i18n.cosmetics.spheres_master}}" (id = "cosmetics.spheresEnabled", bind = "cosmetics.spheresEnabled", visual = "compact")
+            row { width = 100%; height = 20px; layout = row; gap = 5px
+              button "{{i18n.cosmetics.spheres_enable_all}}" (id = "cosmetics-spheres-enable-all", style = "nc-pill", action = "cosmetics-spheres-enable-all") { height = 20px; color = "{{= vars.d_text}}" }
+              button "{{i18n.cosmetics.spheres_disable_all}}" (id = "cosmetics-spheres-disable-all", style = "nc-pill", action = "cosmetics-spheres-disable-all") { height = 20px; color = "{{= vars.d_muted}}" }
+            }
+          }
+          text "{{i18n.cosmetics.spheres_list_title}}" { height = 10px; fontSize = 6.5px; fontFamily = studio-sans-medium; color = "{{= vars.d_muted}}" }
+          repeat (source = "cosmeticSpheres", as = "sphere", key = "{{sphere.id}}", style = "nc-cape-grid") {
+            panel (id = "sphere-wrap-{{sphere.id}}") {
+              width = 100%; height = 52px; layout = absolute; padding = 0px; animateLayout = false
+              button (id = "sphere-card-{{sphere.id}}", style = "nc-cape-card", action = "cosmetics-sphere-select:{{sphere.id}}", secondary-action = "cosmetics-sphere-toggle:{{sphere.id}}") {
+                position = absolute; x = 0px; y = 0px; width = 100%; height = 52px
+                borderColor = "{{= sphere.selected ? vars.d_accent : (sphere.enabled ? vars.d_border : alphaColor(vars.d_border,.55))}}"
+                background = "{{= sphere.selected ? (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.045) : theme.mode=='light' ? '#FFFFFF' : '#242429') : vars.d_raised}}"
+                rect { position = absolute; x = 4px; y = 5px; width = 38px; height = 42px; radius = "{{= vars.r_sm}}"; fill = "{{= sphere.selected ? alphaColor(vars.d_accent,.14) : vars.d_well}}" }
+                cape-preview (source = "{{sphere.previewSource}}") { position = absolute; x = 5px; y = 6px; width = 36px; height = 40px }
+                text "{{sphere.name}}" { position = absolute; x = 46px; y = 7px; width = "{{= max(0, boxWidth - 82)}}"; height = 11px; fontSize = 6.7px; fontFamily = studio-sans-medium; color = "{{= sphere.enabled ? vars.d_text : vars.d_muted}}" }
+                text "{{sphere.subtitle}}" { position = absolute; x = 46px; y = 21px; width = "{{= max(0, boxWidth - 52)}}"; height = 10px; fontSize = 5.4px; color = "{{= vars.d_muted}}" }
+                rect { position = absolute; x = 46px; y = 37px; width = 14px; height = 3.5px; radius = 1.75px; fill = "{{= sphere.primary}}" }
+                rect { position = absolute; x = 62px; y = 37px; width = 8px; height = 3.5px; radius = 1.75px; fill = "{{= sphere.secondary}}" }
+                rect (if = "sphere.custom") { position = absolute; x = 74px; y = 37px; width = 3.5px; height = 3.5px; radius = 1.75px; fill = "{{= vars.d_accent}}" }
+              }
+              button "{{= sphere.enabled ? i18n.cosmetics.sphere_on : i18n.cosmetics.sphere_off}}" (id = "sphere-toggle-{{sphere.id}}", action = "cosmetics-sphere-toggle:{{sphere.id}}") {
+                position = absolute; right = 5px; y = 5px; width = 28px; height = 14px; padding = 0px; textAlign = center
+                fontSize = 5.4px; fontFamily = studio-sans-medium; borderRadius = "{{= vars.r_sm}}"; borderWidth = .5px
+                borderColor = "{{= sphere.enabled ? vars.d_accent : vars.d_border}}"
+                background = "{{= sphere.enabled ? alphaColor(vars.d_accent,.18) : vars.d_well}}"
+                color = "{{= sphere.enabled ? vars.d_text : vars.d_muted}}"
+              }
+            }
+          }
+          panel (id = "cosmetics-sphere-options", style = "nc-card") { padding = "8px 9px"; gap = 6px
+            slider "{{i18n.cosmetics.sphere_scale}}" (id = "cosmetics.sphereScale", bind = "cosmetics.sphereScale", min = "0.4", max = "1.8", step = "0.05")
+            slider "{{i18n.cosmetics.sphere_glow}}" (id = "cosmetics.sphereGlow", bind = "cosmetics.sphereGlow", min = "0.0", max = "2.0", step = "0.05")
+            toggle "{{i18n.cosmetics.sphere_offhand_on_hand}}" (id = "cosmetics.sphereOffhandOnHand", bind = "cosmetics.sphereOffhandOnHand", visual = "compact")
+            toggle "{{i18n.cosmetics.sphere_hand_for_vanilla}}" (if = "cosmetics.sphereOffhandOnHand", id = "cosmetics.sphereHandForVanilla", bind = "cosmetics.sphereHandForVanilla", visual = "compact")
+            toggle "{{i18n.cosmetics.sphere_float_anim}}" (id = "cosmetics.sphereFloatAnim", bind = "cosmetics.sphereFloatAnim", visual = "compact")
+            toggle "{{i18n.cosmetics.sphere_first_person}}" (id = "cosmetics.sphereFirstPerson", bind = "cosmetics.sphereFirstPerson", visual = "compact")
+            toggle "{{i18n.cosmetics.sphere_third_person}}" (id = "cosmetics.sphereThirdPerson", bind = "cosmetics.sphereThirdPerson", visual = "compact")
+            toggle "{{i18n.cosmetics.sphere_inventory}}" (id = "cosmetics.sphereInventory", bind = "cosmetics.sphereInventory", visual = "compact")
+          }
+          panel (id = "cosmetics-custom-sphere-card", style = "nc-card") { padding = "8px 9px"; gap = 5px
+            row { width = 100%; height = 15px; layout = row; align = center; gap = 4px
+              text "{{i18n.cosmetics.custom_sphere_title}}" { grow = 1; height = 11px; fontSize = 6.7px; fontFamily = studio-sans-medium }
+              button "{{i18n.cosmetics.custom_sphere_reset}}" (if = "cosmeticsSelectedSphereCustom", id = "cosmetics-sphere-reset-btn", style = "nc-btn", action = "cosmetics-sphere-reset-model") { grow = 0; height = 17px; padding = "0px 6px"; fontSize = 5.9px; borderRadius = "{{= vars.r_sm}}" }
+              button "{{i18n.cosmetics.browse_model}}" (id = "cosmetics-sphere-browse-btn", style = "nc-btn nc-btn-primary", action = "cosmetics-sphere-browse") { grow = 0; height = 17px; padding = "0px 7px"; fontSize = 6px; borderRadius = "{{= vars.r_sm}}" }
+            }
+            text "{{cosmeticsSelectedSphereName}}" { height = 10px; fontSize = 6.6px; fontFamily = studio-sans-medium; color = "{{= vars.d_accent}}" }
+            text "{{i18n.cosmetics.custom_sphere_hint}}" (style = "nc-caption")
+            row { width = 100%; height = 22px; layout = row; gap = 4px
+              input (id = "cosmetics-sphere-path-input", bind = "ui.cosmeticsSpherePathDraft", placeholder = "{{i18n.cosmetics.model_path_placeholder}}", maxlength = "512") { grow = 1; height = 22px; fontSize = 6.5px }
+              button "{{i18n.ui.apply}}" (id = "cosmetics-sphere-path-btn", style = "nc-btn", action = "cosmetics-sphere-path") { grow = 0; height = 22px; padding = "0px 8px"; fontSize = 6.5px }
             }
           }
         }
@@ -1577,6 +1562,11 @@ menu (id = "menu") {
           button "{{= ev.canJoin ? i18n.hwEvents.join : '1.21'}}" (id = "hw-join-{{ev.id}}", style = "nc-btn", action = "hw-event-join:{{ev.id}}") { grow = 0; width = 62px; height = 22px; fontSize = 6.6px; borderWidth = "{{= ev.canJoin ? 0 : .55}}"; background = "{{= ev.canJoin ? vars.d_accent : (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.075) : theme.mode=='light' ? '#EFEFEC' : '#28282E')}}"; color = "{{= ev.canJoin ? vars.d_on_accent : vars.d_muted}}" }
         }
       }
+    }
+
+    panel (id = "music-page", if = "{{= page=='music'}}") {
+      position = absolute; x = 0px; y = 44px; width = 100%; height = "{{= max(0,boxHeight-44)}}"
+      layout = absolute; padding = 0px; background = #00000000; borderWidth = 0px
     }
 
     column (id = "settings-list", if = "{{= page=='settings' && ui.settingsSection=='appearance'}}", style = "nc-scroll") { gap = 10px

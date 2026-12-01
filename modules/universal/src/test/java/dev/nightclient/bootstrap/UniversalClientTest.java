@@ -15,10 +15,10 @@ final class UniversalClientTest {
   @Test
   void onlySelectedAdapterIsLoadedEvenWhenTheJarContainsUnsupportedBytecode() throws Exception {
     AdapterIndex.Adapter selected =
-        AdapterIndexTest.read(AdapterIndexTest.indexText()).select("1.20", 17);
+        AdapterIndexTest.read(AdapterIndexTest.indexText()).select("1.21.4", 21);
     String unusedName = "dev.nightclient.adapter.mc9_99_9.platform.ObsoleteClient";
     RecordingLoader loader = new RecordingLoader();
-    loader.classes.put(selected.entrypoint, initializer(selected.entrypoint, Opcodes.V17));
+    loader.classes.put(selected.entrypoint, initializer(selected.entrypoint, Opcodes.V21));
     loader.classes.put(unusedName, initializer(unusedName, 65535));
     System.clearProperty("nightclient.test.initialized");
     try {

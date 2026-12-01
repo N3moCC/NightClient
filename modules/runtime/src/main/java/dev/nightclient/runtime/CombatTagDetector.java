@@ -65,11 +65,30 @@ public final class CombatTagDetector {
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
   private static final Pattern PVP_BOSSBAR_PATTERN = Pattern.compile(
-      "(?:pvp|пвп)", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+      "(?U)\\b(?:pvp|пвп)\\b", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  private static final Pattern DUEL_BOSSBAR_PATTERN = Pattern.compile("(?U)\\bдуэль\\b");
+  private static final Pattern FINISHED_DUEL_BAR = Pattern.compile(
+      "(?U)\\bдуэль\\b.*\\b(?:заверш[её]на|окончена|отмен[её]на)\\b");
+  private static final Pattern NON_COMBAT_BOSS_BAR = Pattern.compile(
+      "(?U)\\b(?:арен(?:а|ы|е|у)|arena|лобби|lobby|очеред[ьи]|queue|наблюдени[ея]"
+          + "|наблюдател[ьяи]|spectat(?:or|ing)|реклама|advert(?:isement)?)\\b");
+  private static final Pattern INACTIVE_BOSS_BAR = Pattern.compile(
+      "(?U)\\b(?:pvp|пвп|дуэль)\\b[\\s:—–-]+(?:(?:has|is)\\s+)?(?:"
+          + "включ[её]н[оа]?|выключ[её]н[оа]?|отключ[её]н[оа]?|on|off|enabled|disabled"
+          + "|открыт[оа]?|заверш[её]н[оа]?|окончен[оа]?|отмен[её]н[оа]?|ended|over|cancelled|canceled"
+          + "|начн[её]тся|starts?\\s+in)\\b");
+  private static final Pattern ZERO_BOSS_BAR_TIME = Pattern.compile(
+      "(?U)\\b(?:00?:00|0+\\s*(?:сек(?:унд[аы]?)?|с|sec(?:onds?)?|s))\\b");
   private static final Pattern FIRST_INT = Pattern.compile("(\\d+)");
+  public static final CombatMatch DUEL_BOSS_BAR = new CombatMatch(true, -1);
+
+  private static final Pattern PVP_SAFE_COMMAND = Pattern.compile(
+      "^(?:hub|an|anarchy|grief|limbo|logout|lobby)(?:[-_]?\\d+)?$");
+  private static final Pattern HOLYWORLD_TRANSFER_COMMAND = Pattern.compile(
+      "^(?:lt|lite|lanarchy)(?:[-_]?\\d+)?$");
 
   private static final Pattern COMBAT_BLOCKED_CMD = Pattern.compile(
-      "^/(?:hub|an|grief|limbo|logout|lobby|рги|фт|пкшуа|дшьищ|дщпщге|дщиин)(?:[-_]?\\d+)?(?:\\s|$)",
+      "^/(?:hub|an|lt|grief|limbo|logout|lobby|рги|фт|де|пкшуа|дшьищ|дщпщге|дщиин)(?:[-_]?\\d+)?(?:\\s|$)",
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
   private static final String[] COMBAT_END_PHRASES = {
@@ -88,6 +107,10 @@ public final class CombatTagDetector {
       "вышел из боя",
       "вышли из режима боя",
       "вышел из режима боя",
+      "вы вышли из режима pvp",
+      "вы вышли из режима пвп",
+      "pvp окончено",
+      "пвп окончено",
       "бой окончен",
       "бой завершен",
       "бой завершён",
@@ -102,6 +125,8 @@ public final class CombatTagDetector {
   private static final String[] STRONG_CT_PHRASES = {
       "вы в бою",
       "вы в режиме боя",
+      "вы вошли в режим pvp",
+      "вы вошли в режим пвп",
       "режим боя",
       "до конца боя",
       "не выходите",
@@ -195,6 +220,7 @@ public final class CombatTagDetector {
       "kill",
       "anarchy",
       "an",
+      "lt",
       "grief",
       "limbo",
       "logout",
@@ -204,7 +230,7 @@ public final class CombatTagDetector {
       "bw"));
 
   private static final Pattern NUMBERED_REALM_CMD =
-      Pattern.compile("^(?:an|anarchy|grief|lobby|hub|limbo|logout|srv|server)(?:[-_]?\\d+)?$");
+      Pattern.compile("^(?:an|anarchy|lt|grief|lobby|hub|limbo|logout|srv|server)(?:[-_]?\\d+)?$");
 
   public static String stripFormatting(String raw) {
     if (raw == null || raw.isEmpty()) return "";
@@ -384,34 +410,71 @@ public final class CombatTagDetector {
   }
 
   public static CombatMatch parseBossBarText(String raw) {
-    CombatMatch std = parseCombatText(raw);
-    if (std.active) return std;
     String clean = stripFormatting(raw);
-    if (clean.isEmpty()) return CombatMatch.NONE;
-    String lower = clean.toLowerCase(Locale.ROOT);
-    if (OWN_MOD_PREFIX.matcher(lower).find()) return CombatMatch.NONE;
-    for (String ended : COMBAT_END_PHRASES) {
-      if (lower.contains(ended)) return CombatMatch.NONE;
-    }
-    for (String reject : FALSE_POSITIVE_WORDS) {
-      if (lower.contains(reject)) return CombatMatch.NONE;
-    }
-    if (lower.contains("арена") || lower.contains("arena")) return CombatMatch.NONE;
+    if (isNonCombatBossBar(clean.toLowerCase(Locale.ROOT))) return CombatMatch.NONE;
+    CombatMatch std = parseCombatText(clean);
+    if (std.active) return std;
     if (PVP_BOSSBAR_PATTERN.matcher(clean).find()) {
-      Matcher m = FIRST_INT.matcher(clean);
-      int sec = -1;
-      if (m.find()) {
-        try {
-          int v = Integer.parseInt(m.group(1));
-          if (v > 0 && v <= 300) sec = v;
-        } catch (NumberFormatException ignored) {
-        }
-      }
-      if (sec > 0 || !lower.contains("открыт")) {
-        return new CombatMatch(true, sec);
-      }
+      return pvpBossBarWithTime(clean, 300);
     }
     return CombatMatch.NONE;
+  }
+
+  public static CombatMatch parseLiveBossBar(String title) {
+    String clean = stripFormatting(title);
+    String lower = clean.toLowerCase(Locale.ROOT);
+    if (isNonCombatBossBar(lower)) return CombatMatch.NONE;
+    if (DUEL_BOSSBAR_PATTERN.matcher(lower).find()) return DUEL_BOSS_BAR;
+    return PVP_BOSSBAR_PATTERN.matcher(clean).find()
+        ? pvpBossBarWithTime(clean, Integer.MAX_VALUE) : CombatMatch.NONE;
+  }
+
+  private static boolean isNonCombatBossBar(String lower) {
+    if (lower.isEmpty() || OWN_MOD_PREFIX.matcher(lower).find()
+        || NON_COMBAT_BOSS_BAR.matcher(lower).find() || INACTIVE_BOSS_BAR.matcher(lower).find()
+        || FINISHED_DUEL_BAR.matcher(lower).find()
+        || ZERO_BOSS_BAR_TIME.matcher(lower).find()) {
+      return true;
+    }
+    for (String phrase : COMBAT_END_PHRASES) {
+      if (lower.contains(phrase)) return true;
+    }
+    for (String word : FALSE_POSITIVE_WORDS) {
+      if (containsBossBarWord(lower, word)) return true;
+    }
+    return false;
+  }
+
+  private static boolean containsBossBarWord(String text, String word) {
+    for (int at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length())) {
+      if ((at == 0 || !Character.isLetterOrDigit(text.charAt(at - 1)))
+          && (at + word.length() == text.length()
+              || !Character.isLetterOrDigit(text.charAt(at + word.length())))) return true;
+    }
+    return false;
+  }
+
+  private static CombatMatch pvpBossBarWithTime(String clean, int maxSeconds) {
+    Matcher number = FIRST_INT.matcher(clean);
+    if (number.find()) {
+      try {
+        int seconds = Integer.parseInt(number.group(1));
+        if (seconds > 0 && seconds <= maxSeconds) return new CombatMatch(true, seconds);
+      } catch (NumberFormatException ignored) {
+      }
+    }
+    return new CombatMatch(true, -1);
+  }
+
+  public static boolean isBossBarLeaveCommand(String raw) {
+    String command = normalizeLeaveCommand(raw);
+    return !command.isEmpty() && PVP_SAFE_COMMAND.matcher(leaveCommandName(command)).matches();
+  }
+
+  public static boolean isHolyWorldTransferCommand(String raw) {
+    String command = normalizeLeaveCommand(raw);
+    return !command.isEmpty()
+        && HOLYWORLD_TRANSFER_COMMAND.matcher(leaveCommandName(command)).matches();
   }
 
   public static boolean isBlockedLeaveCommand(String raw) {
@@ -421,14 +484,15 @@ public final class CombatTagDetector {
     String candidate = normalizeLeaveCommand(raw);
     if (!candidate.startsWith("/")) return false;
     if (COMBAT_BLOCKED_CMD.matcher(candidate).find()) return true;
-    String rest = candidate.substring(1).trim();
-    if (rest.isEmpty()) return false;
-    int sp = rest.indexOf(' ');
-    String cmd = (sp < 0 ? rest : rest.substring(0, sp)).toLowerCase(Locale.ROOT);
-    int colon = cmd.indexOf(':');
-    if (colon >= 0 && colon + 1 < cmd.length()) {
-      cmd = cmd.substring(colon + 1);
-    }
+    String cmd = leaveCommandName(candidate);
     return BLOCKED_COMMANDS.contains(cmd) || NUMBERED_REALM_CMD.matcher(cmd).matches();
+  }
+
+  private static String leaveCommandName(String command) {
+    int end = 1;
+    while (end < command.length() && !Character.isWhitespace(command.charAt(end))) end++;
+    String name = command.substring(1, end).toLowerCase(Locale.ROOT);
+    int colon = name.indexOf(':');
+    return colon < 0 ? name : name.substring(colon + 1);
   }
 }

@@ -8,4 +8,5 @@ import org.spongepowered.asm.mixin.gen.Accessor;
 public interface OptPoseNormalAccessor {
   @Accessor("trustedNormals")
   boolean nightclient$hasTrustedNormals();
+  @@SET_TRUSTED_NORMALS@@
 }

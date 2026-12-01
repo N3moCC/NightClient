@@ -88,17 +88,6 @@ float botanicalLeaf(vec2 p, float species) {
     return min(botanicalLeafBlade(p, species), botanicalLeafStem(p) - 0.026);
 }
 
-float witheredLeafBlade(vec2 p, float species, float seed) {
-    float distance = botanicalLeafBlade(p, species);
-    vec2 bite = vec2(seed < 0.5 ? -0.48 : 0.48, fract(seed * 7.9) - 0.50);
-    if (seed > 0.60) distance = max(distance, (0.075 + 0.13 * seed) - length(p - bite));
-    return distance;
-}
-
-float witheredLeaf(vec2 p, float species, float seed) {
-    return min(witheredLeafBlade(p, species, seed), botanicalLeafStem(p) - 0.026);
-}
-
 float botanicalGroundCoverage(float blade, float stem, float pixel) {
     float stemCoverage = spriteMask(stem - 0.026, pixel) - spriteMask(stem + 0.026, pixel);
     return max(spriteMask(blade, pixel), stemCoverage);
@@ -121,11 +110,4 @@ vec3 autumnLeafPalette(float seed) {
     if (seed < 0.70) return vec3(0.88, 0.62, 0.25);
     if (seed < 0.85) return vec3(0.68, 0.59, 0.28);
     return vec3(0.53, 0.34, 0.17);
-}
-
-vec3 witheredLeafPalette(float seed) {
-    if (seed < 0.31) return vec3(0.41, 0.28, 0.19);
-    if (seed < 0.69) return vec3(0.59, 0.33, 0.19);
-    if (seed < 0.87) return vec3(0.62, 0.49, 0.28);
-    return vec3(0.28, 0.21, 0.18);
 }

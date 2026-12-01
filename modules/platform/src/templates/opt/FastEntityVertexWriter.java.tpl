@@ -5,6 +5,10 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 
 public interface FastEntityVertexWriter {
+  default boolean nightclient$emitGuiTexturedQuads(float[] triangles, float depth, boolean analytic) {
+    return false;
+  }
+
   boolean nightclient$emitFlatCube(
       float[] flatQuads,
       Matrix4f pose,

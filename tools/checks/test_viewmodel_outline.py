@@ -50,7 +50,7 @@ class ViewmodelOutlineContract(unittest.TestCase):
       capture_output=True,text=True)
     self.assertEqual(0,result.returncode,result.stdout+result.stderr)
  def test_every_backend_uses_bounded_images_without_readback(self):
-  for version in ('1.20','1.21.5','1.21.6','1.21.11','26.1','26.2','26.3'):
+  for version in ('1.21.4','1.21.5','1.21.6','1.21.11','26.1','26.2','26.3'):
    source=outline_source(version)
    self.assertNotRegex(source,r'@@[A-Z_]+@@')
    self.assertNotIn('copyTextureToBuffer',source)

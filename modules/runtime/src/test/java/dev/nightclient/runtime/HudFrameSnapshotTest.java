@@ -179,6 +179,12 @@ class HudFrameSnapshotTest {
     platform.hasCooldowns = false;
     ClientRuntime runtime = runtime(platform);
     try {
+      runtime.settings().armor.enabled = false;
+      runtime.settings().food.enabled = false;
+      runtime.settings().minimap.enabled = false;
+      runtime.settings().playerHealth.enabled = false;
+      runtime.settings().playerPing.enabled = false;
+      runtime.settings().safeCtLeave.enabled = false;
       runtime.settings().menu.animationSpeed = 1000000f;
       runtime.changed();
       platform.reset();

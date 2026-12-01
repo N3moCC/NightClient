@@ -1,6 +1,7 @@
 package dev.nightclient.platform;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -40,12 +41,26 @@ public final class MapTextureBackend {
         int cursorX = ICON_ATLAS_PAD;
         int cursorY = ICON_ATLAS_PAD;
         int shelfHeight;
-        boolean dirty;
+        int dirtyLeft = ICON_ATLAS_SIZE, dirtyTop = ICON_ATLAS_SIZE, dirtyRight, dirtyBottom;
         long verifiedFrame = -1L;
 
         AtlasPage(DynamicTexture texture, @@IDENTIFIER@@ id) {
             this.texture = texture;
             this.id = id;
+        }
+
+        void markDirty(int x, int y, int width, int height) {
+            dirtyLeft = Math.min(dirtyLeft, x);
+            dirtyTop = Math.min(dirtyTop, y);
+            dirtyRight = Math.max(dirtyRight, x + width);
+            dirtyBottom = Math.max(dirtyBottom, y + height);
+        }
+
+        void clearDirty() {
+            dirtyLeft = ICON_ATLAS_SIZE;
+            dirtyTop = ICON_ATLAS_SIZE;
+            dirtyRight = 0;
+            dirtyBottom = 0;
         }
     }
 
@@ -205,7 +220,7 @@ public final class MapTextureBackend {
                     image.setPixel(slotX + x, dy, pixels[row + x]);
                 }
             }
-            page.dirty = true;
+            page.markDirty(slotX, slotY, width, height);
         }
         float inv = 1.0f / (float) ICON_ATLAS_SIZE;
         IconSlot slot = new IconSlot(page.texture, slotX * inv, slotY * inv, (slotX + width) * inv, (slotY + height) * inv);
@@ -216,10 +231,25 @@ public final class MapTextureBackend {
     public static void flushIconAtlas() {
         for (int i = 0; i < ICON_ATLAS_PAGES.size(); i++) {
             AtlasPage page = ICON_ATLAS_PAGES.get(i);
-            if (page.dirty) {
-                page.dirty = false;
-                try { page.texture.upload(); } catch (Throwable ignored) {}
+            int x = page.dirtyLeft;
+            int y = page.dirtyTop;
+            int width = page.dirtyRight - x;
+            int height = page.dirtyBottom - y;
+            if (width <= 0 || height <= 0) continue;
+            NativeImage image = page.texture.getPixels();
+            if (image == null) continue;
+            if ((long) width * height < (ICON_ATLAS_SIZE * ICON_ATLAS_SIZE) / 2) {
+                try {
+                    @@MAP_ICON_ATLAS_UPLOAD@@
+                    page.clearDirty();
+                    continue;
+                } catch (RuntimeException ignored) {
+                }
             }
+            try {
+                page.texture.upload();
+                page.clearDirty();
+            } catch (RuntimeException ignored) {}
         }
     }
 
@@ -250,7 +280,7 @@ public final class MapTextureBackend {
         Minecraft.getInstance().getTextureManager().register(id, texture);
         AtlasPage page = new AtlasPage(texture, id);
         page.verifiedFrame = frameSerial;
-        page.dirty = true;
+        page.markDirty(0, 0, ICON_ATLAS_SIZE, ICON_ATLAS_SIZE);
         ICON_ATLAS_PAGES.add(page);
         return page;
     }

@@ -7,9 +7,6 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 public final class HitboxRibbonGizmo implements Gizmo {
-    public interface OverlayEmitter {
-        void emit(WorldRibbon.Quads quads);
-    }
     private static final boolean BACKFACE_CULLED = detectBackfaceCulled();
     private static final double[] PROJ_SCRATCH = new double[5];
     private static final QuadSink SINK = new QuadSink();
@@ -57,9 +54,7 @@ public final class HitboxRibbonGizmo implements Gizmo {
     private final int color,fill;
     private final float width;
     private final Vec3 eye,end;
-    private final OverlayEmitter overlay;
-    public HitboxRibbonGizmo(AABB box,WorldRibbon.View view,boolean stroke,int color,int fill,float width,Vec3 eye,Vec3 end){this.box=box;this.view=view;this.stroke=stroke;this.color=color;this.fill=fill;this.width=width;this.eye=eye;this.end=end;this.overlay=null;}
-    public HitboxRibbonGizmo(OverlayEmitter overlay){this.box=null;this.view=null;this.stroke=false;this.color=0;this.fill=0;this.width=1f;this.eye=null;this.end=null;this.overlay=overlay;}
+    public HitboxRibbonGizmo(AABB box,WorldRibbon.View view,boolean stroke,int color,int fill,float width,Vec3 eye,Vec3 end){this.box=box;this.view=view;this.stroke=stroke;this.color=color;this.fill=fill;this.width=width;this.eye=eye;this.end=end;}
 
     private static boolean isBoxVisible(WorldRibbon.View view, AABB box, Vec3 eye, Vec3 end, float width) {
         double minX = box.minX, minY = box.minY, minZ = box.minZ;
@@ -120,11 +115,6 @@ public final class HitboxRibbonGizmo implements Gizmo {
         SINK.opacity=opacity;
         SINK.fullOpacity=opacity>=1.0f;
         try{
-            if(overlay!=null){
-                SINK.doubleSided=BACKFACE_CULLED;
-                overlay.emit(SINK);
-                return;
-            }
             boolean drawFill=(fill>>>24)!=0;
             boolean drawStroke=stroke&&(color>>>24)!=0;
             if((!drawFill&&!drawStroke)||box==null)return;

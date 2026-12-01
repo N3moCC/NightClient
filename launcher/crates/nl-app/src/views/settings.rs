@@ -1,8 +1,8 @@
-use crate::app::{App, Message, Page};
+use crate::app::{App, Message};
 use crate::icons::{
     SVG_ALERT, SVG_CHECK, SVG_CHEVRON_DOWN, SVG_CODE, SVG_COFFEE, SVG_CPU, SVG_DOWNLOAD,
-    SVG_EXTERNAL, SVG_FILE_TEXT, SVG_FOLDER, SVG_GLOBE, SVG_MONITOR, SVG_MOON, SVG_NIGHTCLIENT,
-    SVG_REFRESH, SVG_SETTINGS, SVG_SHADERS, SVG_SLIDERS, SVG_ZAP, icon_svg,
+    SVG_EXTERNAL, SVG_FILE_TEXT, SVG_FOLDER, SVG_GLOBE, SVG_IMAGE, SVG_MONITOR, SVG_MOON,
+    SVG_NIGHTCLIENT, SVG_REFRESH, SVG_SETTINGS, SVG_SHADERS, SVG_SLIDERS, SVG_ZAP, icon_svg,
 };
 use crate::theme::{FONT_MONO, Palette, TextExt, truncate_ellipsis};
 use crate::widgets::{subtle_row_divider, toggle_switch, vcenter};
@@ -57,7 +57,7 @@ pub fn view_settings(app: &App) -> Element<'_, Message> {
             .spacing(6)
             .align_y(Alignment::Center),
         ))
-        .on_press(Message::SelectPage(Page::Workspace))
+        .on_press(Message::SelectPage(app.last_non_settings_page))
         .style(p.secondary_button())
         .height(Length::Fixed(34.0))
         .padding(Padding::new(0.0).left(12.0).right(14.0)),
@@ -131,6 +131,19 @@ pub fn view_settings(app: &App) -> Element<'_, Message> {
         p,
     );
 
+    let home_bg_row = setting_row(
+        SVG_IMAGE,
+        app.tr("settings.home_animated_bg"),
+        Some((app.tr("settings.home_animated_bg_desc").to_string(), false)),
+        toggle_switch(
+            app.config.home_animated_background,
+            false,
+            Message::ToggleHomeAnimatedBackground(!app.config.home_animated_background),
+            p,
+        ),
+        p,
+    );
+
     let minimize_row = setting_row(
         SVG_MONITOR,
         app.tr("settings.minimize"),
@@ -139,6 +152,19 @@ pub fn view_settings(app: &App) -> Element<'_, Message> {
             app.config.minimize_on_launch,
             false,
             Message::ToggleMinimizeOnLaunch(!app.config.minimize_on_launch),
+            p,
+        ),
+        p,
+    );
+
+    let discord_rpc_row = setting_row(
+        SVG_NIGHTCLIENT,
+        app.tr("settings.discord_rpc"),
+        Some((app.tr("settings.discord_rpc_desc").to_string(), false)),
+        toggle_switch(
+            app.config.discord_rpc_enabled,
+            false,
+            Message::ToggleDiscordRpc(!app.config.discord_rpc_enabled),
             p,
         ),
         p,
@@ -203,7 +229,11 @@ pub fn view_settings(app: &App) -> Element<'_, Message> {
             subtle_row_divider(p),
             theme_row,
             subtle_row_divider(p),
+            home_bg_row,
+            subtle_row_divider(p),
             minimize_row,
+            subtle_row_divider(p),
+            discord_rpc_row,
             subtle_row_divider(p),
             data_row,
             subtle_row_divider(p),

@@ -36,6 +36,7 @@ public class FeatureSupportUiTest {
 
       FeatureSupport.configureForGameVersion("1.21.6");
       assertNotNull(catalog.control("optimization.vanillaHudCache"));
+      assertNotNull(catalog.control("optimization.hudCache"));
       assertNull(catalog.control("optimization.nativePboUploads"));
       assertNull(catalog.control("optimization.hologramTextCache"));
 
@@ -57,6 +58,7 @@ public class FeatureSupportUiTest {
       assertNotNull(catalog.control("optimization.retainedTerrainCache"));
       assertNotNull(catalog.control("optimization.staticBlockEntityBatching"));
       assertNotNull(catalog.control("optimization.staticEntityBatching"));
+      assertNotNull(catalog.control("optimization.vanillaHudCache"));
 
       FeatureSupport.configureForGameVersion("26.3");
       assertNull(catalog.control("optimization.nativeGpuInstancing"));
@@ -67,6 +69,7 @@ public class FeatureSupportUiTest {
       assertNotNull(catalog.control("optimization.staticEntityBatching"));
       assertNotNull(catalog.control("optimization.hologramTextCache"));
       assertNotNull(catalog.control("optimization.vanillaHudCache"));
+      assertNotNull(catalog.control("optimization.hudCache"));
       assertNotNull(catalog.control("optimization.scoreboardCache"));
     } finally {
       FeatureSupport.reset();

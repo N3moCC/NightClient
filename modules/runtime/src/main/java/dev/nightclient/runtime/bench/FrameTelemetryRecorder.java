@@ -227,7 +227,7 @@ public final class FrameTelemetryRecorder {
     if (n == 0) {
       return new Summary(
           scenarioId, modeLabel, 0, elapsedSec, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-          gcCount, gcTimeMs, allocMbPerSec, peakHeapMb, new long[0]);
+          gcCount, gcTimeMs, allocMbPerSec, peakHeapMb, 0, new long[0]);
     }
 
     long[] sorted = Arrays.copyOf(frameNanos, n);
@@ -298,6 +298,7 @@ public final class FrameTelemetryRecorder {
         gcTimeMs,
         allocMbPerSec,
         peakHeapMb,
+        gpuSamples,
         Arrays.copyOf(frameNanos, n));
   }
 
@@ -414,6 +415,7 @@ public final class FrameTelemetryRecorder {
     public final double avgCpuRenderMs;
     public final double avgCpuTickMs;
     public final double avgGpuMs;
+    public final int gpuSamples;
     public final double avgDrawCalls;
     public final double avgTriangles;
     public final double avgCulledEntities;
@@ -449,6 +451,7 @@ public final class FrameTelemetryRecorder {
         long gcPauseMs,
         double allocMbPerSec,
         double peakHeapMb,
+        int gpuSamples,
         long[] rawFrameNanos) {
       this.scenarioId = scenarioId;
       this.modeLabel = modeLabel;
@@ -466,6 +469,7 @@ public final class FrameTelemetryRecorder {
       this.avgCpuRenderMs = avgCpuRenderMs;
       this.avgCpuTickMs = avgCpuTickMs;
       this.avgGpuMs = avgGpuMs;
+      this.gpuSamples = gpuSamples;
       this.avgDrawCalls = avgDrawCalls;
       this.avgTriangles = avgTriangles;
       this.avgCulledEntities = avgCulledEntities;
@@ -496,6 +500,7 @@ public final class FrameTelemetryRecorder {
       field(sb, "avgCpuRenderMs", avgCpuRenderMs, true);
       field(sb, "avgCpuTickMs", avgCpuTickMs, true);
       field(sb, "avgGpuMs", avgGpuMs, true);
+      field(sb, "gpuSamples", gpuSamples, true);
       field(sb, "avgDrawCalls", avgDrawCalls, true);
       field(sb, "avgTriangles", avgTriangles, true);
       field(sb, "avgCulledEntities", avgCulledEntities, true);

@@ -36,6 +36,8 @@ class GameplayIdentityTest {
     });
     try {
       assertFalse(r.settings().target.enabled);
+      assertTrue(r.settings().protect.enabled);
+      r.settings().protect.enabled = false;
       assertSame(actual, r.localPlayer());
       r.settings().protect.enabled = true;
       r.settings().protect.hideNickname = true;
@@ -101,6 +103,7 @@ class GameplayIdentityTest {
       Settings s = r.settings();
       s.hud.enabled = s.inventory.enabled = s.tnt.enabled = s.crosshair.enabled = false;
       s.armor.enabled = s.potions.enabled = s.food.enabled = s.target.enabled = false;
+      s.minimap.enabled = s.playerHealth.enabled = s.playerPing.enabled = s.safeCtLeave.enabled = false;
       s.menu.animationSpeed = 1000000f;
       for (String name :
           new String[] {"scoreboard", "keystrokes", "coordinates", "ping", "fps"}) {

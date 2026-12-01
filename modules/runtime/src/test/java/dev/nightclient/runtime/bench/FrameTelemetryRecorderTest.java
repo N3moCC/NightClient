@@ -32,7 +32,7 @@ class FrameTelemetryRecorderTest {
       recorder.addCulledEntity();
       recorder.onRenderEnd();
       recorder.addTickNanos(100_000L);
-      recorder.onFrameEnd(1_000_000L);
+      recorder.onFrameEnd(i % 2 == 0 ? 1_000_000L : 0L);
     }
     FrameTelemetryRecorder.Summary summary = recorder.stop();
     assertEquals(50, summary.frameCount);
@@ -43,12 +43,14 @@ class FrameTelemetryRecorderTest {
     assertEquals(120.0, summary.avgTriangles, 1e-6);
     assertEquals(1.0, summary.avgCulledEntities, 1e-6);
     assertEquals(1.0, summary.avgGpuMs, 1e-6);
+    assertEquals(25, summary.gpuSamples);
 
     Path out = tempDir.resolve("summary.json");
     summary.writeJson(out, true);
     String json = Files.readString(out);
     assertTrue(json.contains("\"scenarioId\": \"S01\""));
     assertTrue(json.contains("\"low01PercentFps\""));
+    assertTrue(json.contains("\"gpuSamples\": 25"));
     assertTrue(json.contains("\"frameMs\": ["));
     assertTrue(Files.exists(jfr) && Files.size(jfr) > 0, "JFR recording should be written on JDK 17/21/25");
   }

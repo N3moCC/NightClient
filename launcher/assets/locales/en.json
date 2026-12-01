@@ -6,7 +6,7 @@
   },
   "strings": {
     "app.title": "NightClient",
-
+    "sidebar.home": "Home",
     "sidebar.filter_placeholder": "Filter…",
     "sidebar.sort.recent": "Recent",
     "sidebar.sort.name": "A–Z",
@@ -16,12 +16,11 @@
     "sidebar.account_none": "Sign in",
     "sidebar.account_microsoft": "Microsoft",
     "sidebar.account_offline": "Offline",
-
+    "home.welcome_title": "Welcome to NightClient",
     "empty.title": "No instances yet",
     "empty.subtitle": "Create a profile or import an existing .mrpack archive",
     "empty.import_mrpack": "Import .mrpack…",
     "empty.new_instance": "New instance",
-
     "header.mods_count": "{count} mods",
     "header.memory_gb": "{gb} GB",
     "header.play": "Play",
@@ -30,13 +29,11 @@
     "header.stop_elapsed": "Stop · {elapsed}",
     "header.stopping": "Stopping…",
     "header.force_kill": "Force kill",
-
     "nc.title": "NightClient Visuals",
     "nc.status.needs_upgrade": "Requires Fabric {required}+",
     "nc.action.upgrade_fabric": "Upgrade Fabric",
     "nc.shared_profile": "Shared profile",
     "nc.isolated_profile": "Isolated profile",
-
     "tab.mods": "Mods",
     "tab.packs": "Packs",
     "tab.shaders": "Shaders",
@@ -44,7 +41,6 @@
     "tab.screenshots": "Screenshots",
     "tab.console": "Console",
     "tab.options": "Options",
-
     "content.filter.mods": "Filter installed mods…",
     "content.filter.packs": "Filter resource packs…",
     "content.filter.shaders": "Filter shaders…",
@@ -60,7 +56,6 @@
     "content.empty.shaders": "No shaders installed",
     "content.empty.no_matches": "No matching files",
     "content.empty.hint": "Drop .jar, .zip, .mrpack or .nc files onto the window, or browse Modrinth",
-
     "browse.back": "Back",
     "browse.search_placeholder": "Search Modrinth…",
     "browse.search": "Search",
@@ -92,26 +87,22 @@
     "browse.detail.release": "Release",
     "browse.detail.beta": "Beta",
     "browse.detail.alpha": "Alpha",
-
     "themes.import": "Import .nc",
     "themes.shared_configs": "Shared NightClient config",
     "themes.sync_palette": "Sync launcher accent",
     "themes.active": "Active",
     "themes.apply": "Apply",
     "themes.empty": "No .nc themes found",
-
     "screenshots.open_folder": "Open folder",
     "screenshots.refresh": "Refresh",
     "screenshots.copy": "Copy",
     "screenshots.delete": "Delete",
     "screenshots.empty": "No screenshots yet",
     "screenshots.empty_hint": "Press F2 in Minecraft to capture screenshots into this instance",
-
     "console.filter_placeholder": "Filter log output…",
     "console.copy": "Copy",
     "console.clear": "Clear",
     "console.empty": "No log output yet",
-
     "options.loader_section": "Loader & Version",
     "options.loader": "Mod loader",
     "options.loader_version": "{loader} version",
@@ -137,7 +128,6 @@
     "options.clone": "Clone to version",
     "options.export": "Export .mrpack",
     "options.delete": "Delete instance",
-
     "settings.title": "Settings",
     "settings.subtitle": "Global defaults for language, storage, Java runtimes, and NightClient",
     "settings.done": "Done",
@@ -148,6 +138,8 @@
     "settings.theme_desc": "Switch between dark frosted graphite and light mode",
     "settings.theme.dark": "Dark",
     "settings.theme.light": "Light",
+    "settings.home_animated_bg": "Animated Home background",
+    "settings.home_animated_bg_desc": "Live 1080p 60 fps night cabin scene on the Home tab (pauses automatically while playing)",
     "settings.minimize": "Minimize on launch",
     "settings.minimize_desc": "Hide launcher window while the game starts",
     "settings.data_dir": "Data directory",
@@ -160,7 +152,6 @@
     "settings.shortcut.macos": "Applications shortcut",
     "settings.shortcut_desc.macos": "Add a shortcut in your Applications folder",
     "settings.install_shortcut": "Create shortcut",
-
     "settings.section.java": "Java & Memory",
     "settings.default_memory": "Default memory",
     "settings.default_memory_desc": "Heap limit for instances using Global memory",
@@ -169,7 +160,6 @@
     "settings.java_auto": "Automatic (recommended)",
     "settings.java_install": "Install Temurin",
     "settings.java_installing": "Installing {major}…",
-
     "settings.section.launch": "Launch & Hardware",
     "settings.perf_profile": "Performance profile",
     "settings.perf.smooth": "Smooth",
@@ -191,7 +181,6 @@
     "settings.gamemode_desc": "Wrap launch with gamemoderun",
     "settings.mangohud": "MangoHud",
     "settings.mangohud_desc": "Enable MangoHud performance overlay",
-
     "settings.section.nightclient": "NightClient & Network",
     "settings.channel": "Release channel",
     "settings.channel_desc": "GitHub Releases update stream (N3moCC/NightClient)",
@@ -206,7 +195,6 @@
     "settings.updates_install": "Update",
     "settings.proxy": "HTTP / SOCKS5 proxy",
     "settings.proxy_placeholder": "socks5://127.0.0.1:1080",
-
     "update.sidebar_banner": "Update v{version}",
     "update.modal.title": "Launcher Update",
     "update.modal.title_changelog": "Release Notes",
@@ -224,7 +212,6 @@
     "toast.update_up_to_date": "Launcher is up to date (v{version})",
     "toast.update_found": "Update v{version} available",
     "toast.update_offline": "Could not reach GitHub Releases",
-
     "account.local_placeholder": "Local username",
     "account.sign_in_microsoft": "Sign in with Microsoft",
     "account.device_code_btn": "Device code",
@@ -238,7 +225,6 @@
     "account.ms_modal.open": "Open",
     "account.ms_modal.copy": "Copy",
     "account.ms_modal.cancel": "Cancel",
-
     "modal.create.title": "New instance",
     "modal.create.name_placeholder": "{loader} {version} (optional)",
     "modal.create.version_filter": "Filter versions…",
@@ -250,17 +236,14 @@
     "modal.create.nc_label": "NightClient Visuals",
     "modal.create.import_mrpack": "Import .mrpack…",
     "modal.create.submit": "Create",
-
     "modal.rename.title": "Rename instance",
     "modal.rename.placeholder": "Instance name",
     "modal.rename.save": "Save",
-
     "modal.clone.title": "Clone to version",
     "modal.clone.from": "From {name} · {mc} / {loader}",
     "modal.clone.name_placeholder": "New instance name",
     "modal.clone.migrate_mods": "Migrate compatible Modrinth mods via SHA-1",
     "modal.clone.submit": "Clone",
-
     "modal.context.launch": "Play",
     "modal.context.open_folder": "Open folder",
     "modal.context.rename": "Rename",
@@ -268,17 +251,14 @@
     "modal.context.clone": "Clone to version",
     "modal.context.export": "Export .mrpack",
     "modal.context.delete": "Delete instance",
-
     "confirm.delete.title": "Confirm deletion",
     "confirm.delete.instance": "Delete instance \"{name}\" and all its files? This cannot be undone.",
     "confirm.delete.mod": "Remove \"{name}\" from this instance?",
     "confirm.delete.screenshot": "Delete screenshot \"{name}\"?",
     "confirm.delete.account": "Remove account \"{name}\" from launcher?",
     "confirm.delete.confirm": "Delete",
-
     "modal.cancel": "Cancel",
     "modal.close": "Close",
-
     "crash.title": "Game exited with error",
     "crash.upload_logs": "Upload to mclo.gs",
     "crash.fix.increase_ram": "Increase RAM to {mb} MB",
@@ -286,13 +266,12 @@
     "crash.fix.remove_dup_nc": "Remove duplicate NightClient JAR",
     "crash.fix.upgrade_fabric": "Upgrade Fabric Loader",
     "crash.fix.open_mods": "Open mods folder",
-
     "crash.oom.title": "Out of memory",
     "crash.oom.summary": "Minecraft ran out of allocated JVM heap memory",
     "crash.java.title": "Incompatible Java version",
     "crash.java.summary": "This Minecraft build requires a newer Java runtime",
     "crash.dup_nc.title": "Duplicate NightClient JAR",
-    "crash.dup_nc.summary": "Another NightClient JAR was found inside mods/ while launcher injection is enabled",
+    "crash.dup_nc.summary": "Multiple NightClient JARs were found inside mods/",
     "crash.fabric.title": "Outdated Fabric Loader",
     "crash.fabric.summary": "NightClient or installed mods require a newer Fabric Loader release",
     "crash.mod_conflict.title": "Mod compatibility error",
@@ -301,7 +280,6 @@
     "crash.opengl.summary": "OpenGL or Vulkan context creation failed on the selected GPU",
     "crash.unknown.title": "Unexpected exit (code {code})",
     "crash.unknown.summary": "Inspect the console log or share it via mclo.gs for diagnosis",
-
     "stage.resolving_manifest": "Resolving version manifest",
     "stage.resolving_loader": "Resolving {loader} metadata",
     "stage.verifying_client": "Verifying Minecraft client",
@@ -310,11 +288,9 @@
     "stage.preparing_java": "Preparing Java {major}",
     "stage.preparing_nightclient": "Preparing NightClient visuals",
     "stage.launching": "Launching Minecraft",
-
     "mem_warn.exceeds_total": "Allocated {alloc} MB exceeds 75% of system memory ({total} MB)",
     "mem_warn.leaves_low_os": "Leaves less than 2 GB for the operating system",
     "mem_warn.very_high": "High heap (>12 GB) can increase GC pause duration",
-
     "unit.gb": "GB",
     "unit.sec": "s",
     "unit.min": "m",
@@ -388,6 +364,13 @@
     "welcome.done_summary": "Created \"{name}\" and copied {files} files ({mb} MB).",
     "welcome.done_skipped_nc": "Skipped {count} older NightClient JAR(s) in mods/ to prevent duplicates.",
     "welcome.import_another": "Import another build",
-    "welcome.open_launcher": "Open launcher"
+    "welcome.open_launcher": "Open launcher",
+    "settings.discord_rpc": "Discord Rich Presence",
+    "settings.discord_rpc_desc": "Show launcher activity and GitHub/Discord buttons in Discord (yields to NightClient in-game)",
+    "rpc.browsing": "Browsing instances",
+    "rpc.configuring": "Configuring instance",
+    "rpc.in_settings": "In Settings",
+    "rpc.launching_mc": "Launching Minecraft",
+    "rpc.playing_mc": "Playing Minecraft"
   }
 }

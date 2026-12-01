@@ -5,6 +5,7 @@ import dev.nightclient.api.Colors;
 import dev.nightclient.api.Cooldown;
 import dev.nightclient.api.InventorySlot;
 import dev.nightclient.api.TntView;
+import dev.nightclient.config.BuildCapabilities;
 import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.Settings;
 import dev.nightclient.config.Theme;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,6 +30,8 @@ import java.util.Set;
 
 public final class SkinView {
   private dev.nightclient.renderer.ViewmodelGizmoRenderer viewmodelGizmoRenderer;
+  private final dev.nightclient.ui.music.MusicHudRenderer musicHudPreview =
+      new dev.nightclient.ui.music.MusicHudRenderer();
   private static final int MAX_FRAMES = 8192;
   private static final java.util.regex.Pattern ELEMENT_BIND = java.util.regex.Pattern.compile(
                                                    "[A-Za-z_][A-Za-z0-9_.-]*"),
@@ -64,6 +68,7 @@ public final class SkinView {
   private final Map<String, Object> ui;
   private final Map<String, ColorPickerModel> colorModels;
   private final Map<String, Motion> motion = new HashMap<String, Motion>();
+  private long motionRevision;
   private final Map<String, Map<String, Object>> localStates =
       new LinkedHashMap<String, Map<String, Object>>();
   private final Map<String, Masonry> masonry = new HashMap<String, Masonry>();
@@ -98,7 +103,8 @@ public final class SkinView {
   private boolean entrance, menuScope, paintingGhost, suppressMotion, standaloneWaypoint,
       waypointReturnList, standaloneAccount;
   private String lastSyncedCustomCape = "", lastSyncedCustomSkin = "",
-      lastSyncedCustomWeapon = "", lastSyncedCustomArmor = "";
+      lastSyncedCustomWeapon = "", lastSyncedCustomArmor = "",
+      lastSyncedCustomSphere = "", lastSyncedSelectedSphereId = "";
   private String renderScope = "";
   private String pressedKey = "";
   private long lastPolicyRevision = -1L;
@@ -159,6 +165,11 @@ public final class SkinView {
         && settings.hwhelper.events != null && settings.hwhelper.events.enabled;
   }
 
+  private boolean hwSpheresTabVisible() {
+    return !FeaturePolicy.isBlocked("hwhelper.spheres")
+        && settings.hwhelper != null && settings.hwhelper.enabled;
+  }
+
   private void syncPolicyRevision() {
     long rev = FeaturePolicy.revision();
     if (rev == lastPolicyRevision) return;
@@ -172,6 +183,9 @@ public final class SkinView {
     }
     if ("events".equals(page) && !hwEventsTabVisible()) {
       page = "player";
+    }
+    if ("music".equals(page) && (!BuildCapabilities.MUSIC_PLAYER || FeaturePolicy.isBlocked("musicPlayer"))) {
+      page = "all";
     }
     if (FeaturePolicy.isBlocked(selectedModule)) {
       List<UiCatalog.Module> mods = catalog.modules(false);
@@ -187,6 +201,9 @@ public final class SkinView {
   public void page(String page) {
     if ("waypoints".equals(page) && FeaturePolicy.isBlocked("waypoints")) page = "all";
     if ("events".equals(page) && !hwEventsTabVisible()) page = "player";
+    if ("music".equals(page) && (!BuildCapabilities.MUSIC_PLAYER || FeaturePolicy.isBlocked("musicPlayer"))) {
+      page = "all";
+    }
     boolean changed = !java.util.Objects.equals(this.page, page);
     this.page = page;
     if ("events".equals(page) && changed) actions.refreshHwEvents();
@@ -253,6 +270,7 @@ public final class SkinView {
   }
 
   public void openAccountManager(boolean standalone) {
+    if (!BuildCapabilities.ACCOUNT_SWITCHER || FeaturePolicy.isBlocked("accountSwitcher")) return;
     standaloneAccount = standalone;
     actions.clearAccountError();
     ui.put("accountManager", "list");
@@ -343,6 +361,7 @@ public final class SkinView {
 
   public void resetMotion() {
     motion.clear();
+    motionRevision++;
     sliderMotion.clear();
     menuFrameCache.clear();
     entrance = true;
@@ -381,6 +400,7 @@ public final class SkinView {
     hudFrameCache.clear();
     menuFrameCache.clear();
     motion.clear();
+    motionRevision++;
     sliderMotion.clear();
     scrollMotion.clear();
     scroll.clear();
@@ -449,6 +469,10 @@ public final class SkinView {
         settings.cosmetics == null || settings.cosmetics.customArmorPath == null
             ? ""
             : settings.cosmetics.customArmorPath);
+    ui.put("cosmeticsSpherePathDraft",
+        settings.cosmetics == null
+            ? ""
+            : settings.cosmetics.customSpherePath(settings.cosmetics.selectedSphere));
     ui.putAll(document.stateDefaults());
     if (savedSearch instanceof String && !((String) savedSearch).isEmpty())
       ui.put("search", savedSearch);
@@ -526,9 +550,15 @@ public final class SkinView {
   private final HudFrameCache menuFrameCache = new HudFrameCache();
   private int hudFrameCacheHits;
   private boolean hudFrameDynamic;
-  private SkinDocument hudScanDocument, menuHudDataDocument;
-  private long hudScanThemeGeneration = -1;
-  private boolean hudScanStatic, menuHudDataNeeded;
+  private static final Map<SkinDocument, HudAnalysis> HUD_ANALYSES = new java.util.WeakHashMap<>();
+  private HudAnalysis hudAnalysis;
+  private SkinDocument menuHudDataDocument;
+  private boolean menuHudDataNeeded;
+
+  private static final class HudAnalysis {
+    volatile Boolean cacheable;
+    final IdentityHashMap<SkinDocument.Node, SkinInputPlan> inputs = new IdentityHashMap<>();
+  }
   private int renderRootDepth;
   private final FastStringSet scratchActiveKeys = new FastStringSet(128);
   private final List<Frame> scratchRetiringFrames = new ArrayList<Frame>();
@@ -694,6 +724,10 @@ public final class SkinView {
           settings.cosmetics == null || settings.cosmetics.customArmorPath == null
               ? ""
               : settings.cosmetics.customArmorPath);
+      ui.put("cosmeticsSpherePathDraft",
+          settings.cosmetics == null
+              ? ""
+              : settings.cosmetics.customSpherePath(settings.cosmetics.selectedSphere));
     }
     if (settings.cosmetics != null) {
       lastSyncedCustomCape =
@@ -704,6 +738,10 @@ public final class SkinView {
           settings.cosmetics.customWeaponPath == null ? "" : settings.cosmetics.customWeaponPath;
       lastSyncedCustomArmor =
           settings.cosmetics.customArmorPath == null ? "" : settings.cosmetics.customArmorPath;
+      lastSyncedSelectedSphereId =
+          settings.cosmetics.selectedSphere == null ? "" : settings.cosmetics.selectedSphere;
+      lastSyncedCustomSphere =
+          settings.cosmetics.customSpherePath(lastSyncedSelectedSphereId);
     }
     for (Map.Entry<String, Object> e : document.stateDefaults().entrySet())
       if (!ui.containsKey(e.getKey())) ui.put(e.getKey(), e.getValue());
@@ -1043,12 +1081,35 @@ public final class SkinView {
   }
 
   private boolean cacheableHudDocument() {
-    if (hudScanDocument != document || hudScanThemeGeneration != themeGeneration) {
-      hudScanDocument = document;
-      hudScanThemeGeneration = themeGeneration;
-      hudScanStatic = HudFrameCache.cacheableDocument(document, this::componentFor);
+    HudAnalysis analysis = hudAnalysis();
+    Boolean cacheable = analysis.cacheable;
+    if (cacheable != null) return cacheable;
+    synchronized (analysis) {
+      if (analysis.cacheable == null) {
+        analysis.cacheable = HudFrameCache.cacheableDocument(document, this::componentFor);
+      }
+      return analysis.cacheable;
     }
-    return hudScanStatic;
+  }
+
+  private HudAnalysis hudAnalysis() {
+    if (hudAnalysis == null) {
+      synchronized (HUD_ANALYSES) {
+        hudAnalysis = HUD_ANALYSES.computeIfAbsent(document, ignored -> new HudAnalysis());
+      }
+    }
+    return hudAnalysis;
+  }
+
+  private SkinInputPlan hudInputs(SkinDocument.Node node) {
+    HudAnalysis analysis = hudAnalysis();
+    synchronized (analysis) {
+      SkinInputPlan cached = analysis.inputs.get(node);
+      if (cached != null) return cached;
+      SkinInputPlan compiled = SkinInputPlan.compile(node, document, this::componentFor);
+      if (analysis.inputs.size() < MAX_FRAMES) analysis.inputs.put(node, compiled);
+      return compiled;
+    }
   }
 
   private void updateCrosshairTargetProgress(boolean targetHit) {
@@ -1202,6 +1263,28 @@ public final class SkinView {
     return true;
   }
 
+  public void renderHudWidgets(
+      java.util.List<String> ids, Canvas canvas, int width, int height, double time,
+      boolean editor) {
+    if (ids == null || ids.isEmpty()) return;
+    syncPolicyRevision();
+    Frame root = prepareHud(canvas, width, height, time, editor);
+    if (root == null) {
+      for (String id : ids) {
+        if (!FeaturePolicy.isWidgetBlocked(id))
+          renderHudComponent(id, canvas, 0, 0, width, height, time);
+      }
+      return;
+    }
+    Bounds viewport = new Bounds(0, 0, width, height);
+    Canvas budget = new BudgetCanvas(canvas);
+    for (String id : ids) {
+      if (FeaturePolicy.isWidgetBlocked(id)) continue;
+      Frame widget = widgetFrame(root, id);
+      if (widget != null) paint(widget, budget, viewport, false, Transform.IDENTITY, viewport);
+    }
+  }
+
   public boolean renderHudEditor(Canvas canvas, int width, int height, double time) {
     Frame root = prepareHud(canvas, width, height, time, true);
     if (root == null) return false;
@@ -1268,6 +1351,7 @@ public final class SkinView {
     if ("ping".equals(id)) return settings.ping;
     if ("betterChat".equals(id)) return settings.betterChat;
     if ("minimap".equals(id)) return settings.minimap;
+    if ("music".equals(id)) return settings.music;
     return settings.fps;
   }
   private static Frame placementFrame(Frame frame, String target, String alias) {
@@ -1395,8 +1479,12 @@ public final class SkinView {
       }
     }
     java.util.Iterator<Map.Entry<String, Motion>> iterator = motion.entrySet().iterator();
-    while (iterator.hasNext())
-      if (time - iterator.next().getValue().lastSeen > 2) iterator.remove();
+    while (iterator.hasNext()) {
+      if (time - iterator.next().getValue().lastSeen > 2) {
+        iterator.remove();
+        motionRevision++;
+      }
+    }
     java.util.Iterator<ValueMotion> values = sliderMotion.values().iterator();
     while (values.hasNext())
       if (time - values.next().lastSeen > 2) values.remove();
@@ -1748,6 +1836,21 @@ public final class SkinView {
     SkinBindings.frameLazy(
         base, "cosmeticsArmorSummary", contextEpoch, () -> actions.cosmeticsArmorSummary());
     SkinBindings.frameLazy(
+        base, "cosmeticsSpheresSummary", contextEpoch, () -> actions.cosmeticsSpheresSummary());
+    SkinBindings.frameLazy(base, "cosmeticsSelectedSphereName", contextEpoch, () -> {
+      dev.nightclient.cosmetics.HwSpheres.Sphere sp = selectedSphereForUi();
+      return sp == null ? "" : sp.name(settings.language);
+    });
+    SkinBindings.frameLazy(base, "cosmeticsSelectedSphereCustom", contextEpoch, () -> {
+      dev.nightclient.cosmetics.HwSpheres.Sphere sp = selectedSphereForUi();
+      return sp != null && settings.cosmetics != null
+          && !settings.cosmetics.customSpherePath(sp.id).isEmpty();
+    });
+    SkinBindings.frameLazy(base, "cosmeticsSelectedSphereEnabled", contextEpoch, () -> {
+      dev.nightclient.cosmetics.HwSpheres.Sphere sp = selectedSphereForUi();
+      return sp != null && settings.cosmetics != null && settings.cosmetics.isSphereEnabled(sp.id);
+    });
+    SkinBindings.frameLazy(
         base, "cosmeticsLoading", contextEpoch, () -> actions.cosmeticsLoading());
     SkinBindings.frameLazy(base, "cosmeticsError", contextEpoch, () -> {
       String key = actions.cosmeticsErrorKey();
@@ -1910,6 +2013,13 @@ public final class SkinView {
     SkinBindings.frameLazy(base, "markersEmpty", contextEpoch, () -> markerRows().isEmpty());
     SkinBindings.frameLazy(base, "hwEventsEmpty", contextEpoch, () -> actions.hwEvents().isEmpty());
     SkinBindings.frameLazy(base, "hwEventsLoading", contextEpoch, () -> actions.hwEventsLoading());
+    SkinBindings.frameLazy(base, "musicTabVisible", contextEpoch,
+        () -> BuildCapabilities.MUSIC_PLAYER && !FeaturePolicy.isBlocked("musicPlayer")
+            && settings.music != null && settings.music.tabEnabled);
+    SkinBindings.frameLazy(base, "musicSidebarMiniVisible", contextEpoch,
+        () -> BuildCapabilities.MUSIC_PLAYER && !FeaturePolicy.isBlocked("musicPlayer")
+            && settings.music != null && settings.music.sidebarMiniPlayer
+            && actions.musicSnapshot().hasTrack());
     SkinBindings.frameLazy(base, "hwEventsSummary", contextEpoch, () -> {
       String summary = actions.hwEventsSummary();
       return summary == null || summary.isEmpty() ? tr("hwEvents.summary_default") : summary;
@@ -1982,11 +2092,28 @@ public final class SkinView {
       if ("armor".equals(String.valueOf(ui.get("cosmeticsTab")))) {
         ui.put("cosmeticsTab", "capes");
       }
+      if ("spheres".equals(String.valueOf(ui.get("cosmeticsTab"))) && !hwSpheresTabVisible()) {
+        ui.put("cosmeticsTab", "capes");
+        menuFrameCache.clear();
+      }
+      actions.setCosmeticsSpheresTabActive(
+          "cosmetics".equals(page) && hwSpheresTabVisible()
+              && "spheres".equals(String.valueOf(ui.get("cosmeticsTab"))));
       String armorPath =
           settings.cosmetics.customArmorPath == null ? "" : settings.cosmetics.customArmorPath;
       if (!armorPath.equals(lastSyncedCustomArmor)) {
         lastSyncedCustomArmor = armorPath;
         ui.put("cosmeticsArmorPathDraft", armorPath);
+      }
+      String selSphere = settings.cosmetics.selectedSphere == null
+          ? dev.nightclient.cosmetics.HwSpheres.DEFAULT_SELECTED
+          : settings.cosmetics.selectedSphere;
+      String spherePath = settings.cosmetics.customSpherePath(selSphere);
+      if (!selSphere.equals(lastSyncedSelectedSphereId)
+          || !spherePath.equals(lastSyncedCustomSphere)) {
+        lastSyncedSelectedSphereId = selSphere;
+        lastSyncedCustomSphere = spherePath;
+        ui.put("cosmeticsSpherePathDraft", spherePath);
       }
     }
     SkinBindings.set(values, "boxWidth", width);
@@ -2085,7 +2212,7 @@ public final class SkinView {
     long retention = retentionGeneration;
     boolean cacheComponent = cacheHudPass && "component".equals(node.tag);
     if (cacheComponent && !sourcePlan.inputCompiled) {
-      sourcePlan.inputs = SkinInputPlan.compile(node, document, this::componentFor);
+      sourcePlan.inputs = hudInputs(node);
       sourcePlan.inputCompiled = true;
     }
     if (cacheComponent) {
@@ -2162,10 +2289,11 @@ public final class SkinView {
       resolvedId = bindings.text(declaredId, context);
       if (document.hasIdStyle(resolvedId)) node = document.instance(node, resolvedId);
     }
-    if (FeaturePolicy.hasBlocked() && resolvedId != null && !resolvedId.isEmpty()) {
+    if (resolvedId != null && !resolvedId.isEmpty()) {
       if (!menuScope && FeaturePolicy.isWidgetBlocked(resolvedId)) return null;
       if ("nav-waypoints".equals(resolvedId) && FeaturePolicy.isBlocked("waypoints")) return null;
       if ("nav-events".equals(resolvedId) && FeaturePolicy.isBlocked("hwhelper.events")) return null;
+      if ("nav-music".equals(resolvedId) && FeaturePolicy.isBlocked("musicPlayer")) return null;
     }
     if (componentMountDepth < 16 && !"none".equals(node.attribute("visual", ""))
         && !"component".equals(node.tag) && !"menu".equals(node.tag) && !"hud".equals(node.tag)) {
@@ -2503,6 +2631,7 @@ public final class SkinView {
         || parentMotion.lastFlowChildren.isEmpty())
       return;
     List<Frame> prevList = parentMotion.lastFlowChildren;
+    if (sameLiveFlowChildren(frame.children, prevList)) return;
     Set<String> liveKeys = new HashSet<String>(frame.children.size() * 2 + 1);
     for (int i = 0, size = frame.children.size(); i < size; i++) {
       Frame c = frame.children.get(i);
@@ -2593,6 +2722,19 @@ public final class SkinView {
       frame.children.clear();
       frame.children.addAll(merged);
     }
+  }
+
+  private static boolean sameLiveFlowChildren(List<Frame> children, List<Frame> previous) {
+    int next = 0;
+    for (int i = 0, size = children.size(); i < size; i++) {
+      Frame child = children.get(i);
+      if (outOfFlow(child)) continue;
+      if (next == previous.size()) return false;
+      Frame old = previous.get(next++);
+      if (!Double.isNaN(child.retiredAt) || !Double.isNaN(old.retiredAt)
+          || !child.key.equals(old.key)) return false;
+    }
+    return next == previous.size();
   }
 
   private final class ComponentMemory {
@@ -3076,11 +3218,7 @@ public final class SkinView {
     if (!motionEnabled()) return target;
     dev.nightclient.config.MotionSettings recipe =
         themeResolver.theme(frame.node, settings.theme, "").motion;
-    Motion animation = motion.get(frame.key);
-    if (animation == null) {
-      animation = new Motion(time, renderScope);
-      motion.put(frame.key, animation);
-    }
+    Motion animation = motionFor(frame);
     if (animation.layoutWidth == null) animation.layoutWidth = new MotionTrack();
     float width = animation.layoutWidth.to(target, time,
         recipe.duration / Math.max(.1f, settings.menu.animationSpeed), recipe.easing,
@@ -3097,11 +3235,7 @@ public final class SkinView {
     if (frame.hudPlaced || !motionEnabled() || instantMotion()) return target;
     dev.nightclient.config.MotionSettings recipe =
         themeResolver.theme(frame.node, settings.theme, "").motion;
-    Motion animation = motion.get(frame.key);
-    if (animation == null) {
-      animation = new Motion(time, renderScope);
-      motion.put(frame.key, animation);
-    }
+    Motion animation = motionFor(frame);
     if (menuScope && isAutoHeight(frame) && isVerticalFlow(frame) && hasFlowSlotDescendant(frame)) {
       animation.layoutHeight.to(target, time, 0f, recipe.easing, true);
       animation.previousLayoutHeight = target;
@@ -3152,6 +3286,18 @@ public final class SkinView {
     return !suppressMotion && (entrance || !menuScope);
   }
 
+  private Motion motionFor(Frame frame) {
+    if (frame.animation != null && frame.motionRevision == motionRevision) return frame.animation;
+    Motion animation = motion.get(frame.key);
+    if (animation == null) {
+      animation = new Motion(time, renderScope);
+      motion.put(frame.key, animation);
+    }
+    frame.animation = animation;
+    frame.motionRevision = motionRevision;
+    return animation;
+  }
+
   private static boolean hasAction(Frame frame) {
     return frame.attributes.containsKey("action")
         || frame.attributes.containsKey("secondary-action")
@@ -3186,6 +3332,7 @@ public final class SkinView {
       };
 
   private float scrollOffset(Frame frame) {
+    if (scroll.isEmpty() && scrollMotion.isEmpty() && frame.scrollMax <= 0f) return 0f;
     Float stored = scroll.get(frame.key);
     MotionTrack track = scrollMotion.get(frame.key);
     if (stored == null && track == null && frame.scrollMax <= 0f) return 0f;
@@ -3387,19 +3534,30 @@ public final class SkinView {
     return plan;
   }
 
-  private Map<String, String> paintStyles(Frame frame, String state) {
-    if (state.isEmpty() && frame.presentation == null && frame.dimensionStyles.isEmpty())
+  private static final PaintStyleMap.Plan EMPTY_PAINT_STYLE =
+      new PaintStyleMap.Plan(Collections.<String, String>emptyMap());
+  private static final int BOUND_PAINT_STYLE = 8;
+
+  private PaintStyleMap.Plan paintStylePlan(PaintNodePlan plan, SkinDocument.Node node, int state) {
+    PaintStyleMap.Plan styles = plan.styles[state];
+    if (styles == null) {
+      styles = paintStylePlan(state == BOUND_PAINT_STYLE ? boundStyles(node)
+          : visualStyles(node, PAINT_STATES[state]));
+      plan.styles[state] = styles == null ? EMPTY_PAINT_STYLE : styles;
+    }
+    return styles == EMPTY_PAINT_STYLE ? null : styles;
+  }
+
+  private Map<String, String> paintStyles(Frame frame, PaintNodePlan plan, int state) {
+    if (state == 0 && frame.presentation == null && frame.dimensionStyles.isEmpty())
       return frame.style;
-    Map<String, String> node = state.isEmpty() && frame.presentation == null
-        ? boundStyles(frame.node)
-        : visualStyles(frame.node, state);
-    Map<String, String> presentation = frame.presentation == null
-        ? Collections.<String, String>emptyMap()
-        : visualStyles(frame.presentation, state);
-    if (node.isEmpty() && presentation.isEmpty()) return frame.style;
+    PaintStyleMap.Plan node = paintStylePlan(plan, frame.node,
+        state == 0 && frame.presentation == null ? BOUND_PAINT_STYLE : state);
+    PaintStyleMap.Plan presentation = frame.presentation == null ? null
+        : paintStylePlan(paintPlan(frame.presentation), frame.presentation, state);
+    if (node == null && presentation == null) return frame.style;
     if (frame.paintStyles == null) frame.paintStyles = new PaintStyleMap();
-    frame.paintStyles.reset(
-        frame.style, paintStylePlan(node), paintStylePlan(presentation), bindings, frame.context);
+    frame.paintStyles.reset(frame.style, node, presentation, bindings, frame.context);
     return frame.paintStyles;
   }
 
@@ -3437,7 +3595,7 @@ public final class SkinView {
         }
     }
     plan = new PaintNodePlan(
-        structural, dynamicMotion, motionOnly && !dynamicMotion && !dynamicMargins, plans);
+        node.tag, structural, dynamicMotion, motionOnly && !dynamicMotion && !dynamicMargins, plans);
     paintPlans.put(node, plan);
     return plan;
   }
@@ -3457,14 +3615,24 @@ public final class SkinView {
 
   private static final class PaintNodePlan {
     final boolean structural, dynamicMotion, motionOnly;
+    final boolean menu, panel, surface, leafControl, builtin, picker;
     final SkinDocument.ThemeBindingPlan[] bindingPlans;
+    final PaintStyleMap.Plan[] styles = new PaintStyleMap.Plan[BOUND_PAINT_STYLE + 1];
 
-    PaintNodePlan(boolean structural, boolean dynamicMotion, boolean motionOnly,
+    PaintNodePlan(String tag, boolean structural, boolean dynamicMotion, boolean motionOnly,
         SkinDocument.ThemeBindingPlan[] bindingPlans) {
       this.structural = structural;
       this.dynamicMotion = dynamicMotion;
       this.motionOnly = motionOnly;
       this.bindingPlans = bindingPlans;
+      menu = "menu".equals(tag);
+      panel = "panel".equals(tag);
+      surface = menu || panel || "box".equals(tag);
+      leafControl = "button".equals(tag) || "toggle".equals(tag) || "switch".equals(tag)
+          || "slider".equals(tag) || "choice".equals(tag) || "input".equals(tag)
+          || "color".equals(tag);
+      builtin = isHudTag(tag);
+      picker = pickerControl(tag);
     }
   }
 
@@ -3517,10 +3685,11 @@ public final class SkinView {
     boolean selected = selected(frame);
     if (physicallyPressed || selected) stateIndex |= 4;
     String state = PAINT_STATES[stateIndex];
-    PaintNodePlan paintPlan = paintPlan(frame.node);
+    PaintNodePlan paintPlan = frame.paintPlan;
+    if (paintPlan == null) frame.paintPlan = paintPlan = paintPlan(frame.node);
     boolean structural =
         !interactive && frame.presentation == null && frame.scrollMax == 0 && paintPlan.structural;
-    Map<String, String> visual = paintStyles(frame, state);
+    Map<String, String> visual = paintStyles(frame, paintPlan, stateIndex);
     boolean simpleTheme = frame.presentation == null
         && (structural && !paintPlan.dynamicMotion || !interactive && paintPlan.motionOnly);
     Theme theme = simpleTheme
@@ -3530,11 +3699,7 @@ public final class SkinView {
     if (frame.presentation != null)
       theme = resolvedTheme(frame.presentation, theme, state, visual, frame.context);
     String tag = frame.node.tag;
-    Motion animation = suppressMotion ? new Motion(time, renderScope) : motion.get(frame.key);
-    if (animation == null) {
-      animation = new Motion(time, renderScope);
-      motion.put(frame.key, animation);
-    }
+    Motion animation = suppressMotion ? new Motion(time, renderScope) : motionFor(frame);
     if (!paintingGhost && !suppressMotion) {
       animation.lastSeen = time;
       animation.lastFrame = frame;
@@ -3542,23 +3707,29 @@ public final class SkinView {
       animation.lastParentTransform = parentTransform;
       animation.retiredAt = Double.NaN;
       if (menuScope && isVerticalFlow(frame)) {
-        List<Frame> snapshot = new ArrayList<Frame>(frame.children.size());
-        for (int i = 0, size = frame.children.size(); i < size; i++) {
+        List<Frame> snapshot = animation.lastFlowChildren;
+        int size = frame.children.size();
+        if (snapshot == null && size != 0) {
+          snapshot = new ArrayList<Frame>(size);
+          animation.lastFlowChildren = snapshot;
+        }
+        if (snapshot != null) snapshot.clear();
+        for (int i = 0; i < size; i++) {
           Frame c = frame.children.get(i);
           if (!outOfFlow(c)) snapshot.add(c);
         }
-        animation.lastFlowChildren = snapshot;
       }
     }
     dev.nightclient.config.MotionSettings recipe = theme.motion;
     if (!menuScope && !suppressMotion && frame.parent != null)
       hudExitDuration = Math.max(hudExitDuration, recipe.exitDuration);
     boolean reduced = instantMotion() || suppressMotion;
+    boolean animate = motionEnabled();
     float speed = Math.max(.1f, settings.menu.animationSpeed), duration = recipe.duration / speed;
     float hover = animation.hover.to(isHovered ? 1 : 0, time, duration, recipe.easing, reduced),
           pressed =
               animation.press.to(physicallyPressed ? 1 : 0, time, duration, recipe.easing, reduced);
-    boolean enterActive = motionEnabled() && !paintingGhost && !reduced && recipe.enterDuration > 0;
+    boolean enterActive = animate && !paintingGhost && !reduced && recipe.enterDuration > 0;
     float enter = 1;
     if (enterActive) {
       float stagger = 0;
@@ -3573,53 +3744,50 @@ public final class SkinView {
     }
     if (enter < 1 || frame.layoutTransition || frame.horizontalReflow || frame.flowPositionReflow)
       hudFrameDynamic = true;
-    boolean leafControl = "button".equals(tag) || "toggle".equals(tag) || "switch".equals(tag)
-        || "slider".equals(tag) || "choice".equals(tag) || "input".equals(tag)
-        || "color".equals(tag);
+    boolean leafControl = paintPlan.leafControl;
     float scale = leafControl && !reduced
         ? 1 + hover * (recipe.hoverScale - 1) + pressed * (recipe.pressScale - 1)
         : 1;
-    if ("menu".equals(tag)) scale *= recipe.enterScale + (1 - recipe.enterScale) * enter;
+    if (paintPlan.menu) scale *= recipe.enterScale + (1 - recipe.enterScale) * enter;
     boolean enterGroup = "true".equals(visual.get("animate-enter"));
-    float alpha = leafControl || "menu".equals(tag) || "panel".equals(tag) || enterGroup
+    float alpha = leafControl || paintPlan.menu || paintPlan.panel || enterGroup
         ? recipe.enterOpacity + (1 - recipe.enterOpacity) * enter
         : 1;
     if (visual.containsKey("content-opacity") || animation.opacity != null) {
       if (animation.opacity == null) animation.opacity = new MotionTrack();
       alpha *= animation.opacity.to(clamp(number(visual, "content-opacity", 1), 0, 1), time,
-          duration, recipe.easing, reduced || !motionEnabled() || !recipe.value);
+          duration, recipe.easing, reduced || !animate || !recipe.value);
     }
     if (frame.flowSlotClip && frame.h <= 0.05f) return;
     if (Double.isNaN(frame.retiredAt) && frame.flowSlotClip) {
       alpha *= frame.flowPresence;
     }
-    float dx = !frame.flowSlotClip && (leafControl || "menu".equals(tag) || enterGroup)
+    boolean enterOffset = !frame.flowSlotClip && (leafControl || paintPlan.menu || enterGroup);
+    boolean instantLayout = reduced || frame.hudPlaced || !animate || !recipe.layout;
+    float dx = enterOffset
             ? recipe.enterOffsetX * (1 - enter)
             : 0,
-          dy = !frame.flowSlotClip && (leafControl || "menu".equals(tag) || enterGroup)
+          dy = enterOffset
             ? recipe.enterOffsetY * (1 - enter)
             : 0;
     float relativeX = frame.x - (frame.parent == null ? 0 : frame.parent.x),
           relativeY = frame.y - (frame.parent == null ? 0 : frame.parent.y);
     dx += animation.x.to(relativeX, time, duration, recipe.easing,
-              reduced || frame.hudPlaced || !motionEnabled() || !recipe.layout
+              instantLayout
                   || frame.parent != null && frame.parent.horizontalReflow
                   || frame.horizontalReflow
                       && (visual.containsKey("right") || number(visual, "anchor-x", 0) != 0))
         - relativeX;
     dy += animation.y.to(relativeY, time, duration, recipe.easing,
-              reduced || frame.hudPlaced || !motionEnabled() || !recipe.layout
-                  || frame.flowPositionReflow)
+              instantLayout || frame.flowPositionReflow)
         - relativeY;
     float sx = frame.w > 0 && !frame.widthAnimated ? scale
             * animation.width.to(frame.w, time, duration, recipe.easing,
-                reduced || frame.hudPlaced || !motionEnabled() || !recipe.layout
-                    || frame.horizontalReflow)
+                instantLayout || frame.horizontalReflow)
             / frame.w
                                                    : scale,
           sy = frame.h > 0 && !frame.heightAnimated ? scale
-            * animation.height.to(frame.h, time, duration, recipe.easing,
-                reduced || frame.hudPlaced || !motionEnabled() || !recipe.layout)
+            * animation.height.to(frame.h, time, duration, recipe.easing, instantLayout)
             / frame.h
                                                     : scale;
 
@@ -3645,27 +3813,29 @@ public final class SkinView {
     Bounds transformedBounds = frame.id != null ? new Bounds(tbx, tby, tbw, tbh) : null;
     if (frame.id != null) paintedBoxes.put(frame.id, transformedBounds);
     if (menuScope && frame.parent != null && !frame.children.isEmpty() && !frame.layoutTransition
-        && !"menu".equals(tag) && attr(frame, "dismiss-action", "").isEmpty()
-        && !containsOverlayOrActiveHit(frame)) {
+        && !paintPlan.menu) {
       float cullMargin = 24f;
-      if (tbw <= 0 || tbh <= 0 || tbx + tbw < physicalParentClip.x - cullMargin
+      if ((tbw <= 0 || tbh <= 0 || tbx + tbw < physicalParentClip.x - cullMargin
           || tby + tbh < physicalParentClip.y - cullMargin
           || tbx > physicalParentClip.x + physicalParentClip.w + cullMargin
-          || tby > physicalParentClip.y + physicalParentClip.h + cullMargin) {
+          || tby > physicalParentClip.y + physicalParentClip.h + cullMargin)
+          && !containsOverlayOrActiveHit(frame)) {
         if (!paintingGhost && !suppressMotion) keepSubtreeMotionAlive(frame);
         return;
       }
     }
-    String dismiss = attr(frame, "dismiss-action", "");
-    if (interactive && !dismiss.isEmpty()) {
-      if (transformedBounds == null) transformedBounds = new Bounds(tbx, tby, tbw, tbh);
-      Bounds popupBox = transformedBounds.intersect(physicalParentClip);
-      if (popupBox.w > 0 && popupBox.h > 0) popups.add(new Popup(frame, popupBox, dismiss));
+    if (interactive) {
+      String dismiss = attr(frame, "dismiss-action", "");
+      if (!dismiss.isEmpty()) {
+        if (transformedBounds == null) transformedBounds = new Bounds(tbx, tby, tbw, tbh);
+        Bounds popupBox = transformedBounds.intersect(physicalParentClip);
+        if (popupBox.w > 0 && popupBox.h > 0) popups.add(new Popup(frame, popupBox, dismiss));
+      }
     }
     boolean control = isControl(frame);
-    boolean surface = "panel".equals(tag) || "menu".equals(tag) || "box".equals(tag);
-    boolean blockingSurface = surface && !"menu".equals(tag) && !insideControl(frame);
-    boolean builtin = isHudTag(tag);
+    boolean surface = paintPlan.surface;
+    boolean blockingSurface = interactive && surface && !paintPlan.menu && !insideControl(frame);
+    boolean builtin = paintPlan.builtin;
     if (!builtin && frame.children.isEmpty()) {
       if (tbw <= 0 || tbh <= 0 || tbx + tbw <= physicalParentClip.x
           || tby + tbh <= physicalParentClip.y
@@ -3692,15 +3862,15 @@ public final class SkinView {
         theme.border = border;
         theme.accent = accent;
       }
-      if (menuScope && !"menu".equals(tag) && visual.containsKey("background-opacity")) {
+      if (menuScope && !paintPlan.menu && visual.containsKey("background-opacity")) {
         theme = theme.copy();
         theme.backgroundOpacity = clamp(theme.backgroundOpacity * settings.menu.opacity
                 * (settings.theme.backgroundOpacity / .94f),
             0, 1);
       }
       if (!"none".equals(attr(frame, "visual", "")) && !builtin
-          && ((control && !pickerControl(tag) && !"player-preview".equals(tag))
-              || "menu".equals(tag) || "box".equals(tag) || "panel".equals(tag)
+          && ((control && !paintPlan.picker && !"player-preview".equals(tag))
+              || surface
               || visual.containsKey("background") || visual.containsKey("background-color"))) {
         int background = color(first(visual, "background", "background-color"),
             control ? Colors.mix(theme.raised, theme.accent, selected ? .16f : hover * .065f)
@@ -4087,9 +4257,9 @@ public final class SkinView {
     } finally {
       if (clipsChildren) canvas.popClip();
     }
-    float barWidth = clamp(number(visual, "scrollbar-width", 3), 0, 12);
-    if (frame.scrollMax > 0 && barWidth > 0
-        && ("scroll".equals(overflow) || "auto".equals(overflow))) {
+    if (frame.scrollMax > 0 && ("scroll".equals(overflow) || "auto".equals(overflow))) {
+      float barWidth = clamp(number(visual, "scrollbar-width", 3), 0, 12);
+      if (barWidth <= 0) return;
       float[] bar = scrollbar(frame);
       float current = scrollOffset(frame);
       float bx = frame.x + frame.w - barWidth - 1,
@@ -4420,7 +4590,7 @@ public final class SkinView {
         || "crosshair".equals(tag) || "armor".equals(tag) || "potions".equals(tag)
         || "target".equals(tag) || "scoreboard".equals(tag) || "keystrokes".equals(tag)
         || "coordinates".equals(tag) || "ping".equals(tag) || "fps".equals(tag)
-        || "betterChat".equals(tag) || "minimap".equals(tag);
+        || "betterChat".equals(tag) || "minimap".equals(tag) || "music".equals(tag);
   }
 
   private void paintBuiltin(Frame frame, Canvas canvas, Theme theme) {
@@ -4435,6 +4605,10 @@ public final class SkinView {
     } else if ("minimap".equals(frame.node.tag) && (hudEditing || settings.minimap.enabled)) {
       float scale = Math.max(0.01f, frame.w / Math.max(72f, settings.minimap.size));
       actions.renderMinimap(canvas, frame.x, frame.y, frame.w, frame.h, scale, hudEditing);
+    } else if ("music".equals(frame.node.tag) && BuildCapabilities.MUSIC_PLAYER
+        && !FeaturePolicy.isBlocked("musicPlayer") && (hudEditing || settings.music.enabled)) {
+      double t = settings.theme != null && settings.theme.effects != null ? settings.theme.effects.time : 0.0;
+      musicHudPreview.renderPreview(canvas, settings, actions, frame.x, frame.y, frame.w, frame.h, t);
     }
   }
 
@@ -5252,6 +5426,21 @@ public final class SkinView {
       actions.setCosmeticsArmorTrigger(action.substring("cosmetics-armor-trigger:".length()));
     } else if (action.startsWith("cosmetics-armor-color:")) {
       actions.setCosmeticsArmorColor(parseHexColor(action.substring("cosmetics-armor-color:".length()), 0xff38bdf8));
+    } else if (action.startsWith("cosmetics-sphere-select:")) {
+      actions.selectCosmeticsSphere(action.substring("cosmetics-sphere-select:".length()));
+    } else if (action.startsWith("cosmetics-sphere-toggle:")) {
+      actions.toggleCosmeticsSphere(action.substring("cosmetics-sphere-toggle:".length()));
+    } else if ("cosmetics-spheres-enable-all".equals(action)) {
+      actions.enableAllCosmeticsSpheres();
+    } else if ("cosmetics-spheres-disable-all".equals(action)) {
+      actions.disableAllCosmeticsSpheres();
+    } else if ("cosmetics-sphere-browse".equals(action)) {
+      actions.browseCustomSphere();
+    } else if ("cosmetics-sphere-path".equals(action)) {
+      actions.applyCustomSpherePath(String.valueOf(ui.get("cosmeticsSpherePathDraft")));
+    } else if ("cosmetics-sphere-reset-model".equals(action)) {
+      actions.resetCustomSphereModel();
+      ui.put("cosmeticsSpherePathDraft", "");
     } else if ("hw-events-refresh".equals(action)) {
       actions.refreshHwEvents();
       showNotification(tr("hwEvents.refreshed"));
@@ -5533,6 +5722,10 @@ public final class SkinView {
           actions.applyCustomCapePath(String.valueOf(ui.get("cosmeticsCapePathDraft")));
         else if ("ui.cosmeticsSkinPathDraft".equals(bind))
           actions.applyCustomSkinPath(String.valueOf(ui.get("cosmeticsSkinPathDraft")));
+        else if ("ui.cosmeticsWeaponPathDraft".equals(bind))
+          actions.applyCustomWeaponPath(String.valueOf(ui.get("cosmeticsWeaponPathDraft")));
+        else if ("ui.cosmeticsSpherePathDraft".equals(bind))
+          actions.applyCustomSpherePath(String.valueOf(ui.get("cosmeticsSpherePathDraft")));
         else if ("ui.accountSearch".equals(bind))
           performQuickSwitchAccount();
         else if ("ui.accountDraftName".equals(bind) || "ui.accountDraftNote".equals(bind)
@@ -5907,6 +6100,7 @@ public final class SkinView {
     if ("cosmeticWeapons".equals(source)) return cosmeticModelRows(false);
     if ("cosmeticWeaponMaterials".equals(source)) return cosmeticMaterialRows();
     if ("cosmeticArmors".equals(source)) return cosmeticModelRows(true);
+    if ("cosmeticSpheres".equals(source)) return cosmeticSphereRows();
     return Collections.emptyList();
   }
 
@@ -6291,6 +6485,7 @@ public final class SkinView {
     for (dev.nightclient.cosmetics.CosmeticModels.Material mat : list) {
       Map<String, Object> row = new HashMap<String, Object>();
       row.put("id", mat.id);
+      row.put("previewSource", "mat:" + mat.id);
       row.put("name", mat.name(settings.language));
       row.put("primary", mat.primaryHex);
       row.put("secondary", mat.secondaryHex);
@@ -6322,6 +6517,39 @@ public final class SkinView {
       row.put("polys", entry.polyBadge());
       row.put("accent", Colors.hex(entry.defaultAccentColor));
       row.put("selected", entry.id.equals(activeId));
+      rows.add(row);
+    }
+    return rows;
+  }
+
+  private dev.nightclient.cosmetics.HwSpheres.Sphere selectedSphereForUi() {
+    String id = settings.cosmetics != null ? settings.cosmetics.selectedSphere : null;
+    dev.nightclient.cosmetics.HwSpheres.Sphere sp = dev.nightclient.cosmetics.HwSpheres.byId(id);
+    return sp != null
+        ? sp
+        : dev.nightclient.cosmetics.HwSpheres.byId(
+            dev.nightclient.cosmetics.HwSpheres.DEFAULT_SELECTED);
+  }
+
+  private List<Map<String, Object>> cosmeticSphereRows() {
+    List<dev.nightclient.cosmetics.HwSpheres.Sphere> list =
+        dev.nightclient.cosmetics.HwSpheres.all();
+    dev.nightclient.cosmetics.HwSpheres.Sphere sel = selectedSphereForUi();
+    String selectedId = sel == null ? "" : sel.id;
+    List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>(list.size());
+    for (dev.nightclient.cosmetics.HwSpheres.Sphere sp : list) {
+      Map<String, Object> row = new HashMap<String, Object>();
+      row.put("id", sp.id);
+      row.put("previewSource", "sphere:" + sp.id);
+      row.put("name", sp.name(settings.language));
+      row.put("subtitle", sp.subtitle(settings.language));
+      row.put("rank", sp.rank);
+      row.put("primary", sp.primaryHex);
+      row.put("secondary", sp.secondaryHex);
+      row.put("selected", sp.id.equals(selectedId));
+      row.put("enabled", settings.cosmetics != null && settings.cosmetics.isSphereEnabled(sp.id));
+      row.put("custom",
+          settings.cosmetics != null && !settings.cosmetics.customSpherePath(sp.id).isEmpty());
       rows.add(row);
     }
     return rows;
@@ -7361,6 +7589,9 @@ public final class SkinView {
   }
 
   private static final class Frame {
+    PaintNodePlan paintPlan;
+    Motion animation;
+    long motionRevision;
     PaintStyleMap paintStyles;
     String lastItemResource;
     boolean validItemResource;

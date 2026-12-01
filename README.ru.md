@@ -5,8 +5,8 @@
 <h1>NightClient</h1>
 
 <p>
-  <strong>Стеклянный Fabric-клиент, 14 настраиваемых HUD-виджетов, атмосферные шейдеры, нативный Rust JNI движок оптимизации и кроссплатформенный лаунчер.</strong><br />
-  <sub>Один универсальный JAR на 24 стабильных релиза Minecraft (<code>1.20 – 26.3</code>) · OpenGL и нативный Vulkan · Без Fabric API</sub>
+  <strong>Стеклянный Fabric-клиент, 15 настраиваемых HUD-виджетов, атмосферные шейдеры, нативный Rust JNI движок оптимизации и кроссплатформенный лаунчер.</strong><br />
+  <sub>Один универсальный JAR на 13 стабильных релизов Minecraft (<code>1.21.4 – 26.3</code>) · OpenGL и нативный Vulkan · Без Fabric API</sub>
 </p>
 
 <p>
@@ -17,7 +17,7 @@
   <a href="https://github.com/N3moCC/NightClient/releases"><img src="https://img.shields.io/github/v/release/N3moCC/NightClient?style=flat-square&color=6366f1&label=Release" alt="Последний релиз" /></a>
   <a href="https://github.com/N3moCC/NightClient/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/N3moCC/NightClient/ci.yml?style=flat-square&label=CI" alt="Статус CI" /></a>
   <a href="https://discord.gg/GenCYdp7NX"><img src="https://img.shields.io/badge/Discord-%D0%A1%D0%BE%D0%BE%D0%B1%D1%89%D0%B5%D1%81%D1%82%D0%B2%D0%BE-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord-сервер" /></a>
-  <img src="https://img.shields.io/badge/Minecraft-1.20%20%E2%80%93%2026.3-2ea043?style=flat-square" alt="Minecraft 1.20 - 26.3" />
+  <img src="https://img.shields.io/badge/Minecraft-1.21.4%20%E2%80%93%2026.3-2ea043?style=flat-square" alt="Minecraft 1.21.4 - 26.3" />
   <img src="https://img.shields.io/badge/Fabric-Без%20Fabric%20API-a371f7?style=flat-square" alt="Fabric без Fabric API" />
   <img src="https://img.shields.io/badge/Рендер-OpenGL%20%26%20Vulkan-f78166?style=flat-square" alt="OpenGL и Vulkan" />
   <a href="LICENSE"><img src="https://img.shields.io/github/license/N3moCC/NightClient?style=flat-square&color=8b949e&label=License" alt="Лицензия MIT" /></a>
@@ -43,19 +43,19 @@
 
 | Возможность | Подробности |
 | :--- | :--- |
-| **1 универсальный JAR → 24 версии** | Один файл работает на всех стабильных релизах от `1.20` до `26.3` включительно. Java 17 загрузчик автоматически подключает адаптер под текущую версию игры. |
-| **OpenGL и нативный Vulkan** | Полная поддержка классического OpenGL и нативного Vulkan-рендера Minecraft `26.2` / `26.3` с Dual-Kawase размытием стеклянных подложек. |
+| **1 универсальный JAR → 13 версий** | Один файл работает на всех стабильных релизах от `1.21.4` до `26.3` включительно. Java 21 загрузчик автоматически подключает адаптер под текущую версию игры. |
+| **OpenGL и нативный Vulkan** | Полная поддержка OpenGL (`1.21.4`–`26.1.2`) и нативного Vulkan-рендера Minecraft `26.2` / `26.3` с Dual-Kawase размытием стеклянных подложек. |
 | **Без Fabric API** | Нужен только **Fabric Loader** (`>= 0.19.5`) — сторонние зависимости не требуются. |
-| **Опциональный Rust JNI движок** | `nightclient-native` ускоряет батчинг сущностей/голограмм, асинхронную загрузку текстур и сжатие пакетов. Работает **и с лаунчером, и без лаунчера**, а без библиотеки спокойно работает на чистой Java. |
-| **Кроссплатформенный Rust-лаунчер** | Нативный интерфейс на Iced 0.14 (Linux, Windows, macOS), каталог Modrinth, 5 загрузчиков модов, автозагрузка NightClient JAR и встроенное самообновление с Markdown-changelog из GitHub Releases. |
-| **Поддержка HolyWorld `LiteAPI`** | Нативная реализация `liteapi:feature-control` на все 24 версии (`76` гранулярных ID) без Fabric API. Ограниченные сервером функции отключаются и полностью скрываются из меню и HUD без изменения конфига. |
+| **Опциональный Rust JNI движок** | `nightclient-native` ускоряет батчинг сущностей/голограмм, асинхронную загрузку текстур, сжатие пакетов и нативное декодирование SoundCloud HLS. Работает **и с лаунчером, и без лаунчера**, а без библиотеки спокойно работает на чистой Java. |
+| **Кроссплатформенный Rust-лаунчер** | Нативный интерфейс на Iced 0.14 (Linux, Windows, macOS), каталог Modrinth, 5 загрузчиков модов, Discord Rich Presence, автозагрузка NightClient JAR и встроенное самообновление с Markdown-changelog из GitHub Releases. |
+| **Поддержка HolyWorld `LiteAPI`** | Нативная реализация `liteapi:feature-control` на все 13 версий (`79` гранулярных ID) без Fabric API. Ограниченные сервером функции отключаются и полностью скрываются из меню и HUD без изменения конфига. |
 | **Двуязычный UI, профили и `.nc`-темы** | Мгновенное переключение **Русский / English**, тёмная/светлая/кастомная палитры, живой drag-and-drop редактор HUD, поиск по функциям, профили и декларативные `.nc`-темы. |
 
 ---
 
 ## Функции и модули
 
-Все визуальные функции, инструменты камеры, атмосферные шейдеры, утилиты и **14 перетаскиваемых HUD-виджетов** собраны в стеклянном ClickGUI (открывается на **`Right Shift`**).
+Все визуальные функции, инструменты камеры, атмосферные шейдеры, утилиты и **15 перетаскиваемых HUD-виджетов** собраны в стеклянном ClickGUI (открывается на **`Right Shift`**).
 
 <details open>
 <summary><strong>Визуалы и рендер (10 модулей + 3D-косметика)</strong></summary>
@@ -95,7 +95,7 @@
 
 | Модуль | Описание |
 | :--- | :--- |
-| **Atmosphere** | Кинематографичные шейдеры и настроения: Рассвет, Пыль, Снег, Сакура, Осень, Светлячки и Мистика. |
+| **Atmosphere** | Кинематографичные шейдеры и настроения: Рассвет, Снег, Сакура и Осень. |
 | **Custom Sky** | Процедурное векторное небо, планеты, звёзды, облака/туманности и смена времени суток. |
 | **World Map** | Полноэкранная карта мира с дисковым кэшем регионов, рельефом, зумом, радаром и метками. |
 | **Waypoints** | 3D-метки в мире со стеклянной плашкой, точкой смерти, командами `/way` и кликабельными координатами в чате. |
@@ -110,14 +110,15 @@
 </details>
 
 <details>
-<summary><strong>Игрок и утилиты (9 модулей)</strong></summary>
+<summary><strong>Игрок и утилиты (10 модулей)</strong></summary>
 
 | Модуль | Описание |
 | :--- | :--- |
 | **Account Switcher** | Смена оффлайн-ников и возврат исходной сессии лаунчера (3D и классический режимы, быстрый реконнект). |
+| **Discord RPC** | Кроссплатформенный Discord Rich Presence без сторонних SDK (Windows, Linux/Flatpak/Snap, macOS): статус игры, опциональный адрес сервера, текущий трек SoundCloud, таймер и кнопки GitHub/Discord. |
 | **Protect** | Скрытие ника, сохранённых аккаунтов и паролей на стримах и скриншотах. |
 | **HolyWorld Helper** | Курс аукциона (`aucprice`), `AnSwap` (`/an <номер>`), `BetterSell` (цена за 1 шт. через `/ah sells <цена>`), трекер ивентов (`api.holyworld.me`), таймеры трапок/станов, 3D-превью зон и авто-метка по компасу сокровищ. |
-| **Safe CT Leave** | Защита от случайного выхода с сервера, закрытия окна и команд выхода во время режима боя (КТ). |
+| **Safe CT Leave** | Подтверждает выход и блокирует команды перехода, пока сервер показывает боссбар КТ. В расширенном режиме добавляет защиту закрытия окна и проверку ударов. |
 | **Item Scroller** | Быстрый перенос предметов в инвентаре колёсиком мыши и зажатием. |
 | **TapeMouse** | Авто-зажатие или кликер по тикам с работой в фоне Alt+Tab и командами `/tapemouse`. |
 | **Sound Control** | Фильтр звуков выбранных блоков, кастомный звук TNT (`.mp3`/`.wav`), микшер PvP-громкости и оповещение при упоминании в чате. |
@@ -127,8 +128,9 @@
 </details>
 
 <details>
-<summary><strong>Набор HUD-виджетов (14 перетаскиваемых элементов)</strong></summary>
+<summary><strong>Набор HUD-виджетов (15 перетаскиваемых элементов)</strong></summary>
 
+- **Music Player (SoundCloud)** — встроенный плеер SoundCloud в ClickGUI с мини-плеером в сайдбаре, выносимым перетаскиваемым/изменяемым окном (pop-out), живым FFT-эквалайзером и двумя стилями HUD (**Островок Dynamic Island** и **стеклянная плашка**; только в полной сборке).
 - **Target HUD** — карточка цели или компактный индикатор `ZakoHP` с поглощением и дистанцией.
 - **Cooldowns** — таймеры перезарядки предметов с полосами прогресса.
 - **TNT Timer** — обратный отсчёт до взрыва ближайшего TNT.
@@ -151,20 +153,18 @@
    - **Windows (x64):** `nightclient-launcher-windows-x64.exe`
    - **Linux (x64):** `nightclient-launcher-linux-x64`
    - **macOS (Apple Silicon):** `nightclient-launcher-macos-arm64`
-   - **macOS (Intel):** `nightclient-launcher-macos-x64`
-2. При первом запуске можно перенести готовую сборку из **Prism, Modrinth, TLauncher, LegacyLauncher, Lunar, Official Minecraft** или любой папки (только чтение игровых файлов — аккаунты и токены не затрагиваются), либо создать чистый инстанс на Fabric (`1.20` – `26.3`) с тумблером **Визуалы NightClient**.
-3. Лаунчер сам скачает и проверит по SHA-256 свежий универсальный JAR с GitHub Releases, аккуратно подключит его через `-Dfabric.addMods` (без захламления `mods/`) и ненавязчиво уведомит об обновлениях лаунчера со списком изменений.
+2. При первом запуске можно перенести готовую сборку из **Prism, Modrinth, TLauncher, LegacyLauncher, Lunar, Official Minecraft** или любой папки (только чтение игровых файлов — аккаунты и токены не затрагиваются), либо создать чистый инстанс на Fabric (`1.21.4` – `26.3`) с тумблером **Визуалы NightClient**.
+3. Лаунчер сам скачает, проверит по SHA-256 и положит свежий универсальный JAR прямо в папку `mods/` инстанса (как обычный мод, без скрытого инжекта), будет автоматически обновлять его и ненавязчиво уведомит об обновлениях лаунчера со списком изменений.
 
 ### Вариант B — Как обычный Fabric-мод *(без лаунчера)*
 
-1. Установи **Fabric Loader** (`>= 0.19.5`) для нужной версии Minecraft (`1.20` – `26.3`). **Fabric API не требуется.**
-2. Скачай `NightClient-<version>.jar` (или pure-Java версию `NightClient-<version>-pure-java.jar`) из [GitHub Releases](https://github.com/N3moCC/NightClient/releases) и положи в `.minecraft/mods/`.
+1. Установи **Fabric Loader** (`>= 0.19.5`) для нужной версии Minecraft (`1.21.4` – `26.3`). **Fabric API не требуется.**
+2. Скачай `NightClient-<version>.jar` (полная версия со встроенными нативными библиотеками) или `NightClient-<version>-modrinth.jar` (чистая Java-версия под Modrinth без нативки, плащей Mojang, оффлайн-свитчера и SoundCloud-плеера) из [GitHub Releases](https://github.com/N3moCC/NightClient/releases) и положи в `.minecraft/mods/`.
 3. Запусти игру с подходящей версией Java:
 
 | Версии Minecraft | Требуемая Java | Графический движок |
 | :--- | :--- | :--- |
-| `1.20` – `1.20.4` | Java 17 | OpenGL |
-| `1.20.5` – `1.21.11` | Java 21 | OpenGL |
+| `1.21.4` – `1.21.11` | Java 21 | OpenGL |
 | `26.1` – `26.1.2` | Java 25 | OpenGL |
 | `26.2` – `26.3` | Java 25 | Нативный Vulkan |
 
@@ -182,6 +182,7 @@
 - **Каталог Modrinth и `.mrpack`:** поиск, автоустановка зависимостей, массовое обновление по SHA-1, миграция модов между версиями, Drag & Drop и установка FPS-пака в один клик.
 - **Управление Java и GC:** поиск локальных JDK, автоустановка Eclipse Temurin (Java 17/21/25) и профили флагов JVM (`Smooth`, `Zero-Pause`, `Peak FPS`, `Stock`).
 - **Обновления по согласию с GitHub Releases:** поддержка каналов `Stable` и `Beta` для `N3moCC/NightClient`, ненавязчивый индикатор новой версии, просмотр Markdown-changelog, проверка `SHA256SUMS.txt` и установка только после подтверждения.
+- **Discord Rich Presence:** встроенный кроссплатформенный Discord RPC с кнопками GitHub и Discord, который автоматически уступает статус моду NightClient при запуске игры.
 - **Анализ крашей:** автоскрытие токенов в логах, выгрузка на `mclo.gs` и быстрые фиксы (ОЗУ, Java, Fabric Loader, дубликаты JAR).
 
 Подробнее — в [`launcher/README.md`](launcher/README.md).
@@ -199,7 +200,7 @@
 
 ## Контроль функций сервером (`LiteAPI`)
 
-NightClient поддерживает протокол [HolyWorld LiteAPI](https://wiki.holyworld.me/lite/api/protocol) на **всех 24 версиях (`1.20` – `26.3`)** без зависимости от Fabric API:
+NightClient поддерживает протокол [HolyWorld LiteAPI](https://wiki.holyworld.me/lite/api/protocol) на **всех 13 версиях (`1.21.4` – `26.3`)** без зависимости от Fabric API:
 
 - **Client ID:** `nightclient` · **Канал:** `liteapi:feature-control`
 - При входе на сервер отправляет `checkFeatures` (строго соблюдая лимит `1 запрос / 10 сек`) и применяет `blocklist` в реальном времени.
@@ -211,7 +212,7 @@ NightClient поддерживает протокол [HolyWorld LiteAPI](https:
 ## Сборка из исходников
 
 ### Требования
-- **JDK 25** (автоматически компилирует таргеты в байткод Java 17/21/25)
+- **JDK 25** (автоматически компилирует таргеты в байткод Java 21/25)
 - **Python 3.10+**
 - **Rust stable** *(опционально — только для `nightclient-native` и `launcher`)*
 
@@ -221,20 +222,30 @@ NightClient поддерживает протокол [HolyWorld LiteAPI](https:
 # Запустить все общие юнит-тесты (api, core, renderer, ui, runtime, universal)
 ./gradlew -PcommonOnly=true test
 
-# Собрать конкретную версию Minecraft (например, 26.3 или 1.20.1)
+# Собрать конкретную версию Minecraft (например, 26.3 или 1.21.4)
 ./gradlew -PmcVersion=26.3 :mc26_3:build
-./gradlew -PmcVersion=1.20.1 :mc1_20_1:build
+./gradlew -PmcVersion=1.21.4 :mc1_21_4:build
 
-# Собрать полную матрицу из 24 версий и один универсальный JAR
+# Собрать полную матрицу из 13 версий и один универсальный JAR
 python3 tools/build.py build-universal
 
 # Собрать чистый Java universal JAR без встроенных нативных библиотек
 python3 tools/build.py build-universal --no-native
 
+# Собрать dev-JAR с профилировщиком рендера
+python3 tools/build.py build-universal --dev-render-profiler
+./gradlew -PdevRenderProfiler=true -PmcVersion=26.3 :mc26_3:build
+
 # Запустить проверки генераторов и байткод-аудита
 python3 tools/checks/test_compatibility_audit.py
 python3 tools/checks/test_optimization_features.py
 ```
+
+В dev-сборке включите **Оптимизация → Профилировщик рендера**, чтобы собрать выборку стеков Java
+в Minecraft, NightClient и других модах. Выключите профилировщик или выйдите из игры, чтобы сохранить
+запись `.jfr`, сводку по методам `-methods.txt` и время кадров `-frames.jsonl`.
+Файлы появятся в `logs/nightclient-render/` в папке игры. Профилировщик по умолчанию выключен
+и работает при любом состоянии модуля оптимизации.
 
 ### Нативная библиотека (`nightclient-native`)
 
@@ -265,18 +276,18 @@ NightClient/
 ├── native/
 │   └── nightclient-native/   # Опциональная Rust JNI библиотека ускорения (zlib-rs, SIMD, PBO/MDI)
 ├── modules/
-│   ├── api/                  # Контракты и модели без зависимостей (Java 17)
+│   ├── api/                  # Контракты и модели без зависимостей (Java 21)
 │   ├── core/                 # Настройки, FeaturePolicy, хранилища, i18n, косметика, парсер .nc
 │   ├── renderer/             # Компилятор иконок, OpenGL/Vulkan шейдеры, 3D-модели, атлас шрифтов
-│   ├── ui/                   # Декларативный движок .nc, ClickGUI и 14 HUD-виджетов
-│   ├── runtime/              # Рантайм клиента, LiteAPI-менеджер, аудио-оповещения, игровая логика
-│   ├── platform/             # Шаблоны, мосты, миксины и спецификации совместимости для 24 версий
-│   └── universal/            # Java 17 загрузчик и рантайм-селектор адаптеров
+│   ├── ui/                   # Декларативный движок .nc, ClickGUI и 15 HUD-виджетов
+│   ├── runtime/              # Рантайм клиента, LiteAPI-менеджер, Discord RPC, музыка, игровая логика
+│   ├── platform/             # Шаблоны, мосты, миксины и спецификации совместимости для 13 версий
+│   └── universal/            # Java 21 загрузчик и рантайм-селектор адаптеров
 ├── themes/default/           # Встроенная стандартная тема .nc
 └── tools/
     ├── build.py              # Генератор шейдеров/иконок/платформ и сборщик универсального JAR
     ├── generators/           # Генераторы фич, мира, камеры, размытия и 3D-косметики
-    ├── matrix/               # Сборщик 24 версий, ASM-релокатор и аудитор совместимости
+    ├── matrix/               # Сборщик 13 версий, ASM-релокатор и аудитор совместимости
     └── checks/               # Автономные тесты контрактов и генераторов
 ```
 

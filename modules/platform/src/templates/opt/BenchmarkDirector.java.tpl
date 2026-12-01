@@ -1,5 +1,7 @@
 package dev.nightclient.platform;
 
+import com.mojang.authlib.GameProfile;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -16,15 +18,23 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.atomic.LongAdder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
@@ -59,6 +69,8 @@ public final class BenchmarkDirector {
   private static final FrameTelemetryRecorder RECORDER = new FrameTelemetryRecorder();
   private static final Set<Integer> SCREENSHOT_FRAMES = new HashSet<Integer>();
   private static final List<PassSpec> PASSES = new ArrayList<PassSpec>();
+  private static final LongAdder FAST_QUAD_SORTS = new LongAdder();
+  private static int framesWithDeferredSections;
   private static int passIndex;
 
   private static volatile boolean automated;
@@ -93,6 +105,9 @@ public final class BenchmarkDirector {
   private static long measureStartNanos;
   private static long lastDynamicTickNanos;
   private static int dynamicTickIndex;
+  private static boolean animateCrowd;
+  private static AnimatedCrowd animatedCrowd;
+  private static int crowdFrame;
 
   static {
     String specProp = System.getProperty("nightclient.bench.spec", "").trim();
@@ -106,6 +121,8 @@ public final class BenchmarkDirector {
       String text = new String(Files.readAllBytes(path), StandardCharsets.UTF_8);
       JsonObject obj = JsonParser.parseString(text).getAsJsonObject();
       sceneId = str(obj, "sceneId", "S01");
+      animateCrowd = "S14".equals(sceneId) && obj.has("animateCrowd")
+          && obj.get("animateCrowd").getAsBoolean();
       worldType = str(obj, "worldType", "flat");
       worldSeed = Long.parseLong(str(obj, "seed", "100200300"));
       renderDistance = integer(obj, "renderDistance", 12);
@@ -157,6 +174,14 @@ public final class BenchmarkDirector {
 
   public static boolean isRecording() {
     return RECORDER.isRecording();
+  }
+
+  public static void recordQuadSort() {
+    if (isRecording()) FAST_QUAD_SORTS.increment();
+  }
+
+  public static void recordDeferredSectionUploads() {
+    if (isRecording()) framesWithDeferredSections++;
   }
 
   public static FrameTelemetryRecorder recorder() {
@@ -263,6 +288,9 @@ public final class BenchmarkDirector {
           postBuildStartNanos = System.nanoTime();
           postBuildWarmedCandidate = false;
           OptimizationBridge.setSystemModeOverride("baseline");
+          if ("S14".equals(sceneId)) {
+            addPlayerCrowd(mc);
+          }
         }
         driveDeterministicCamera(mc, postBuildSettleFrames % Math.max(1, measureFrames));
         postBuildSettleFrames++;
@@ -365,6 +393,13 @@ public final class BenchmarkDirector {
 
   private static void finishAutomated(Minecraft mc) {
     FrameTelemetryRecorder.Summary sum = RECORDER.stop();
+    if (FAST_QUAD_SORTS.sum() > 0) {
+      System.out.println("[NCBench] Fast quad sorts (including warmup): " + FAST_QUAD_SORTS.sum());
+    }
+    if (framesWithDeferredSections > 0) {
+      System.out.println("[NCBench] Frames with deferred section uploads (including warmup): "
+          + framesWithDeferredSections);
+    }
     try {
       if (resultPath != null) sum.writeJson(resultPath, true);
       System.out.println(String.format(Locale.ROOT,
@@ -400,6 +435,7 @@ public final class BenchmarkDirector {
       startNextPass(mc);
     } else {
       completed = true;
+      animatedCrowd = null;
       mc.stop();
     }
   }
@@ -444,7 +480,10 @@ public final class BenchmarkDirector {
     measureStartNanos = 0L;
     lastDynamicTickNanos = recordStartNanos;
     driveDeterministicCamera(mc, 0);
+    FAST_QUAD_SORTS.reset();
+    framesWithDeferredSections = 0;
     RECORDER.start(sceneId, optMode, warmupFrames, jfrPath);
+    if (passIndex == 0) System.out.println("[NCBench] Renderer: " + GpuTimerProbe.deviceName());
     System.out.println("[NCBench] Recording started: scene=" + sceneId + " pass=" + passIndex
         + " mode=" + optMode + " warmup=" + warmupFrames + " measure=" + measureFrames);
   }
@@ -536,6 +575,13 @@ public final class BenchmarkDirector {
       z = 0.5;
       yaw = (float) ((t * 360.0) - 180.0);
       pitch = 16.0f + (float) (Math.sin(t * Math.PI * 4.0) * 6.0);
+    } else if ("S14".equals(sceneId)) {
+      crowdFrame = step;
+      x = 0.5;
+      y = 68.5;
+      z = -11.0;
+      yaw = 0.0f;
+      pitch = 10.0f;
     } else if ("S12".equals(sceneId)) {
       x = Math.sin(t * Math.PI * 2.0) * 8.0;
       y = 69.0;
@@ -601,6 +647,93 @@ public final class BenchmarkDirector {
         runCmd(server, "/fill -4 65 6 4 68 10 " + (flip ? "minecraft:stone" : "minecraft:glass"));
         runCmd(server, "/scoreboard players set Uniq_" + idx + " nc_board " + idx);
       });
+    }
+  }
+
+  private static void addPlayerCrowd(Minecraft mc) {
+    Item[] helmets = {Items.IRON_HELMET, Items.DIAMOND_HELMET, Items.LEATHER_HELMET};
+    Item[] chestplates = {Items.IRON_CHESTPLATE, Items.NETHERITE_CHESTPLATE, Items.ELYTRA};
+    Item[] leggings = {Items.IRON_LEGGINGS, Items.DIAMOND_LEGGINGS, Items.LEATHER_LEGGINGS};
+    Item[] boots = {Items.IRON_BOOTS, Items.GOLDEN_BOOTS, Items.DIAMOND_BOOTS};
+    Item[] weapons = {Items.IRON_SWORD, Items.BOW, Items.DIAMOND_AXE, Items.TRIDENT};
+    if (animateCrowd) animatedCrowd = new AnimatedCrowd(100);
+    for (int i = 0; i < 100; i++) {
+      UUID id = UUID.nameUUIDFromBytes(("nightclient-crowd-" + i)
+          .getBytes(StandardCharsets.UTF_8));
+      RemotePlayer player = new RemotePlayer(mc.level, new GameProfile(id, "Crowd" + i));
+      player.setId(-40_000 - i);
+      player.setPos((i % 10 - 4.5) * 1.8, 64.0 + (i / 10) * 0.17, 2.0 + (i / 10) * 2.3);
+      player.setNoGravity(true);
+      player.setYRot(180.0f + (i % 5 - 2) * 18.0f);
+      player.setYHeadRot(player.getYRot());
+      if (i % 4 != 0) {
+        player.setItemSlot(EquipmentSlot.HEAD, new ItemStack(helmets[i % helmets.length]));
+        ItemStack armor = new ItemStack(chestplates[(i / 3) % chestplates.length]);
+        if (i % 5 == 0) markShiny(armor);
+        player.setItemSlot(EquipmentSlot.CHEST, armor);
+        player.setItemSlot(EquipmentSlot.LEGS, new ItemStack(leggings[i % leggings.length]));
+        player.setItemSlot(EquipmentSlot.FEET, new ItemStack(boots[(i / 3) % boots.length]));
+      }
+      ItemStack weapon = new ItemStack(weapons[(i / 3) % weapons.length]);
+      if (i % 5 == 0) markShiny(weapon);
+      player.setItemSlot(EquipmentSlot.MAINHAND, weapon);
+      if (i % 3 != 0) {
+        player.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+      }
+      if (animatedCrowd != null) {
+        ItemStack alternate = new ItemStack(weapons[((i / 3) + 1) % weapons.length]);
+        if (i % 5 == 2) markShiny(alternate);
+        animatedCrowd.players[i] = player;
+        animatedCrowd.primary[i] = weapon;
+        animatedCrowd.alternate[i] = alternate;
+      }
+      @@BENCH_ADD_PLAYER@@
+    }
+  }
+
+  private static void markShiny(ItemStack stack) {
+    @@BENCH_SHINY_ITEM@@
+  }
+
+  public static void prepareCrowdFrame() {
+    if (animatedCrowd != null) animatedCrowd.prepare(crowdFrame);
+  }
+
+  private static final class AnimatedCrowd {
+    private final RemotePlayer[] players;
+    private final ItemStack[] primary;
+    private final ItemStack[] alternate;
+    private int equippedPhase = -1;
+
+    AnimatedCrowd(int size) {
+      players = new RemotePlayer[size];
+      primary = new ItemStack[size];
+      alternate = new ItemStack[size];
+    }
+
+    void prepare(int frame) {
+      int gearPhase = (frame / 100) & 1;
+      ItemStack[] heldItems = gearPhase == 0 ? primary : alternate;
+      boolean switchGear = equippedPhase != gearPhase;
+      double motion = frame * (Math.PI / 40.0);
+      for (int i = 0; i < players.length; i++) {
+        RemotePlayer player = players[i];
+        if (switchGear) player.setItemSlot(EquipmentSlot.MAINHAND, heldItems[i]);
+        float body = 180f + (i % 5 - 2) * 18f;
+        float head = body + (float) (30.0 * Math.sin(motion + i * 0.3));
+        float pitch = (float) (18.0 * Math.cos(motion + i * 0.3));
+        boolean crouching = ((frame / 50) + i) % 5 == 0;
+        player.setShiftKeyDown(crouching);
+        player.setPose(crouching ? Pose.CROUCHING : Pose.STANDING);
+        player.setYRot(body);
+        player.setYBodyRot(body);
+        player.setYHeadRot(head);
+        player.setXRot(pitch);
+        player.yBodyRotO = body;
+        player.yHeadRotO = head;
+        player.xRotO = pitch;
+      }
+      equippedPhase = gearPhase;
     }
   }
 

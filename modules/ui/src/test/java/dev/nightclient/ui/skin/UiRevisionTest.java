@@ -147,6 +147,7 @@ class UiRevisionTest {
   void ordinaryContainersDoNotClipTheirAnimatedDescendantsAndInputUsesTheSamePose()
       throws Exception {
     Settings s = new Settings();
+    s.armor.enabled = false;
     SkinViewTest.Actions actions = new SkinViewTest.Actions();
     SkinView v =
         view("style element button { hoverScale=1.3; enterOffsetX=20px; enterOpacity=100%; "
@@ -168,6 +169,7 @@ class UiRevisionTest {
   @Test
   void explicitOverflowClipsAndBlocksInputsOutsideTheAnimatedAncestor() throws Exception {
     Settings s = new Settings();
+    s.armor.enabled = false;
     SkinViewTest.Actions actions = new SkinViewTest.Actions();
     SkinView v = view("menu { column { width=60px; height=30px; overflow=hidden; button \"Wide\" "
                       + "(id=wide, action=close) { width=100px; height=30px } } }",
@@ -183,6 +185,7 @@ class UiRevisionTest {
   @Test
   void hudModulesToggleAndExpandIndependentlyWhileEditorKeepsItsGeometryPolicy() throws Exception {
     Settings s = new Settings();
+    s.armor.enabled = false;
     SkinViewTest.Actions actions = new SkinViewTest.Actions();
     SkinView v = new SkinView(DefaultSkin.document(), s, actions);
     s.menu.animationSpeed = 1000000f;

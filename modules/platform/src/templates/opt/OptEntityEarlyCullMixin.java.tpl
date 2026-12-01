@@ -4,7 +4,6 @@ import dev.nightclient.config.OptimizationFlags;
 import dev.nightclient.platform.BenchmarkDirector;
 import dev.nightclient.platform.OptimizationBridge;
 import dev.nightclient.platform.StaticEntityVboCache;
-import dev.nightclient.platform.WorldOcclusionSampler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
@@ -96,14 +95,13 @@ public abstract class OptEntityEarlyCullMixin {
 
     if (OptimizationBridge.isOptActive(OptimizationFlags.OPT_024_ASYNC_3D_DDA_OCCLUSION)) {
       Minecraft mc = Minecraft.getInstance();
-      if (mc.level != null && entity.level() == mc.level) {
+      if (entity.level() == mc.level && OptimizationBridge.isOcclusionWorldCurrent(mc.level)) {
         AABB bb = entity.getBoundingBox();
         if (OptimizationBridge.OCCLUSION.isOccluded(
             0x100000000L | (entity.getId() & 0xFFFFFFFFL),
             camX, camY, camZ,
             bb.minX, bb.minY, bb.minZ,
-            bb.maxX, bb.maxY, bb.maxZ,
-            WorldOcclusionSampler.INSTANCE)) {
+            bb.maxX, bb.maxY, bb.maxZ)) {
           if (BenchmarkDirector.isRecording()) BenchmarkDirector.recorder().addCulledEntity();
           cir.setReturnValue(false);
         }

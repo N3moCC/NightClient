@@ -8,10 +8,22 @@ plugins {
 
 def commonNames = ['api', 'core', 'renderer', 'ui', 'runtime']
 def modVersion = providers.gradleProperty('modVersion').getOrElse('0.2.0')
-def buildProfile = providers.gradleProperty('buildProfile').getOrElse('full').toLowerCase(java.util.Locale.ROOT)
-def includeOfficialCapes = providers.gradleProperty('officialCapes')
-    .map { it.toBoolean() }
-    .getOrElse(!(buildProfile in ['store', 'modrinth', 'curseforge', 'clean']))
+def devRenderProfiler = providers.gradleProperty('devRenderProfiler').map { it.toBoolean() }.getOrElse(false)
+def buildProfile = devRenderProfiler
+    ? 'full'
+    : providers.gradleProperty('buildProfile').getOrElse('full').toLowerCase(java.util.Locale.ROOT)
+def adapterDirectory = devRenderProfiler ? 'adapters-dev' : 'adapters'
+def compatibilityDirectory = devRenderProfiler ? 'compatibility-dev' : 'compatibility'
+def isFullProfile = !(buildProfile in ['store', 'modrinth', 'curseforge', 'clean'])
+def includeOfficialCapes = devRenderProfiler
+    ? true
+    : providers.gradleProperty('officialCapes').map { it.toBoolean() }.getOrElse(isFullProfile)
+def includeAccountSwitcher = devRenderProfiler
+    ? true
+    : providers.gradleProperty('accountSwitcher').map { it.toBoolean() }.getOrElse(includeOfficialCapes)
+def includeMusicPlayer = devRenderProfiler
+    ? true
+    : providers.gradleProperty('musicPlayer').map { it.toBoolean() }.getOrElse(isFullProfile && includeOfficialCapes)
 
 allprojects {
     group = 'dev.nightclient'
@@ -23,7 +35,7 @@ commonNames.each { name ->
     project(":${name}") {
         apply plugin: 'java-library'
         tasks.withType(JavaCompile).configureEach {
-            options.release = 17
+            options.release = 21
             options.encoding = 'UTF-8'
             options.compilerArgs += ['-Xlint:-options']
         }
@@ -45,7 +57,31 @@ commonNames.each { name ->
 
 project(':core') {
     sourceSets.main.java.srcDir(includeOfficialCapes ? 'src/officialCapes/java' : 'src/noOfficialCapes/java')
+    def generatedCapabilities = layout.buildDirectory.dir('generated/sources/buildCapabilities')
+    def generateCapabilities = tasks.register('generateBuildCapabilities') {
+        inputs.property('devRenderProfiler', devRenderProfiler)
+        inputs.property('accountSwitcher', includeAccountSwitcher)
+        inputs.property('musicPlayer', includeMusicPlayer)
+        def output = generatedCapabilities.map { it.file('dev/nightclient/config/BuildCapabilities.java') }
+        outputs.file(output)
+        doLast {
+            def source = output.get().asFile
+            source.parentFile.mkdirs()
+            source.setText("""package dev.nightclient.config;
+
+public final class BuildCapabilities {
+  public static final boolean DEV_RENDER_PROFILER = ${devRenderProfiler};
+  public static final boolean ACCOUNT_SWITCHER = ${includeAccountSwitcher};
+  public static final boolean MUSIC_PLAYER = ${includeMusicPlayer};
+
+  private BuildCapabilities() {}
+}
+""", 'UTF-8')
+        }
+    }
+    sourceSets.main.java.srcDir(generatedCapabilities)
     tasks.named('compileJava') {
+        dependsOn generateCapabilities
         inputs.property('includeOfficialCapes', includeOfficialCapes)
     }
     dependencies {
@@ -76,11 +112,13 @@ project(':renderer') {
         ['ubo','vulkan','pearl'].each { dialect ->
             outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/rounded_surface_${dialect}.fsh") }
             ['dawn','custom_sky','motion_blur','bokeh_extract','bokeh_disc','bokeh_streak','bokeh_composite',
-             'mood_dust','mood_snow','mood_sakura','mood_autumn','mood_fireflies','mood_mystic'].each { pass ->
+             'mood_snow','mood_sakura','mood_autumn'].each { pass ->
                 outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/atmosphere_${pass}_${dialect}.fsh") }
             }
             outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/atmosphere_precip_${dialect}.vsh") }
             outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/atmosphere_precip_${dialect}.fsh") }
+            outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/atmosphere_snow_${dialect}.vsh") }
+            outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/atmosphere_snow_${dialect}.fsh") }
         }
         commandLine 'python3', rootProject.file('tools/build.py').absolutePath, 'generate-shader-assets',
             '--output', generatedShaders.get().asFile.absolutePath
@@ -110,13 +148,28 @@ project(':renderer') {
     tasks.named('processResources') { dependsOn generateShaders, generateIcons, generateBackdrop }
 }
 project(':ui') {
+    sourceSets.main.java.srcDir(includeMusicPlayer ? 'src/music/java' : 'src/noMusic/java')
+    tasks.named('compileJava') {
+        inputs.property('includeMusicPlayer', includeMusicPlayer)
+    }
     dependencies {
         api project(':api')
         api project(':core')
         api project(':renderer')
     }
+    tasks.named('test') {
+        systemProperty 'nightclient.test.devRenderProfiler', devRenderProfiler
+    }
 }
 project(':runtime') {
+    sourceSets.main.java.srcDir(includeMusicPlayer ? 'src/music/java' : 'src/noMusic/java')
+    sourceSets.test.java.srcDir(includeMusicPlayer ? 'src/musicTest/java' : 'src/noMusicTest/java')
+    tasks.named('compileJava') {
+        inputs.property('includeMusicPlayer', includeMusicPlayer)
+    }
+    tasks.named('compileTestJava') {
+        inputs.property('includeMusicPlayer', includeMusicPlayer)
+    }
     dependencies {
         api project(':api')
         api project(':core')
@@ -153,7 +206,7 @@ project(':universal') {
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.3'
     }
     tasks.withType(JavaCompile).configureEach {
-        options.release = 17
+        options.release = 21
         options.encoding = 'UTF-8'
     }
     tasks.named('test') { useJUnitPlatform() }
@@ -165,7 +218,9 @@ gradle.ext.minecraftTargets.each { target ->
     project(":${name}") {
         apply plugin: target.obfuscated ? 'net.fabricmc.fabric-loom-remap' : 'net.fabricmc.fabric-loom'
         version = "${modVersion}+mc${minecraftVersion}"
-        base { archivesName = includeOfficialCapes ? 'NightClient' : 'NightClient-store' }
+        base {
+            archivesName = (includeOfficialCapes ? 'NightClient' : 'NightClient-store') + (devRenderProfiler ? '-dev' : '')
+        }
         dependencies {
             minecraft "com.mojang:minecraft:${minecraftVersion}"
             if (target.obfuscated) {
@@ -241,6 +296,7 @@ gradle.ext.minecraftTargets.each { target ->
             dependsOn generatePlatform
             inputs.property 'minecraftVersion', minecraftVersion
             inputs.property 'modVersion', modVersion
+            inputs.property 'devRenderProfiler', devRenderProfiler
             inputs.files sourceSets.main.java
             outputs.dir layout.buildDirectory.dir('generated/resources')
             doLast {
@@ -275,6 +331,7 @@ gradle.ext.minecraftTargets.each { target ->
                     entrypoints: [client: ['dev.nightclient.platform.NightClientMod']],
                     mixins: ['nightclient.mixins.json'],
                     depends: [fabricloader: ">=${target.loader}", minecraft: minecraftVersion, java: ">=${target.java}"]]
+                if (devRenderProfiler) metadata.custom = ['nightclient:devRenderProfiler': true]
                 new File(resourceDir, 'fabric.mod.json').text = JsonOutput.prettyPrint(JsonOutput.toJson(metadata)) + '\n'
                 def config = [required: true, minVersion: '0.8', package: 'dev.nightclient.platform.mixin',
                     compatibilityLevel: "JAVA_${target.java}", client: mixins.unique().sort(),
@@ -283,7 +340,11 @@ gradle.ext.minecraftTargets.each { target ->
                 new File(resourceDir, 'nightclient.compatibility.json').text = JsonOutput.prettyPrint(JsonOutput.toJson(target)) + '\n'
             }
         }
-        def includeNative = !providers.gradleProperty('includeNative').getOrElse('true').equalsIgnoreCase('false')
+        def includeNative = devRenderProfiler
+            ? true
+            : !providers.gradleProperty('includeNative')
+                .getOrElse(buildProfile == 'modrinth' ? 'false' : 'true')
+                .equalsIgnoreCase('false')
         tasks.named('processResources') {
             dependsOn generateMetadata
             if (!includeNative) {
@@ -300,7 +361,7 @@ gradle.ext.minecraftTargets.each { target ->
             def artifact = tasks.named(target.obfuscated ? 'remapJar' : 'jar')
             dependsOn artifact
             from artifact.flatMap { it.archiveFile }
-            into rootProject.layout.buildDirectory.dir(providers.gradleProperty('adapterOutputDir').getOrElse('adapters'))
+            into rootProject.layout.buildDirectory.dir(providers.gradleProperty('adapterOutputDir').getOrElse(adapterDirectory))
         }
         tasks.named('build') { dependsOn distribute }
         tasks.register('writeAuditClasspath') {
@@ -309,7 +370,8 @@ gradle.ext.minecraftTargets.each { target ->
             inputs.property 'minecraftVersion', minecraftVersion
             inputs.property 'modVersion', modVersion
             inputs.property 'javaRelease', target.java
-            def report = rootProject.layout.buildDirectory.file("compatibility/${minecraftVersion}/classpath.json")
+            inputs.property 'devRenderProfiler', devRenderProfiler
+            def report = rootProject.layout.buildDirectory.file("${compatibilityDirectory}/${minecraftVersion}/classpath.json")
             outputs.file report
             doLast {
                 def output = report.get().asFile
@@ -334,7 +396,9 @@ tasks.register('universalJar', Exec) {
     dependsOn commonNames.collect { ":${it}:jar" }
     dependsOn ':universal:build'
     workingDir rootProject.projectDir
-    def args = ['python3', 'tools/build.py', 'assemble-universal']
-    if (!includeOfficialCapes) args.add('--no-official-capes')
+    def args = ['python3', 'tools/build.py', 'assemble-universal', '--profile', buildProfile]
+    if (!includeOfficialCapes && buildProfile == 'full') args.add('--no-official-capes')
+    if (buildProfile == 'modrinth' && !devRenderProfiler) args.add('--no-native')
+    if (devRenderProfiler) args.add('--dev-render-profiler')
     commandLine args
 }

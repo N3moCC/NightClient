@@ -41,5 +41,21 @@ public final class GuiTextureMeshState implements GuiElementRenderState {
     @Override public ScreenRectangle scissorArea(){return scissor;}
     @Override public ScreenRectangle bounds(){return bounds;}
     private void put(VertexConsumer out,int index,float z){out.addVertex(v[index],v[index+1],z).setUv(v[index+2],v[index+3]).setColor(v[index+4],v[index+5],v[index+6],v[index+7]);}
-    @Override public void buildVertices(VertexConsumer out@@BUILD_DEPTH_ARGUMENT@@){for(int i=0;i<v.length;i+=24){put(out,i,@@BUILD_DEPTH@@);put(out,i+16,@@BUILD_DEPTH@@);put(out,i+8,@@BUILD_DEPTH@@);put(out,i+8,@@BUILD_DEPTH@@);}}
+    @Override public void buildVertices(VertexConsumer out@@BUILD_DEPTH_ARGUMENT@@){
+        if(v.length>=48 && out instanceof FastEntityVertexWriter fast
+            && fast.nightclient$emitGuiTexturedQuads(v,@@BUILD_DEPTH@@,analytic))return;
+        for(int i=0;i<v.length;i+=24){
+            put(out,i,@@BUILD_DEPTH@@);
+            if(analytic && v[i+3]>15f){
+                put(out,i+40,@@BUILD_DEPTH@@);
+                put(out,i+16,@@BUILD_DEPTH@@);
+                put(out,i+8,@@BUILD_DEPTH@@);
+                i+=24;
+            }else{
+                put(out,i+16,@@BUILD_DEPTH@@);
+                put(out,i+8,@@BUILD_DEPTH@@);
+                put(out,i+8,@@BUILD_DEPTH@@);
+            }
+        }
+    }
 }

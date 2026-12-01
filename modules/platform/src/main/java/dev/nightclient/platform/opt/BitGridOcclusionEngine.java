@@ -2,24 +2,40 @@ package dev.nightclient.platform.opt;
 
 public final class BitGridOcclusionEngine {
   public interface SectionSampler {
-    int sampleSection(int secX, int secY, int secZ, long[] bits);
+    int sampleRange(int secX, int secY, int secZ, int start, int end, long[] bits);
   }
 
   private static final int SEC_CAP = 2048;
   private static final int SEC_MASK = SEC_CAP - 1;
   private static final int VIS_CAP = 8192;
   private static final int VIS_MASK = VIS_CAP - 1;
+  private static final int BUILD_QUEUE_CAP = 128;
+  private static final int BUILD_STEP = 256;
+  private static final int MAX_BUILD_STEPS = 16;
+  private static final long BUILD_BUDGET_NANOS = 300_000L;
 
   private final long[] secKeys = new long[SEC_CAP];
   private final long[] secStamp = new long[SEC_CAP];
+  private final long[] secBuild = new long[SEC_CAP];
   private final byte[] secState = new byte[SEC_CAP];
   private final long[] secBits = new long[SEC_CAP * 64];
+  private final long[] buildQueue = new long[BUILD_QUEUE_CAP];
+  private final long[] buildTickets = new long[BUILD_QUEUE_CAP];
+  private final long[] buildBits = new long[64];
+  private int buildHead;
+  private int buildSize;
+  private int buildCursor;
+  private int buildOpaqueCount;
+  private long nextBuildTicket;
 
   private final long[] visKeys = new long[VIS_CAP];
   private final long[] visFrame = new long[VIS_CAP];
+  private final long[] visStamp = new long[VIS_CAP];
+  private final double[][] visBounds = new double[6][VIS_CAP];
   private final byte[] visResult = new byte[VIS_CAP];
 
   private long worldGeneration = 1L;
+  private long visibilityGeneration = 1L;
   private long currentFrame = 0L;
   private double lastCamX = Double.NaN, lastCamY = Double.NaN, lastCamZ = Double.NaN;
   private double skipCamX = Double.NaN, skipCamY = Double.NaN, skipCamZ = Double.NaN;
@@ -27,27 +43,37 @@ public final class BitGridOcclusionEngine {
   private int occludedThisFrame;
   private int skipFramesRemaining;
   private boolean skipQueries;
+  private boolean requestedSection;
+  private int hitX, hitY, hitZ, hitAxis;
 
   public void resetWorld() {
     worldGeneration++;
+    visibilityGeneration++;
+    buildHead = 0;
+    buildSize = 0;
+    buildCursor = 0;
     lastCamX = Double.NaN;
     skipCamX = Double.NaN;
     testedThisFrame = 0;
     occludedThisFrame = 0;
     skipFramesRemaining = 0;
     skipQueries = false;
+    requestedSection = false;
   }
 
   public void invalidateSection(int secX, int secY, int secZ) {
     long key = packSection(secX, secY, secZ);
     int slot = mixSlot(key, SEC_MASK);
-    if (secKeys[slot] == key) {
+    visibilityGeneration++;
+    if (secKeys[slot] == key && secStamp[slot] == worldGeneration) {
       secStamp[slot] = 0L;
+      skipQueries = false;
     }
   }
 
   public void beginFrame(long frameIndex, double camX, double camY, double camZ) {
-    if (!skipQueries && testedThisFrame >= 32 && occludedThisFrame * 20 < testedThisFrame) {
+    if (!requestedSection && !skipQueries
+        && testedThisFrame >= 32 && occludedThisFrame * 20 < testedThisFrame) {
       skipQueries = true;
       skipFramesRemaining = 30;
       skipCamX = camX;
@@ -63,44 +89,74 @@ public final class BitGridOcclusionEngine {
     }
     testedThisFrame = 0;
     occludedThisFrame = 0;
+    requestedSection = false;
     currentFrame = frameIndex;
+  }
 
-    if (Double.isNaN(lastCamX)) {
-      lastCamX = camX;
-      lastCamY = camY;
-      lastCamZ = camZ;
-    } else {
-      double dx = camX - lastCamX;
-      double dy = camY - lastCamY;
-      double dz = camZ - lastCamZ;
-      if (dx * dx + dy * dy + dz * dz > 0.25) {
-        lastCamX = camX;
-        lastCamY = camY;
-        lastCamZ = camZ;
-        visInvalidationFrame = frameIndex;
+  public void buildRequestedSections(SectionSampler sampler) {
+    if (buildSize == 0) return;
+    long endNanos = System.nanoTime() + BUILD_BUDGET_NANOS;
+    for (int steps = 0; buildSize > 0 && steps < MAX_BUILD_STEPS; steps++) {
+      long key = buildQueue[buildHead];
+      int slot = mixSlot(key, SEC_MASK);
+      if (secKeys[slot] != key || secStamp[slot] != worldGeneration
+          || secBuild[slot] != buildTickets[buildHead]) {
+        finishBuild();
+        continue;
       }
+
+      if (buildCursor == 0) {
+        java.util.Arrays.fill(buildBits, 0L);
+        buildOpaqueCount = 0;
+      }
+      int end = buildCursor + BUILD_STEP;
+      int count = sampler.sampleRange((int) (key >> 42), (int) (key << 44 >> 44),
+          (int) (key << 22 >> 42), buildCursor, end, buildBits);
+      buildOpaqueCount += count;
+      buildCursor = end;
+      if (count < 0 || end == 4096) {
+        secState[slot] = (byte) (count < 0 || buildOpaqueCount == 0 ? 0
+            : buildOpaqueCount == 4096 ? 2 : 1);
+        if (secState[slot] == 1) {
+          System.arraycopy(buildBits, 0, secBits, slot << 6, 64);
+        }
+        finishBuild();
+      }
+      if (System.nanoTime() >= endNanos) break;
     }
   }
 
-  private long visInvalidationFrame;
+  private void finishBuild() {
+    buildCursor = 0;
+    buildHead = (buildHead + 1) % BUILD_QUEUE_CAP;
+    buildSize--;
+  }
 
   public boolean isOccluded(
       long objectKey,
       double camX, double camY, double camZ,
       double minX, double minY, double minZ,
-      double maxX, double maxY, double maxZ,
-      SectionSampler sampler) {
-    if (skipQueries || sampler == null) return false;
+      double maxX, double maxY, double maxZ) {
+    if (skipQueries) return false;
     if (camX >= minX - 2.0 && camX <= maxX + 2.0
         && camY >= minY - 2.0 && camY <= maxY + 2.0
         && camZ >= minZ - 2.0 && camZ <= maxZ + 2.0) {
       return false;
     }
 
+    if (lastCamX != camX || lastCamY != camY || lastCamZ != camZ) {
+      lastCamX = camX;
+      lastCamY = camY;
+      lastCamZ = camZ;
+      visibilityGeneration++;
+    }
     int vslot = mixSlot(objectKey, VIS_MASK);
     long cachedFrame = visFrame[vslot];
-    if (visKeys[vslot] == objectKey && cachedFrame >= visInvalidationFrame
-        && (currentFrame - cachedFrame) <= 6) {
+    if (visKeys[vslot] == objectKey && visStamp[vslot] == visibilityGeneration
+        && (currentFrame - cachedFrame) <= 6
+        && visBounds[0][vslot] == minX && visBounds[1][vslot] == minY
+        && visBounds[2][vslot] == minZ && visBounds[3][vslot] == maxX
+        && visBounds[4][vslot] == maxY && visBounds[5][vslot] == maxZ) {
       byte r = visResult[vslot];
       if (r == 2) return true;
       if (r == 1) return false;
@@ -114,25 +170,22 @@ public final class BitGridOcclusionEngine {
     double cy = 0.5 * (minY + maxY);
     double cz = 0.5 * (minZ + maxZ);
     testedThisFrame++;
-    boolean hidden = rayHitsOpaque(camX, camY, camZ, cx, cy, cz, sampler);
-    if (hidden) {
-      hidden =
-          rayHitsOpaque(camX, camY, camZ, minX, minY, minZ, sampler)
-          && rayHitsOpaque(camX, camY, camZ, maxX, minY, minZ, sampler)
-          && rayHitsOpaque(camX, camY, camZ, minX, maxY, minZ, sampler)
-          && rayHitsOpaque(camX, camY, camZ, maxX, maxY, minZ, sampler)
-          && rayHitsOpaque(camX, camY, camZ, minX, minY, maxZ, sampler)
-          && rayHitsOpaque(camX, camY, camZ, maxX, minY, maxZ, sampler)
-          && rayHitsOpaque(camX, camY, camZ, minX, maxY, maxZ, sampler)
-          && rayHitsOpaque(camX, camY, camZ, maxX, maxY, maxZ, sampler);
-    }
+    boolean hidden = rayHitsOpaque(camX, camY, camZ, cx, cy, cz)
+        && coversProjection(camX, camY, camZ, minX, minY, minZ, maxX, maxY, maxZ);
 
     visKeys[vslot] = objectKey;
     visFrame[vslot] = currentFrame;
+    visStamp[vslot] = visibilityGeneration;
+    visBounds[0][vslot] = minX;
+    visBounds[1][vslot] = minY;
+    visBounds[2][vslot] = minZ;
+    visBounds[3][vslot] = maxX;
+    visBounds[4][vslot] = maxY;
+    visBounds[5][vslot] = maxZ;
     visResult[vslot] = hidden ? (byte) 2 : (byte) 1;
     if (hidden) {
       occludedThisFrame++;
-    } else if (testedThisFrame == 64 && occludedThisFrame * 20 < 64) {
+    } else if (!requestedSection && testedThisFrame == 64 && occludedThisFrame * 20 < 64) {
       skipQueries = true;
       skipFramesRemaining = 30;
       skipCamX = camX;
@@ -144,8 +197,7 @@ public final class BitGridOcclusionEngine {
 
   public boolean rayHitsOpaque(
       double x0, double y0, double z0,
-      double x1, double y1, double z1,
-      SectionSampler sampler) {
+      double x1, double y1, double z1) {
     double dx = x1 - x0;
     double dy = y1 - y0;
     double dz = z1 - z0;
@@ -180,25 +232,30 @@ public final class BitGridOcclusionEngine {
     byte cachedState = 0;
 
     for (int step = 0; step < 128; step++) {
+      int axis;
       if (tMaxX < tMaxY) {
         if (tMaxX < tMaxZ) {
           if (tMaxX >= 0.995) return false;
           bx += stepX;
           tMaxX += tDeltaX;
+          axis = 0;
         } else {
           if (tMaxZ >= 0.995) return false;
           bz += stepZ;
           tMaxZ += tDeltaZ;
+          axis = 2;
         }
       } else {
         if (tMaxY < tMaxZ) {
           if (tMaxY >= 0.995) return false;
           by += stepY;
           tMaxY += tDeltaY;
+          axis = 1;
         } else {
           if (tMaxZ >= 0.995) return false;
           bz += stepZ;
           tMaxZ += tDeltaZ;
+          axis = 2;
         }
       }
 
@@ -213,39 +270,92 @@ public final class BitGridOcclusionEngine {
         lastSecX = sx;
         lastSecY = sy;
         lastSecZ = sz;
-        cachedSlot = getOrSampleSection(sx, sy, sz, sampler);
-        cachedState = secState[cachedSlot];
+        cachedSlot = getOrRequestSection(sx, sy, sz);
+        cachedState = cachedSlot < 0 ? 0 : secState[cachedSlot];
       }
-      if (cachedState == 0) continue;
-      if (cachedState == 2) return true;
+      if (cachedState <= 0) continue;
       int idx = ((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15);
-      long word = secBits[(cachedSlot << 6) | (idx >>> 6)];
-      if ((word & (1L << (idx & 63))) != 0L) {
+      if (cachedState == 2 || (secBits[(cachedSlot << 6) | (idx >>> 6)] & (1L << (idx & 63))) != 0L) {
+        hitX = bx;
+        hitY = by;
+        hitZ = bz;
+        hitAxis = axis;
         return true;
       }
     }
     return false;
   }
 
-  private int getOrSampleSection(int sx, int sy, int sz, SectionSampler sampler) {
+  private int getOrRequestSection(int sx, int sy, int sz) {
     long key = packSection(sx, sy, sz);
     int slot = mixSlot(key, SEC_MASK);
     if (secKeys[slot] == key && secStamp[slot] == worldGeneration) {
+      if (secState[slot] == -1) requestedSection = true;
       return slot;
     }
-    long[] tmp = TLS_BITS.get();
-    for (int i = 0; i < 64; i++) tmp[i] = 0L;
-    int state = sampler.sampleSection(sx, sy, sz, tmp);
-    secKeys[slot] = key;
-    secStamp[slot] = worldGeneration;
-    secState[slot] = (byte) state;
-    if (state == 1) {
-      System.arraycopy(tmp, 0, secBits, slot << 6, 64);
+    requestedSection = true;
+    if (buildSize < BUILD_QUEUE_CAP) {
+      long ticket = ++nextBuildTicket;
+      secKeys[slot] = key;
+      secStamp[slot] = worldGeneration;
+      secBuild[slot] = ticket;
+      secState[slot] = -1;
+      int tail = (buildHead + buildSize) % BUILD_QUEUE_CAP;
+      buildQueue[tail] = key;
+      buildTickets[tail] = ticket;
+      buildSize++;
     }
-    return slot;
+    return -1;
   }
 
-  private static final ThreadLocal<long[]> TLS_BITS = ThreadLocal.withInitial(() -> new long[64]);
+  private boolean isOpaque(int x, int y, int z) {
+    int slot = getOrRequestSection(x >> 4, y >> 4, z >> 4);
+    if (slot < 0 || secState[slot] <= 0) return false;
+    if (secState[slot] == 2) return true;
+    int idx = ((y & 15) << 8) | ((z & 15) << 4) | (x & 15);
+    return (secBits[(slot << 6) | (idx >>> 6)] & (1L << (idx & 63))) != 0L;
+  }
+
+  private boolean coversProjection(
+      double camX, double camY, double camZ,
+      double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+    if (hitAxis == 0) {
+      return coversPlane(hitX, camX, minX, maxX, camY, minY, maxY, camZ, minZ, maxZ);
+    }
+    if (hitAxis == 1) {
+      return coversPlane(hitY, camY, minY, maxY, camX, minX, maxX, camZ, minZ, maxZ);
+    }
+    return coversPlane(hitZ, camZ, minZ, maxZ, camX, minX, maxX, camY, minY, maxY);
+  }
+
+  private boolean coversPlane(
+      int axisCell, double camera, double minAxis, double maxAxis,
+      double cameraA, double minA, double maxA, double cameraB, double minB, double maxB) {
+    double offset = axisCell + 0.5 - camera;
+    if (offset == 0.0) return false;
+    double near = offset / ((offset > 0 ? minAxis : maxAxis) - camera);
+    double far = offset / ((offset > 0 ? maxAxis : minAxis) - camera);
+    if (near >= 1.0 || far <= 0.0 || near < far) return false;
+
+    double aLow = minA - cameraA;
+    double aHigh = maxA - cameraA;
+    double bLow = minB - cameraB;
+    double bHigh = maxB - cameraB;
+    int firstA = fastFloor(cameraA + aLow * (aLow < 0 ? near : far) - 1.0e-7);
+    int lastA = fastFloor(cameraA + aHigh * (aHigh > 0 ? near : far) + 1.0e-7);
+    int firstB = fastFloor(cameraB + bLow * (bLow < 0 ? near : far) - 1.0e-7);
+    int lastB = fastFloor(cameraB + bHigh * (bHigh > 0 ? near : far) + 1.0e-7);
+    if ((lastA - firstA + 1L) * (lastB - firstB + 1L) > 64L) return false;
+    for (int a = firstA; a <= lastA; a++) {
+      for (int b = firstB; b <= lastB; b++) {
+        if (!(hitAxis == 0 ? isOpaque(axisCell, a, b)
+              : hitAxis == 1 ? isOpaque(a, axisCell, b) : isOpaque(a, b, axisCell))) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
 
   public static long packSection(int sx, int sy, int sz) {
     return ((sx & 0x3FFFFFL) << 42) | ((sz & 0x3FFFFFL) << 20) | (sy & 0xFFFFFL);

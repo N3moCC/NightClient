@@ -17,7 +17,7 @@ public abstract class CommandFixMixin {
     @ModifyVariable(method="@@COMMAND_HOOK@@",at=@At("HEAD"),argsOnly=true,ordinal=0)
     private String nightclient$command(String original){
         if(nightclient$active)return nightclient$rewritten;
-        String next=WorldFeatureBridge.fixCommand(original);
+        String next=nightclient$prepareCommand(original);
         nightclient$source=original;
         nightclient$rewritten=next;
         nightclient$active=true;
@@ -53,7 +53,7 @@ public abstract class CommandFixMixin {
             nightclient$historySaved=false;
         }else{
             orig=command;
-            next=WorldFeatureBridge.fixCommand(command);
+            next=nightclient$prepareCommand(command);
             saved=false;
             nightclient$source=orig;
             nightclient$rewritten=next;
@@ -76,5 +76,10 @@ public abstract class CommandFixMixin {
         nightclient$source=null;
         nightclient$rewritten=null;
         nightclient$historySaved=false;
+    }
+
+    @Unique
+    private String nightclient$prepareCommand(String command){
+        return WorldFeatureBridge.fixCommand(command,()->((@@COMMAND_SHORT@@)(Object)this).handleChatInput(command,false));
     }
 }

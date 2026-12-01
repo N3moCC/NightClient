@@ -5,6 +5,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.nightclient.api.PlayerSkin;
 import dev.nightclient.config.AccountStore;
+import dev.nightclient.config.BuildCapabilities;
+import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.SavedAccount;
 import dev.nightclient.config.Settings;
 import dev.nightclient.renderer.player.DefaultSkins;
@@ -181,6 +183,7 @@ public final class AccountManager {
   }
 
   public String switchSaved(String id) {
+    if (!BuildCapabilities.ACCOUNT_SWITCHER || FeaturePolicy.isBlocked("accountSwitcher")) return "";
     if (id == null || id.isEmpty()) return "";
     SavedAccount target = null;
     synchronized (accounts) {
@@ -204,6 +207,7 @@ public final class AccountManager {
   }
 
   public String quickSwitch(String rawName) {
+    if (!BuildCapabilities.ACCOUNT_SWITCHER || FeaturePolicy.isBlocked("accountSwitcher")) return "";
     String cleanName = SavedAccount.normalizeNickname(rawName);
     if (cleanName == null) {
       errorKey = "accounts.err.invalid_name";
@@ -237,6 +241,7 @@ public final class AccountManager {
   }
 
   public boolean restoreLauncher() {
+    if (!BuildCapabilities.ACCOUNT_SWITCHER || FeaturePolicy.isBlocked("accountSwitcher")) return false;
     boolean ok = platform.restoreLauncherSession();
     if (ok) {
       errorKey = "";
@@ -296,7 +301,8 @@ public final class AccountManager {
       errorKey = "accounts.err.no_server";
       return errorKey;
     }
-    if (settings != null && settings.safeCtLeave != null && settings.safeCtLeave.enabled
+    if (!FeaturePolicy.isBlocked("safeCtLeave")
+        && settings != null && settings.safeCtLeave != null && settings.safeCtLeave.enabled
         && platform.isInCombat()) {
       errorKey = "accounts.err.combat";
       return errorKey;

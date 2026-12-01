@@ -504,7 +504,7 @@ public final class LegacyUiRenderer {
             + (" if(Textured==2)fragColor=mix(texture(Font,texCoord),texture(ItemAfter,texCoord),"
                + "ItemAlpha);else")
             + " if(Textured==3)fragColor=texture(Font,texCoord)*vertexColor;else"
-            + " if(Textured==4)fragColor.a*=nightRoundedCoverage(texCoord);}");
+            + " if(Textured==4)fragColor=nightRoundedSurface(texCoord,vertexColor);}");
     program = GL20.glCreateProgram();
     GL20.glAttachShader(program, vs);
     GL20.glAttachShader(program, fs);

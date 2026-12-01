@@ -33,7 +33,7 @@ class FreelookPerspectiveContract(unittest.TestCase):
    self.assertIn('if(mc.options.getCameraType()!=saved)mc.options.setCameraType(saved);',source,version)
    self.assertNotIn('!mc.options.getCameraType().isFirstPerson()',source,version)
  def test_hold_transitions_are_edge_triggered_and_restore_all_exits(self):
-  for version in ('1.20','1.21.5','26.3'):
+  for version in ('1.21.4','1.21.5','26.3'):
    source=self.generate(version)
    poll=source.split('public static void poll(){',1)[1].split('private static void restoreCameraType',1)[0]
    self.assertIn('if(down&&!held){',poll,version)

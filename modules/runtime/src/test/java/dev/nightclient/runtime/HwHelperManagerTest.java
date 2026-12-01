@@ -3,7 +3,10 @@ package dev.nightclient.runtime;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.nightclient.config.Settings;
+import dev.nightclient.runtime.PlatformServices.ContainerSlot;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -55,6 +58,9 @@ public class HwHelperManagerTest {
     assertTrue(HwHelperManager.matchesExactAnarchyTag("Лайт #10 [1.16.5]", 10));
     assertFalse(HwHelperManager.matchesServerStandaloneNumber("Лайт анархия 1.16.5 (онлайн 1/100)", 16));
     assertTrue(HwHelperManager.matchesServerStandaloneNumber("Лайт анархия 10 [1.16.5]", 10));
+    assertFalse(HwHelperManager.matchesExactAnarchyTag("Лайт #18-#23", 23));
+    assertFalse(HwHelperManager.matchesServerStandaloneNumber("ТриоЛайт #18-#23", 23));
+    assertFalse(HwHelperManager.matchesExactAnarchyTag("lite 10", 1));
 
     Settings settings = new Settings();
     settings.hwhelper.enabled = true;
@@ -136,6 +142,65 @@ public class HwHelperManagerTest {
       }
     } finally {
       mgr.shutdown();
+    }
+  }
+
+  @Test
+  public void testAnSwapUsesInlineTabsAndWaitsForRealLegacyServer() {
+    Settings settings = new Settings();
+    settings.hwhelper.enabled = true;
+    settings.hwhelper.answap.enabled = true;
+    List<ContainerSlot> tabs = Arrays.asList(
+        new ContainerSlot(0, "СолоЛайт анархии", "solo", ""),
+        new ContainerSlot(1, "ДуоЛайт анархии", "duo", ""),
+        new ContainerSlot(2, "ТриоЛайт анархии", "trio", ""),
+        new ContainerSlot(3, "КланЛайт анархии", "clans", ""),
+        new ContainerSlot(4, "Лайт #23", "", "l21anarchy23"),
+        new ContainerSlot(6, "Подборка", "", "",
+            "Сервер #23\nНажми для открытия раздела", "minecraft:player_head"));
+    List<ContainerSlot> slots = new ArrayList<ContainerSlot>();
+    List<String> commands = new ArrayList<String>();
+    List<Integer> clicks = new ArrayList<Integer>();
+    PlatformServices platform = new PlatformServices() {
+      @Override public Object currentWorldToken() { return this; }
+      @Override public boolean isInLobby() { return true; }
+      @Override public String openContainerTitle() { return "Выбор режима"; }
+      @Override public List<ContainerSlot> containerSlots() { return slots; }
+      @Override public void sendCommandToServer(String command) {
+        commands.add(command);
+        slots.addAll(tabs);
+      }
+      @Override public boolean clickContainerSlot(int index) {
+        clicks.add(index);
+        if (index < 4) {
+          slots.clear();
+          slots.addAll(tabs);
+          int start = index == 0 ? 1 : index == 1 ? 8 : 18;
+          int end = index == 0 ? 7 : index == 1 ? 17 : 22;
+          for (int number = start; number <= end; number++) {
+            slots.add(new ContainerSlot(9 + number, "Сервер", "", HwHelperManager.keyOf(number)));
+          }
+        }
+        return true;
+      }
+    };
+
+    HwHelperManager manager = new HwHelperManager(platform, settings);
+    try {
+      manager.handleCommand("/an 23");
+      for (int i = 0; i < 45 && !clicks.contains(2); i++) manager.tick();
+      assertEquals(Arrays.asList(1, 0, 2), clicks);
+      for (int i = 0; i < 4; i++) manager.tick();
+      assertEquals(Arrays.asList(1, 0, 2), clicks, "Wait for the rest of the Trio slot updates");
+
+      slots.add(new ContainerSlot(23, "Сервер", "", "lanarchy23"));
+      manager.tick();
+
+      assertEquals(Arrays.asList(1, 0, 2, 23), clicks);
+      assertEquals(Collections.singletonList("lite"), commands);
+      assertEquals("trio", settings.hwhelper.answap.catalog.get("23"));
+    } finally {
+      manager.shutdown();
     }
   }
 

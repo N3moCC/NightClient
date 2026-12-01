@@ -83,10 +83,8 @@ public final class NativeCanvas extends GeometryCanvas {
         flush();
         @@HEAD_SAMPLER_SETUP@@
         int tint=Math.round(Math.max(0,Math.min(1,alpha))*255)<<24|0xffffff;
-        for(float u:new float[]{.125f,.625f}){
-            float[] vertices=TexturedMesh.roundedRect(x,y,size,size,0,tint,u,.125f,u+.125f,.25f);
-            submit(new GuiTextureMeshState(vertices,graphics.pose(),clip(),@@HEAD_TEXTURE_SETUP@@,width,height,false,false));
-        }
+        float[] vertices=TexturedMesh.skinHead(x,y,size,0,tint);
+        if(vertices.length>0)submit(new GuiTextureMeshState(vertices,graphics.pose(),clip(),@@HEAD_TEXTURE_SETUP@@,width,height,false,false));
         return true;
     }
     @Override public boolean skinHead(String skinTextureId,float x,float y,float size,float radius,float alpha,int tintRgb){
@@ -97,10 +95,8 @@ public final class NativeCanvas extends GeometryCanvas {
         flush();
         @@HEAD_SAMPLER_SETUP@@
         int tint=(Math.round(Math.max(0,Math.min(1,alpha))*255)<<24)|(tintRgb&0xffffff);
-        for(float u:new float[]{.125f,.625f}){
-            float[] vertices=TexturedMesh.roundedRect(x,y,size,size,radius,tint,u,.125f,u+.125f,.25f);
-            submit(new GuiTextureMeshState(vertices,graphics.pose(),clip(),@@HEAD_TEXTURE_SETUP@@,width,height,false,false));
-        }
+        float[] vertices=TexturedMesh.skinHead(x,y,size,radius,tint);
+        if(vertices.length>0)submit(new GuiTextureMeshState(vertices,graphics.pose(),clip(),@@HEAD_TEXTURE_SETUP@@,width,height,false,false));
         return true;
     }
     @Override public boolean textureRegion(String textureId,float x,float y,float w,float h,float radius,float u0,float v0,float u1,float v1,float alpha,int tintRgb){

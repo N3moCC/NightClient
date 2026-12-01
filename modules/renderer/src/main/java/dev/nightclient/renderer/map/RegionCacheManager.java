@@ -138,9 +138,7 @@ public final class RegionCacheManager {
   private MinimapWindow cachedMinimapWindow;
 
   public RegionCacheManager(Path configDir) {
-    this.store = new DiskRegionStore(configDir);
-    this.identity = new WorldIdentityEngine(store);
-    this.ioExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
+    this(configDir, Executors.newSingleThreadExecutor(new ThreadFactory() {
       @Override
       public Thread newThread(Runnable r) {
         Thread t = new Thread(r, "NightClient-MapIO");
@@ -148,7 +146,13 @@ public final class RegionCacheManager {
         t.setPriority(Thread.MIN_PRIORITY + 1);
         return t;
       }
-    });
+    }));
+  }
+
+  RegionCacheManager(Path configDir, ExecutorService ioExecutor) {
+    this.store = new DiskRegionStore(configDir);
+    this.identity = new WorldIdentityEngine(store);
+    this.ioExecutor = ioExecutor;
   }
 
   public WorldIdentityEngine identity() {
@@ -308,6 +312,11 @@ public final class RegionCacheManager {
   }
 
   public void clearSession() {
+    clearSession(false);
+  }
+
+  private void clearSession(boolean waitForSave) {
+    if (!identity.isActive()) return;
     boolean hasProvisional;
     synchronized (lock) {
       hasProvisional = !provisionalChunks.isEmpty();
@@ -315,10 +324,11 @@ public final class RegionCacheManager {
     if (identity.state() == WorldIdentityEngine.State.PROVISIONAL && hasProvisional) {
       List<String> samples = buildProvisionalTerrainSamples();
       if (identity.forceLockIfProvisional(samples)) {
-        flushProvisionalIntoRegions();
+        saveProvisionalChunksAsync();
       }
     }
-    flushDirtyRegionsSync();
+    if (waitForSave) flushDirtyRegionsSync();
+    else flushDirtyRegionsAsync();
     synchronized (lock) {
       regions.clear();
       overviewTiles.clear();
@@ -372,17 +382,7 @@ public final class RegionCacheManager {
     if (diskCacheEnabled && store.isAvailable() && prevSrv != null && !prevSrv.isEmpty()) {
       final List<MapRegionTile> dirty = collectDirtyTiles();
       if (!dirty.isEmpty()) {
-        submitIo(new Runnable() {
-          @Override
-          public void run() {
-            for (int i = 0; i < dirty.size(); i++) {
-              try {
-                store.saveRegion(prevSrv, prevSub, prevDim, dirty.get(i));
-              } catch (Exception ignored) {
-              }
-            }
-          }
-        });
+        submitIo(() -> saveRegions(prevSrv, prevSub, prevDim, dirty));
       }
     }
     synchronized (lock) {
@@ -448,6 +448,7 @@ public final class RegionCacheManager {
       submitIo(new Runnable() {
         @Override
         public void run() {
+          if (epoch != activeEpoch) return;
           Set<Long> found = store.discoverStoredRegions(srv, sub, dim);
           synchronized (lock) {
             if (epoch != activeEpoch) return;
@@ -461,16 +462,51 @@ public final class RegionCacheManager {
   }
 
   private void flushProvisionalIntoRegions() {
-    List<ProvisionalChunk> toApply;
-    synchronized (lock) {
-      if (provisionalChunks.isEmpty()) return;
-      toApply = new ArrayList<ProvisionalChunk>(provisionalChunks.values());
-      provisionalChunks.clear();
-    }
-    for (int i = 0; i < toApply.size(); i++) {
-      ProvisionalChunk c = toApply.get(i);
+    for (ProvisionalChunk c : takeProvisionalChunks()) {
       applyChunkToRegion(c.cx, c.cz, c.baseRgb, c.heights, c.blockLight);
     }
+  }
+
+  private List<ProvisionalChunk> takeProvisionalChunks() {
+    synchronized (lock) {
+      if (provisionalChunks.isEmpty()) return Collections.emptyList();
+      List<ProvisionalChunk> pending = new ArrayList<ProvisionalChunk>(provisionalChunks.values());
+      provisionalChunks.clear();
+      return pending;
+    }
+  }
+
+  private void saveProvisionalChunksAsync() {
+    if (!diskCacheEnabled || !store.isAvailable()) return;
+    List<ProvisionalChunk> pending = takeProvisionalChunks();
+    if (pending.isEmpty()) return;
+    String srv = identity.serverKey();
+    String sub = identity.subWorldDir();
+    String dim = identity.dimension();
+    boolean slope = shadingSlope;
+    boolean light = shadingLight;
+    int style = reliefStyle;
+    float strength = reliefStrength;
+    submitIo(() -> {
+      Map<Long, List<ProvisionalChunk>> byRegion = new HashMap<Long, List<ProvisionalChunk>>();
+      for (ProvisionalChunk chunk : pending) {
+        int rx = MapRegionTile.chunkToRegion(chunk.cx);
+        int rz = MapRegionTile.chunkToRegion(chunk.cz);
+        byRegion.computeIfAbsent(MapRegionTile.regionKey(rx, rz), key -> new ArrayList<>()).add(chunk);
+      }
+      for (Map.Entry<Long, List<ProvisionalChunk>> region : byRegion.entrySet()) {
+        long key = region.getKey();
+        int rx = (int) (key >> 32);
+        int rz = (int) key;
+        MapRegionTile tile = store.loadRegion(srv, sub, dim, rx, rz, slope, light, style, strength);
+        if (tile == null) tile = new MapRegionTile(rx, rz);
+        for (ProvisionalChunk chunk : region.getValue()) {
+          tile.putChunk(chunk.cx & 31, chunk.cz & 31, chunk.baseRgb, chunk.heights, chunk.blockLight,
+              null, null, slope, light, style, strength);
+        }
+        saveRegion(srv, sub, dim, tile);
+      }
+    });
   }
 
   public void ingestChunk(
@@ -555,7 +591,7 @@ public final class RegionCacheManager {
       evictIfNeededLocked();
     }
     if (diskCacheEnabled && store.isAvailable() && identity.isLocked()) {
-      requestAsyncDiskMerge(rx, rz, key);
+      requestAsyncDiskMerge(rx, rz, key, tile);
     }
     return tile;
   }
@@ -572,11 +608,12 @@ public final class RegionCacheManager {
       if (!knownDiskRegions.contains(key) || pendingLoads.contains(key)) return null;
       pendingLoads.add(key);
     }
-    requestAsyncDiskMerge(rx, rz, key);
+    requestAsyncDiskMerge(rx, rz, key, null);
     return null;
   }
 
-  private void requestAsyncDiskMerge(final int rx, final int rz, final long key) {
+  private void requestAsyncDiskMerge(final int rx, final int rz, final long key,
+      final MapRegionTile createdTile) {
     final String srv = identity.serverKey();
     final String sub = identity.subWorldDir();
     final String dim = identity.dimension();
@@ -588,14 +625,20 @@ public final class RegionCacheManager {
     submitIo(new Runnable() {
       @Override
       public void run() {
+        if (createdTile == null && epoch != activeEpoch) return;
         try {
           MapRegionTile loaded =
               store.loadRegion(srv, sub, dim, rx, rz, slope, light, rStyle, rStrength);
-          OverviewTile loadedOverview = loaded != null ? loaded.captureOverview() : null;
+          if (loaded == null) return;
+          if (createdTile != null) {
+            mergeDiskIntoLive(loaded, createdTile, slope, light, rStyle, rStrength);
+            syncOverviewIfEpoch(createdTile, epoch);
+            return;
+          }
+          OverviewTile loadedOverview = loaded.captureOverview();
           MapRegionTile existingToMerge = null;
           synchronized (lock) {
-            pendingLoads.remove(key);
-            if (epoch != activeEpoch || loaded == null) return;
+            if (epoch != activeEpoch) return;
             if (loadedOverview != null) overviewTiles.put(key, loadedOverview);
             MapRegionTile existing = regions.get(key);
             if (existing == null) {
@@ -610,8 +653,11 @@ public final class RegionCacheManager {
             syncOverviewIfEpoch(existingToMerge, epoch);
           }
         } catch (Throwable ignored) {
-          synchronized (lock) {
-            pendingLoads.remove(key);
+        } finally {
+          if (createdTile == null) {
+            synchronized (lock) {
+              if (epoch == activeEpoch) pendingLoads.remove(key);
+            }
           }
         }
       }
@@ -702,15 +748,7 @@ public final class RegionCacheManager {
         final String srv = identity.serverKey();
         final String sub = identity.subWorldDir();
         final String dim = identity.dimension();
-        submitIo(new Runnable() {
-          @Override
-          public void run() {
-            try {
-              store.saveRegion(srv, sub, dim, tile);
-            } catch (Exception ignored) {
-            }
-          }
-        });
+        submitIo(() -> saveRegion(srv, sub, dim, tile));
       }
     }
   }
@@ -947,17 +985,7 @@ public final class RegionCacheManager {
     final String srv = identity.serverKey();
     final String sub = identity.subWorldDir();
     final String dim = identity.dimension();
-    submitIo(new Runnable() {
-      @Override
-      public void run() {
-        for (int i = 0; i < dirty.size(); i++) {
-          try {
-            store.saveRegion(srv, sub, dim, dirty.get(i));
-          } catch (Exception ignored) {
-          }
-        }
-      }
-    });
+    submitIo(() -> saveRegions(srv, sub, dim, dirty));
   }
 
   public void flushDirtyRegionsSync() {
@@ -967,29 +995,25 @@ public final class RegionCacheManager {
     final String srv = identity.serverKey();
     final String sub = identity.subWorldDir();
     final String dim = identity.dimension();
-    Future<?> future = submitIo(new Runnable() {
-      @Override
-      public void run() {
-        for (int i = 0; i < dirty.size(); i++) {
-          try {
-            store.saveRegion(srv, sub, dim, dirty.get(i));
-          } catch (Exception ignored) {
-          }
-        }
-      }
-    });
+    Future<?> future = submitIo(() -> saveRegions(srv, sub, dim, dirty));
     if (future != null) {
       try {
         future.get(5, TimeUnit.SECONDS);
       } catch (Exception ignored) {
       }
     } else {
-      for (int i = 0; i < dirty.size(); i++) {
-        try {
-          store.saveRegion(srv, sub, dim, dirty.get(i));
-        } catch (Exception ignored) {
-        }
-      }
+      saveRegions(srv, sub, dim, dirty);
+    }
+  }
+
+  private void saveRegions(String srv, String sub, String dim, Iterable<MapRegionTile> tiles) {
+    for (MapRegionTile tile : tiles) saveRegion(srv, sub, dim, tile);
+  }
+
+  private void saveRegion(String srv, String sub, String dim, MapRegionTile tile) {
+    try {
+      store.saveRegion(srv, sub, dim, tile);
+    } catch (Exception ignored) {
     }
   }
 
@@ -1004,7 +1028,7 @@ public final class RegionCacheManager {
   }
 
   public void shutdown() {
-    clearSession();
+    clearSession(true);
     ioExecutor.shutdown();
     try {
       if (!ioExecutor.awaitTermination(5, TimeUnit.SECONDS)) ioExecutor.shutdownNow();

@@ -43,6 +43,7 @@ hud (auto-layout = "true") {
   ping (id = "ping", source = "game")
   fps (id = "fps", source = "game")
   betterChat (id = "betterChat", source = "game")
+  music (id = "music", source = "game")
 }
 
 component "hud.cooldowns" {
@@ -214,7 +215,7 @@ component "hud.target" {
       retainExit = true; exitDuration = 180ms; position = absolute; layout = absolute; width = 100%; height = 100%
       rect { position = absolute; x = "{{= 6.5*vars.s}}"; y = "{{= 5.5*vars.s}}"; width = "{{= 23*vars.s}}"; height = "{{= 23*vars.s}}"; radius = "{{= min(vars.r_sm+0.5,vars.r_card)*vars.s}}"; fill = "{{= (theme.mode=='custom' ? alphaColor(theme.background,.91) : theme.mode=='light' ? '#DFDFDAE8' : '#0B0B0EE8')}}"; stroke = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"; strokeWidth = "{{= .6*vars.s}}" }
       entity-head (source = "targetData") { position = absolute; x = "{{= 7*vars.s}}"; y = "{{= 6*vars.s}}"; width = "{{= 22*vars.s}}"; height = "{{= 22*vars.s}}"; radius = "{{= vars.r_sm*vars.s}}" }
-      text "{{r.name}}" (style = "ph-title") { x = "{{= 34*vars.s}}"; y = "{{= 7*vars.s}}"; width = "{{= max(0,vars.w-74)*vars.s}}"; height = "{{= 8.5*vars.s}}"; fontSize = "{{= 7.6*vars.s}}" }
+      text "{{r.name}}" (style = "ph-title", format = "minecraft") { x = "{{= 34*vars.s}}"; y = "{{= 7*vars.s}}"; width = "{{= max(0,vars.w-74)*vars.s}}"; height = "{{= 8.5*vars.s}}"; fontSize = "{{= 7.6*vars.s}}" }
       text "HP / {{r.health|decimal:1}}" (style = "ph-label") { textMotion = numeric; x = "{{= 34*vars.s}}"; y = "{{= 19*vars.s}}"; width = "{{= 46*vars.s}}"; height = "{{= 7*vars.s}}"; fontSize = "{{= 6.3*vars.s}}" }
       panel (if = "target.distance") {
         position = absolute; right = "{{= 7*vars.s}}"; y = "{{= 6*vars.s}}"; width = "{{= 26*vars.s}}"; height = "{{= 11*vars.s}}"
@@ -334,7 +335,7 @@ component "hud.armor" {
           fontFamily = studio-sans-medium
           textAlign = "{{= armor.horizontal ? 'center' : 'right'}}"; color = "{{= vars.durCol}}"
         }
-        text "{{r.name}}" (style = "ph-small", if = "{{= armor.names && r.occupied}}") { x = "{{= (armor.horizontal ? 2 : 25)*vars.s}}"; y = "{{= vars.nameY*vars.s}}"; width = "{{= (armor.horizontal ? vars.cw-4 : max(0,vars.w-29))*vars.s}}"; height = "{{= 6*vars.s}}"; textAlign = "{{= armor.horizontal ? 'center' : 'left'}}" }
+        text "{{r.name}}" (style = "ph-small", if = "{{= armor.names && r.occupied}}", format = "minecraft") { x = "{{= (armor.horizontal ? 2 : 25)*vars.s}}"; y = "{{= vars.nameY*vars.s}}"; width = "{{= (armor.horizontal ? vars.cw-4 : max(0,vars.w-29))*vars.s}}"; height = "{{= 6*vars.s}}"; textAlign = "{{= armor.horizontal ? 'center' : 'left'}}" }
         rect (if = "{{= vars.showBar && r.occupied && r.damageable}}") { position = absolute; x = "{{= (armor.horizontal ? 3 : 25)*vars.s}}"; y = "{{= vars.barY*vars.s}}"; width = "{{= (armor.horizontal ? vars.cw-6 : max(0,vars.w-29))*vars.s}}"; height = "{{= 1*vars.s}}"; radius = "{{= .5*vars.s}}"; fill = "{{= (theme.mode=='custom' ? alphaColor(theme.background,.91) : theme.mode=='light' ? '#DFDFDAE8' : '#0B0B0EE8')}}" }
         rect (if = "{{= vars.showBar && r.occupied && r.damageable}}") { position = absolute; x = "{{= (armor.horizontal ? 3 : 25)*vars.s}}"; y = "{{= vars.barY*vars.s}}"; width = "{{= max(0,(armor.horizontal ? vars.cw-6 : max(0,vars.w-29))*r.fraction)*vars.s}}"; height = "{{= 1*vars.s}}"; radius = "{{= .5*vars.s}}"; fill = "{{= vars.durCol}}" }
       }
@@ -502,6 +503,22 @@ component "hud.minimap" {
     overflow = visible; blur = false; background = #00000000; borderWidth = 0px
     animateEnter = false; animateLayout = false; transitionDuration = 0ms
     minimap (source = "native") { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; enterOpacity = 100%; enterOffsetY = 0px; transitionDuration = 0ms }
+  }
+}
+
+component "hud.music" {
+  panel (id = "music-frame", style = "ph-frame", if = "hudEditing") {
+    let w = "music.hudStyle=='card' ? 204 : 232"
+    let h = "music.hudStyle=='card' ? 56 : 54"
+    let o = "music.opacity*theme.backgroundOpacity"
+    let s = "max(.01,min(music.scale,width/vars.w,height/vars.h))"
+    hudScale = "{{= vars.s}}"
+    x = "{{= clamp(music.anchorX*(width-vars.w*vars.s)+music.offsetX,0,max(0,width-vars.w*vars.s))}}"
+    y = "{{= clamp(music.anchorY*(height-vars.h*vars.s)+music.offsetY,0,max(0,height-vars.h*vars.s))}}"
+    width = "{{= vars.w*vars.s}}"; height = "{{= vars.h*vars.s}}"
+    overflow = visible; blur = false; background = #00000000; borderWidth = 0px
+    animateEnter = false; animateLayout = false; transitionDuration = 0ms
+    music (source = "native") { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; enterOpacity = 100%; enterOffsetY = 0px; transitionDuration = 0ms }
   }
 }
 

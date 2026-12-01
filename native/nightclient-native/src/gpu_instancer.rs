@@ -1,4 +1,5 @@
 use crate::gl_api::*;
+use crate::gpu_fences::GpuFences;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::size_of;
 use std::ptr;
@@ -316,7 +317,6 @@ struct RingBuffer {
     mapped: *mut u8,
     slot_bytes: usize,
     persistent: bool,
-    fences: [GLsync; RING_SLOTS],
 }
 
 unsafe impl Send for RingBuffer {}
@@ -343,6 +343,14 @@ impl RingBuffer {
                 if !ptr_void.is_null() {
                     mapped = ptr_void as *mut u8;
                     persistent = true;
+                } else {
+                    (gl.glDeleteBuffers)(1, &handle);
+                    handle = 0;
+                    (gl.glGenBuffers)(1, &mut handle);
+                    if handle == 0 {
+                        return None;
+                    }
+                    (gl.glBindBuffer)(target, handle);
                 }
             }
         }
@@ -360,27 +368,7 @@ impl RingBuffer {
             mapped,
             slot_bytes,
             persistent,
-            fences: [ptr::null_mut(); RING_SLOTS],
         })
-    }
-
-    unsafe fn wait_slot(&mut self, gl: &GlApi, slot: usize) {
-        let f = self.fences[slot];
-        if !f.is_null() {
-            let s = (gl.glClientWaitSync)(f, GL_SYNC_FLUSH_COMMANDS_BIT, 50_000_000);
-            if s != GL_ALREADY_SIGNALED && s != GL_CONDITION_SATISFIED {
-                let _ = (gl.glClientWaitSync)(f, GL_SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000);
-            }
-            (gl.glDeleteSync)(f);
-            self.fences[slot] = ptr::null_mut();
-        }
-    }
-
-    unsafe fn fence_slot(&mut self, gl: &GlApi, slot: usize) {
-        if !self.fences[slot].is_null() {
-            (gl.glDeleteSync)(self.fences[slot]);
-        }
-        self.fences[slot] = (gl.glFenceSync)(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     }
 
     unsafe fn write_slot(&self, gl: &GlApi, target: GLenum, slot: usize, data: &[u8]) -> usize {
@@ -400,12 +388,6 @@ impl RingBuffer {
     }
 
     unsafe fn destroy(&mut self, gl: &GlApi, target: GLenum) {
-        for f in &mut self.fences {
-            if !f.is_null() {
-                (gl.glDeleteSync)(*f);
-                *f = ptr::null_mut();
-            }
-        }
         if self.handle != 0 {
             if self.persistent {
                 (gl.glBindBuffer)(target, self.handle);
@@ -620,7 +602,8 @@ pub struct GpuInstancer {
     entity_ssbo: RingBuffer,
     text_ssbo: RingBuffer,
     indirect_buf: RingBuffer,
-    ring_slot: usize,
+    fences: GpuFences<RING_SLOTS>,
+    reserved_slot: Option<usize>,
 
     sorted_entities: Vec<EntityInstance>,
     sorted_texts: Vec<TextInstance>,
@@ -725,7 +708,8 @@ impl GpuInstancer {
             entity_ssbo,
             text_ssbo,
             indirect_buf,
-            ring_slot: 0,
+            fences: GpuFences::new(),
+            reserved_slot: None,
             sorted_entities: Vec::with_capacity(4096),
             sorted_texts: Vec::with_capacity(2048),
             cmds: Vec::with_capacity(512),
@@ -738,6 +722,7 @@ impl GpuInstancer {
     }
 
     pub unsafe fn destroy(&mut self, gl: &GlApi) {
+        self.fences.destroy(gl);
         self.entity_ssbo.destroy(gl, GL_SHADER_STORAGE_BUFFER);
         self.text_ssbo.destroy(gl, GL_SHADER_STORAGE_BUFFER);
         self.indirect_buf.destroy(gl, GL_DRAW_INDIRECT_BUFFER);
@@ -777,6 +762,13 @@ impl GpuInstancer {
             })
     }
 
+    pub unsafe fn try_reserve_frame(&mut self, gl: &GlApi) -> bool {
+        if self.reserved_slot.is_none() {
+            self.reserved_slot = self.fences.try_acquire(gl);
+        }
+        self.reserved_slot.is_some()
+    }
+
     pub unsafe fn flush_frame(
         &mut self,
         gl: &GlApi,
@@ -787,20 +779,13 @@ impl GpuInstancer {
         if entities.is_empty() && texts.is_empty() {
             return;
         }
+        let Some(slot) = self.reserved_slot.take() else {
+            return;
+        };
         let ent_count = entities.len().min(MAX_ENTITY_INSTANCES);
         let txt_count = texts.len().min(MAX_TEXT_INSTANCES);
-        let slot = self.ring_slot;
-        self.ring_slot = (self.ring_slot + 1) % RING_SLOTS;
 
         let saved = SavedGlState::capture(gl);
-
-        if ent_count > 0 {
-            self.entity_ssbo.wait_slot(gl, slot);
-        }
-        if txt_count > 0 {
-            self.text_ssbo.wait_slot(gl, slot);
-        }
-        self.indirect_buf.wait_slot(gl, slot);
 
         (gl.glBindFramebuffer)(GL_DRAW_FRAMEBUFFER, params.fbo_id);
         if params.viewport_w > 0 && params.viewport_h > 0 {
@@ -830,7 +815,6 @@ impl GpuInstancer {
                 &entities[..ent_count],
                 &mut indirect_cursor,
             );
-            self.entity_ssbo.fence_slot(gl, slot);
         }
 
         if txt_count > 0 {
@@ -841,10 +825,9 @@ impl GpuInstancer {
                 &texts[..txt_count],
                 &mut indirect_cursor,
             );
-            self.text_ssbo.fence_slot(gl, slot);
         }
 
-        self.indirect_buf.fence_slot(gl, slot);
+        self.fences.seal(gl, slot);
         saved.restore(gl);
     }
 

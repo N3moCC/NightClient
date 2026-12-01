@@ -148,19 +148,10 @@ pub fn check_disk_space(path: &Path, required_bytes: u64) -> Result<(), DiskSpac
 pub fn total_memory_mb() -> u64 {
     #[cfg(target_os = "linux")]
     {
-        if let Ok(content) = fs::read_to_string("/proc/meminfo") {
-            for line in content.lines() {
-                if let Some(rest) = line.strip_prefix("MemTotal:") {
-                    let kb: u64 = rest
-                        .split_whitespace()
-                        .next()
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0);
-                    if kb > 0 {
-                        return kb / 1024;
-                    }
-                }
-            }
+        if let Ok(content) = fs::read_to_string("/proc/meminfo")
+            && let Some(total) = linux_memory_mb(&content, "MemTotal:").filter(|mb| *mb > 0)
+        {
+            return total;
         }
         8192
     }
@@ -178,43 +169,72 @@ pub fn total_memory_mb() -> u64 {
     }
     #[cfg(target_os = "windows")]
     {
-        #[repr(C)]
-        struct MemoryStatusEx {
-            dw_length: u32,
-            dw_memory_load: u32,
-            ull_total_phys: u64,
-            ull_avail_phys: u64,
-            ull_total_page_file: u64,
-            ull_avail_page_file: u64,
-            ull_total_virtual: u64,
-            ull_avail_virtual: u64,
-            ull_avail_extended_virtual: u64,
-        }
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
-        }
-        let mut st = MemoryStatusEx {
-            dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
-            dw_memory_load: 0,
-            ull_total_phys: 0,
-            ull_avail_phys: 0,
-            ull_total_page_file: 0,
-            ull_avail_page_file: 0,
-            ull_total_virtual: 0,
-            ull_avail_virtual: 0,
-            ull_avail_extended_virtual: 0,
-        };
-        let ok = unsafe { GlobalMemoryStatusEx(&mut st) };
-        if ok != 0 && st.ull_total_phys > 0 {
-            return st.ull_total_phys / (1024 * 1024);
-        }
-        8192
+        windows_memory_mb().map(|(total, _)| total).unwrap_or(8192)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         8192
     }
+}
+
+pub fn available_memory_mb() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let memory_info = fs::read_to_string("/proc/meminfo").ok()?;
+        linux_memory_mb(&memory_info, "MemAvailable:")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        windows_memory_mb().map(|(_, available)| available)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_memory_mb(memory_info: &str, field: &str) -> Option<u64> {
+    let record = memory_info.lines().find_map(|line| line.strip_prefix(field))?;
+    let mut fields = record.split_whitespace();
+    let kb = fields.next()?.parse::<u64>().ok()?;
+    (fields.next()? == "kB").then_some(kb / 1024)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_memory_mb() -> Option<(u64, u64)> {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        ull_total_phys: u64,
+        ull_avail_phys: u64,
+        ull_total_page_file: u64,
+        ull_avail_page_file: u64,
+        ull_total_virtual: u64,
+        ull_avail_virtual: u64,
+        ull_avail_extended_virtual: u64,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+    }
+    let mut st = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+    let ok = unsafe { GlobalMemoryStatusEx(&mut st) };
+    (ok != 0 && st.ull_total_phys >= 1024 * 1024).then_some((
+        st.ull_total_phys / (1024 * 1024),
+        st.ull_avail_phys / (1024 * 1024),
+    ))
 }
 
 pub fn copy_image_to_clipboard(image_path: &Path) -> Result<(), String> {
@@ -486,6 +506,16 @@ pub fn install_linux_desktop_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn parses_available_memory_without_using_swap_or_free_pages() {
+        let info = "MemTotal: 16384000 kB\nMemFree: 12800 kB\nMemAvailable: 3145728 kB\nSwapFree: 4194304 kB";
+        assert_eq!(linux_memory_mb(info, "MemTotal:"), Some(16000));
+        assert_eq!(linux_memory_mb(info, "MemAvailable:"), Some(3072));
+        assert_eq!(linux_memory_mb("MemFree: 12800 kB", "MemAvailable:"), None);
+        assert_eq!(linux_memory_mb("MemAvailable: 256 MB", "MemAvailable:"), None);
+    }
 
     #[test]
     fn parses_deep_links() {

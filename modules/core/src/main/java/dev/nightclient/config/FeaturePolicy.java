@@ -1,5 +1,6 @@
 package dev.nightclient.config;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -14,83 +15,97 @@ public final class FeaturePolicy {
   public static final String CLIENT_ID = "nightclient";
   public static final String CHANNEL = "liteapi:feature-control";
 
-  public static final List<String> REGISTERED_FEATURES = Collections.unmodifiableList(Arrays.asList(
-      "saturation",
-      "hitColor",
-      "noRender",
-      "lowFire",
-      "enchantGlint",
-      "wavyCapes",
-      "tooltips",
-      "optimization",
-      "motionBlur",
-      "tabAnimation",
-      "crosshair",
-      "zoom",
-      "freelook",
-      "aspectRatio",
-      "swing",
-      "viewmodel",
-      "protect",
-      "hwhelper",
-      "hwhelper.aucprice",
-      "hwhelper.answap",
-      "hwhelper.betterSell",
-      "hwhelper.events",
-      "hwhelper.timers",
-      "hwhelper.zones",
-      "hwhelper.compassWaypoint",
-      "safeCtLeave",
-      "itemScroller",
-      "tapeMouse",
-      "soundControl",
-      "effectAlert",
-      "tweaksy",
-      "tweaksy.mainLeftFix",
-      "tweaksy.commandFix",
-      "tweaksy.cursorFix",
-      "tweaksy.fullBright",
-      "tweaksy.ownNametag",
-      "tweaksy.invisibleArmorNametag",
-      "accountSwitcher",
-      "atmosphere",
-      "customSky",
-      "worldMap",
-      "worldMap.players",
-      "worldMap.invisibles",
-      "worldMap.items",
-      "worldMap.mobs",
-      "waypoints",
-      "playerHealth",
-      "playerHealth.invisibles",
-      "totemCounter",
-      "totemCounter.invisibles",
-      "playerPing",
-      "playerPing.invisibles",
-      "damageSplash",
-      "explosionRing",
-      "hitbox",
-      "blockOverlay",
-      "itemPhysics",
-      "target",
-      "hud",
-      "tnt",
-      "armor",
-      "potions",
-      "inventory",
-      "food",
-      "minimap",
-      "minimap.players",
-      "minimap.invisibles",
-      "minimap.items",
-      "minimap.mobs",
-      "minimap.explosives",
-      "betterChat",
-      "scoreboard",
-      "keystrokes",
-      "coordinates",
-      "ping",
-      "fps"));
+  public static final List<String> REGISTERED_FEATURES = createRegisteredFeatures();
+
+  private static List<String> createRegisteredFeatures() {
+    List<String> list = new ArrayList<String>(Arrays.asList(
+        "saturation",
+        "hitColor",
+        "noRender",
+        "lowFire",
+        "enchantGlint",
+        "wavyCapes",
+        "tooltips",
+        "optimization",
+        "motionBlur",
+        "tabAnimation",
+        "crosshair",
+        "zoom",
+        "freelook",
+        "aspectRatio",
+        "swing",
+        "viewmodel",
+        "protect",
+        "hwhelper",
+        "hwhelper.aucprice",
+        "hwhelper.answap",
+        "hwhelper.betterSell",
+        "hwhelper.events",
+        "hwhelper.timers",
+        "hwhelper.zones",
+        "hwhelper.compassWaypoint",
+        "hwhelper.spheres",
+        "safeCtLeave",
+        "itemScroller",
+        "tapeMouse",
+        "soundControl",
+        "effectAlert",
+        "tweaksy",
+        "tweaksy.mainLeftFix",
+        "tweaksy.commandFix",
+        "tweaksy.cursorFix",
+        "tweaksy.fullBright",
+        "tweaksy.ownNametag",
+        "tweaksy.invisibleArmorNametag",
+        "accountSwitcher",
+        "musicPlayer",
+        "discordRpc",
+        "atmosphere",
+        "customSky",
+        "worldMap",
+        "worldMap.players",
+        "worldMap.invisibles",
+        "worldMap.items",
+        "worldMap.mobs",
+        "waypoints",
+        "playerHealth",
+        "playerHealth.invisibles",
+        "totemCounter",
+        "totemCounter.invisibles",
+        "playerPing",
+        "playerPing.invisibles",
+        "damageSplash",
+        "explosionRing",
+        "hitbox",
+        "blockOverlay",
+        "itemPhysics",
+        "target",
+        "hud",
+        "tnt",
+        "armor",
+        "potions",
+        "inventory",
+        "food",
+        "minimap",
+        "minimap.players",
+        "minimap.invisibles",
+        "minimap.items",
+        "minimap.mobs",
+        "minimap.explosives",
+        "betterChat",
+        "scoreboard",
+        "keystrokes",
+        "coordinates",
+        "ping",
+        "fps"));
+    if (!BuildCapabilities.ACCOUNT_SWITCHER) {
+      list.remove("accountSwitcher");
+    }
+    if (!BuildCapabilities.MUSIC_PLAYER) {
+      list.remove("musicPlayer");
+    }
+    return Collections.unmodifiableList(list);
+  }
 
   private static final Map<String, String> ALIASES = createAliases();
 
@@ -113,6 +128,9 @@ public final class FeaturePolicy {
     m.put("answap", "hwhelper.answap");
     m.put("aucprice", "hwhelper.aucprice");
     m.put("bettersell", "hwhelper.bettersell");
+    m.put("music", "musicplayer");
+    m.put("discord", "discordrpc");
+    m.put("rpc", "discordrpc");
     return Collections.unmodifiableMap(m);
   }
 
@@ -159,10 +177,19 @@ public final class FeaturePolicy {
   }
 
   public static boolean isBlocked(String featureId) {
-    Set<String> set = blocked;
-    if (set.isEmpty() || featureId == null || featureId.isEmpty()) return false;
+    if (featureId == null || featureId.isEmpty()) return false;
     String norm = normalize(featureId);
     if (norm.isEmpty()) return false;
+    if (!BuildCapabilities.ACCOUNT_SWITCHER
+        && ("accountswitcher".equals(norm) || norm.startsWith("accountswitcher."))) {
+      return true;
+    }
+    if (!BuildCapabilities.MUSIC_PLAYER
+        && ("musicplayer".equals(norm) || norm.startsWith("musicplayer."))) {
+      return true;
+    }
+    Set<String> set = blocked;
+    if (set.isEmpty()) return false;
     if (set.contains(norm)) return true;
     int dot = norm.indexOf('.');
     if (dot > 0 && set.contains(norm.substring(0, dot))) return true;
@@ -170,13 +197,18 @@ public final class FeaturePolicy {
   }
 
   public static boolean isWidgetBlocked(String widgetId) {
-    if (blocked.isEmpty() || widgetId == null || widgetId.isEmpty()) return false;
+    if (widgetId == null || widgetId.isEmpty()) return false;
+    if ("music".equals(widgetId)) return isBlocked("musicPlayer");
+    if (blocked.isEmpty()) return false;
     if ("cooldowns".equals(widgetId)) return isBlocked("hud");
     return isBlocked(widgetId);
   }
 
   public static boolean isControlBlocked(String bindPath) {
-    if (blocked.isEmpty() || bindPath == null || bindPath.isEmpty()) return false;
+    if (bindPath == null || bindPath.isEmpty()) return false;
+    if (blocked.isEmpty() && BuildCapabilities.ACCOUNT_SWITCHER && BuildCapabilities.MUSIC_PLAYER) {
+      return false;
+    }
     String feature = featureForBind(bindPath);
     return feature != null && isBlocked(feature);
   }
@@ -245,15 +277,28 @@ public final class FeaturePolicy {
         || "noRender.fireOffset".equals(bindPath)) {
       return isBlocked("lowFire") ? "lowFire" : "noRender";
     }
+    if ("cosmetics".equals(root)) {
+      if (bindPath.startsWith("cosmetics.sphere") || "cosmetics.selectedSphere".equals(bindPath)) {
+        return "hwhelper.spheres";
+      }
+      return null;
+    }
+    if ("music".equals(root) || "discordRpc.showMusic".equals(bindPath)) {
+      return "musicPlayer";
+    }
     if ("menu".equals(root) || "theme".equals(root) || "skin".equals(root)
-        || "cosmetics".equals(root) || "language".equals(root) || "interfaceState".equals(root)) {
+        || "language".equals(root) || "interfaceState".equals(root)) {
       return null;
     }
     return root;
   }
 
   public static boolean isActionBlocked(String action) {
-    if (blocked.isEmpty() || action == null || action.isEmpty()) return false;
+    if (action == null || action.isEmpty()) return false;
+    if ("page:music".equals(action) || "music-popout".equals(action) || "music-dock".equals(action)) {
+      return isBlocked("musicPlayer");
+    }
+    if (blocked.isEmpty()) return false;
     if ("page:waypoints".equals(action) || "waypoints-menu-open".equals(action)
         || "waypoint-create".equals(action)) {
       return isBlocked("waypoints");

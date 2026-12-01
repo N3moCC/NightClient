@@ -5,8 +5,8 @@
 <h1>NightClient</h1>
 
 <p>
-  <strong>Glassmorphic Fabric client, 14 draggable HUD widgets, cinematic atmosphere shaders, Rust JNI performance engine &amp; cross-platform launcher.</strong><br />
-  <sub>One universal JAR for 24 stable Minecraft releases (<code>1.20 – 26.3</code>) · OpenGL &amp; Native Vulkan · Zero Fabric API required</sub>
+  <strong>Glassmorphic Fabric client, 15 draggable HUD widgets, cinematic atmosphere shaders, Rust JNI performance engine &amp; cross-platform launcher.</strong><br />
+  <sub>One universal JAR for 13 stable Minecraft releases (<code>1.21.4 – 26.3</code>) · OpenGL &amp; Native Vulkan · Zero Fabric API required</sub>
 </p>
 
 <p>
@@ -17,7 +17,7 @@
   <a href="https://github.com/N3moCC/NightClient/releases"><img src="https://img.shields.io/github/v/release/N3moCC/NightClient?style=flat-square&color=6366f1&label=Release" alt="Latest Release" /></a>
   <a href="https://github.com/N3moCC/NightClient/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/N3moCC/NightClient/ci.yml?style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="https://discord.gg/GenCYdp7NX"><img src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord Community" /></a>
-  <img src="https://img.shields.io/badge/Minecraft-1.20%20%E2%80%93%2026.3-2ea043?style=flat-square" alt="Minecraft 1.20 - 26.3" />
+  <img src="https://img.shields.io/badge/Minecraft-1.21.4%20%E2%80%93%2026.3-2ea043?style=flat-square" alt="Minecraft 1.21.4 - 26.3" />
   <img src="https://img.shields.io/badge/Fabric-No%20Fabric%20API-a371f7?style=flat-square" alt="Fabric without Fabric API" />
   <img src="https://img.shields.io/badge/Render-OpenGL%20%26%20Vulkan-f78166?style=flat-square" alt="OpenGL and Vulkan" />
   <a href="LICENSE"><img src="https://img.shields.io/github/license/N3moCC/NightClient?style=flat-square&color=8b949e&label=License" alt="MIT License" /></a>
@@ -43,19 +43,19 @@
 
 | Capability | Details |
 | :--- | :--- |
-| **1 Universal JAR → 24 Versions** | Single JAR supports every stable release from `1.20` through `26.3` (patches included). A Java 17 bootstrap dynamically loads the exact version adapter at startup. |
-| **OpenGL & Native Vulkan** | First-class support across classic OpenGL releases and Minecraft `26.2` / `26.3` native Vulkan rendering with bounded Dual-Kawase glass backdrop blur. |
+| **1 Universal JAR → 13 Versions** | Single JAR supports every stable release from `1.21.4` through `26.3` (patches included). A Java 21 bootstrap dynamically loads the exact version adapter at startup. |
+| **OpenGL & Native Vulkan** | First-class support across OpenGL releases (`1.21.4`–`26.1.2`) and Minecraft `26.2` / `26.3` native Vulkan rendering with bounded Dual-Kawase glass backdrop blur. |
 | **Zero Dependencies** | Only **Fabric Loader** (`>= 0.19.5`) is required — **Fabric API is not needed**. |
-| **Optional Rust JNI Engine** | `nightclient-native` accelerates entity/hologram batching, async PBO texture uploads, and packet compression. Works **with or without the launcher**, and degrades cleanly to pure Java. |
-| **Cross-Platform Rust Launcher** | Native Iced 0.14 launcher (Linux, Windows, macOS) with Modrinth browser, 5 mod loaders, auto-updated universal JAR, and built-in self-updater with Markdown changelog. |
-| **Server Feature Control (`LiteAPI`)** | Native zero-Fabric-API `liteapi:feature-control` support across all 24 versions (`76` granular feature IDs). Restricted features are disabled and completely hidden in-game without mutating configs. |
+| **Optional Rust JNI Engine** | `nightclient-native` accelerates entity/hologram batching, async PBO texture uploads, packet compression, and native SoundCloud HLS audio decoding. Works **with or without the launcher**, and degrades cleanly to pure Java. |
+| **Cross-Platform Rust Launcher** | Native Iced 0.14 launcher (Linux, Windows, macOS) with Modrinth browser, 5 mod loaders, Discord Rich Presence, auto-updated universal JAR, and built-in self-updater with Markdown changelog. |
+| **Server Feature Control (`LiteAPI`)** | Native zero-Fabric-API `liteapi:feature-control` support across all 13 versions (`79` granular feature IDs). Restricted features are disabled and completely hidden in-game without mutating configs. |
 | **Bilingual UI, Profiles & `.nc` Themes** | Instant **English / Русский** toggle, Dark / Light / Custom palettes, live drag-and-drop HUD editor, instant search, config profiles, and declarative `.nc` themes. |
 
 ---
 
 ## Features
 
-NightClient organizes its client-side visuals, camera tools, atmosphere shaders, utilities, and **14 draggable HUD widgets** into clean, searchable categories inside the glassmorphic ClickGUI (`Right Shift`).
+NightClient organizes its client-side visuals, camera tools, atmosphere shaders, utilities, and **15 draggable HUD widgets** into clean, searchable categories inside the glassmorphic ClickGUI (`Right Shift`).
 
 <details open>
 <summary><strong>Visuals &amp; Rendering (10 modules + 3D Cosmetics)</strong></summary>
@@ -95,7 +95,7 @@ NightClient organizes its client-side visuals, camera tools, atmosphere shaders,
 
 | Module | Description |
 | :--- | :--- |
-| **Atmosphere** | Cinematic shaders & weather moods: Dawn, Dust, Snow, Sakura, Autumn, Fireflies, and Mystic night. |
+| **Atmosphere** | Cinematic shaders & weather moods: Dawn, Snow, Sakura, and Autumn. |
 | **Custom Sky** | Procedural vector skybox, planets, stars, clouds/nebula, and client-side time changer. |
 | **World Map** | Fullscreen map with disk region cache, relief shading, zoom, radar layers, and waypoint management. |
 | **Waypoints** | 3D spatial markers with glass badges, death points, `/way` commands, and clickable chat coordinates. |
@@ -110,14 +110,15 @@ NightClient organizes its client-side visuals, camera tools, atmosphere shaders,
 </details>
 
 <details>
-<summary><strong>Player &amp; Utilities (9 modules)</strong></summary>
+<summary><strong>Player &amp; Utilities (10 modules)</strong></summary>
 
 | Module | Description |
 | :--- | :--- |
 | **Account Switcher** | Switch offline nicknames and restore your original launcher session (Modern 3D & Classic layouts, quick reconnect). |
+| **Discord RPC** | Zero-dependency cross-platform Discord Rich Presence (Windows, Linux/Flatpak/Snap, macOS) showing game state, optional server address, live SoundCloud track, session timer, and GitHub/Discord buttons. |
 | **Protect** | Mask your nickname, saved accounts, and typed passwords for streams and screenshots. |
 | **HolyWorld Helper** | Auction rate tracker (`aucprice`), `AnSwap` (`/an <number>`), `BetterSell` (`/ah sells <price>` unit pricing), live event tracker (`api.holyworld.me`), trap/stun timers, 3D zone previews, and treasure compass auto-waypoints. |
-| **Safe CT Leave** | Protects against accidentally disconnecting, closing the window, or running leave commands while Combat Tagged. |
+| **Safe CT Leave** | Asks for confirmation before disconnecting and blocks transfer commands while the server shows a combat boss bar. Extended mode adds window-close protection and hit detection. |
 | **Item Scroller** | Fast mouse-scroll and drag inventory item transfers. |
 | **TapeMouse** | Continuous hold or tick-timed clicker with Alt+Tab background mode and `/tapemouse` commands. |
 | **Sound Control** | Per-block sound filter, custom TNT `.mp3`/`.wav` audio, PvP volume mixer, and chat mention alerts. |
@@ -127,8 +128,9 @@ NightClient organizes its client-side visuals, camera tools, atmosphere shaders,
 </details>
 
 <details>
-<summary><strong>HUD Suite (14 draggable widgets)</strong></summary>
+<summary><strong>HUD Suite (15 draggable widgets)</strong></summary>
 
+- **Music Player (SoundCloud)** — Built-in SoundCloud player in ClickGUI with a sidebar mini-player, pop-out draggable/resizable floating window, live FFT visualizer, and two HUD styles (**Dynamic Island** pill & **Glass Card**; Full build only).
 - **Target HUD** — Sleek target card or compact `ZakoHP` indicator with absorption and distance.
 - **Cooldowns** — Active item recovery timers with progress bars.
 - **TNT Timer** — Countdown bars for nearby primed TNT.
@@ -151,20 +153,18 @@ NightClient organizes its client-side visuals, camera tools, atmosphere shaders,
    - **Windows (x64):** `nightclient-launcher-windows-x64.exe`
    - **Linux (x64):** `nightclient-launcher-linux-x64`
    - **macOS (Apple Silicon):** `nightclient-launcher-macos-arm64`
-   - **macOS (Intel):** `nightclient-launcher-macos-x64`
-2. On first launch, either migrate an existing modpack/profile from **Prism, Modrinth, TLauncher, LegacyLauncher, Lunar, Official Minecraft**, or any custom folder (read-only — never touches accounts or tokens), or create a clean Fabric instance (`1.20` – `26.3`) with **NightClient Visuals** toggled on.
-3. The launcher automatically downloads and SHA-256-verifies the latest universal NightClient JAR from GitHub Releases, injects it cleanly via `-Dfabric.addMods` (zero `mods/` clutter), and notifies you unobtrusively when launcher updates with Markdown changelogs are ready.
+2. On first launch, either migrate an existing modpack/profile from **Prism, Modrinth, TLauncher, LegacyLauncher, Lunar, Official Minecraft**, or any custom folder (read-only — never touches accounts or tokens), or create a clean Fabric instance (`1.21.4` – `26.3`) with **NightClient Visuals** toggled on.
+3. The launcher automatically downloads, SHA-256-verifies, and places the latest universal NightClient JAR right into the instance's `mods/` folder (no hidden JVM injection), keeping it up to date and notifying you unobtrusively when launcher updates with Markdown changelogs are ready.
 
 ### Option B — Standalone Fabric Mod *(No Launcher Required)*
 
-1. Install **Fabric Loader** (`>= 0.19.5`) for any supported release (`1.20` – `26.3`). **Fabric API is not required.**
-2. Download `NightClient-<version>.jar` (or `NightClient-<version>-pure-java.jar` for a pure-Java build) from [GitHub Releases](https://github.com/N3moCC/NightClient/releases) and place it in `.minecraft/mods/`.
+1. Install **Fabric Loader** (`>= 0.19.5`) for any supported release (`1.21.4` – `26.3`). **Fabric API is not required.**
+2. Download `NightClient-<version>.jar` (full build with bundled cross-platform natives) or `NightClient-<version>-modrinth.jar` (pure-Java Modrinth build without natives, Mojang capes, offline account switching, or SoundCloud player) from [GitHub Releases](https://github.com/N3moCC/NightClient/releases) and place it in `.minecraft/mods/`.
 3. Launch Minecraft with the matching Java runtime:
 
 | Minecraft Versions | Required Java | Graphics Backend |
 | :--- | :--- | :--- |
-| `1.20` – `1.20.4` | Java 17 | OpenGL |
-| `1.20.5` – `1.21.11` | Java 21 | OpenGL |
+| `1.21.4` – `1.21.11` | Java 21 | OpenGL |
 | `26.1` – `26.1.2` | Java 25 | OpenGL |
 | `26.2` – `26.3` | Java 25 | Native Vulkan |
 
@@ -182,6 +182,7 @@ The optional cross-platform launcher in [`launcher/`](launcher/) is written in *
 - **Modrinth Catalog & `.mrpack`:** Search, install with recursive dependencies, batch SHA-1 updates, cross-version mod migration, Drag & Drop auto-import, and curated FPS pack installer.
 - **Managed Java & GC Tuning:** Local JDK scanner, one-click Eclipse Temurin installer (Java 17/21/25), and calibrated JVM profiles (`Smooth`, `Zero-Pause`, `Peak FPS`, `Stock`).
 - **Opt-In GitHub Releases Updater:** Tracks `Stable` or `Beta` releases from `N3moCC/NightClient`, shows an unobtrusive badge with rich Markdown release notes inside the app, verifies `SHA256SUMS.txt`, and only updates when you explicitly confirm.
+- **Discord Rich Presence:** Built-in cross-platform Discord RPC with GitHub & Discord buttons that automatically yields to the in-game NightClient mod when launching a NightClient instance.
 - **Crash Analyzer & Diagnostics:** Secret-redacted logs, `mclo.gs` upload, and 1-click recovery fixes (RAM, Java, Fabric Loader, duplicate JARs).
 
 See [`launcher/README.md`](launcher/README.md) for launcher workspace details.
@@ -199,7 +200,7 @@ NightClient includes a modular client-side optimization engine (`Lossless`, `Per
 
 ## Server Feature Control (`LiteAPI`)
 
-NightClient implements the [HolyWorld LiteAPI](https://wiki.holyworld.me/lite/api/protocol) protocol across **all 24 supported versions (`1.20` – `26.3`)** with zero Fabric API dependency:
+NightClient implements the [HolyWorld LiteAPI](https://wiki.holyworld.me/lite/api/protocol) protocol across **all 13 supported versions (`1.21.4` – `26.3`)** with zero Fabric API dependency:
 
 - **Client ID:** `nightclient` · **Plugin Channel:** `liteapi:feature-control`
 - Sends `checkFeatures` on server join (strictly honoring the `1 request / 10s` rate limit) and processes live `blocklist` updates.
@@ -211,7 +212,7 @@ NightClient implements the [HolyWorld LiteAPI](https://wiki.holyworld.me/lite/ap
 ## Building from Source
 
 ### Prerequisites
-- **JDK 25** (targets Java 17 bytecode for legacy MC versions automatically)
+- **JDK 25** (targets Java 21/25 bytecode automatically)
 - **Python 3.10+**
 - **Rust stable** *(optional — only needed for `nightclient-native` and `launcher`)*
 
@@ -221,20 +222,30 @@ NightClient implements the [HolyWorld LiteAPI](https://wiki.holyworld.me/lite/ap
 # Run all common unit tests (api, core, renderer, ui, runtime, universal)
 ./gradlew -PcommonOnly=true test
 
-# Build a single Minecraft target (e.g. 26.3 or 1.20.1)
+# Build a single Minecraft target (e.g. 26.3 or 1.21.4)
 ./gradlew -PmcVersion=26.3 :mc26_3:build
-./gradlew -PmcVersion=1.20.1 :mc1_20_1:build
+./gradlew -PmcVersion=1.21.4 :mc1_21_4:build
 
-# Build the full 24-version matrix and assemble the universal JAR
+# Build the full 13-version matrix and assemble the universal JAR
 python3 tools/build.py build-universal
 
 # Build a pure-Java universal JAR without bundled native libraries
 python3 tools/build.py build-universal --no-native
 
+# Build a development JAR with the in-game render profiler
+python3 tools/build.py build-universal --dev-render-profiler
+./gradlew -PdevRenderProfiler=true -PmcVersion=26.3 :mc26_3:build
+
 # Run generator & compatibility audit checks
 python3 tools/checks/test_compatibility_audit.py
 python3 tools/checks/test_optimization_features.py
 ```
+
+In a development build, enable **Optimization → Render profiler** to sample Java stacks across
+Minecraft, NightClient, and other mods. Turn the profiler off or exit the game to save the
+`.jfr` recording, the `-methods.txt` method summary, and the `-frames.jsonl` frame timings
+in `logs/nightclient-render/` in the game directory. The profiler is off by default and works with
+the optimization module both on and off.
 
 ### Native Library (`nightclient-native`)
 
@@ -265,18 +276,18 @@ NightClient/
 ├── native/
 │   └── nightclient-native/   # Optional Rust JNI acceleration library (zlib-rs, SIMD, PBO/MDI)
 ├── modules/
-│   ├── api/                  # Zero-dependency contracts & view models (Java 17)
+│   ├── api/                  # Zero-dependency contracts & view models (Java 21)
 │   ├── core/                 # Settings, FeaturePolicy, stores, i18n, cosmetics, .nc parser
 │   ├── renderer/             # Icon compiler, OpenGL/Vulkan shaders, 3D model loader, font atlas
-│   ├── ui/                   # Declarative .nc layout/skin engine, ClickGUI & 14 HUD widgets
-│   ├── runtime/              # Client runtime state, LiteAPI manager, audio alerts, gameplay logic
-│   ├── platform/             # 24-version templates, bridges, mixins & compatibility specs
-│   └── universal/            # Java 17 universal bootstrap & runtime adapter selector
+│   ├── ui/                   # Declarative .nc layout/skin engine, ClickGUI & 15 HUD widgets
+│   ├── runtime/              # Client runtime state, LiteAPI manager, Discord RPC, music, gameplay logic
+│   ├── platform/             # 13-version templates, bridges, mixins & compatibility specs
+│   └── universal/            # Java 21 universal bootstrap & runtime adapter selector
 ├── themes/default/           # Bundled default declarative .nc theme
 └── tools/
     ├── build.py              # Unified shader/icon/platform generator & universal JAR assembler
     ├── generators/           # Feature, world, camera, backdrop & 3D cosmetic generators
-    ├── matrix/               # 24-version matrix builder, ASM relocator & bytecode auditor
+    ├── matrix/               # 13-version matrix builder, ASM relocator & bytecode auditor
     └── checks/               # Standalone architecture & generator contract tests
 ```
 

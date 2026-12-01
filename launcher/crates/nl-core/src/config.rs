@@ -61,6 +61,10 @@ pub fn detect_system_locale() -> String {
     "en".to_string()
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LauncherConfig {
@@ -68,6 +72,8 @@ pub struct LauncherConfig {
     #[serde(alias = "language")]
     pub locale: String,
     pub theme_mode: ThemeMode,
+    #[serde(default = "default_true")]
+    pub home_animated_background: bool,
     pub active_theme_id: String,
     pub sync_ui_with_nc_theme: bool,
     pub default_memory_mb: u32,
@@ -80,6 +86,8 @@ pub struct LauncherConfig {
     pub use_gamemode: bool,
     pub use_mangohud: bool,
     pub minimize_on_launch: bool,
+    #[serde(default = "default_true")]
+    pub discord_rpc_enabled: bool,
     pub nightclient_channel: NightClientChannel,
     pub ms_client_id: Option<String>,
     pub net: NetConfig,
@@ -96,6 +104,7 @@ impl Default for LauncherConfig {
             schema_version: 3,
             locale: detect_system_locale(),
             theme_mode: ThemeMode::Dark,
+            home_animated_background: true,
             active_theme_id: "default".to_string(),
             sync_ui_with_nc_theme: false,
             default_memory_mb: recommended as u32,
@@ -108,6 +117,7 @@ impl Default for LauncherConfig {
             use_gamemode: false,
             use_mangohud: false,
             minimize_on_launch: false,
+            discord_rpc_enabled: true,
             nightclient_channel: NightClientChannel::Stable,
             ms_client_id: None,
             net: NetConfig::default(),

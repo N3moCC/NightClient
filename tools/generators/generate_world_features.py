@@ -7,19 +7,18 @@ import re
 
 ROOT=Path(__file__).resolve().parents[2]
 TEMPLATES=ROOT/'modules/platform/src/templates'
-BASE_MIXINS=['ContainerFeatureAccessor','BiomeManagerAccessor','GuiOverlayAccessor','BossHealthOverlayAccessor','MouseHandlerAccessor','MinecraftTapeAccessor','WorldAttackMixin','CommandFixMixin','ItemScrollerMixin','ItemScrollerKeyMixin','ContainerDragMixin','NoFluidOverlayMixin','NoFluidFogMixin','LowFireOverlayMixin','HitColorMixin','HitColorArmorMixin','FullBrightMixin','NoHurtCamMixin','MainLeftFixMixin','ItemPhysicsMixin','WorldHitboxMixin','ItemStackTooltipMixin','TweaksyNametagMixin','TotemPopMixin','CosmeticsPlayerMixin','CosmeticsCapeVisibilityMixin','WavyCapeMixin','NoRenderTotemMixin','NoRenderHudMixin','NoRenderNauseaMixin','NoRenderBossBarMixin','SafeCtButtonMixin','SafeCtStopMixin','BetterChatMixin','BlockOutlineMixin','ExplosionPacketMixin','EnchantGlintMixin','ContainerTooltipMixin','PlayerTabPingMixin','SoundControlMixin','WorldMapChunkMixin']
+BASE_MIXINS=['ContainerFeatureAccessor','BiomeManagerAccessor','BossHealthOverlayAccessor','MouseHandlerAccessor','MinecraftTapeAccessor','WorldAttackMixin','CommandFixMixin','ItemScrollerMixin','ItemScrollerKeyMixin','ContainerDragMixin','NoFluidOverlayMixin','NoFluidFogMixin','LowFireOverlayMixin','HitColorMixin','HitColorArmorMixin','FullBrightMixin','NoHurtCamMixin','MainLeftFixMixin','ItemPhysicsMixin','WorldHitboxMixin','ItemStackTooltipMixin','TweaksyNametagMixin','TotemPopMixin','CosmeticsPlayerMixin','CosmeticsCapeVisibilityMixin','WavyCapeMixin','NoRenderTotemMixin','NoRenderHudMixin','NoRenderNauseaMixin','NoRenderBossBarMixin','SafeCtButtonMixin','SafeCtStopMixin','BetterChatMixin','BlockOutlineMixin','ExplosionPacketMixin','EnchantGlintMixin','ContainerTooltipMixin','PlayerTabPingMixin','SoundControlMixin','WorldMapChunkMixin','HwTextDisplayAccessor']
 
 def world_feature_mixins(version):
     v=tuple(map(int,version.split('.')))
     result=list(BASE_MIXINS)
-    if v<(1,21,2):result.append('HitColorElytraMixin')
-    if (1,21,2)<=v<(1,21,9):result.append('HitColorLivingMixin')
-    if v>=(1,20):result.append('TooltipBackgroundMixin')
-    if v>=(1,21,2):result.append('ItemPhysicsStateMixin')
+    result.append('SafeCtButtonActionAccessor')
+    if v<(1,21,9):result.append('HitColorLivingMixin')
+    result.append('TooltipBackgroundMixin')
+    result.append('ItemPhysicsStateMixin')
     if (1,21,5)<=v<(1,21,11):result.append('HitboxPipelineAccessor')
-    if v>=(1,20,2):result.append('LiteApiClientCommonMixin')
-    if (1,20,2)<=v<(1,20,5):result.append('LiteApiCustomPayloadMixin')
-    if v>=(1,20,5):result.append('LiteApiPayloadCodecMixin')
+    result.append('LiteApiClientCommonMixin')
+    result.append('LiteApiPayloadCodecMixin')
     return result
 
 def generate_world_features(version,output):
@@ -92,10 +91,6 @@ def generate_world_features(version,output):
     values['ABGR_COLOR']='' if v>=(1,21,2) else 'pixel=(pixel&0xff00ff00)|((pixel&255)<<16)|((pixel>>>16)&255);'
     values['HUD_OWNER']='net.minecraft.client.gui.Hud' if v>=(26,2) else 'net.minecraft.client.gui.Gui'
     values['ITEM_COMPONENTS_APPEND']='if(stack.getComponents()!=null)metadata.append(\' \').append(stack.getComponents());' if v>=(1,20,5) else ''
-    values['READ_BUKKIT_STRING']=(
-        'if(tagObj instanceof net.minecraft.nbt.CompoundTag){String val=((net.minecraft.nbt.CompoundTag)tagObj).getCompoundOrEmpty("PublicBukkitValues").getStringOr(key,"");if(!val.isEmpty())return val;}' if v>=(1,21,5)
-        else 'if(tagObj instanceof net.minecraft.nbt.CompoundTag){net.minecraft.nbt.CompoundTag root=(net.minecraft.nbt.CompoundTag)tagObj;if(root.contains("PublicBukkitValues",10)){String val=root.getCompound("PublicBukkitValues").getString(key);if(!val.isEmpty())return val;}}'
-    )
     values['HOLOGRAM_TEXT_EXPR']=(
         'String s=null;'
         'if(e instanceof net.minecraft.world.entity.Display.TextDisplay){net.minecraft.world.entity.Display.TextDisplay.TextRenderState trs=((net.minecraft.world.entity.Display.TextDisplay)e).textRenderState();if(trs!=null&&trs.text()!=null)s=trs.text().getString();}'
@@ -289,7 +284,6 @@ def generate_world_features(version,output):
         scoreboard_code='net.minecraft.world.scores.Objective objective='+sidebar_obj+';if(objective==null)return Collections.emptyMap();Map<String,Object> map=new java.util.LinkedHashMap<String,Object>();map.put("active",Boolean.TRUE);map.put("title",formattedText(objective.getDisplayName()));java.util.List<Map<String,Object>> lines=new java.util.ArrayList<Map<String,Object>>();for(net.minecraft.world.scores.Score entry:scoreboard.getPlayerScores(objective)){String owner=entry.getOwner();net.minecraft.world.scores.PlayerTeam team=scoreboard.getPlayersTeam(owner);String text=formattedText(net.minecraft.world.scores.PlayerTeam.formatNameForTeam(team,net.minecraft.network.chat.Component.nullToEmpty(owner)));Map<String,Object> row=new java.util.LinkedHashMap<String,Object>();row.put("id",owner);row.put("text",text);row.put("score",entry.getScore());row.put("hasScore",true);lines.add(row);}lines.sort((a,b)->{int cmp=Integer.compare((Integer)b.get("score"),(Integer)a.get("score"));if(cmp!=0)return cmp;String oa=String.valueOf(a.get("id")),ob=String.valueOf(b.get("id"));cmp=String.CASE_INSENSITIVE_ORDER.compare(oa,ob);return cmp!=0?cmp:oa.compareTo(ob);});if(lines.size()>15)lines=lines.subList(0,15);map.put("lines",lines);return map;'
     values['SCOREBOARD_CODE']=scoreboard_code
     values['CHAT_COMPONENT']='mc.gui.hud.getChat()' if v>=(26,2) else 'mc.gui.getChat()'
-    values['HUD_INSTANCE']='mc.gui.hud' if v>=(26,2) else 'mc.gui'
     values['CHAT_LINE_HEIGHT']='access.nightclient$lineHeight()'
     values['BOSS_OVERLAY']='mc.gui.hud.getBossOverlay()' if v>=(26,2) else 'mc.gui.getBossOverlay()'
     wf_context='GuiGraphicsExtractor' if v>=(26,1) else 'GuiGraphics'
@@ -297,9 +291,6 @@ def generate_world_features(version,output):
     values['CONTEXT']=wf_context
     values['FLUSH_GUI']='graphics.flush();' if wf_context=='GuiGraphics' and v<(1,21,6) else ''
     values['WORLD_IMPORTS']+='\nimport '+wf_context_import+';'
-    values['SAFE_CT_BUTTON_PRESS_HOOK']='onPress(Lnet/minecraft/client/input/InputWithModifiers;)V' if v>=(1,21,9) else 'onPress()V'
-    values['SAFE_CT_BUTTON_PRESS_ARGS']='net.minecraft.client.input.InputWithModifiers input,' if v>=(1,21,9) else ''
-    values['SAFE_CT_BUTTON_REPLAY_ARGS']='input' if v>=(1,21,9) else ''
     if v>=(26,3):
         values['SAFE_CT_RESET_WINDOW_CLOSE']='try{java.lang.reflect.Field f=com.mojang.blaze3d.platform.Window.class.getDeclaredField("shouldClose");f.setAccessible(true);f.setBoolean(((Minecraft)(Object)this).getWindow(),false);}catch(Throwable ignored){}'
     elif v>=(1,21,9):
@@ -492,6 +483,7 @@ def generate_world_features(version,output):
             '    private static String nbtString(net.minecraft.nbt.CompoundTag tag,String key){return tag==null?"":tag.getStringOr(key,"");}\n'
             '    private static int nbtInt(net.minecraft.nbt.CompoundTag tag,String key){return tag==null?0:tag.getIntOr(key,0);}\n'
             '    private static long nbtLong(net.minecraft.nbt.CompoundTag tag,String key){return tag==null?0L:tag.getLongOr(key,0L);}\n'
+            '    private static net.minecraft.nbt.ListTag nbtCompoundList(net.minecraft.nbt.CompoundTag tag,String key){return tag.getListOrEmpty(key);}\n'
             '    private static java.util.Set<String> nbtKeys(net.minecraft.nbt.CompoundTag tag){return tag==null?Collections.<String>emptySet():tag.keySet();}'
         )
     else:
@@ -500,6 +492,7 @@ def generate_world_features(version,output):
             '    private static String nbtString(net.minecraft.nbt.CompoundTag tag,String key){return tag==null?"":tag.getString(key);}\n'
             '    private static int nbtInt(net.minecraft.nbt.CompoundTag tag,String key){return tag==null?0:tag.getInt(key);}\n'
             '    private static long nbtLong(net.minecraft.nbt.CompoundTag tag,String key){return tag==null?0L:tag.getLong(key);}\n'
+            '    private static net.minecraft.nbt.ListTag nbtCompoundList(net.minecraft.nbt.CompoundTag tag,String key){return tag.getList(key,net.minecraft.nbt.Tag.TAG_COMPOUND);}\n'
             '    private static java.util.Set<String> nbtKeys(net.minecraft.nbt.CompoundTag tag){return tag==null?Collections.<String>emptySet():tag.getAllKeys();}'
         )
     values['ITEM_COOLDOWN_BY_ITEM'] = (
@@ -555,6 +548,8 @@ def generate_world_features(version,output):
     values['OTHER_SWINGING'] = 'other.isSwinging()||other.getSwingAnimation(1.0f)>0.01f' if v >= (26, 3) else 'other.swinging||other.attackAnim>0.01f'
     values['SOUND_ENGINE_PLAY_HOOK'] = 'play(Lnet/minecraft/client/resources/sounds/SoundInstance;)Lnet/minecraft/client/sounds/SoundEngine$PlayResult;' if v >= (1, 21, 6) else 'play(Lnet/minecraft/client/resources/sounds/SoundInstance;)V'
     values['SOUND_INSTANCE_ID'] = 'sound.getIdentifier()' if v >= (1, 21, 11) else 'sound.getLocation()'
+    values['HW_CAST_SOUND_ID'] = 'packet.getSound().value().location()' if v >= (1, 21, 2) else 'packet.getSound().value().getLocation()'
+    values['HW_REMOVED_ENTITY_IDS'] = 'packet.entityIds()' if v >= (26, 3) else 'packet.getEntityIds()'
     values['ACTION_BAR_PACKET_TEXT'] = 'packet.text()' if v >= (1, 20, 5) else 'packet.getText()'
     if v >= (26, 3):
         values['CURSOR_FIX_CENTER_CALL'] = 'com.mojang.blaze3d.platform.InputConstants.releaseMouse(mc.getWindow(),cx,cy);'
@@ -621,7 +616,8 @@ def generate_world_features(version,output):
     camera_pitch='camera.xRot()' if v>=(1,21,11) else 'camera.getXRot()'
     camera_yaw='camera.yRot()' if v>=(1,21,11) else 'camera.getYRot()'
     fov='camera.getFov()' if native else '(ClientRuntime.get()==null?70f:ClientRuntime.get().effectiveFov())'
-    view_setup='net.minecraft.client.Camera camera='+camera_get+';Vec3 cameraPosition='+camera_pos+';int pixelWidth=mc.getWindow().getWidth(),pixelHeight=mc.getWindow().getHeight();dev.nightclient.renderer.WorldRibbon.View view=new dev.nightclient.renderer.WorldRibbon.View(cameraPosition.x,cameraPosition.y,cameraPosition.z,'+camera_pitch+','+camera_yaw+','+fov+',CameraFeatureBridge.aspect(pixelWidth/(float)Math.max(1,pixelHeight)),pixelWidth,pixelHeight);'
+    values['WORLD_RIBBON_VIEW']='net.minecraft.client.Camera camera='+camera_get+';Vec3 cameraPosition='+camera_pos+';int pixelWidth=mc.getWindow().getWidth(),pixelHeight=mc.getWindow().getHeight();return new dev.nightclient.renderer.WorldRibbon.View(cameraPosition.x,cameraPosition.y,cameraPosition.z,'+camera_pitch+','+camera_yaw+','+fov+',CameraFeatureBridge.aspect(pixelWidth/(float)Math.max(1,pixelHeight)),pixelWidth,pixelHeight);'
+    view_setup='dev.nightclient.renderer.WorldRibbon.View view=worldRibbonView(mc);'
     values['HITBOX_BUFFER_ACQUIRE']=''
     values['CAMERA_VIEW_SETUP']='net.minecraft.client.Camera camera='+camera_get+';Vec3 cameraPosition='+camera_pos+';if(cameraPosition==null||(cameraPosition.x==0&&cameraPosition.y==0&&cameraPosition.z==0&&mc.player!=null))cameraPosition=mc.player.getEyePosition(1.0f);dev.nightclient.renderer.WorldRibbon.View view=new dev.nightclient.renderer.WorldRibbon.View(cameraPosition.x,cameraPosition.y,cameraPosition.z,'+camera_pitch+','+camera_yaw+','+fov+',CameraFeatureBridge.aspect(width/(float)Math.max(1,height)),width,height);'
     values['CAMERA_POS_SETUP']='net.minecraft.client.Camera camera='+camera_get+';Vec3 camPos='+camera_pos+';if(camPos==null||(camPos.x==0&&camPos.y==0&&camPos.z==0&&mc.player!=null))camPos=mc.player.getEyePosition(delta);'
@@ -735,13 +731,59 @@ def generate_world_features(version,output):
         values['TOOLTIP_BG_IMPORTS']=''
         values['TOOLTIP_BG_HOOK']=''
         values['TOOLTIP_BG_ARGS']=''
+    values['WORLD_OVERLAY_VERTEX']=('vertices.addVertex(view, x, y, z).setColor(color);' if v>=(1,21)
+        else 'vertices.vertex(view, x, y, z).color((color >>> 16) & 255, (color >>> 8) & 255, color & 255, color >>> 24).endVertex();')
+    if v>=(26,2):
+        pearl=v>=(26,3)
+        topology='com.mojang.renderpearl.api.pipeline.PrimitiveTopology' if pearl else 'com.mojang.blaze3d.PrimitiveTopology'
+        values['WORLD_OVERLAY_IMPORTS']='\n'.join([
+            'import '+topology+';',
+            'import com.mojang.blaze3d.vertex.DefaultVertexFormat;',
+            'import net.minecraft.client.renderer.StagedVertexBuffer;',
+            'import net.minecraft.client.renderer.rendertype.RenderTypes;',
+        ])
+        if pearl:
+            values['WORLD_OVERLAY_IMPORTS']+='\n'.join([
+                '',
+                'import com.mojang.blaze3d.systems.RenderSystem;',
+                'import com.mojang.renderpearl.api.commands.RenderPass;',
+                'import java.util.Optional;',
+                'import java.util.OptionalDouble;',
+            ])
+        values['WORLD_OVERLAY_FIELDS']='private static StagedVertexBuffer buffer;\n    private static StagedVertexBuffer.Draw batch;'
+        values['WORLD_OVERLAY_BUFFER']='if (buffer == null) buffer = new StagedVertexBuffer(() -> "NightClient world overlays", 1536);\n                batch = buffer.appendDraw(DefaultVertexFormat.POSITION_COLOR, PrimitiveTopology.QUADS);\n                vertices = buffer.getVertexBuilder(batch);'
+        draw_overlay=('RenderTypes.debugQuads().prepare().drawFromBuffer(draw);' if not pearl else
+            '''var target = mc.gameRenderer.mainRenderTarget();
+                        try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+                                () -> "NightClient world overlays", target.getColorTextureView(), Optional.empty(),
+                                target.getDepthTextureView(), OptionalDouble.empty())) {
+                            RenderTypes.debugQuads().prepare().drawFromBuffer(draw, pass);
+                        }''')
+        values['WORLD_OVERLAY_FLUSH']='''try {
+                    buffer.upload();
+                    var draw = buffer.getExecuteInfo(batch);
+                    if (draw != null) {
+                        '''+draw_overlay+'''
+                    }
+                } finally {
+                    batch = null;
+                    buffer.endFrame();
+                }'''
+    else:
+        builder='ByteBufferBuilder' if v>=(1,21) else 'BufferBuilder'
+        render_type='RenderTypes.debugQuads()' if gizmos else 'HitboxRenderTypes.lines(1f)'
+        values['WORLD_OVERLAY_IMPORTS']='import com.mojang.blaze3d.vertex.'+builder+';\nimport net.minecraft.client.renderer.MultiBufferSource;'
+        if gizmos:values['WORLD_OVERLAY_IMPORTS']+='\nimport net.minecraft.client.renderer.rendertype.RenderTypes;'
+        values['WORLD_OVERLAY_FIELDS']='private static MultiBufferSource.BufferSource buffers;'
+        values['WORLD_OVERLAY_BUFFER']='if (buffers == null) buffers = MultiBufferSource.immediate(new '+builder+'(1536));\n                vertices = buffers.getBuffer('+render_type+');'
+        values['WORLD_OVERLAY_FLUSH']='buffers.endBatch();'
     if gizmos:
         values['WORLD_IMPORTS']+='\nimport net.minecraft.gizmos.Gizmos;'
         values['BOX_IMPORTS']='import net.minecraft.client.renderer.culling.Frustum;'
         values['DEBUG_ARGS']='Frustum frustum,double cameraX,double cameraY,double cameraZ,float delta,'
         values['BOX_CALL']='WorldFeatureBridge.boxes(delta);'
         values['HITBOX_RENDER']='''public static void boxes(float delta){
-        Minecraft mc=Minecraft.getInstance();Policy p=policy;if(!(p.hitbox||p.hitboxFill||p.invisibleArmorHitbox||p.blockOverlay||p.explosionRing||p.hwHelperEsp)||mc.level==null||mc.player==null)return;
+        Minecraft mc=Minecraft.getInstance();Policy p=policy;if(!(p.hitbox||p.hitboxFill||p.invisibleArmorHitbox)||mc.level==null||mc.player==null)return;
         '''+view_setup+'''
         if(p.hitbox||p.hitboxFill||p.invisibleArmorHitbox){
             int count=0;for(Entity entity:mc.level.entitiesForRendering()){
@@ -750,11 +792,6 @@ def generate_world_features(version,output):
                 Vec3 eye=p.hitbox&&p.eyeLine?entity.getEyePosition(delta):null,end=eye==null?null:eye.add(entity.getViewVector(delta).scale(2));
                 Gizmos.addGizmo(new HitboxRibbonGizmo(bounds,view,outline,p.boxColor,fill,p.lineWidth,eye,end));
             }
-        }
-        if(p.blockOverlay||p.explosionRing||p.hwHelperEsp){
-            final dev.nightclient.renderer.WorldRibbon.View overlayView=view;
-            final float overlayDelta=delta;
-            Gizmos.addGizmo(new HitboxRibbonGizmo(q->emitWorldOverlays(q,overlayView,overlayDelta)));
         }
     }'''
     else:
@@ -767,7 +804,7 @@ def generate_world_features(version,output):
         values['HITBOX_BUFFER_ACQUIRE']='private static VertexConsumer boxBuffer(MultiBufferSource buffers,Policy p){'+acquire+'}'
         vertex='out.addVertex(pose.last().pose(),(float)x,(float)y,(float)z).setColor(color);' if v>=(1,21) else 'out.vertex(pose.last().pose(),(float)x,(float)y,(float)z).color((color>>>16)&255,(color>>>8)&255,color&255,(color>>>24)&255).endVertex();'
         values['HITBOX_RENDER']='''public static void boxes(final PoseStack pose,MultiBufferSource buffers,final double cameraX,final double cameraY,final double cameraZ){
-        Minecraft mc=Minecraft.getInstance();Policy p=policy;if(!(p.hitbox||p.hitboxFill||p.invisibleArmorHitbox||p.blockOverlay||p.explosionRing||p.hwHelperEsp)||mc.level==null||mc.player==null)return;
+        Minecraft mc=Minecraft.getInstance();Policy p=policy;if(!(p.hitbox||p.hitboxFill||p.invisibleArmorHitbox)||mc.level==null||mc.player==null)return;
         float delta=mc.'''+p['partialTick']+('();' if p['partialTick']=='getFrameTime' else '().getGameTimeDeltaPartialTick(false);')+'''
         '''+view_setup+'''
         // Empty fill-only frames must leave vanilla's pending batches untouched.
@@ -779,7 +816,6 @@ def generate_world_features(version,output):
             drawBox(quads,view,b,outline,p.boxColor,fill,p.lineWidth);
             if(p.hitbox&&p.eyeLine){Vec3 a=entity.getEyePosition(delta),end=a.add(entity.getViewVector(delta).scale(2));dev.nightclient.renderer.WorldRibbon.line(quads,view,a.x,a.y,a.z,end.x,end.y,end.z,p.lineWidth,p.boxColor);}
         }}
-        if(p.blockOverlay||p.explosionRing||p.hwHelperEsp)emitWorldOverlays(quads,view,delta);
         }finally{pose.popPose();}
     }
     private static void vertex(PoseStack pose,VertexConsumer out,double x,double y,double z,int color){'''+vertex+'}'
@@ -851,6 +887,11 @@ def generate_world_features(version,output):
         values['MAP_MIXIN_IMPORTS']='import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;'
         values['MAP_CHUNK_HOOK']='handleLevelChunkWithLight(Lnet/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket;)V'
         values['MAP_CHUNK_PACKET']='ClientboundLevelChunkWithLightPacket'
+    values['SNOW_FORGET_CHUNK_COORDS'] = (
+        'packet.pos().x(), packet.pos().z()' if v >= (26,1)
+        else 'packet.pos().x, packet.pos().z' if v >= (1,20,2)
+        else 'packet.getX(), packet.getZ()'
+    )
     values['MAP_CHUNK_X']='packet.x()' if v>=(26,3) else 'packet.getX()'
     values['MAP_CHUNK_Z']='packet.z()' if v>=(26,3) else 'packet.getZ()'
     values['MAP_SPAWN_POS']='packet.respawnData().pos()' if v>=(1,21,9) else 'packet.getPos()'
@@ -957,6 +998,24 @@ def generate_world_features(version,output):
             values['LITEAPI_DISCONNECT_METHOD']='onDisconnect(Lnet/minecraft/network/DisconnectionDetails;)V'
             values['LITEAPI_DISCONNECT_ARG']='DisconnectionDetails details'
 
+    values['WAVY_CAPE_FAST_EMIT'] = '' if v < (26, 2) else '''if (!IRIS_LOADED
+                && !(OptimizationBridge.sodiumLoaded && org.joml.Options.USE_MATH_FMA)
+                && consumer.getClass() == com.mojang.blaze3d.vertex.BufferBuilder.class) {
+            var buffer = (com.mojang.blaze3d.vertex.BufferBuilder) consumer;
+            var position = new org.joml.Vector3f();
+            var normal = new org.joml.Vector3f();
+            var transform = pose.pose();
+            for (int vertex = 0; vertex < totalVerts; vertex++) {
+                int p = vertex * 3, t = vertex * 2;
+                int rgb = Math.max(0, Math.min(255, (int) (shade[vertex] * 255.0f + 0.5f)));
+                int color = 0xff000000 | (rgb << 16) | (rgb << 8) | rgb;
+                transform.transformPosition(xyz[p], xyz[p + 1], xyz[p + 2], position);
+                pose.transformNormal(nrm[p], nrm[p + 1], nrm[p + 2], normal);
+                buffer.addVertex(position.x, position.y, position.z, color,
+                    uv[t], uv[t + 1], overlay, packedLight, normal.x, normal.y, normal.z);
+            }
+            return;
+        }'''
     if v<(1,20,5):
         values['WAVY_CAPE_EMIT_VERTEX']=(
             'consumer.vertex(pose.pose(), xyz[p], xyz[p + 1], xyz[p + 2])'
@@ -1458,7 +1517,7 @@ def generate_world_features(version,output):
         return nightclient$hurt?OverlayTexture.pack(OverlayTexture.u(0.0F),OverlayTexture.v(true)):overlay;
     }}'''
 
-    files=['WorldFeatureBridge','WorldMapBridge','CosmeticsBridge','WavyCapeBridge','LiteApiBridge','ItemPhysicsPose','ItemPhysicsState']+world_feature_mixins(version)
+    files=['WorldFeatureBridge','WorldOverlayRenderer','WorldMapBridge','CosmeticsBridge','WavyCapeBridge','LiteApiBridge','ItemPhysicsPose','ItemPhysicsState']+world_feature_mixins(version)
     if v>=(1,20,2):files.append('LiteApiPayload')
     if not gizmos:files.append('HitboxRenderTypes')
     else:files.append('HitboxRibbonGizmo')
@@ -1473,7 +1532,7 @@ def generate_world_features(version,output):
         target.parent.mkdir(parents=True,exist_ok=True)
         if not target.exists()or target.read_text()!=source:target.write_text(source)
     active_mixins=set(world_feature_mixins(version))
-    for stale in ('TrapBlockUpdateMixin','HitColorElytraMixin','HitColorLivingMixin','LiteApiClientCommonMixin','LiteApiCustomPayloadMixin','LiteApiPayloadCodecMixin'):
+    for stale in ('TrapBlockUpdateMixin','HitColorElytraMixin','HitColorLivingMixin','LiteApiClientCommonMixin','LiteApiCustomPayloadMixin','LiteApiPayloadCodecMixin','GuiOverlayAccessor'):
         if stale not in active_mixins:
             (package/('mixin/'+stale+'.java')).unlink(missing_ok=True)
     if v<(1,20,2):

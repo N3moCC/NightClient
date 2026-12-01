@@ -155,6 +155,99 @@ class HwPvpAndEventsLogicTest {
   }
 
   @Test
+  void worldHologramsKeepTimeBetweenUpdatesAndFollowingTheirEntity() {
+    Settings.HwTimers cfg = new Settings.HwTimers();
+    cfg.enabled = true;
+    HwPvpAndEventsLogic.HwTimerTracker tracker = new HwPvpAndEventsLogic.HwTimerTracker();
+    tracker.onHologramText(10, "Стан · 4\u202fсек", .9, 64, 0, cfg, 1000L);
+    tracker.onHologramText(11, "Стан · 7 сек", .8, 64, 0, cfg, 1200L);
+    tracker.onHologramText(10, "Стан · 4 сек", 1.1, 64, 0, cfg, 1800L);
+    List<HwPvpAndEventsLogic.HwActiveTimer> timers = tracker.snapshot(cfg, 1800L);
+    assertEquals(2, timers.size());
+    assertEquals(3.2f, timers.get(0).remainingSeconds, 0.01f);
+    assertEquals(1.1, timers.get(0).x, .00001);
+
+    tracker.removeHologram(11);
+    tracker.onHologramText(10, "Стан · 0 сек", 1.1, 64, 0, cfg, 1900L);
+    assertTrue(tracker.snapshot(cfg, 1900L).isEmpty());
+
+    tracker.onHologramText(10, "Стан · 1 сек", 1.1, 64, 0, cfg, 2000L);
+    assertTrue(tracker.snapshot(cfg, 3100L).isEmpty());
+    tracker.onHologramText(10, "Стан · 1 сек", 1.1, 64, 0, cfg, 3150L);
+    assertTrue(tracker.snapshot(cfg, 3150L).isEmpty(), "Stale text must not resurrect a timer");
+  }
+
+  @Test
+  void reconstructsTrapTimersFromHolyWorldBlockUpdatesWithoutLocalCooldowns() {
+    Settings.HwTimers cfg = new Settings.HwTimers();
+    cfg.enabled = true;
+    HwPvpAndEventsLogic.HwTimerTracker tracker = new HwPvpAndEventsLogic.HwTimerTracker();
+    int[][] obsidian = {{461, 66, 1735}, {456, 65, 1729}, {457, 65, 1729}, {459, 65, 1729},
+        {462, 66, 1729}, {462, 67, 1733}, {456, 65, 1731}, {460, 65, 1731}};
+    for (int i = 0; i < obsidian.length; i++) {
+      int[] p = obsidian[i];
+      tracker.onTrapBlock(p[0], p[1], p[2], true, false, cfg, 1000L + i * 300L);
+    }
+    assertTrue(tracker.snapshot(cfg, 3200L).isEmpty(), "Separate block placements aren't a cast");
+    tracker.clear();
+    for (int[] p : obsidian) tracker.onTrapBlock(p[0], p[1], p[2], true, false, cfg, 4000L);
+    HwPvpAndEventsLogic.HwActiveTimer explosive = tracker.snapshot(cfg, 4250L).get(0);
+    assertEquals(HwPvpAndEventsLogic.HwConsumableKind.EXPLOSIVE_TRAP, explosive.kind);
+    assertEquals(10.75f, explosive.remainingSeconds, .01f);
+    assertEquals(459.5, explosive.x, .01);
+    for (int[] p : obsidian) tracker.onTrapBlock(p[0], p[1], p[2], true, false, cfg, 4600L);
+    assertEquals(10f, tracker.snapshot(cfg, 5000L).get(0).remainingSeconds, .01f);
+
+    int[][] bars = {{431, 41, 1630}, {431, 41, 1632}, {431, 42, 1632}, {431, 43, 1632},
+        {428, 41, 1633}, {428, 42, 1633}, {428, 43, 1633}};
+    for (int[] p : bars) tracker.onTrapBlock(p[0], p[1], p[2], false, true, cfg, 7000L);
+    assertEquals(2, tracker.snapshot(cfg, 7100L).size());
+    for (int i = 0; i < 4; i++) {
+      int[] p = obsidian[i];
+      tracker.onTrapBlock(p[0], p[1], p[2], false, false, cfg, 14_956L);
+    }
+    assertEquals(1, tracker.snapshot(cfg, 14_956L).size());
+    assertEquals(HwPvpAndEventsLogic.HwConsumableKind.TRAP, tracker.snapshot(cfg, 14_956L).get(0).kind);
+  }
+
+  @Test
+  void trapAndStunWorldTimersAndSnowballFreezeHaveIndependentDurations() {
+    Settings.HwTimers cfg = new Settings.HwTimers();
+    cfg.enabled = true;
+    HwPvpAndEventsLogic.HwTimerTracker tracker = new HwPvpAndEventsLogic.HwTimerTracker();
+    tracker.onStunCast(100, 64, 65, cfg, 1000L);
+    tracker.onStunCast(100, 64, 65, cfg, 1100L);
+    assertEquals(4.5f, tracker.snapshot(cfg, 1500L).get(0).remainingSeconds, .01f);
+    tracker.syncPersonalEffects(Arrays.asList(
+        new PotionView("minecraft:blindness", "Слепота", 1, 0, 1f, false),
+        new PotionView("minecraft:slowness", "Замедление", 5, 0, 10f, false)),
+        Collections.emptyList(), 0, 64, 0, cfg, 2000L);
+    assertEquals(10f, tracker.snapshot(cfg, 2000L).get(1).remainingSeconds, .01f);
+    tracker.syncPersonalEffects(Collections.singletonList(
+        new PotionView("minecraft:slowness", "Замедление", 5, 0, 8f, false)),
+        Collections.emptyList(), 0, 64, 0, cfg, 4000L);
+    assertEquals(8f, tracker.snapshot(cfg, 4000L).get(1).remainingSeconds, .01f);
+    tracker.syncPersonalEffects(Collections.emptyList(), Collections.emptyList(), 0, 64, 0, cfg, 4100L);
+    assertEquals(1, tracker.snapshot(cfg, 4100L).size());
+    assertTrue(tracker.snapshot(cfg, 6010L).isEmpty());
+  }
+
+  @Test
+  void previewsRecognizeHolyWorldItemsAndSkipVanillaCarriers() {
+    assertEquals(HwPvpAndEventsLogic.HwConsumableKind.TRAP,
+        HwPvpAndEventsLogic.classifyHwZonePreview("minecraft:popped_chorus_fruit", "§6Трапка"));
+    assertEquals(HwPvpAndEventsLogic.HwConsumableKind.EXPLOSIVE_TRAP,
+        HwPvpAndEventsLogic.classifyHwZonePreview("minecraft:prismarine_shard", "§cВзрывная трапка"));
+    assertEquals(HwPvpAndEventsLogic.HwConsumableKind.STUN,
+        HwPvpAndEventsLogic.classifyHwZonePreview("minecraft:nether_star", "§dСтан"));
+    assertNull(HwPvpAndEventsLogic.classifyHwZonePreview("minecraft:prismarine_shard", "Осколок призмарина"));
+    assertNull(HwPvpAndEventsLogic.classifyHwZonePreview("minecraft:nether_star", "Звезда Незера"));
+    assertTrue(HwPvpAndEventsLogic.isHwSnowballPreview("Снежок", "", "SnowBall"));
+    assertTrue(HwPvpAndEventsLogic.isHwSnowballPreview("§bКом\u00a0снега", "", ""));
+    assertFalse(HwPvpAndEventsLogic.isHwSnowballPreview("Снежок", "", ""));
+  }
+
+  @Test
   void parsesTreasureCompassDrillBoxJakeLuminaireAndElevenSecondTrapTimer() {
     int[] c2 = HwPvpAndEventsLogic.parseTreasureCompassCoords(
         "§eСтрелка компаса указывает на сокровище по координатам: -420, 1337");
@@ -175,6 +268,10 @@ class HwPvpAndEventsLogicTest {
         "minecraft:diamond_pickaxe", "", "", "§7Бур I\n§7Эффективность V"));
     assertEquals(0, HwPvpAndEventsLogic.detectDrillLevel(
         "minecraft:diamond_sword", "drill:2", "", "Бур II"));
+    assertEquals(2, HwPvpAndEventsLogic.detectDrillLevel(
+        "minecraft:diamond_shovel", "", "", "§7Бур II"));
+    assertEquals(2, HwPvpAndEventsLogic.drillEnchantLevel("enchantments:drill-enchant-custom", 2));
+    assertEquals(0, HwPvpAndEventsLogic.drillEnchantLevel("enchantments:exp-enchant-custom", 2));
 
     double[] drillBox = HwPvpAndEventsLogic.computeDrillBox(10, 64, 20, 0, 1, 0, 2);
     assertArrayEquals(new double[] {9, 63, 19, 12, 65, 22}, drillBox, 0.001);
@@ -200,15 +297,12 @@ class HwPvpAndEventsLogicTest {
   @Test
   void computesNonZFightingExplosiveAndNormalTrapEspGeometry() {
     double[] chk = HwPvpAndEventsLogic.computeExplosiveTrapCheckBox(10, 64, -5);
-    double[] main = HwPvpAndEventsLogic.computeExplosiveTrapMainBox(10, 64, -5);
-    double[] lower = HwPvpAndEventsLogic.computeExplosiveTrapLowerBox(10, 64, -5);
+    double[] explosive = HwPvpAndEventsLogic.computeExplosiveTrapPreviewBox(10, 64, -5);
     assertArrayEquals(new double[] {7.0, 61.0, -8.0, 14.0, 68.0, -1.0}, chk, 0.0001);
-    assertTrue(main[1] > 64.0 && main[1] < 64.05);
-    assertTrue(main[4] > 67.9 && main[4] < 68.0);
-    assertTrue(main[0] > chk[0] && main[3] < chk[3]);
-    assertTrue(main[2] > chk[2] && main[5] < chk[5]);
-    assertEquals(main[1], lower[4], 0.0001);
-    assertTrue(lower[1] > 61.0 && lower[1] < 61.05);
+    assertTrue(explosive[0] > chk[0] && explosive[3] < chk[3]);
+    assertTrue(explosive[2] > chk[2] && explosive[5] < chk[5]);
+    assertTrue(explosive[1] > 61.0 && explosive[1] < 61.05);
+    assertEquals(64.0 + HwPvpAndEventsLogic.ESP_FLOOR_LIFT, explosive[4], 0.0001);
 
     double[] normal = HwPvpAndEventsLogic.computeNormalTrapBox(10, 64, -5);
     assertTrue(normal[0] > 8.0 && normal[3] < 13.0);

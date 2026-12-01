@@ -2,6 +2,7 @@ package dev.nightclient.ui.skin;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.nightclient.config.BuildCapabilities;
 import dev.nightclient.config.SavedAccount;
 import dev.nightclient.config.Settings;
 import dev.nightclient.skin.DefaultSkin;
@@ -91,6 +92,9 @@ class AccountSwitcherUiTest {
     new SkinValidator().validate(doc);
 
     Settings settings = new Settings();
+    assertEquals("classic", settings.accountSwitcher.layout);
+    settings.accountSwitcher.layout = "modern";
+    settings.protect.enabled = false;
     settings.menu.animationSpeed = 1000000f;
     AccountActions actions = new AccountActions();
     SkinView view = new SkinView(doc, settings, actions);
@@ -98,6 +102,10 @@ class AccountSwitcherUiTest {
     view.renderMenu(new SkinViewTest.Sink(), 1000, 700, 0, 0, 0);
     view.openAccountManager(true);
     view.renderMenu(new SkinViewTest.Sink(), 1000, 700, 0, 0, 0.1);
+    if (!BuildCapabilities.ACCOUNT_SWITCHER) {
+      assertFalse(view.isAccountManagerOpen());
+      return;
+    }
     assertTrue(view.isAccountManagerOpen());
     assertNotNull(view.layoutBounds("account-modern-body"));
     assertNotNull(view.elementBounds("account-3d-preview"));
@@ -135,10 +143,16 @@ class AccountSwitcherUiTest {
   @Test
   void overlayPillPositionsHitTestsAndRespectsProtectMasking() {
     Settings settings = new Settings();
+    settings.accountSwitcher.layout = "modern";
+    settings.protect.enabled = false;
     AccountOverlayRenderer renderer = new AccountOverlayRenderer();
     SkinViewTest.Sink sink = new SkinViewTest.Sink();
 
     renderer.render(sink, 800, 500, 0, 0, settings, "SecretMain", true, null, true);
+    if (!BuildCapabilities.ACCOUNT_SWITCHER) {
+      assertFalse(renderer.isVisible());
+      return;
+    }
     assertTrue(renderer.isVisible());
     float[] b = renderer.lastBounds();
     assertNotNull(b);
@@ -173,6 +187,9 @@ class AccountSwitcherUiTest {
   void classicLayoutDelegatesToNativeVanillaScreenWhenSupported() throws Exception {
     SkinDocument doc = DefaultSkin.document();
     Settings settings = new Settings();
+    assertEquals("classic", settings.accountSwitcher.layout);
+    settings.accountSwitcher.layout = "modern";
+    settings.protect.enabled = false;
     settings.menu.animationSpeed = 1000000f;
     final int[] vanillaOpens = {0};
     AccountActions actions = new AccountActions() {
@@ -185,6 +202,10 @@ class AccountSwitcherUiTest {
     view.renderMenu(new SkinViewTest.Sink(), 1000, 700, 0, 0, 0);
     view.openAccountManager(true);
     view.renderMenu(new SkinViewTest.Sink(), 1000, 700, 0, 0, 0.1);
+    if (!BuildCapabilities.ACCOUNT_SWITCHER) {
+      assertFalse(view.isAccountManagerOpen());
+      return;
+    }
     assertTrue(view.isAccountManagerOpen());
 
     click(view, "account-mode-classic");

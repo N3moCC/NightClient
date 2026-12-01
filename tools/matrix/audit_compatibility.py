@@ -485,8 +485,9 @@ def mixin_audit(cls, resolver, errors):
                                               f'{target}.{target_method["name"]}{target_method["descriptor"]}')
     return count
 
-def version_audit(version):
-    info_file = ROOT / 'build/compatibility' / version / 'classpath.json'
+def version_audit(version, dev_render_profiler=False):
+    reports = ROOT / ('build/compatibility-dev' if dev_render_profiler else 'build/compatibility')
+    info_file = reports / version / 'classpath.json'
     if not info_file.is_file():
         raise ValueError('Build the version with :mcVERSION:writeAuditClasspath first.')
     info = json.loads(info_file.read_text())
@@ -581,6 +582,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--architecture-only', action='store_true')
     parser.add_argument('--version')
+    parser.add_argument('--dev-render-profiler', action='store_true')
     args = parser.parse_args()
     if args.architecture_only:
         errors = architecture_audit()
@@ -588,7 +590,7 @@ def main():
             print(error, file=sys.stderr)
         print('Common-module architecture: ' + ('FAIL' if errors else 'PASS'))
     elif args.version:
-        errors = version_audit(args.version)
+        errors = version_audit(args.version, args.dev_render_profiler)
     else:
         parser.error('Choose --architecture-only or --version VER.')
     raise SystemExit(1 if errors else 0)

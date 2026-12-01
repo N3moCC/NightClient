@@ -18,6 +18,21 @@ class WavyCapeSimulationTest {
   }
 
   @Test
+  void changingQualityInitializesRestLengthsForTheNewGrid() {
+    Settings.WavyCapes settings = new Settings.WavyCapes();
+    WavyCapeConfig original = WavyCapeConfig.fromSettings(settings);
+    WavyCapeSimulation reused = new WavyCapeSimulation(42, original);
+    reused.updateAndBuild(basePose(1_000_000L), original);
+
+    settings.quality = WavyCapeConfig.QUALITY_HIGH;
+    WavyCapeConfig high = WavyCapeConfig.fromSettings(settings);
+    WavyCapeMesh changed = reused.updateAndBuild(basePose(2_000_000L), high);
+    WavyCapeMesh fresh = new WavyCapeSimulation(42, high).updateAndBuild(basePose(2_000_000L), high);
+    assertEquals(fresh.quadCount, changed.quadCount);
+    assertArrayEquals(fresh.xyz, changed.xyz);
+  }
+
+  @Test
   void allStylesAndQualitiesBuildWatertightFiniteMeshesWithOutwardWinding() {
     String[] styles = {
       WavyCapeConfig.STYLE_SMOOTH, WavyCapeConfig.STYLE_CRISP,

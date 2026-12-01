@@ -42,6 +42,18 @@ class OptimizationFlagsTest {
     OptimizationFlags.BitMask comp = OptimizationFlags.maskForProfile("competitive");
     assertTrue(comp.has(OptimizationFlags.OPT_027_ITEM_XP_CLUSTERING));
     assertTrue(comp.has(OptimizationFlags.OPT_104_ADAPTIVE_QUALITY_GOVERNOR));
+    assertFalse(comp.has(OptimizationFlags.OPT_168_LEGACY_MODEL_POSE_REUSE));
+    assertFalse(comp.has(OptimizationFlags.OPT_169_MODERN_BAKED_QUAD_WRITE));
+    assertFalse(comp.has(OptimizationFlags.OPT_170_SECTION_UPLOAD_BUDGET));
+    assertFalse(comp.has(OptimizationFlags.OPT_171_STABLE_QUAD_ORDER));
+
+    OptimizationFlags.BitMask experimental = OptimizationFlags.resolve(
+        true, "lossless", false, OptimizationFlags.BitMask.EMPTY, null, null,
+        "profile:lossless+OPT_168,OPT_169,OPT_170,OPT_171");
+    assertTrue(experimental.has(OptimizationFlags.OPT_168_LEGACY_MODEL_POSE_REUSE));
+    assertTrue(experimental.has(OptimizationFlags.OPT_169_MODERN_BAKED_QUAD_WRITE));
+    assertTrue(experimental.has(OptimizationFlags.OPT_170_SECTION_UPLOAD_BUDGET));
+    assertTrue(experimental.has(OptimizationFlags.OPT_171_STABLE_QUAD_ORDER));
 
     Set<String> loaded = new HashSet<String>();
     loaded.add("sodium");
