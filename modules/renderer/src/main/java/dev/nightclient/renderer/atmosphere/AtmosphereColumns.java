@@ -9,9 +9,8 @@ public final class AtmosphereColumns {
   public static final int COLUMN_COUNT = GRID_SIZE * GRID_SIZE;
   public static final int TEX_WIDTH = GRID_SIZE * 2;
   public static final int TEX_HEIGHT = GRID_SIZE;
-  public static final int INCREMENTAL_BUDGET = 128;
+  public static final int INCREMENTAL_BUDGET = 32;
   private static final int VALID_COLUMN = 128;
-  private static final int PLANT_HEIGHT_SHIFT = 3;
   private static final int GROUND_COVER = 32;
   private static final int BROAD_GROUND_COVER = 64;
 
@@ -27,7 +26,6 @@ public final class AtmosphereColumns {
   private final short[] groundY = new short[COLUMN_COUNT];
   private final byte[] surfaceType = new byte[COLUMN_COUNT];
   private final int[] canopyLayers = new int[COLUMN_COUNT];
-  private final byte[] plantHeight = new byte[COLUMN_COUNT];
   private final short[] groundCover = new short[COLUMN_COUNT];
   private final boolean[] valid = new boolean[COLUMN_COUNT];
 
@@ -35,14 +33,12 @@ public final class AtmosphereColumns {
   private final short[] tempGroundY = new short[COLUMN_COUNT];
   private final byte[] tempSurfaceType = new byte[COLUMN_COUNT];
   private final int[] tempCanopyLayers = new int[COLUMN_COUNT];
-  private final byte[] tempPlantHeight = new byte[COLUMN_COUNT];
   private final short[] tempGroundCover = new short[COLUMN_COUNT];
   private final boolean[] tempValid = new boolean[COLUMN_COUNT];
 
   private final int[] argbTexels = new int[TEX_WIDTH * TEX_HEIGHT];
+  private final int[] tempArgbTexels = new int[TEX_WIDTH * TEX_HEIGHT];
   private final int[] scratchCol = new int[5];
-  private final int[] winterScratchCol = new int[6];
-  private boolean scanSnowPlants;
   private final int[] groundSampleScratch = new int[1089];
 
   private boolean groundInit;
@@ -75,11 +71,6 @@ public final class AtmosphereColumns {
   }
 
   public void update(AtmosphereWorldAccess world, double camX, double camY, double camZ) {
-    update(world, camX, camY, camZ, false);
-  }
-
-  public void update(
-      AtmosphereWorldAccess world, double camX, double camY, double camZ, boolean snowPlants) {
     if (world == null || !Double.isFinite(camX) || !Double.isFinite(camY) || !Double.isFinite(camZ)) {
       if (initialized && world == null) {
         reset();
@@ -102,11 +93,10 @@ public final class AtmosphereColumns {
     int targetOriginZ = camBlockZ - HALF_GRID;
 
     boolean fullBurst = false;
-    if (!initialized || worldId != lastWorldIdentity || scanSnowPlants != snowPlants) {
+    if (!initialized || worldId != lastWorldIdentity) {
       reset();
       lastWorldIdentity = worldId;
       initialized = true;
-      scanSnowPlants = snowPlants;
       originX = targetOriginX;
       originZ = targetOriginZ;
       fullBurst = true;
@@ -117,6 +107,7 @@ public final class AtmosphereColumns {
         originX = targetOriginX;
         originZ = targetOriginZ;
         Arrays.fill(valid, false);
+        Arrays.fill(argbTexels, 0);
         validCount = 0;
         dirty = true;
         fullBurst = true;
@@ -131,7 +122,7 @@ public final class AtmosphereColumns {
       for (int idx = 0; idx < COLUMN_COUNT; idx++) {
         scanIndex(world, idx, camFootY);
       }
-      rebuildAllTexels();
+      dirty = true;
     } else {
       int missingBudget = COLUMN_COUNT;
       for (int idx = 0; idx < COLUMN_COUNT && missingBudget > 0; idx++) {
@@ -155,17 +146,20 @@ public final class AtmosphereColumns {
     System.arraycopy(groundY, 0, tempGroundY, 0, COLUMN_COUNT);
     System.arraycopy(surfaceType, 0, tempSurfaceType, 0, COLUMN_COUNT);
     System.arraycopy(canopyLayers, 0, tempCanopyLayers, 0, COLUMN_COUNT);
-    System.arraycopy(plantHeight, 0, tempPlantHeight, 0, COLUMN_COUNT);
     System.arraycopy(groundCover, 0, tempGroundCover, 0, COLUMN_COUNT);
     System.arraycopy(valid, 0, tempValid, 0, COLUMN_COUNT);
+    System.arraycopy(argbTexels, 0, tempArgbTexels, 0, argbTexels.length);
 
     int count = 0;
     for (int cz = 0; cz < GRID_SIZE; cz++) {
       int srcZ = cz + dz;
       boolean zIn = srcZ >= 0 && srcZ < GRID_SIZE;
       int rowBase = cz * GRID_SIZE;
+      int dstTexRow = cz * TEX_WIDTH;
+      int srcTexRow = srcZ * TEX_WIDTH;
       for (int cx = 0; cx < GRID_SIZE; cx++) {
         int dstIdx = rowBase + cx;
+        int dstTex = dstTexRow + (cx << 1);
         int srcX = cx + dx;
         if (zIn && srcX >= 0 && srcX < GRID_SIZE) {
           int srcIdx = srcZ * GRID_SIZE + srcX;
@@ -173,21 +167,28 @@ public final class AtmosphereColumns {
           groundY[dstIdx] = tempGroundY[srcIdx];
           surfaceType[dstIdx] = tempSurfaceType[srcIdx];
           canopyLayers[dstIdx] = tempCanopyLayers[srcIdx];
-          plantHeight[dstIdx] = tempPlantHeight[srcIdx];
           groundCover[dstIdx] = tempGroundCover[srcIdx];
           boolean v = tempValid[srcIdx];
           valid[dstIdx] = v;
-          if (v) count++;
+          if (v) {
+            count++;
+            int srcTex = srcTexRow + (srcX << 1);
+            argbTexels[dstTex] = tempArgbTexels[srcTex];
+            argbTexels[dstTex + 1] = tempArgbTexels[srcTex + 1];
+          } else {
+            argbTexels[dstTex] = 0;
+            argbTexels[dstTex + 1] = 0;
+          }
         } else {
           valid[dstIdx] = false;
           topY[dstIdx] = 0;
           groundY[dstIdx] = 0;
           surfaceType[dstIdx] = 0;
           canopyLayers[dstIdx] = 0;
-          plantHeight[dstIdx] = 0;
           groundCover[dstIdx] = AtmosphereWorldAccess.NO_GROUND_COVER;
+          argbTexels[dstTex] = 0;
+          argbTexels[dstTex + 1] = 0;
         }
-        packColumnTexel(cx, cz, dstIdx);
       }
     }
     validCount = count;
@@ -200,8 +201,7 @@ public final class AtmosphereColumns {
     int cz = idx >>> 6;
     int wx = originX + cx;
     int wz = originZ + cz;
-    int[] sample = scanSnowPlants ? winterScratchCol : scratchCol;
-    if (scanSnowPlants) sample[5] = 0;
+    int[] sample = scratchCol;
     sample[3] = 0;
     sample[4] = AtmosphereWorldAccess.NO_GROUND_COVER;
     boolean ok = world.scanColumn(wx, camFootY, wz, sample);
@@ -224,14 +224,12 @@ public final class AtmosphereColumns {
     short newCover = packedCover < 0 ? AtmosphereWorldAccess.NO_GROUND_COVER
         : (short) (Math.min(64, packedCover & AtmosphereWorldAccess.GROUND_COVER_DEPTH_MASK)
             | (packedCover & AtmosphereWorldAccess.BROAD_GROUND_COVER));
-    byte newPlantHeight = scanSnowPlants ? (byte) Math.max(0, Math.min(2, sample[5])) : 0;
     if (!prevValid
         || topY[idx] != newTop
         || groundY[idx] != newGround
         || surfaceType[idx] != newType
         || canopyLayers[idx] != newLayers
-        || groundCover[idx] != newCover
-        || plantHeight[idx] != newPlantHeight) {
+        || groundCover[idx] != newCover) {
       if (!prevValid) validCount++;
       valid[idx] = true;
       topY[idx] = newTop;
@@ -239,7 +237,6 @@ public final class AtmosphereColumns {
       surfaceType[idx] = newType;
       canopyLayers[idx] = newLayers;
       groundCover[idx] = newCover;
-      plantHeight[idx] = newPlantHeight;
       packColumnTexel(cx, cz, idx);
       dirty = true;
       columnRevision++;
@@ -273,7 +270,7 @@ public final class AtmosphereColumns {
     int a0 = groundFixed & 0xFF;
     argbTexels[texBase] = (a0 << 24) | (r0 << 16) | (g0 << 8) | b0;
 
-    int flags = VALID_COLUMN | surfaceType[idx] | (plantHeight[idx] << PLANT_HEIGHT_SHIFT);
+    int flags = VALID_COLUMN | surfaceType[idx];
     if (cover >= 0) {
       flags |= GROUND_COVER;
       if ((cover & AtmosphereWorldAccess.BROAD_GROUND_COVER) != 0) flags |= BROAD_GROUND_COVER;

@@ -364,22 +364,37 @@ public final class PixelSphereMeshBuilder {
         float rotXDeg, float rotYDeg, float rotZDeg,
         float offX, float offY, float offZ,
         int colA, int colB, float metallic, float roughness, float emissive) {
-      int segs = Math.max(6, Math.round((radiusPx * 2f) / Math.max(0.55f, barThickPx * 1.45f)));
+      float targetStep = Math.max(0.55f, barThickPx * 1.45f);
       float span = radiusPx * 2f;
-      float step = span / segs;
+      int segs = Math.max(6, Math.round(span / targetStep));
       float d = radiusPx - barThickPx * 0.5f;
       float[] rot = eulerMatrix(rotXDeg, rotYDeg, rotZDeg);
       int fl = emissive > 0.35f ? CosmeticModelMesh.FLAG_PULSE_GLOW : 0;
 
       for (int i = 0; i < segs; i++) {
-        float t = -radiusPx + (i + 0.5f) * step;
+        float x0 = -radiusPx + (span * i) / segs;
+        float x1 = -radiusPx + (span * (i + 1)) / segs;
+        float t = (x0 + x1) * 0.5f;
+        float segLen = x1 - x0;
         int c1 = ((i % 3) == 0) ? colB : colA;
         int c2 = (((i + 1) % 3) == 0) ? colB : colA;
-        emitRotatedBox(t, 0f, d, step + 0.02f, barHeightPx, barThickPx, rot, offX, offY, offZ, c1, metallic, roughness, emissive, fl);
-        emitRotatedBox(t, 0f, -d, step + 0.02f, barHeightPx, barThickPx, rot, offX, offY, offZ, c2, metallic, roughness, emissive, fl);
-        if (Math.abs(t) <= radiusPx - barThickPx * 0.7f) {
-          emitRotatedBox(d, 0f, t, barThickPx, barHeightPx, step + 0.02f, rot, offX, offY, offZ, c2, metallic, roughness, emissive, fl);
-          emitRotatedBox(-d, 0f, t, barThickPx, barHeightPx, step + 0.02f, rot, offX, offY, offZ, c1, metallic, roughness, emissive, fl);
+        emitRotatedBox(t, 0f, d, segLen, barHeightPx, barThickPx, rot, offX, offY, offZ, c1, metallic, roughness, emissive, fl);
+        emitRotatedBox(t, 0f, -d, segLen, barHeightPx, barThickPx, rot, offX, offY, offZ, c2, metallic, roughness, emissive, fl);
+      }
+
+      float innerHalf = radiusPx - barThickPx;
+      if (innerHalf > 1e-4f) {
+        float innerSpan = innerHalf * 2f;
+        int innerSegs = Math.max(4, Math.round(innerSpan / targetStep));
+        for (int j = 0; j < innerSegs; j++) {
+          float z0 = -innerHalf + (innerSpan * j) / innerSegs;
+          float z1 = -innerHalf + (innerSpan * (j + 1)) / innerSegs;
+          float t = (z0 + z1) * 0.5f;
+          float segLen = z1 - z0;
+          int c1 = ((j % 3) == 0) ? colB : colA;
+          int c2 = (((j + 1) % 3) == 0) ? colB : colA;
+          emitRotatedBox(d, 0f, t, barThickPx, barHeightPx, segLen, rot, offX, offY, offZ, c2, metallic, roughness, emissive, fl);
+          emitRotatedBox(-d, 0f, t, barThickPx, barHeightPx, segLen, rot, offX, offY, offZ, c1, metallic, roughness, emissive, fl);
         }
       }
     }

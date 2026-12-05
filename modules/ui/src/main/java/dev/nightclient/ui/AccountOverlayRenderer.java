@@ -133,10 +133,12 @@ public final class AccountOverlayRenderer {
         Colors.alpha(theme.surface, 0.95f));
     canvas.circle(faceX + FACE_SIZE - 1f, faceY + FACE_SIZE - 1f, 1.9f, statusColor);
 
-    boolean showBadge = !compactHeader && pillW >= 122f;
     float textX = faceX + FACE_SIZE + 7f;
+    boolean showBadge = !compactHeader && pillW >= 114f
+        && pillW - (textX - x) - (badgePillW + 20f) >= Math.min(22f, nameW);
     float rightReserve = showBadge ? (badgePillW + 20f) : 16f;
-    float maxNameW = Math.max(22f, pillW - (textX - x) - rightReserve);
+    float maxNameW = Math.max(showBadge ? Math.min(22f, nameW) : 22f,
+        pillW - (textX - x) - rightReserve);
     String clipped = clipText(canvas, name, maxNameW);
     float textY = y + (pillH - NAME_FONT) * 0.5f - 0.5f;
     canvas.textFamily(FONT_MEDIUM, clipped, textX, textY, NAME_FONT, theme.text, false, 0f);
@@ -161,10 +163,10 @@ public final class AccountOverlayRenderer {
     String ellipsis = "...";
     float ellW = canvas.textWidthFamily(FONT_MEDIUM, ellipsis, NAME_FONT, false, 0f);
     int end = text.length();
-    while (end > 1
+    while (end > 0
         && canvas.textWidthFamily(FONT_MEDIUM, text.substring(0, end), NAME_FONT, false, 0f) + ellW
             > maxWidth) {
-      end--;
+      end = text.offsetByCodePoints(end, -1);
     }
     return text.substring(0, end) + ellipsis;
   }

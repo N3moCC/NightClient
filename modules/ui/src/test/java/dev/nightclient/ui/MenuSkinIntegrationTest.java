@@ -224,6 +224,24 @@ class MenuSkinIntegrationTest {
       fail("No fully reachable control: " + id);
     }
 
+    void seekUp(String id) {
+      for (int i = 0; i < 40; i++) {
+        float[] control = menu.elementBounds(id);
+        if (control != null && control[2] >= 8 && control[3] >= 18) return;
+        float[] scroll = null;
+        for (String viewport :
+            new String[] {"settings-list", "interface-list", "profiles-list", "modules-list"}) {
+          scroll = menu.elementBounds(viewport);
+          if (scroll != null) break;
+        }
+        assertNotNull(scroll, "A scroll viewport must reach " + id);
+        assertTrue(
+            menu.mouseScrolled(scroll[0] + scroll[2] / 2, scroll[1] + scroll[3] * .65f, 1), id);
+        render();
+      }
+      fail("No fully reachable control scrolling up: " + id);
+    }
+
     void text(String text) {
       Text value = canvas.find(text);
       assertTrue(menu.mouseClicked(value.x + 3, value.y + 4, 0));
@@ -463,10 +481,11 @@ class MenuSkinIntegrationTest {
   @Test
   void holyWorldSnowballPreviewCanBeToggledIndependentlyOfItsTimer() throws Exception {
     Harness h = new Harness("theme { }", false);
+    h.settings.language = "ru";
     h.player();
-    h.click("expand.hwhelper");
+    h.search("предикт");
+    assertNotNull(h.menu.elementBounds("hwhelper.esp.snowball"));
 
-    h.seek("hwhelper.esp.snowball");
     h.click("hwhelper.esp.snowball");
     assertFalse(h.settings.hwhelper.esp.snowball);
     assertTrue(h.settings.hwhelper.timers.snowball);
@@ -491,7 +510,7 @@ class MenuSkinIntegrationTest {
     h.click("safeCtLeave.mode");
     h.text(I18n.text(h.settings.language, "choice.safeCtLeave.mode.extended"));
     assertEquals("extended", h.settings.safeCtLeave.mode);
-    assertNull(h.menu.elementBounds("safeCtLeave.blockCommandsOutsideCombat"));
+    assertNotNull(h.menu.elementBounds("safeCtLeave.blockCommandsOutsideCombat"));
     assertNotNull(h.menu.elementBounds("safeCtLeave.blockWindowClose"));
 
     h.click("safeCtLeave.confirmDisconnect");
@@ -528,7 +547,10 @@ class MenuSkinIntegrationTest {
     h.menu.onClose();
     h.menu.onOpen();
     h.render();
+    assertNotNull(h.menu.elementBounds("card.tweaksy"),
+        "Scrolled position at bottom card must persist across close and reopen");
 
+    h.seekUp("expand.hwhelper");
     h.click("expand.hwhelper");
     assertEquals(Boolean.FALSE, h.settings.interfaceState.expandedPanels.get("module.hwhelper"));
 

@@ -32,7 +32,7 @@ pub fn view_canvas_top_bar(app: &App) -> Element<'_, Message> {
     let drag_area = mouse_area(container(Space::new()).width(Length::Fill).height(Length::Fill))
         .on_press(Message::TitleBarPressed);
 
-    let icon_color = if app.page == Page::Home {
+    let icon_color = if app.page == Page::Home && app.welcome.is_none() {
         Color::from_rgba(0.95, 0.96, 0.98, 0.82)
     } else {
         p.text_muted
@@ -313,23 +313,33 @@ pub fn view_sidebar(app: &App) -> Element<'_, Message> {
         && info.is_update_available
         && app.config.dismissed_update_tag.as_deref() != Some(info.tag_name.as_str())
     {
-        let label = app.tr_fmt("update.sidebar_banner", &[("version", &info.latest_version)]);
+        let update_budget = if sidebar_w <= SIDEBAR_COMPACT_WIDTH { 18 } else { 21 };
+        let label = truncate_ellipsis(
+            &app.tr_fmt("update.sidebar_banner", &[("version", &info.latest_version)]),
+            update_budget,
+        );
         let update_btn = container(
             row![
-                Button::new(vcenter(
-                    row![
-                        icon_svg(SVG_DOWNLOAD, 13.0, p.accent_brand),
-                        text(label)
-                            .size(12)
-                            .medium()
-                            .nowrap()
-                            .color(p.text_primary),
-                        Space::new().width(Length::Fill),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center)
+                Button::new(
+                    vcenter(
+                        row![
+                            icon_svg(SVG_DOWNLOAD, 13.0, p.accent_brand),
+                            container(
+                                text(label)
+                                    .size(12)
+                                    .medium()
+                                    .nowrap()
+                                    .color(p.text_primary),
+                            )
+                            .width(Length::Fill)
+                            .clip(true),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .width(Length::Fill),
+                    )
                     .width(Length::Fill),
-                ))
+                )
                 .on_press(Message::OpenLauncherUpdateModal)
                 .style(p.secondary_button())
                 .height(Length::Fixed(32.0))

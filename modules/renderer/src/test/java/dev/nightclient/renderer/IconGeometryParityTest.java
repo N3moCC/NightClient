@@ -79,9 +79,9 @@ class IconGeometryParityTest {
     StringBuilder hash = new StringBuilder();
     for (byte b : sink.hash.digest())
       hash.append(String.format("%02x", b & 255));
-    org.junit.jupiter.api.Assertions.assertEquals(123, Icons.ids().size());
-    org.junit.jupiter.api.Assertions.assertEquals(39186, sink.commands);
+    org.junit.jupiter.api.Assertions.assertEquals(98, Icons.ids().size());
+    org.junit.jupiter.api.Assertions.assertEquals(32274, sink.commands);
     org.junit.jupiter.api.Assertions.assertEquals(
-        "879f5a9774b87338e264710b73298a31ce8cc38825c24de4eebdeedfc6f07e9b", hash.toString());
+        "278aa6da2adbabbf8e12a15e895c8992599d38bd8ce16b7e39afdb238d056760", hash.toString());
   }
 }

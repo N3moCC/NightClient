@@ -25,40 +25,80 @@ FUNCTION=r'''vec4 ncKawaseSample(sampler2D image, vec2 uv, vec2 step, float up) 
 }
 vec4 ncKawase(sampler2D image, vec2 uv, vec2 step, float up, float samples) {
     if(samples < 2.0) return ncKawaseSample(image,uv,step,up);
-    vec2 texel=1.0/vec2(textureSize(image,0));
-    vec4 value=vec4(0.0);
-    if(samples < 5.0) {
-        // Symmetric 2x2 integration of the source pixel footprint.
-        for(int y=0;y<2;y++) for(int x=0;x<2;x++)
-            value+=ncKawaseSample(image,uv+(vec2(x,y)-vec2(0.5))*0.5*texel,step,up);
-        return value/4.0;
+    if(up < 0.5) {
+        // 13-tap Jimenez dual-box downsample: suppresses shimmer/fireflies without 4x/9x redundant bilinear loops.
+        vec2 halfStep=step*0.5;
+        vec4 inner=texture(image,uv+vec2(-halfStep.x,-halfStep.y))
+                  +texture(image,uv+vec2( halfStep.x,-halfStep.y))
+                  +texture(image,uv+vec2(-halfStep.x, halfStep.y))
+                  +texture(image,uv+vec2( halfStep.x, halfStep.y));
+        vec4 center=texture(image,uv);
+        vec4 edges=texture(image,uv+vec2(-step.x,0.0))
+                  +texture(image,uv+vec2( step.x,0.0))
+                  +texture(image,uv+vec2(0.0,-step.y))
+                  +texture(image,uv+vec2(0.0, step.y));
+        vec4 corners=texture(image,uv+vec2(-step.x,-step.y))
+                    +texture(image,uv+vec2( step.x,-step.y))
+                    +texture(image,uv+vec2(-step.x, step.y))
+                    +texture(image,uv+vec2( step.x, step.y));
+        return inner*0.125 + center*0.125 + edges*0.0625 + corners*0.03125;
     }
-    // Symmetric 3x3 integration. Constant loop bounds keep work bounded on every backend.
-    for(int y=0;y<3;y++) for(int x=0;x<3;x++)
-        value+=ncKawaseSample(image,uv+(vec2(x,y)-vec2(1.0))/3.0*texel,step,up);
-    return value/9.0;
+    // 9-tap tent (quality 5) or 13-tap dual-ring tent (quality 6): smooth reconstruction up to 5.5x fewer fetches.
+    vec4 center=texture(image,uv);
+    vec4 card=texture(image,uv+vec2(-step.x,0.0))
+             +texture(image,uv+vec2( step.x,0.0))
+             +texture(image,uv+vec2(0.0,-step.y))
+             +texture(image,uv+vec2(0.0, step.y));
+    vec4 diag=texture(image,uv+vec2(-step.x,-step.y))
+             +texture(image,uv+vec2( step.x,-step.y))
+             +texture(image,uv+vec2(-step.x, step.y))
+             +texture(image,uv+vec2( step.x, step.y));
+    if(samples < 5.0) {
+        return (center*4.0 + card*2.0 + diag)/16.0;
+    }
+    vec4 outer=texture(image,uv+vec2(-2.0*step.x,0.0))
+              +texture(image,uv+vec2( 2.0*step.x,0.0))
+              +texture(image,uv+vec2(0.0,-2.0*step.y))
+              +texture(image,uv+vec2(0.0, 2.0*step.y));
+    return (center*4.0 + card*2.0 + diag*2.0 + outer)/24.0;
+}
+float ncBlurDither(vec2 px) {
+    return (fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
 }
 '''
 
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,default=ROOT/'modules/renderer/build/generated/resources')
-    args=parser.parse_args();base=args.output/'assets/nightclient/shaders';(base/'core').mkdir(parents=True,exist_ok=True);(base/'include').mkdir(parents=True,exist_ok=True)
-    (base/'include/backdrop.glsl').write_text(FUNCTION)
-    for dialect in ['ubo','vulkan','pearl']:
-        version='330' if dialect in ('vulkan','pearl') else '150';explicit='layout(location = 0) ' if dialect=='pearl' else '';extension='#extension GL_ARB_separate_shader_objects : enable\n' if dialect=='pearl' else ''
-        shader=f'''#version {version}
+def generate_backdrop_assets(output: Path):
+    base = Path(output) / 'assets/nightclient/shaders'
+    (base / 'core').mkdir(parents=True, exist_ok=True)
+    (base / 'include').mkdir(parents=True, exist_ok=True)
+    (base / 'include/backdrop.glsl').write_text(FUNCTION, encoding='utf-8')
+    for dialect in ['ubo', 'vulkan', 'pearl']:
+        version = '330' if dialect in ('vulkan', 'pearl') else '150'
+        explicit = 'layout(location = 0) ' if dialect == 'pearl' else ''
+        extension = '#extension GL_ARB_separate_shader_objects : enable\n' if dialect == 'pearl' else ''
+        shader = f'''#version {version}
 {extension}uniform sampler2D InSampler;
 layout(std140) uniform NightBlurConfig {{ vec2 BlurStep; float Upsample; float KernelSamples; }};
 {explicit}in vec2 texCoord;
 {explicit}out vec4 fragColor;
 {FUNCTION}
 // The sampled scene is RGB; per-surface opacity is supplied by GUI vertices.
-void main() {{ fragColor=vec4(ncKawase(InSampler,texCoord,BlurStep,Upsample,KernelSamples).rgb,1.0); }}
+void main() {{
+    vec3 rgb=ncKawase(InSampler,texCoord,BlurStep,Upsample,KernelSamples).rgb;
+    if(Upsample >= 0.5) rgb=clamp(rgb + vec3(ncBlurDither(gl_FragCoord.xy)), vec3(0.0), vec3(1.0));
+    fragColor=vec4(rgb,1.0);
+}}
 '''
-        (base/f'core/backdrop_{dialect}.fsh').write_text(shader)
+        (base / f'core/backdrop_{dialect}.fsh').write_text(shader, encoding='utf-8')
     print('Generated bounded integrated Dual-Kawase kernel and three native blur dialects')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=ROOT / 'modules/renderer/build/generated/resources')
+    args = parser.parse_args()
+    generate_backdrop_assets(args.output)
 
 
 if __name__=='__main__':main()

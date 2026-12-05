@@ -60,7 +60,7 @@ impl I18nCatalog {
                     && let Ok(raw) = fs::read_to_string(&path)
                     && let Ok(mut file) = serde_json::from_str::<LocaleFile>(&raw)
                 {
-                    let code = file.meta.code.to_ascii_lowercase();
+                    let code = file.meta.code.trim().to_ascii_lowercase();
                     file.meta.code = code.clone();
                     if let Some(existing) = bundles.get_mut(&code) {
                         existing.meta = file.meta;
@@ -85,20 +85,45 @@ impl I18nCatalog {
     }
 
     pub fn set_locale(&mut self, code: &str) -> String {
-        let normalized = code
-            .trim()
-            .split(['_', '-'])
-            .next()
-            .unwrap_or("en")
-            .to_ascii_lowercase();
-        if self.bundles.contains_key(&normalized) {
-            self.active_code = normalized;
+        let trimmed = code.trim().to_ascii_lowercase();
+        if let Some(matched) = self.resolve_locale_key(&trimmed) {
+            self.active_code = matched;
         } else if self.bundles.contains_key("en") {
             self.active_code = "en".to_string();
         } else if let Some(first) = self.order.first() {
             self.active_code = first.code.clone();
         }
         self.active_code.clone()
+    }
+
+    fn resolve_locale_key(&self, lowered: &str) -> Option<String> {
+        if lowered.is_empty() {
+            return None;
+        }
+        let mut candidate = lowered;
+        loop {
+            if self.bundles.contains_key(candidate) {
+                return Some(candidate.to_string());
+            }
+            let hyphenated = candidate.replace('_', "-");
+            if self.bundles.contains_key(&hyphenated) {
+                return Some(hyphenated);
+            }
+            let underscored = candidate.replace('-', "_");
+            if self.bundles.contains_key(&underscored) {
+                return Some(underscored);
+            }
+            match candidate.rfind(['_', '-']) {
+                Some(idx) if idx > 0 => candidate = &candidate[..idx],
+                _ => return None,
+            }
+        }
+    }
+
+    fn is_russian(&self) -> bool {
+        self.active_code == "ru"
+            || self.active_code.starts_with("ru-")
+            || self.active_code.starts_with("ru_")
     }
 
     pub fn active_meta(&self) -> Option<LocaleMeta> {
@@ -135,9 +160,31 @@ impl I18nCatalog {
     pub fn stage_label(&self, stage: &LaunchStage) -> String {
         match stage {
             LaunchStage::Authenticating { username } => {
-                self.tr_fmt("stage.resolving_loader", &[("loader", username)])
+                let key = "stage.authenticating";
+                if self.tr(key) != key {
+                    self.tr_fmt(key, &[("username", username)])
+                } else if self.is_russian() {
+                    if username.trim().is_empty() {
+                        "Проверка аккаунта".to_string()
+                    } else {
+                        format!("Авторизация {username}")
+                    }
+                } else if username.trim().is_empty() {
+                    "Authenticating account".to_string()
+                } else {
+                    format!("Authenticating {username}")
+                }
             }
-            LaunchStage::CheckingJava => self.tr("stage.verifying_client").to_string(),
+            LaunchStage::CheckingJava => {
+                let key = "stage.checking_java";
+                if self.tr(key) != key {
+                    self.tr(key).to_string()
+                } else if self.is_russian() {
+                    "Проверка Java".to_string()
+                } else {
+                    "Checking Java runtime".to_string()
+                }
+            }
             LaunchStage::ResolvingProfile { mc_version, loader } => self.tr_fmt(
                 "stage.resolving_loader",
                 &[("loader", &format!("{} {}", loader.display_name(), mc_version))],
@@ -178,7 +225,7 @@ impl I18nCatalog {
                 let gb = (recommended_mb / 1024).to_string();
                 if self.tr(key) != key {
                     self.tr_fmt(key, &[("gb", &gb), ("mb", &recommended_mb.to_string())])
-                } else if self.active_code == "ru" {
+                } else if self.is_russian() {
                     format!(
                         "Zero-Pause (ZGC) требует запас памяти; рекомендуется от {gb} ГБ ОЗУ (для <=4 ГБ лучше Smooth)"
                     )
@@ -303,5 +350,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn regional_custom_locales_are_selectable_with_subtag_fallback() {
+        let dir = std::env::temp_dir().join(format!("nl-i18n-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("pt-br.json"),
+            r#"{"meta":{"code":"pt-BR","name":"Portuguese (Brazil)","native_name":"Português (Brasil)"},"strings":{"header.play":"Jogar"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("zh_tw.json"),
+            r#"{"meta":{"code":"zh_TW","name":"Chinese (Traditional)","native_name":"繁體中文"},"strings":{"header.play":"開始遊戲"}}"#,
+        )
+        .unwrap();
+
+        let mut cat = I18nCatalog::load(Some(&dir), "pt-BR");
+        assert_eq!(cat.active_meta().unwrap().code, "pt-br");
+        assert_eq!(cat.tr("header.play"), "Jogar");
+
+        assert_eq!(cat.set_locale("pt_BR"), "pt-br");
+        assert_eq!(cat.set_locale("zh-TW"), "zh_tw");
+        assert_eq!(cat.tr("header.play"), "開始遊戲");
+        assert_eq!(cat.set_locale("ru-RU"), "ru");
+        assert_eq!(cat.tr("header.play"), "Играть");
+        assert_eq!(cat.set_locale("xx-YY"), "en");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage_label_formats_authenticating_and_checking_java_accurately() {
+        let mut cat = I18nCatalog::load(None, "en");
+        let auth = LaunchStage::Authenticating {
+            username: "Steve".to_string(),
+        };
+        assert_eq!(cat.stage_label(&auth), "Authenticating Steve");
+        assert_eq!(
+            cat.stage_label(&LaunchStage::CheckingJava),
+            "Checking Java runtime"
+        );
+
+        cat.set_locale("ru");
+        assert_eq!(cat.stage_label(&auth), "Авторизация Steve");
+        assert_eq!(cat.stage_label(&LaunchStage::CheckingJava), "Проверка Java");
     }
 }

@@ -13,6 +13,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
@@ -59,6 +60,7 @@ public final class MusicAudioEngine {
       });
 
   private final Object stateLock = new Object();
+  private final ReentrantLock sinkLock = new ReentrantLock();
   private final AtomicInteger generation = new AtomicInteger(0);
   private Thread playThread;
   private volatile boolean paused;
@@ -67,7 +69,7 @@ public final class MusicAudioEngine {
   private volatile long positionMs;
   private volatile long durationMs;
   private volatile long pendingSeekMs = -1L;
-  private float appliedGain = 0.46f;
+  private volatile float appliedGain = 0.46f;
 
   public MusicAudioEngine(
       PlatformServices platform,
@@ -102,15 +104,20 @@ public final class MusicAudioEngine {
 
   public void play(final MusicTrack track) {
     if (shutdown || track == null) return;
-    final int gen = generation.incrementAndGet();
-    paused = false;
-    pendingSeekMs = -1L;
-    positionMs = 0L;
-    durationMs = Math.max(0L, track.durationMs);
-    spectrum.reset();
+    final int gen;
+    final Thread t;
     synchronized (stateLock) {
-      stateLock.notifyAll();
-      Thread t = new Thread(new Runnable() {
+      if (shutdown) return;
+      gen = generation.incrementAndGet();
+      paused = false;
+      pendingSeekMs = -1L;
+      positionMs = 0L;
+      durationMs = Math.max(0L, track.durationMs);
+      Thread prev = playThread;
+      if (prev != null && prev != Thread.currentThread()) {
+        prev.interrupt();
+      }
+      t = new Thread(new Runnable() {
         @Override
         public void run() {
           runPlayback(gen, track);
@@ -118,44 +125,101 @@ public final class MusicAudioEngine {
       }, "NightClient-MusicPlay-" + gen);
       t.setDaemon(true);
       playThread = t;
+      stateLock.notifyAll();
+    }
+    synchronized (spectrum) {
+      if (generation.get() == gen) {
+        spectrum.reset();
+      }
+    }
+    if (!isCancelled(gen)) {
       t.start();
+    } else {
+      synchronized (stateLock) {
+        if (playThread == t) {
+          playThread = null;
+        }
+      }
     }
   }
 
   public void setPaused(boolean pause) {
-    this.paused = pause;
     synchronized (stateLock) {
+      this.paused = pause;
       stateLock.notifyAll();
     }
   }
 
   public void seekFraction(float fraction) {
-    long dur = durationMs;
-    if (dur <= 0L) return;
-    float clamped = Math.max(0f, Math.min(0.995f, fraction));
-    long target = Math.round(dur * (double) clamped);
-    pendingSeekMs = target;
-    positionMs = target;
     synchronized (stateLock) {
+      long dur = durationMs;
+      if (dur <= 0L) return;
+      float clamped = Math.max(0f, Math.min(0.995f, fraction));
+      long target = Math.round(dur * (double) clamped);
+      pendingSeekMs = target;
+      positionMs = target;
       stateLock.notifyAll();
     }
   }
 
   public void stop() {
-    generation.incrementAndGet();
-    paused = false;
-    pendingSeekMs = -1L;
-    positionMs = 0L;
-    spectrum.reset();
-    synchronized (stateLock) {
-      stateLock.notifyAll();
-    }
+    stopInternal();
   }
 
   public void shutdown() {
     shutdown = true;
-    stop();
+    Thread prev = stopInternal();
     prefetchExecutor.shutdownNow();
+    if (prev != null && prev != Thread.currentThread()) {
+      try {
+        prev.join(500L);
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
+  private Thread stopInternal() {
+    final int gen;
+    final Thread prev;
+    synchronized (stateLock) {
+      gen = generation.incrementAndGet();
+      paused = false;
+      pendingSeekMs = -1L;
+      positionMs = 0L;
+      prev = playThread;
+      if (prev != null && prev != Thread.currentThread()) {
+        prev.interrupt();
+      }
+      stateLock.notifyAll();
+    }
+    synchronized (spectrum) {
+      if (generation.get() == gen) {
+        spectrum.reset();
+      }
+    }
+    return prev;
+  }
+
+  private long consumePendingSeek(int gen) {
+    synchronized (stateLock) {
+      if (isCancelled(gen)) return -1L;
+      long seekReq = pendingSeekMs;
+      if (seekReq >= 0L) {
+        pendingSeekMs = -1L;
+        positionMs = seekReq;
+      }
+      return seekReq;
+    }
+  }
+
+  private void updatePositionIfActive(int gen, long newPos) {
+    synchronized (stateLock) {
+      if (!isCancelled(gen) && pendingSeekMs < 0L) {
+        long dur = durationMs;
+        positionMs = dur > 0L ? Math.min(dur, newPos) : newPos;
+      }
+    }
   }
 
   private boolean isCancelled(int gen) {
@@ -163,51 +227,85 @@ public final class MusicAudioEngine {
   }
 
   private void runPlayback(int gen, MusicTrack track) {
-    if (!platform.isNativeAudioReady()) {
-      if (!isCancelled(gen) && listener != null) {
-        listener.onPlaybackError(track.id, "music.err.no_native");
-      }
-      return;
-    }
-
-    SoundCloudClient.ResolvedStream stream;
     try {
-      stream = client.resolveStream(track);
-    } catch (SoundCloudClient.DrmProtectedException drm) {
-      if (!isCancelled(gen) && listener != null) {
-        listener.onPlaybackError(track.id, "music.err.drm");
+      if (isCancelled(gen)) return;
+      if (!platform.isNativeAudioReady()) {
+        if (!isCancelled(gen) && listener != null) {
+          listener.onPlaybackError(track.id, "music.err.no_native");
+        }
+        return;
       }
-      return;
-    } catch (IOException net) {
+
+      SoundCloudClient.ResolvedStream stream;
+      try {
+        stream = client.resolveStream(track);
+      } catch (SoundCloudClient.DrmProtectedException drm) {
+        if (!isCancelled(gen) && listener != null) {
+          listener.onPlaybackError(track.id, "music.err.drm");
+        }
+        return;
+      } catch (IOException net) {
+        if (!isCancelled(gen) && listener != null) {
+          listener.onPlaybackError(track.id, "music.err.network");
+        }
+        return;
+      } catch (Throwable unexpected) {
+        if (!isCancelled(gen) && listener != null) {
+          System.err.println("[NightClient] Music stream resolve error: " + unexpected);
+          listener.onPlaybackError(track.id, "music.err.network");
+        }
+        return;
+      }
+
+      if (stream == null) {
+        if (!isCancelled(gen) && listener != null) {
+          listener.onPlaybackError(track.id, "music.err.network");
+        }
+        return;
+      }
+
+      synchronized (stateLock) {
+        if (isCancelled(gen)) return;
+        long streamDurMs = Math.round(stream.totalDurationSec * 1000.0);
+        if (streamDurMs > 0L) {
+          durationMs = streamDurMs;
+        } else if (track.durationMs > 0L) {
+          durationMs = track.durationMs;
+        }
+      }
+
+      if (stream.hls) {
+        playHlsStream(gen, track, stream);
+      } else {
+        playProgressiveStream(gen, track, stream);
+      }
+    } catch (Throwable unexpected) {
       if (!isCancelled(gen) && listener != null) {
+        System.err.println("[NightClient] Music playback error: " + unexpected);
         listener.onPlaybackError(track.id, "music.err.network");
       }
-      return;
-    }
-
-    if (isCancelled(gen)) return;
-
-    long streamDurMs = Math.round(stream.totalDurationSec * 1000.0);
-    if (streamDurMs > 0L) {
-      durationMs = streamDurMs;
-    } else if (track.durationMs > 0L) {
-      durationMs = track.durationMs;
-    }
-
-    if (stream.hls) {
-      playHlsStream(gen, track, stream);
-    } else {
-      playProgressiveStream(gen, track, stream);
+    } finally {
+      synchronized (stateLock) {
+        if (playThread == Thread.currentThread()) {
+          playThread = null;
+        }
+      }
     }
   }
 
   private void playHlsStream(int gen, MusicTrack track, SoundCloudClient.ResolvedStream stream) {
     byte[] initBytes = new byte[0];
-    if (!stream.initUrl.isEmpty()) {
+    if (stream.initUrl != null && !stream.initUrl.isEmpty()) {
       try {
         initBytes = client.fetchBytes(stream.initUrl);
       } catch (IOException e) {
         if (!isCancelled(gen) && listener != null) {
+          listener.onPlaybackError(track.id, "music.err.network");
+        }
+        return;
+      } catch (Throwable unexpected) {
+        if (!isCancelled(gen) && listener != null) {
+          System.err.println("[NightClient] Music init segment fetch error: " + unexpected);
           listener.onPlaybackError(track.id, "music.err.network");
         }
         return;
@@ -216,9 +314,17 @@ public final class MusicAudioEngine {
     if (isCancelled(gen)) return;
 
     List<SoundCloudClient.HlsSegment> segments = stream.segments;
+    if (segments == null || segments.isEmpty()) {
+      if (!isCancelled(gen) && listener != null) {
+        listener.onPlaybackError(track.id, "music.err.network");
+      }
+      return;
+    }
     int segIndex = 0;
     long skipIntraMs = 0L;
     boolean notifiedStart = false;
+    boolean trackEnded = false;
+    boolean holdsSinkLock = false;
     AudioOutputSink sink = null;
     int currentSampleRate = 0;
     byte[] pcmChunk = new byte[CHUNK_BYTES];
@@ -227,10 +333,9 @@ public final class MusicAudioEngine {
     int prefetchedIndex = -1;
 
     try {
-      while (!isCancelled(gen) && segIndex < segments.size()) {
-        long seekReq = pendingSeekMs;
+      while (!isCancelled(gen)) {
+        long seekReq = consumePendingSeek(gen);
         if (seekReq >= 0L) {
-          pendingSeekMs = -1L;
           if (prefetched != null) {
             prefetched.cancel(true);
             prefetched = null;
@@ -240,20 +345,41 @@ public final class MusicAudioEngine {
           segIndex = targetIdx;
           long segStartMs = Math.round(segments.get(targetIdx).startSec * 1000.0);
           skipIntraMs = Math.max(0L, seekReq - segStartMs);
-          positionMs = seekReq;
           if (sink != null) sink.flush();
+        }
+
+        if (segIndex >= segments.size()) {
+          if (!waitWhilePaused(gen, sink)) break;
+          if (pendingSeekMs >= 0L) {
+            continue;
+          }
+          if (sink != null) sink.drain(gen);
+          if (isCancelled(gen)) break;
+          if (pendingSeekMs >= 0L) {
+            continue;
+          }
+          trackEnded = true;
+          break;
         }
 
         byte[] segBytes;
         if (prefetched != null && prefetchedIndex == segIndex) {
-          try {
-            segBytes = prefetched.get();
-          } catch (Exception e) {
-            if (isCancelled(gen)) return;
-            segBytes = client.fetchBytes(segments.get(segIndex).url);
-          }
+          Future<byte[]> pending = prefetched;
           prefetched = null;
           prefetchedIndex = -1;
+          try {
+            segBytes = pending.get();
+          } catch (InterruptedException ie) {
+            pending.cancel(true);
+            if (isCancelled(gen)) return;
+            Thread.currentThread().interrupt();
+            return;
+          } catch (Exception e) {
+            pending.cancel(true);
+            if (isCancelled(gen)) return;
+            if (pendingSeekMs >= 0L) continue;
+            segBytes = client.fetchBytes(segments.get(segIndex).url);
+          }
         } else {
           if (prefetched != null) {
             prefetched.cancel(true);
@@ -264,6 +390,7 @@ public final class MusicAudioEngine {
         }
 
         if (isCancelled(gen)) return;
+        if (pendingSeekMs >= 0L) continue;
 
         final int nextIdx = segIndex + 1;
         if (nextIdx < segments.size()) {
@@ -282,6 +409,9 @@ public final class MusicAudioEngine {
           handle = platform.openNativeAudioDecoder(initBytes, segBytes, -1, meta);
         }
         if (handle <= 0L) {
+          if (pendingSeekMs >= 0L) {
+            continue;
+          }
           if (!notifiedStart && listener != null && !isCancelled(gen)) {
             System.err.println("[NightClient] Music HLS decode failed: track=" + track.id
                 + " initBytes=" + initBytes.length + " segBytes=" + segBytes.length
@@ -304,7 +434,13 @@ public final class MusicAudioEngine {
 
         try {
           if (sink == null || currentSampleRate != sampleRate) {
+            if (!holdsSinkLock) {
+              sinkLock.lockInterruptibly();
+              holdsSinkLock = true;
+              if (isCancelled(gen)) return;
+            }
             closeSinkQuietly(sink);
+            sink = null;
             sink = openOutputSink(sampleRate);
             currentSampleRate = sampleRate;
             sink.setPaused(paused);
@@ -339,13 +475,14 @@ public final class MusicAudioEngine {
             }
             if (len <= 0) continue;
 
-            applyGainAndAnalyze(pcmChunk, offset, len);
-            if (!isCancelled(gen) && pendingSeekMs < 0L) {
-              sink.write(pcmChunk, offset, len, gen);
-              segPlayedBytes += len;
-              long newPos = segBaseMs + (segPlayedBytes * 1000L) / Math.max(1L, bytesPerSec);
-              positionMs = durationMs > 0L ? Math.min(durationMs, newPos) : newPos;
-            }
+            if (isCancelled(gen) || pendingSeekMs >= 0L) break;
+            applyGainAndAnalyze(gen, pcmChunk, offset, len);
+            if (isCancelled(gen) || pendingSeekMs >= 0L) break;
+            sink.write(pcmChunk, offset, len, gen);
+            if (isCancelled(gen) || pendingSeekMs >= 0L) break;
+            segPlayedBytes += len;
+            long newPos = segBaseMs + (segPlayedBytes * 1000L) / Math.max(1L, bytesPerSec);
+            updatePositionIfActive(gen, newPos);
           }
         } finally {
           platform.closeNativeAudioDecoder(handle);
@@ -356,13 +493,8 @@ public final class MusicAudioEngine {
         }
         segIndex++;
       }
-
-      if (!isCancelled(gen) && pendingSeekMs < 0L) {
-        if (sink != null) sink.drain(gen);
-        if (!isCancelled(gen) && listener != null) {
-          listener.onTrackEnded(track.id);
-        }
-      }
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
     } catch (LineUnavailableException | IllegalArgumentException devErr) {
       if (!isCancelled(gen) && listener != null) {
         System.err.println("[NightClient] Music audio device error: " + devErr.getMessage());
@@ -380,6 +512,11 @@ public final class MusicAudioEngine {
     } finally {
       if (prefetched != null) prefetched.cancel(true);
       closeSinkQuietly(sink);
+      if (holdsSinkLock) sinkLock.unlock();
+    }
+
+    if (trackEnded && !isCancelled(gen) && listener != null) {
+      listener.onTrackEnded(track.id);
     }
   }
 
@@ -393,6 +530,12 @@ public final class MusicAudioEngine {
         listener.onPlaybackError(track.id, "music.err.network");
       }
       return;
+    } catch (Throwable unexpected) {
+      if (!isCancelled(gen) && listener != null) {
+        System.err.println("[NightClient] Music stream fetch error: " + unexpected);
+        listener.onPlaybackError(track.id, "music.err.network");
+      }
+      return;
     }
     if (isCancelled(gen)) return;
 
@@ -400,10 +543,18 @@ public final class MusicAudioEngine {
     byte[] pcmChunk = new byte[CHUNK_BYTES];
     AudioOutputSink sink = null;
     boolean notifiedStart = false;
+    boolean trackEnded = false;
+    boolean holdsSinkLock = false;
     long skipMs = 0L;
 
     try {
       while (!isCancelled(gen)) {
+        long seekReq = consumePendingSeek(gen);
+        if (seekReq >= 0L) {
+          skipMs = seekReq;
+          if (sink != null) sink.flush();
+        }
+
         long handle = platform.openNativeAudioDecoder(null, rawBytes, stream.formatHint, meta);
         if (handle <= 0L && stream.formatHint >= 0) {
           handle = platform.openNativeAudioDecoder(null, rawBytes, -1, meta);
@@ -422,10 +573,14 @@ public final class MusicAudioEngine {
         long skipBytes = (skipMs * bytesPerSec) / 1000L;
         skipBytes -= (skipBytes % 4L);
         long playedBytes = 0L;
-        boolean restartForSeek = false;
 
         try {
           if (sink == null) {
+            if (!holdsSinkLock) {
+              sinkLock.lockInterruptibly();
+              holdsSinkLock = true;
+              if (isCancelled(gen)) return;
+            }
             sink = openOutputSink(sampleRate);
             sink.setPaused(paused);
           }
@@ -437,16 +592,10 @@ public final class MusicAudioEngine {
           }
 
           while (!isCancelled(gen)) {
-            long seekReq = pendingSeekMs;
-            if (seekReq >= 0L) {
-              pendingSeekMs = -1L;
-              skipMs = seekReq;
-              positionMs = seekReq;
-              sink.flush();
-              restartForSeek = true;
-              break;
-            }
+            if (pendingSeekMs >= 0L) break;
             if (!waitWhilePaused(gen, sink)) return;
+            if (pendingSeekMs >= 0L) break;
+
             int read = platform.readNativeAudioPcm(handle, pcmChunk, 0, pcmChunk.length);
             if (read <= 0) break;
             int offset = 0;
@@ -463,28 +612,38 @@ public final class MusicAudioEngine {
               skipBytes = 0L;
             }
             if (len <= 0) continue;
-            applyGainAndAnalyze(pcmChunk, offset, len);
-            if (!isCancelled(gen) && pendingSeekMs < 0L) {
-              sink.write(pcmChunk, offset, len, gen);
-              playedBytes += len;
-              long newPos = (playedBytes * 1000L) / Math.max(1L, bytesPerSec);
-              positionMs = durationMs > 0L ? Math.min(durationMs, newPos) : newPos;
-            }
+
+            if (isCancelled(gen) || pendingSeekMs >= 0L) break;
+            applyGainAndAnalyze(gen, pcmChunk, offset, len);
+            if (isCancelled(gen) || pendingSeekMs >= 0L) break;
+            sink.write(pcmChunk, offset, len, gen);
+            if (isCancelled(gen) || pendingSeekMs >= 0L) break;
+            playedBytes += len;
+            long newPos = (playedBytes * 1000L) / Math.max(1L, bytesPerSec);
+            updatePositionIfActive(gen, newPos);
           }
         } finally {
           platform.closeNativeAudioDecoder(handle);
         }
 
-        if (!restartForSeek) {
-          if (!isCancelled(gen)) {
-            if (sink != null) sink.drain(gen);
-            if (!isCancelled(gen) && listener != null) {
-              listener.onTrackEnded(track.id);
-            }
-          }
-          break;
+        if (isCancelled(gen)) break;
+        if (pendingSeekMs >= 0L) {
+          continue;
         }
+        if (!waitWhilePaused(gen, sink)) break;
+        if (pendingSeekMs >= 0L) {
+          continue;
+        }
+        if (sink != null) sink.drain(gen);
+        if (isCancelled(gen)) break;
+        if (pendingSeekMs >= 0L) {
+          continue;
+        }
+        trackEnded = true;
+        break;
       }
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
     } catch (LineUnavailableException | IllegalArgumentException devErr) {
       if (!isCancelled(gen) && listener != null) {
         System.err.println("[NightClient] Music audio device error: " + devErr.getMessage());
@@ -497,6 +656,11 @@ public final class MusicAudioEngine {
       }
     } finally {
       closeSinkQuietly(sink);
+      if (holdsSinkLock) sinkLock.unlock();
+    }
+
+    if (trackEnded && !isCancelled(gen) && listener != null) {
+      listener.onTrackEnded(track.id);
     }
   }
 
@@ -504,8 +668,15 @@ public final class MusicAudioEngine {
     if (!paused) return !isCancelled(gen);
     if (sink != null) sink.setPaused(true);
     while (paused && !isCancelled(gen) && pendingSeekMs < 0L) {
-      spectrum.decay();
+      synchronized (spectrum) {
+        if (!isCancelled(gen)) {
+          spectrum.decay();
+        }
+      }
       synchronized (stateLock) {
+        if (!paused || isCancelled(gen) || pendingSeekMs >= 0L) {
+          break;
+        }
         try {
           stateLock.wait(25L);
         } catch (InterruptedException ignored) {
@@ -519,8 +690,11 @@ public final class MusicAudioEngine {
     return !isCancelled(gen);
   }
 
-  private void applyGainAndAnalyze(byte[] pcm, int offset, int length) {
-    spectrum.analyzeStereoPcm16Le(pcm, offset, length);
+  private void applyGainAndAnalyze(int gen, byte[] pcm, int offset, int length) {
+    synchronized (spectrum) {
+      if (isCancelled(gen) || pendingSeekMs >= 0L) return;
+      spectrum.analyzeStereoPcm16Le(pcm, offset, length);
+    }
     float v = volume;
     float targetGain = v <= 0.001f ? 0f : (float) Math.pow(v, 1.8);
     float startGain = appliedGain;
@@ -764,6 +938,7 @@ public final class MusicAudioEngine {
       int remaining = length;
       while (remaining > 0 && !engine.isCancelled(gen) && engine.pendingSeekMs < 0L) {
         if (!engine.waitWhilePaused(gen, this)) return;
+        if (engine.pendingSeekMs >= 0L) return;
         int slot = acquireFreeBuffer(gen);
         if (slot < 0) return;
         int chunk = Math.min(remaining, uploadBuf.capacity());
@@ -799,6 +974,9 @@ public final class MusicAudioEngine {
           continue;
         }
         synchronized (engine.stateLock) {
+          if (engine.isCancelled(gen) || engine.pendingSeekMs >= 0L || engine.paused) {
+            continue;
+          }
           try {
             engine.stateLock.wait(10L);
           } catch (InterruptedException ignored) {
@@ -860,6 +1038,7 @@ public final class MusicAudioEngine {
       if (closed) return;
       while (!engine.isCancelled(gen) && engine.pendingSeekMs < 0L) {
         if (!engine.waitWhilePaused(gen, this)) return;
+        if (engine.pendingSeekMs >= 0L) return;
         reclaimProcessed();
         try {
           int state = ((Integer) mAlGetSourcei.invoke(null, source, AL_SOURCE_STATE)).intValue();
@@ -869,6 +1048,9 @@ public final class MusicAudioEngine {
           break;
         }
         synchronized (engine.stateLock) {
+          if (engine.isCancelled(gen) || engine.pendingSeekMs >= 0L || engine.paused) {
+            continue;
+          }
           try {
             engine.stateLock.wait(15L);
           } catch (InterruptedException ignored) {

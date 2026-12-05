@@ -13,12 +13,16 @@ public final class TabPingLogic {
 
   private TabPingLogic() {}
 
-  public static boolean isWorldActive(Settings.PlayerPing cfg) {
-    return !FeaturePolicy.isBlocked("playerPing") && cfg != null && cfg.enabled && cfg.inWorld;
+  public static boolean isWorldActive(Settings.Nametags cfg) {
+    return !FeaturePolicy.isBlocked("nametags")
+        && !FeaturePolicy.isBlocked("nametags.ping")
+        && cfg != null && cfg.enabled && cfg.showPing;
   }
 
-  public static boolean isTabActive(Settings.PlayerPing cfg) {
-    return !FeaturePolicy.isBlocked("playerPing") && cfg != null && cfg.enabled && cfg.inTab;
+  public static boolean isTabActive(Settings.Nametags cfg) {
+    return !FeaturePolicy.isBlocked("nametags")
+        && !FeaturePolicy.isBlocked("nametags.ping")
+        && cfg != null && cfg.enabled && cfg.pingInTab;
   }
 
   public static String formatLabel(int pingMs) {
@@ -34,10 +38,10 @@ public final class TabPingLogic {
   }
 
   public static int reserveColumnWidth(
-      Settings.PlayerPing cfg, int vanillaWidth, int maxTextWidth) {
+      Settings.Nametags cfg, int vanillaWidth, int maxTextWidth) {
     if (!isTabActive(cfg)) return vanillaWidth;
     int clamped = Math.max(0, Math.min(MAX_RESERVED_TEXT_WIDTH, maxTextWidth));
-    int needed = cfg.tabKeepBars
+    int needed = cfg.pingTabKeepBars
         ? clamped + LEFT_GAP_WITH_BARS + TEXT_BARS_GAP + VANILLA_ICON_WIDTH + RIGHT_MARGIN
         : clamped + LEFT_GAP_REPLACE + RIGHT_MARGIN;
     return Math.max(vanillaWidth, needed);

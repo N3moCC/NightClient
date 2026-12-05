@@ -30,7 +30,7 @@ public final class RenderBottleneckRecorder {
       if (cadence == 0L) cadence = interval;
       if (interval >= MIN_SLOW_NANOS && interval >= cadence + cadence / 2) {
         window.slowFrames++;
-        if (window.frames.count >= 5 && (lastSlowEvent == 0L || now - lastSlowEvent >= SLOW_EVENT_INTERVAL_NANOS)) {
+        if (frameCount > 5L && (lastSlowEvent == 0L || now - lastSlowEvent >= SLOW_EVENT_INTERVAL_NANOS)) {
           slowEvent.accept(interval);
           lastSlowEvent = now;
         }

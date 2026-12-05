@@ -1,5 +1,6 @@
 package dev.nightclient.config;
 
+import dev.nightclient.config.schema.SettingsSchemaValidator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -10,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class FeaturePolicy {
   public static final String CLIENT_ID = "nightclient";
@@ -23,6 +25,7 @@ public final class FeaturePolicy {
         "hitColor",
         "noRender",
         "lowFire",
+        "fullBright",
         "enchantGlint",
         "wavyCapes",
         "tooltips",
@@ -40,6 +43,7 @@ public final class FeaturePolicy {
         "hwhelper.aucprice",
         "hwhelper.answap",
         "hwhelper.betterSell",
+        "hwhelper.tooltips",
         "hwhelper.events",
         "hwhelper.timers",
         "hwhelper.zones",
@@ -54,9 +58,6 @@ public final class FeaturePolicy {
         "tweaksy.mainLeftFix",
         "tweaksy.commandFix",
         "tweaksy.cursorFix",
-        "tweaksy.fullBright",
-        "tweaksy.ownNametag",
-        "tweaksy.invisibleArmorNametag",
         "accountSwitcher",
         "musicPlayer",
         "discordRpc",
@@ -68,14 +69,17 @@ public final class FeaturePolicy {
         "worldMap.items",
         "worldMap.mobs",
         "waypoints",
-        "playerHealth",
-        "playerHealth.invisibles",
-        "totemCounter",
-        "totemCounter.invisibles",
-        "playerPing",
-        "playerPing.invisibles",
+        "nametags",
+        "nametags.health",
+        "nametags.totems",
+        "nametags.ping",
+        "nametags.ownNametag",
+        "nametags.invisibleArmor",
+        "nametags.invisibles",
         "damageSplash",
-        "explosionRing",
+        "targetEsp",
+        "replay",
+        "holidayDecor",
         "hitbox",
         "blockOverlay",
         "itemPhysics",
@@ -104,12 +108,25 @@ public final class FeaturePolicy {
     if (!BuildCapabilities.MUSIC_PLAYER) {
       list.remove("musicPlayer");
     }
+    if (!BuildCapabilities.INSTANT_REPLAY) {
+      list.remove("replay");
+    }
     return Collections.unmodifiableList(list);
   }
 
   private static final Map<String, String> ALIASES = createAliases();
 
-  private static volatile Set<String> blocked = Collections.emptySet();
+  private static final class PolicyState {
+    final Set<String> blocked;
+    final ConcurrentHashMap<String, Boolean> cache;
+
+    PolicyState(Set<String> blocked) {
+      this.blocked = blocked;
+      this.cache = blocked.isEmpty() ? null : new ConcurrentHashMap<String, Boolean>(64);
+    }
+  }
+
+  private static volatile PolicyState state = new PolicyState(Collections.<String>emptySet());
   private static volatile long revision = 0L;
 
   private FeaturePolicy() {}
@@ -117,7 +134,16 @@ public final class FeaturePolicy {
   private static Map<String, String> createAliases() {
     Map<String, String> m = new HashMap<String, String>();
     m.put("cooldowns", "hud");
-    m.put("fullbright", "tweaksy.fullbright");
+    m.put("fullbright", "fullbright");
+    m.put("tweaksy.fullbright", "fullbright");
+    m.put("tweaksy.ownnametag", "nametags.ownnametag");
+    m.put("tweaksy.invisiblearmornametag", "nametags.invisiblearmor");
+    m.put("playerhealth", "nametags.health");
+    m.put("playerhealth.invisibles", "nametags.invisibles");
+    m.put("totemcounter", "nametags.totems");
+    m.put("totemcounter.invisibles", "nametags.invisibles");
+    m.put("playerping", "nametags.ping");
+    m.put("playerping.invisibles", "nametags.invisibles");
     m.put("hwhelper.esp", "hwhelper.zones");
     m.put("hitboxes", "hitbox");
     m.put("tnttimer", "tnt");
@@ -147,11 +173,11 @@ public final class FeaturePolicy {
   }
 
   public static boolean hasBlocked() {
-    return !blocked.isEmpty();
+    return !state.blocked.isEmpty();
   }
 
   public static Set<String> blocked() {
-    return blocked;
+    return state.blocked;
   }
 
   public static synchronized boolean setBlocked(Collection<String> features) {
@@ -166,8 +192,8 @@ public final class FeaturePolicy {
       }
       next = copy.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(copy);
     }
-    if (next.equals(blocked)) return false;
-    blocked = next;
+    if (next.equals(state.blocked)) return false;
+    state = new PolicyState(next);
     revision++;
     return true;
   }
@@ -176,8 +202,47 @@ public final class FeaturePolicy {
     return setBlocked(Collections.<String>emptyList());
   }
 
-  public static boolean isBlocked(String featureId) {
-    if (featureId == null || featureId.isEmpty()) return false;
+  private static boolean matchesPrefixAscii(String raw, int start, String lowerPrefix) {
+    int n = lowerPrefix.length();
+    for (int i = 0; i < n; i++) {
+      char c = raw.charAt(start + i);
+      if (c >= 'A' && c <= 'Z') c = (char) (c + 32);
+      if (c != lowerPrefix.charAt(i)) return false;
+    }
+    return true;
+  }
+
+  private static boolean isCapabilityDisabled(String raw) {
+    int start = 0;
+    int end = raw.length();
+    while (start < end && raw.charAt(start) <= ' ') start++;
+    while (end > start && raw.charAt(end - 1) <= ' ') end--;
+    int len = end - start;
+    if (len == 0) return false;
+    if (!BuildCapabilities.ACCOUNT_SWITCHER
+        && len >= 15
+        && matchesPrefixAscii(raw, start, "accountswitcher")
+        && (len == 15 || raw.charAt(start + 15) == '.')) {
+      return true;
+    }
+    if (!BuildCapabilities.MUSIC_PLAYER) {
+      if (len == 5 && matchesPrefixAscii(raw, start, "music")) return true;
+      if (len >= 11
+          && matchesPrefixAscii(raw, start, "musicplayer")
+          && (len == 11 || raw.charAt(start + 11) == '.')) {
+        return true;
+      }
+    }
+    if (!BuildCapabilities.INSTANT_REPLAY
+        && len >= 6
+        && matchesPrefixAscii(raw, start, "replay")
+        && (len == 6 || raw.charAt(start + 6) == '.')) {
+      return true;
+    }
+    return false;
+  }
+
+  private static boolean computeBlocked(String featureId, Set<String> set) {
     String norm = normalize(featureId);
     if (norm.isEmpty()) return false;
     if (!BuildCapabilities.ACCOUNT_SWITCHER
@@ -188,25 +253,48 @@ public final class FeaturePolicy {
         && ("musicplayer".equals(norm) || norm.startsWith("musicplayer."))) {
       return true;
     }
-    Set<String> set = blocked;
-    if (set.isEmpty()) return false;
+    if (!BuildCapabilities.INSTANT_REPLAY
+        && ("replay".equals(norm) || norm.startsWith("replay."))) {
+      return true;
+    }
     if (set.contains(norm)) return true;
     int dot = norm.indexOf('.');
-    if (dot > 0 && set.contains(norm.substring(0, dot))) return true;
-    return false;
+    return dot > 0 && set.contains(norm.substring(0, dot));
+  }
+
+  public static boolean isBlocked(String featureId) {
+    if (featureId == null || featureId.isEmpty()) return false;
+    PolicyState current = state;
+    if (current.blocked.isEmpty()) {
+      return (BuildCapabilities.ACCOUNT_SWITCHER && BuildCapabilities.MUSIC_PLAYER
+              && BuildCapabilities.INSTANT_REPLAY)
+          ? false
+          : isCapabilityDisabled(featureId);
+    }
+    Boolean cached = current.cache.get(featureId);
+    if (cached != null) return cached.booleanValue();
+    boolean result = computeBlocked(featureId, current.blocked);
+    if (current.cache.size() < 512) {
+      current.cache.putIfAbsent(featureId, Boolean.valueOf(result));
+    }
+    return result;
   }
 
   public static boolean isWidgetBlocked(String widgetId) {
     if (widgetId == null || widgetId.isEmpty()) return false;
-    if ("music".equals(widgetId)) return isBlocked("musicPlayer");
-    if (blocked.isEmpty()) return false;
+    if (state.blocked.isEmpty() && BuildCapabilities.ACCOUNT_SWITCHER
+        && BuildCapabilities.MUSIC_PLAYER && BuildCapabilities.INSTANT_REPLAY) {
+      return false;
+    }
     if ("cooldowns".equals(widgetId)) return isBlocked("hud");
-    return isBlocked(widgetId);
+    String declared = SettingsSchemaValidator.featureIdForBind(widgetId);
+    return isBlocked(declared != null ? declared : widgetId);
   }
 
   public static boolean isControlBlocked(String bindPath) {
     if (bindPath == null || bindPath.isEmpty()) return false;
-    if (blocked.isEmpty() && BuildCapabilities.ACCOUNT_SWITCHER && BuildCapabilities.MUSIC_PLAYER) {
+    if (state.blocked.isEmpty() && BuildCapabilities.ACCOUNT_SWITCHER
+        && BuildCapabilities.MUSIC_PLAYER && BuildCapabilities.INSTANT_REPLAY) {
       return false;
     }
     String feature = featureForBind(bindPath);
@@ -221,6 +309,7 @@ public final class FeaturePolicy {
       if (bindPath.startsWith("hwhelper.aucprice")) return "hwhelper.aucprice";
       if (bindPath.startsWith("hwhelper.answap")) return "hwhelper.answap";
       if (bindPath.startsWith("hwhelper.betterSell")) return "hwhelper.betterSell";
+      if (bindPath.startsWith("hwhelper.tooltips")) return "hwhelper.tooltips";
       if (bindPath.startsWith("hwhelper.events")) return "hwhelper.events";
       if (bindPath.startsWith("hwhelper.timers")) return "hwhelper.timers";
       if (bindPath.startsWith("hwhelper.esp")) return "hwhelper.zones";
@@ -231,15 +320,33 @@ public final class FeaturePolicy {
       if (bindPath.startsWith("tweaksy.mainLeftFix")) return "tweaksy.mainLeftFix";
       if (bindPath.startsWith("tweaksy.commandFix")) return "tweaksy.commandFix";
       if (bindPath.startsWith("tweaksy.cursorFix")) return "tweaksy.cursorFix";
-      if (bindPath.startsWith("tweaksy.fullBright")) return "tweaksy.fullBright";
-      if (bindPath.startsWith("tweaksy.ownNametag")) return "tweaksy.ownNametag";
-      if (bindPath.startsWith("tweaksy.invisibleArmorNametag")) {
-        return "tweaksy.invisibleArmorNametag";
-      }
       return "tweaksy";
     }
+    if ("nametags".equals(root)) {
+      if ("nametags.ownNametag".equals(bindPath)) return "nametags.ownNametag";
+      if ("nametags.invisibleArmorNametag".equals(bindPath)) return "nametags.invisibleArmor";
+      if ("nametags.showInvisible".equals(bindPath)) return "nametags.invisibles";
+      if ("nametags.showHealth".equals(bindPath) || "nametags.healthStyle".equals(bindPath)
+          || "nametags.healthZone".equals(bindPath) || "nametags.healthOrder".equals(bindPath)) {
+        return "nametags.health";
+      }
+      if ("nametags.showTotems".equals(bindPath) || "nametags.totemShowZero".equals(bindPath)
+          || "nametags.totemResetOnDeath".equals(bindPath)
+          || "nametags.totemsZone".equals(bindPath) || "nametags.totemsOrder".equals(bindPath)) {
+        return "nametags.totems";
+      }
+      if ("nametags.showPing".equals(bindPath) || "nametags.pingStyle".equals(bindPath)
+          || "nametags.pingColored".equals(bindPath) || "nametags.pingShowSelf".equals(bindPath)
+          || "nametags.pingInTab".equals(bindPath) || "nametags.pingTabKeepBars".equals(bindPath)
+          || "nametags.pingZone".equals(bindPath) || "nametags.pingOrder".equals(bindPath)) {
+        return "nametags.ping";
+      }
+      return "nametags";
+    }
     if ("minimap".equals(root)) {
-      if ("minimap.showInvisiblePlayers".equals(bindPath)) return "minimap.invisibles";
+      if ("minimap.showInvisiblePlayers".equals(bindPath)) {
+        return isBlocked("minimap.players") ? "minimap.players" : "minimap.invisibles";
+      }
       if ("minimap.showPlayers".equals(bindPath) || "minimap.showPlayerHeads".equals(bindPath)
           || "minimap.showPlayerNames".equals(bindPath) || "minimap.playerScale".equals(bindPath)) {
         return "minimap.players";
@@ -259,20 +366,29 @@ public final class FeaturePolicy {
         return "minimap.mobs";
       }
       if ("minimap.showExplosives".equals(bindPath)) return "minimap.explosives";
+      if ("minimap.showWaypoints".equals(bindPath)
+          || "minimap.offscreenWaypoints".equals(bindPath)) {
+        return isBlocked("waypoints") ? "waypoints" : "minimap";
+      }
       return "minimap";
     }
     if ("worldMap".equals(root)) {
-      if ("worldMap.showInvisiblePlayers".equals(bindPath)) return "worldMap.invisibles";
+      if ("worldMap.showInvisiblePlayers".equals(bindPath)) {
+        return isBlocked("worldMap.players") ? "worldMap.players" : "worldMap.invisibles";
+      }
       if ("worldMap.showPlayers".equals(bindPath)) return "worldMap.players";
       if ("worldMap.showItems".equals(bindPath)) return "worldMap.items";
       if ("worldMap.showMobs".equals(bindPath) || "worldMap.showOtherEntities".equals(bindPath)) {
         return "worldMap.mobs";
       }
+      if ("worldMap.showWaypoints".equals(bindPath)) {
+        return isBlocked("waypoints") ? "waypoints" : "worldMap";
+      }
       return "worldMap";
     }
-    if ("playerHealth.showInvisible".equals(bindPath)) return "playerHealth.invisibles";
-    if ("totemCounter.showInvisible".equals(bindPath)) return "totemCounter.invisibles";
-    if ("playerPing.showInvisible".equals(bindPath)) return "playerPing.invisibles";
+    if ("hitbox.invisibleArmored".equals(bindPath)) {
+      return isBlocked("nametags.invisibleArmor") ? "nametags.invisibleArmor" : "hitbox";
+    }
     if ("noRender.fire".equals(bindPath) || "noRender.hideFire".equals(bindPath)
         || "noRender.fireOffset".equals(bindPath)) {
       return isBlocked("lowFire") ? "lowFire" : "noRender";
@@ -283,8 +399,12 @@ public final class FeaturePolicy {
       }
       return null;
     }
-    if ("music".equals(root) || "discordRpc.showMusic".equals(bindPath)) {
-      return "musicPlayer";
+    if ("discordRpc.showMusic".equals(bindPath)) {
+      return isBlocked("discordRpc") ? "discordRpc" : "musicPlayer";
+    }
+    String declared = SettingsSchemaValidator.featureIdForBind(bindPath);
+    if (declared != null) {
+      return declared;
     }
     if ("menu".equals(root) || "theme".equals(root) || "skin".equals(root)
         || "language".equals(root) || "interfaceState".equals(root)) {
@@ -295,12 +415,27 @@ public final class FeaturePolicy {
 
   public static boolean isActionBlocked(String action) {
     if (action == null || action.isEmpty()) return false;
+    if (state.blocked.isEmpty() && BuildCapabilities.ACCOUNT_SWITCHER
+        && BuildCapabilities.MUSIC_PLAYER && BuildCapabilities.INSTANT_REPLAY) {
+      return false;
+    }
     if ("page:music".equals(action) || "music-popout".equals(action) || "music-dock".equals(action)) {
       return isBlocked("musicPlayer");
     }
-    if (blocked.isEmpty()) return false;
+    if ("replay-save".equals(action) || "replay-folder".equals(action)
+        || "bind-key:replay".equals(action) || "unbind-key:replay".equals(action)) {
+      return isBlocked("replay");
+    }
+    if (action.startsWith("bind-module:")) {
+      return isBlocked(action.substring("bind-module:".length()));
+    }
+    if (action.startsWith("editor-target:")) {
+      return isWidgetBlocked(action.substring("editor-target:".length()));
+    }
+    if (state.blocked.isEmpty()) return false;
     if ("page:waypoints".equals(action) || "waypoints-menu-open".equals(action)
-        || "waypoint-create".equals(action)) {
+        || "waypoint-create-open".equals(action) || "waypoint-manager-open".equals(action)
+        || "waypoint-here".equals(action) || "waypoint-apply".equals(action)) {
       return isBlocked("waypoints");
     }
     if ("page:events".equals(action) || "hw-events-refresh".equals(action)) {
@@ -311,12 +446,6 @@ public final class FeaturePolicy {
       return isBlocked("minimap") && isBlocked("worldMap");
     }
     if ("editor-crosshair".equals(action)) return isBlocked("crosshair");
-    if (action.startsWith("bind-module:")) {
-      return isBlocked(action.substring("bind-module:".length()));
-    }
-    if (action.startsWith("editor-target:")) {
-      return isWidgetBlocked(action.substring("editor-target:".length()));
-    }
     if (action.startsWith("bind-key:")) {
       String key = action.substring("bind-key:".length());
       if ("zoom".equals(key)) return isBlocked("zoom");

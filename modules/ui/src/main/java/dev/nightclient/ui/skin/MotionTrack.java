@@ -10,6 +10,7 @@ final class MotionTrack {
   MotionTrack() {}
 
   MotionTrack(float initial) {
+    if (!Float.isFinite(initial)) initial = 0;
     start = target = initial;
     initialized = true;
   }
@@ -22,7 +23,7 @@ final class MotionTrack {
       began = time;
       initialized = true;
     }
-    if (reduced || seconds <= 0) {
+    if (reduced || !Float.isFinite(seconds) || seconds <= 0) {
       start = target = next;
       began = time;
       duration = 0;
@@ -41,23 +42,28 @@ final class MotionTrack {
   float peek(float next, double time, float seconds, boolean reduced) {
     if (!Float.isFinite(next)) next = 0;
     if (!Double.isFinite(time)) time = 0;
-    if (!initialized || reduced || seconds <= 0) return next;
+    if (!initialized || reduced || !Float.isFinite(seconds) || seconds <= 0) return next;
     return at(time);
   }
 
   float at(double time) {
-    if (duration <= 0 || start == target) return target;
+    if (!Float.isFinite(duration) || duration <= 0 || start == target) return target;
+    if (!Double.isFinite(time)) return Double.isNaN(time) || time > 0 ? target : start;
     float progress = (float) ((time - began) / duration);
+    if (!Float.isFinite(progress)) return Float.isNaN(progress) || progress > 0 ? target : start;
     if (progress >= 1) return target;
     if (progress <= 0) return start;
-    return start + (target - start) * ease(progress, easing);
+    float value = start + (target - start) * ease(progress, easing);
+    return Float.isFinite(value) ? value : target;
   }
 
   boolean inFlight(double time) {
-    return initialized && start != target && duration > 0 && time < began + duration;
+    return initialized && start != target && Float.isFinite(duration) && duration > 0
+        && Double.isFinite(time) && time < began + duration;
   }
 
   static float ease(float p, String curve) {
+    if (!Float.isFinite(p)) return Float.isNaN(p) || p < 0 ? 0 : 1;
     p = Math.max(0, Math.min(1, p));
     if (p == 0 || p == 1) return p;
     if (curve != null && curve.startsWith("cubic-bezier("))

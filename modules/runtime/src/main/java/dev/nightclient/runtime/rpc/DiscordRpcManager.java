@@ -123,24 +123,23 @@ public final class DiscordRpcManager {
         ? settings.discordRpc
         : new Settings.DiscordRpc();
     String lang = I18n.language(settings != null ? settings.language : "en");
-    boolean ru = "ru".equals(lang);
     String mcVersion = normalizeVersion(platform != null ? platform.gameVersion() : "");
     String worldId = worldActive && platform != null ? safeString(platform.currentWorldId()) : "";
 
     String details;
     if (!worldActive || worldId.isEmpty()) {
-      details = ru ? "В главном меню" : "In Main Menu";
+      details = I18n.text(lang, "discordRpc.status.mainMenu");
     } else if (worldId.startsWith("sp:")) {
-      details = ru ? "Одиночная игра" : "Playing Singleplayer";
+      details = I18n.text(lang, "discordRpc.status.singleplayer");
     } else if (worldId.startsWith("mp:")) {
       String host = extractServerHost(worldId);
       if (cfg.showServer && !host.isEmpty() && !"server".equalsIgnoreCase(host)) {
-        details = (ru ? "На сервере " : "Playing on ") + host;
+        details = I18n.text(lang, "discordRpc.status.server").replace("{host}", host);
       } else {
-        details = ru ? "Сетевая игра" : "Playing Multiplayer";
+        details = I18n.text(lang, "discordRpc.status.multiplayer");
       }
     } else {
-      details = ru ? "В игре" : "In Game";
+      details = I18n.text(lang, "discordRpc.status.inGame");
     }
 
     String state = mcVersion.isEmpty() ? "Minecraft" : "Minecraft " + mcVersion;

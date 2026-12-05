@@ -31,8 +31,18 @@ class RoundedMeshParityTest {
     return out.toString();
   }
   @Test
-  void solidAndGradientMeshesPreservePackaged0114Coordinates() throws Exception {
-    assertEquals("ca5b53af8a8d6d6b8bf929cb032b2a81af943b0528d154afcee6beeca8d5ddb7", digest());
+  void solidAndGradientMeshesSkipOnlyGuaranteedEmptyStrokeCenter() throws Exception {
+    assertEquals("3e8b7093141c42234ea25cbaa4dd29da6c1971fdcb7fd791384f1d251cfb8117", digest());
+    float[] buf = new float[RoundedQuadMesh.MAX_FLOATS];
+    // Thin stroke on large box: 8 border cells (skips interior cell)
+    assertEquals(8 * RoundedQuadMesh.QUAD_FLOATS,
+        RoundedQuadMesh.append(buf, 0, 0, 0, 100, 50, 8, 1, 1, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff));
+    // Thick stroke reaching corner radius: keeps interior cell (9 cells)
+    assertEquals(9 * RoundedQuadMesh.QUAD_FLOATS,
+        RoundedQuadMesh.append(buf, 0, 0, 0, 100, 50, 8, 7.5f, 1, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff));
+    // Filled rect: keeps interior cell (9 cells)
+    assertEquals(9 * RoundedQuadMesh.QUAD_FLOATS,
+        RoundedQuadMesh.append(buf, 0, 0, 0, 100, 50, 8, 0, 1, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff));
   }
 
   @Test

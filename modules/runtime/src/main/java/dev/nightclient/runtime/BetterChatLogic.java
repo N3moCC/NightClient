@@ -29,16 +29,13 @@ public final class BetterChatLogic {
     }
   }
 
-  private static final Pattern FORMAT_STRIP =
-      Pattern.compile("(?:§x(?:§[0-9a-fA-F]){6})|§[0-9a-fk-orA-FK-OR]");
   private static final Pattern LEADING_TIMESTAMP =
       Pattern.compile("^\\[\\d{2}:\\d{2}(?::\\d{2})?\\]\\s+");
   private static final Pattern TRAILING_STACK_BADGE =
       Pattern.compile("\\s+\\[x(\\d{1,4})\\]$");
 
   public static String stripFormatting(String raw) {
-    if (raw == null || raw.isEmpty()) return "";
-    return FORMAT_STRIP.matcher(raw).replaceAll("");
+    return dev.nightclient.api.FormattedText.stripFormatting(raw);
   }
 
   public static String formatTimestamp(long epochMillis, boolean includeSeconds) {

@@ -26,6 +26,13 @@ public final class SkinDocument {
     public final Map<String, String> inlineStyles;
     final Map<Integer, Map<String, String>> stateStyles;
     public final int sourceLine, sourceColumn;
+    SkinDocument ownerDoc;
+    Map<String, String>[] ownerComputed;
+    ThemePatch[] ownerPatches;
+    Map<String, String>[] ownerDynamic;
+    ThemePatch[] ownerPostDynamic;
+    ResolvedCache[] ownerResolved;
+    long ownerResolvedGen = -1L;
 
     public Node(String tag, Map<String, String> attributes, String text, List<Node> children) {
       this(tag, attributes, text, children, Collections.<String, String>emptyMap(),
@@ -77,6 +84,16 @@ public final class SkinDocument {
       "font-tracking", "letter-spacing", "text-align", "font-scale", "transition-duration",
       "easing", "hover-scale", "press-scale", "enter-opacity", "enter-offset-x", "enter-offset-y",
       "enter-duration", "exit-duration", "animate-layout", "animate-value", "animation-stagger"));
+  private static final Set<String> INHERITED_OR_THEME = buildInheritedOrTheme();
+
+  private static Set<String> buildInheritedOrTheme() {
+    Set<String> set = new LinkedHashSet<String>(INHERITED);
+    for (String property : SkinStylesheet.PROPERTIES)
+      if (ThemePatch.themeProperty(property) || "fill".equals(property)
+          || "stroke".equals(property))
+        set.add(property);
+    return Collections.unmodifiableSet(set);
+  }
   private final Node root, menu, hud;
   private final Map<String, Node> components;
   private final SkinStylesheet stylesheet;
@@ -88,12 +105,15 @@ public final class SkinDocument {
   private final IdentityHashMap<Node, ThemePatch[]> patches =
       new IdentityHashMap<Node, ThemePatch[]>();
   private static final Object EMPTY_RECIPE_KEY = new Object();
-  private final Map<Map<String, Object>, Object> canonicalRecipeKeys =
-      new java.util.HashMap<Map<String, Object>, Object>(32);
+  private final Map<RecipeKey, Object> canonicalRecipeKeys =
+      new java.util.HashMap<RecipeKey, Object>(32);
   private final IdentityHashMap<Object, Cache> patchThemeCache =
       new IdentityHashMap<Object, Cache>(64);
+  private long cacheGeneration;
   private final IdentityHashMap<Node, Map<String, String>[]> dynamicThemeProperties =
       new IdentityHashMap<Node, Map<String, String>[]>();
+  private final IdentityHashMap<Node, ThemePatch[]> postDynamicPatches =
+      new IdentityHashMap<Node, ThemePatch[]>();
   private final IdentityHashMap<Node, ResolvedCache[]> resolvedThemes =
       new IdentityHashMap<Node, ResolvedCache[]>();
   private final IdentityHashMap<Node, ThemeBindingPlan[]> bindingPlans =
@@ -185,11 +205,13 @@ public final class SkinDocument {
     Map<String, String>[] variants = (Map<String, String>[]) new Map < ?, ? > [8];
     ThemePatch[] typed = new ThemePatch[8];
     Map<String, String>[] dynamic = (Map<String, String>[]) new Map < ?, ? > [8];
+    ThemePatch[] postDynamic = new ThemePatch[8];
     Node parent = parents.get(node);
     Map<String, String>[] parentComputed = parent == null ? null : computed.get(parent);
     ThemePatch[] parentPatches = parent == null ? null : patches.get(parent);
     Map<String, String>[] parentDynamic =
         parent == null ? null : dynamicThemeProperties.get(parent);
+    ThemePatch[] parentPostDynamic = parent == null ? null : postDynamicPatches.get(parent);
     Map<String, String> own0 = null, overlay0 = null;
     for (int state = 0; state < 8; state++) {
       Map<String, String> own = stylesheet.own(node, state);
@@ -199,13 +221,17 @@ public final class SkinDocument {
       if (state == 0) {
         own0 = own;
         overlay0 = overlay;
-      } else if (own.equals(own0) && overlay.equals(overlay0)
+      } else if (sameOrderedMap(own, own0) && sameOrderedMap(overlay, overlay0)
           && (parent == null
               || (parentComputed[state] == parentComputed[0]
-                  && parentPatches[state] == parentPatches[0]))) {
+                  && parentPatches[state] == parentPatches[0]
+                  && parentDynamic[state] == parentDynamic[0]
+                  && (parentPostDynamic == null
+                      || parentPostDynamic[state] == parentPostDynamic[0])))) {
         variants[state] = variants[0];
         typed[state] = typed[0];
         dynamic[state] = dynamic[0];
+        postDynamic[state] = postDynamic[0];
         continue;
       }
       Map<String, String> values = new LinkedHashMap<String, String>();
@@ -213,37 +239,186 @@ public final class SkinDocument {
         for (Map.Entry<String, String> e : parentComputed[state].entrySet())
           if (INHERITED.contains(e.getKey()) || e.getKey().startsWith("--"))
             values.put(e.getKey(), e.getValue());
-      values.putAll(own);
-      if (!overlay.isEmpty()) values.putAll(overlay);
+      putStyleLayer(values, own);
+      if (!overlay.isEmpty()) putStyleLayer(values, overlay);
       if (values.size() > 128) throw new IOException("Too many computed CSS properties");
       resolveVariables(values);
       variants[state] = Collections.unmodifiableMap(values);
-      if (parent != null && parentPatches[state].source.entrySet().containsAll(values.entrySet())) {
+      if (parent != null && own.isEmpty() && overlay.isEmpty()) {
         typed[state] = parentPatches[state];
         dynamic[state] = parentDynamic[state];
+        postDynamic[state] = parentPostDynamic == null ? null : parentPostDynamic[state];
       } else {
         Map<String, String> themeValues = new LinkedHashMap<String, String>();
         if (parent != null) themeValues.putAll(parentPatches[state].source);
-        themeValues.putAll(values);
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+          String key = entry.getKey();
+          if (parent == null || own.containsKey(key) || overlay.containsKey(key))
+            putThemeOverride(themeValues, key, entry.getValue());
+        }
         ThemePatch created = new ThemePatch(themeValues);
         assignRecipeKey(created);
         typed[state] = created;
         Map<String, String> bound = new LinkedHashMap<String, String>();
-        for (Map.Entry<String, String> entry : themeValues.entrySet())
-          if (entry.getValue().contains("{{") && ThemePatch.themeProperty(entry.getKey()))
-            bound.put(entry.getKey(), entry.getValue());
+        Map<String, String> postStatic = null;
+        boolean dynamicBackground = false, dynamicBlur = false;
+        for (Map.Entry<String, String> entry : themeValues.entrySet()) {
+          String key = entry.getKey(), val = entry.getValue();
+          if (val.contains("{{")) {
+            if (ThemePatch.themeProperty(key)) {
+              bound.put(key, val);
+              if ("background".equals(key) || "background-color".equals(key))
+                dynamicBackground = true;
+              else if ("blur".equals(key))
+                dynamicBlur = true;
+            }
+          } else if ((dynamicBackground && ("surface".equals(key) || "raised".equals(key)))
+              || (dynamicBlur && "blur-radius".equals(key))) {
+            if (postStatic == null) postStatic = new LinkedHashMap<String, String>();
+            postStatic.put(key, val);
+          }
+        }
         dynamic[state] = Collections.unmodifiableMap(bound);
+        postDynamic[state] = postStatic == null ? null : new ThemePatch(postStatic);
       }
     }
     computed.put(node, variants);
     patches.put(node, typed);
     dynamicThemeProperties.put(node, dynamic);
-    scopeSurfacePatches = null;
+    postDynamicPatches.put(node, postDynamic);
+    if (node.ownerDoc == null || node.ownerDoc == this) {
+      node.ownerDoc = this;
+      node.ownerComputed = variants;
+      node.ownerPatches = typed;
+      node.ownerDynamic = dynamic;
+      node.ownerPostDynamic = postDynamic;
+      node.ownerResolved = null;
+      node.ownerResolvedGen = -1L;
+    }
+    invalidateBackdropCache();
     if (recurse)
       for (Node child : node.children) compileNode(child, true);
   }
 
+  private static boolean sameOrderedMap(Map<String, String> a, Map<String, String> b) {
+    if (a == b) return true;
+    if (a.size() != b.size()) return false;
+    java.util.Iterator<Map.Entry<String, String>> ia = a.entrySet().iterator(),
+                                                  ib = b.entrySet().iterator();
+    while (ia.hasNext()) {
+      Map.Entry<String, String> ea = ia.next(), eb = ib.next();
+      if (!ea.getKey().equals(eb.getKey())) return false;
+      String va = ea.getValue(), vb = eb.getValue();
+      if (va == null ? vb != null : !va.equals(vb)) return false;
+    }
+    return true;
+  }
+
+  private static String exactAlias(String key) {
+    switch (key) {
+      case "background":
+        return "background-color";
+      case "background-color":
+        return "background";
+      case "color":
+        return "text";
+      case "text":
+        return "color";
+      case "radius":
+        return "border-radius";
+      case "border-radius":
+        return "radius";
+      case "opacity":
+        return "background-opacity";
+      case "background-opacity":
+        return "opacity";
+      case "font-tracking":
+        return "letter-spacing";
+      case "letter-spacing":
+        return "font-tracking";
+      default:
+        return null;
+    }
+  }
+
+  private static void putStyleLayer(Map<String, String> target, Map<String, String> layer) {
+    if (layer.isEmpty()) return;
+    for (String key : layer.keySet()) {
+      target.remove(key);
+      String alias = exactAlias(key);
+      if (alias != null) target.remove(alias);
+    }
+    target.putAll(layer);
+  }
+
+  private static boolean isBlurBoolean(String value) {
+    return "true".equals(value) || "false".equals(value) || "on".equals(value)
+        || "off".equals(value);
+  }
+
+  private static void evictThemeColor(Map<String, String> themeValues, String key)
+      throws IOException {
+    String evicted = themeValues.remove(key);
+    if (evicted != null && !evicted.contains("{{")) ThemePatch.color(evicted);
+  }
+
+  private static void evictThemeNumber(Map<String, String> themeValues, String key)
+      throws IOException {
+    String evicted = themeValues.remove(key);
+    if (evicted != null && !evicted.contains("{{")) ThemePatch.number(evicted);
+  }
+
+  private static void putThemeOverride(Map<String, String> themeValues, String key, String value)
+      throws IOException {
+    themeValues.remove(key);
+    switch (key) {
+      case "background":
+        evictThemeColor(themeValues, "background-color");
+        evictThemeColor(themeValues, "surface");
+        evictThemeColor(themeValues, "raised");
+        break;
+      case "background-color":
+        evictThemeColor(themeValues, "background");
+        evictThemeColor(themeValues, "surface");
+        evictThemeColor(themeValues, "raised");
+        break;
+      case "color":
+        evictThemeColor(themeValues, "text");
+        break;
+      case "text":
+        evictThemeColor(themeValues, "color");
+        break;
+      case "radius":
+        evictThemeNumber(themeValues, "border-radius");
+        break;
+      case "border-radius":
+        evictThemeNumber(themeValues, "radius");
+        break;
+      case "opacity":
+        evictThemeNumber(themeValues, "background-opacity");
+        break;
+      case "background-opacity":
+        evictThemeNumber(themeValues, "opacity");
+        break;
+      case "font-tracking":
+        evictThemeNumber(themeValues, "letter-spacing");
+        break;
+      case "letter-spacing":
+        evictThemeNumber(themeValues, "font-tracking");
+        break;
+      case "blur":
+        if (!value.contains("{{") && !isBlurBoolean(value))
+          evictThemeNumber(themeValues, "blur-radius");
+        break;
+      default:
+        break;
+    }
+    themeValues.put(key, value);
+  }
+
   public static String variablePath(String name) {
+    if (name == null || !name.startsWith("--"))
+      throw new IllegalArgumentException("Invalid CSS variable name: " + name);
     return "vars." + name.substring(2).replace('-', '_');
   }
 
@@ -264,6 +439,8 @@ public final class SkinDocument {
   static void resolveVariables(Map<String, String> values) throws IOException {
     Map<String, String> raw = new LinkedHashMap<String, String>(values);
     Map<String, String> names = new LinkedHashMap<String, String>();
+    Map<String, Integer> heights = new java.util.HashMap<String, Integer>();
+    Set<String> active = new LinkedHashSet<String>();
     for (String name : raw.keySet())
       if (name.startsWith("--")) {
         String path = variablePath(name);
@@ -272,55 +449,120 @@ public final class SkinDocument {
         String old = names.put(path, name);
         if (old != null && !old.equals(name))
           throw new IOException("Ambiguous variable names: " + old + " / " + name);
-        checkVariable(name, raw, new LinkedHashSet<String>(), 0);
+        checkVariable(name, raw, active, heights, 0);
       }
+    Map<String, String> expanded = new java.util.HashMap<String, String>();
     for (Map.Entry<String, String> entry : values.entrySet()) {
       if (entry.getKey().startsWith("--")) continue;
       boolean expression = EXPRESSION.matcher(entry.getValue()).matches();
-      entry.setValue(expandVariables(entry.getValue(), raw, expression, 0));
+      entry.setValue(expandVariables(entry.getValue(), raw, expression, 0, expanded, heights));
     }
   }
 
-  private static void checkVariable(
-      String name, Map<String, String> raw, Set<String> chain, int depth) throws IOException {
-    if (depth > 24 || !chain.add(name))
+  private static int findVarEnd(String value, int openParen) throws IOException {
+    int depth = 0;
+    char quote = 0;
+    for (int i = openParen; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (quote != 0) {
+        if (c == '\\' && i + 1 < value.length()) i++;
+        else if (c == quote) quote = 0;
+        continue;
+      }
+      if (c == '\'' || c == '"') quote = c;
+      else if (c == '(') depth++;
+      else if (c == ')') {
+        depth--;
+        if (depth == 0) return i;
+      }
+    }
+    throw new IOException("Unclosed CSS variable");
+  }
+
+  private static int checkVariable(String name, Map<String, String> raw, Set<String> active,
+      Map<String, Integer> heights, int depth) throws IOException {
+    if (depth > 24 || active.contains(name))
       throw new IOException("Cyclic or excessive NC variable dependencies: " + name);
+    Integer known = heights.get(name);
+    if (known != null) {
+      if (depth + known.intValue() > 24)
+        throw new IOException("Cyclic or excessive NC variable dependencies: " + name);
+      return known.intValue();
+    }
     String value = raw.get(name);
     if (value == null) throw new IOException("Unknown CSS variable: " + name);
+    active.add(name);
+    try {
+      int height = checkValue(value, raw, active, heights, depth);
+      heights.put(name, height);
+      return height;
+    } finally {
+      active.remove(name);
+    }
+  }
+
+  private static int checkValue(String value, Map<String, String> raw, Set<String> active,
+      Map<String, Integer> heights, int depth) throws IOException {
+    if (depth > 24) throw new IOException("Cyclic or excessive NC variable dependencies");
+    int maxHeight = 0;
     int at = 0;
     while ((at = value.indexOf("var(", at)) >= 0) {
-      int end = value.indexOf(')', at);
-      if (end < 0) throw new IOException("Unclosed CSS variable");
-      String[] ref = value.substring(at + 4, end).split(",", 2);
-      String key = ref[0].trim();
-      if (raw.containsKey(key))
-        checkVariable(key, raw, new LinkedHashSet<String>(chain), depth + 1);
-      else if (ref.length < 2)
+      int end = findVarEnd(value, at + 3);
+      String inner = value.substring(at + 4, end);
+      int comma = inner.indexOf(',');
+      String key = (comma < 0 ? inner : inner.substring(0, comma)).trim();
+      String fallback = comma < 0 ? null : inner.substring(comma + 1).trim();
+      if (!key.startsWith("--")) throw new IOException("Invalid CSS variable: " + key);
+      if (raw.containsKey(key)) {
+        int childHeight = checkVariable(key, raw, active, heights, depth + 1);
+        maxHeight = Math.max(maxHeight, 1 + childHeight);
+      } else if (fallback != null) {
+        int fallbackHeight = checkValue(fallback, raw, active, heights, depth + 1);
+        maxHeight = Math.max(maxHeight, 1 + fallbackHeight);
+      } else {
         throw new IOException("Unknown CSS variable: " + key);
+      }
       at = end + 1;
     }
+    return maxHeight;
   }
 
   public static String expressionVariables(String expression, Map<String, String> variables)
       throws IOException {
-    return expandVariables(expression, variables, true, 0);
+    return expandVariables(expression, variables, true, 0, null, null);
   }
 
-  private static String expandVariables(
-      String value, Map<String, String> raw, boolean expression, int depth) throws IOException {
+  private static String expandVariables(String value, Map<String, String> raw, boolean expression,
+      int depth, Map<String, String> expanded, Map<String, Integer> heights) throws IOException {
     if (depth > 24) throw new IOException("Excessive NC variable dependencies");
     int at = 0;
     while ((at = value.indexOf("var(", at)) >= 0) {
-      int end = value.indexOf(')', at);
-      if (end < 0) throw new IOException("Unclosed CSS variable");
-      String[] ref = value.substring(at + 4, end).split(",", 2);
-      String key = ref[0].trim(), replacement = raw.get(key);
+      int end = findVarEnd(value, at + 3);
+      String inner = value.substring(at + 4, end);
+      int comma = inner.indexOf(',');
+      String key = (comma < 0 ? inner : inner.substring(0, comma)).trim();
+      String fallback = comma < 0 ? null : inner.substring(comma + 1).trim();
+      if (!key.startsWith("--")) throw new IOException("Invalid CSS variable: " + key);
+      String replacement = raw == null ? null : raw.get(key);
       if (replacement == null) {
-        if (ref.length < 2) throw new IOException("Unknown CSS variable: " + key);
-        replacement = ref[1].trim();
-      } else
-        replacement =
-            expression ? variablePath(key) : expandVariables(replacement, raw, false, depth + 1);
+        if (fallback == null) throw new IOException("Unknown CSS variable: " + key);
+        replacement = expandVariables(fallback, raw, expression, depth + 1, expanded, heights);
+      } else if (expression) {
+        replacement = variablePath(key);
+      } else {
+        if (heights != null) {
+          Integer h = heights.get(key);
+          if (h != null && depth + 1 + h.intValue() > 24)
+            throw new IOException("Excessive NC variable dependencies");
+        }
+        String cached = expanded == null ? null : expanded.get(key);
+        if (cached != null) {
+          replacement = cached;
+        } else {
+          replacement = expandVariables(replacement, raw, false, depth + 1, expanded, heights);
+          if (expanded != null) expanded.put(key, replacement);
+        }
+      }
       if (value.length() - end - 1 + at + replacement.length() > 4096)
         throw new IOException("CSS variable expansion exceeds 4096 characters");
       value = value.substring(0, at) + replacement + value.substring(end + 1);
@@ -358,9 +600,10 @@ public final class SkinDocument {
     }
     Map<String, String> attrs = new LinkedHashMap<String, String>(node.attributes);
     attrs.put("id", id);
-    boolean deep = stylesheet.idRuleChangesInheritedOrVars(id, INHERITED)
-        || overlayStylesheet != null
-            && overlayStylesheet.idRuleChangesInheritedOrVars(id, INHERITED);
+    boolean deep = !node.children.isEmpty()
+        && (stylesheet.idRuleChangesInheritedOrVars(id, INHERITED_OR_THEME)
+            || overlayStylesheet != null
+                && overlayStylesheet.idRuleChangesInheritedOrVars(id, INHERITED_OR_THEME));
     Node instance;
     if (deep) {
       instance = copyInstance(node, parents.get(node), attrs);
@@ -386,11 +629,24 @@ public final class SkinDocument {
     computed.remove(node);
     patches.remove(node);
     dynamicThemeProperties.remove(node);
+    postDynamicPatches.remove(node);
     resolvedThemes.remove(node);
     bindingPlans.remove(node);
-    instances.remove(node);
+    if (node.ownerDoc == this) {
+      node.ownerDoc = null;
+      node.ownerComputed = null;
+      node.ownerPatches = null;
+      node.ownerDynamic = null;
+      node.ownerPostDynamic = null;
+      node.ownerResolved = null;
+      node.ownerResolvedGen = -1L;
+    }
+    Map<String, Node> nested = instances.remove(node);
+    if (nested != null)
+      for (Node inst : nested.values()) evictSubtree(inst);
     for (Node child : node.children)
       if (parents.get(child) == node) evictSubtree(child);
+    invalidateBackdropCache();
   }
 
   private Node copyInstance(Node source, Node parent, Map<String, String> attributes) {
@@ -410,7 +666,7 @@ public final class SkinDocument {
   static SkinDocument layer(SkinDocument base, SkinDocument override) throws IOException {
     boolean layoutOnly = override.layoutOnly();
     Map<String, String> values = new LinkedHashMap<String, String>(base.root.inlineStyles);
-    if (!layoutOnly) values.putAll(override.root.inlineStyles);
+    if (!layoutOnly) putStyleLayer(values, override.root.inlineStyles);
     List<Node> children = new ArrayList<Node>();
     children.add(override.menu == null ? base.menu : override.menu);
     children.add(override.hud == null ? base.hud : override.hud);
@@ -421,10 +677,23 @@ public final class SkinDocument {
     Map<String, String> state = new LinkedHashMap<String, String>(base.root.attributes);
     if (!layoutOnly) state.putAll(override.root.attributes);
     if (state.size() > 64) throw new IOException("Composed NC state exceeds 64 entries");
-    Node root = new Node("nightclient", state, "", children, values,
-        layoutOnly ? base.root.stateStyles : override.root.stateStyles, 1, 1);
+    Map<Integer, Map<String, String>> stateStyles =
+        new LinkedHashMap<Integer, Map<String, String>>();
+    for (Map.Entry<Integer, Map<String, String>> entry : base.root.stateStyles.entrySet())
+      stateStyles.put(entry.getKey(), new LinkedHashMap<String, String>(entry.getValue()));
+    if (!layoutOnly) {
+      for (Map.Entry<Integer, Map<String, String>> entry : override.root.stateStyles.entrySet()) {
+        Map<String, String> merged = stateStyles.get(entry.getKey());
+        if (merged == null) {
+          merged = new LinkedHashMap<String, String>();
+          stateStyles.put(entry.getKey(), merged);
+        }
+        putStyleLayer(merged, entry.getValue());
+      }
+    }
+    Node root = new Node("nightclient", state, "", children, values, stateStyles, 1, 1);
     Map<String, String> defaults = new LinkedHashMap<String, String>(base.defaults);
-    if (!layoutOnly) defaults.putAll(override.defaults);
+    if (!layoutOnly) putStyleLayer(defaults, override.defaults);
     if (layoutOnly) return new SkinDocument(root, base.stylesheet, defaults, override.stylesheet);
     return new SkinDocument(root,
         SkinStylesheet.layer(
@@ -437,7 +706,8 @@ public final class SkinDocument {
   }
 
   public boolean layoutOnly() {
-    return menu == null && hud == null && defaults.isEmpty() && root.inlineStyles.isEmpty();
+    return menu == null && hud == null && defaults.isEmpty() && root.inlineStyles.isEmpty()
+        && root.attributes.isEmpty() && root.stateStyles.isEmpty();
   }
 
   public void applyDefaults(Theme target) {
@@ -457,22 +727,74 @@ public final class SkinDocument {
       patch.cacheKey = EMPTY_RECIPE_KEY;
       return;
     }
-    Object key = canonicalRecipeKeys.get(patch.appliedValues);
+    RecipeKey recipeKey = new RecipeKey(patch.appliedValues);
+    Object key = canonicalRecipeKeys.get(recipeKey);
     if (key == null) {
       key = new Object();
-      canonicalRecipeKeys.put(patch.appliedValues, key);
+      canonicalRecipeKeys.put(recipeKey, key);
     }
     patch.cacheKey = key;
   }
 
+  private static final class RecipeKey {
+    private final Map<String, Object> values;
+    private final int hash;
+
+    RecipeKey(Map<String, Object> values) {
+      this.values = values;
+      int h = 1;
+      for (Map.Entry<String, Object> entry : values.entrySet()) {
+        h = 31 * h + entry.getKey().hashCode();
+        Object value = entry.getValue();
+        h = 31 * h + (value == null ? 0 : value.hashCode());
+      }
+      this.hash = h;
+    }
+
+    @Override
+    public int hashCode() {
+      return hash;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      if (this == other) return true;
+      if (!(other instanceof RecipeKey)) return false;
+      RecipeKey that = (RecipeKey) other;
+      if (hash != that.hash || values.size() != that.values.size()) return false;
+      java.util.Iterator<Map.Entry<String, Object>> a = values.entrySet().iterator(),
+                                                    b = that.values.entrySet().iterator();
+      while (a.hasNext()) {
+        Map.Entry<String, Object> ea = a.next(), eb = b.next();
+        if (!ea.getKey().equals(eb.getKey())) return false;
+        Object va = ea.getValue(), vb = eb.getValue();
+        if (va == null ? vb != null : !va.equals(vb)) return false;
+      }
+      return true;
+    }
+  }
+
   private Theme applyResolvedTheme(Node node, Theme result, long baseStamp, int stateIndex,
       Map<String, String> values, String[] planKeys, String[] candidate) {
-    Map<String, String>[] bound = dynamicThemeProperties.get(node);
+    boolean owned = node.ownerDoc == this;
+    Map<String, String>[] bound = owned ? node.ownerDynamic : dynamicThemeProperties.get(node);
     if (bound == null || bound[stateIndex].isEmpty()) return result;
-    ResolvedCache[] variants = resolvedThemes.get(node);
-    if (variants == null) {
-      variants = new ResolvedCache[8];
-      resolvedThemes.put(node, variants);
+    ResolvedCache[] variants;
+    if (owned) {
+      long docGen = cacheGeneration;
+      variants = node.ownerResolved;
+      if (variants == null || node.ownerResolvedGen != docGen) {
+        variants = new ResolvedCache[8];
+        node.ownerResolved = variants;
+        node.ownerResolvedGen = docGen;
+        resolvedThemes.put(node, variants);
+      }
+    } else {
+      variants = resolvedThemes.get(node);
+      if (variants == null) {
+        variants = new ResolvedCache[8];
+        resolvedThemes.put(node, variants);
+      }
     }
     ResolvedCache head = variants[stateIndex], previous = null, beforeTail = null, tail = null;
     int count = 0;
@@ -498,26 +820,23 @@ public final class SkinDocument {
                   ? bound[stateIndex].keySet().toArray(new String[bound[stateIndex].size()])
                   : planKeys)
         : head.keys;
-    ResolvedCache entry;
-    if (count >= 4 && tail != null) {
-      if (beforeTail != null) beforeTail.next = null;
-      else head = null;
-      entry = tail;
-      entry.base = result;
-      entry.baseStamp = baseStamp;
-      if (entry.values.length != keys.length) entry.values = new String[keys.length];
-      entry.theme.copyFrom(result);
-    } else {
-      entry = new ResolvedCache(result, baseStamp, keys, new String[keys.length], result.copy());
-    }
+    ResolvedCache entry =
+        new ResolvedCache(result, baseStamp, keys, new String[keys.length], result.copy());
     try {
       for (int i = 0; i < keys.length; i++) {
         String raw = candidate == null ? values.get(keys[i]) : candidate[i];
         entry.values[i] = raw;
         ThemePatch.applyDynamic(entry.theme, keys[i], raw);
       }
+      ThemePatch[] postPatches = owned ? node.ownerPostDynamic : postDynamicPatches.get(node);
+      if (postPatches != null && postPatches[stateIndex] != null)
+        postPatches[stateIndex].apply(entry.theme);
     } catch (IOException e) {
       throw new IllegalArgumentException("Invalid resolved NC style", e);
+    }
+    if (count >= 4 && tail != null) {
+      if (beforeTail != null) beforeTail.next = null;
+      else head = null;
     }
     entry.next = head;
     variants[stateIndex] = entry;
@@ -609,7 +928,7 @@ public final class SkinDocument {
   }
 
   public Map<String, String> styles(Node node, String state) {
-    Map<String, String>[] variants = computed.get(node);
+    Map<String, String>[] variants = node.ownerDoc == this ? node.ownerComputed : computed.get(node);
     return variants == null ? Collections.<String, String>emptyMap() : variants[state(state)];
   }
 
@@ -639,6 +958,14 @@ public final class SkinDocument {
     private final IdentityHashMap<Theme, ThemeStamp> stamps =
         new IdentityHashMap<Theme, ThemeStamp>();
     private long generation;
+    private Theme lastBase;
+    private long lastBaseGeneration;
+    private long lastBaseStamp;
+    private Node lastThemeNode;
+    private int lastThemeState = -1;
+    private long lastThemeStamp;
+    private long lastThemeDocGeneration = -1L;
+    private Theme lastThemeResult;
 
     public void beginFrame() {
       if (stamps.size() > 1024 || generation == Long.MAX_VALUE) {
@@ -646,10 +973,29 @@ public final class SkinDocument {
         generation = 0;
       }
       generation++;
+      lastBase = null;
+      lastBaseGeneration = 0;
+      lastThemeNode = null;
+      lastThemeResult = null;
     }
 
     public Theme theme(Node node, Theme base, String state) {
-      return resolveTheme(node, base, state(state), stamp(base));
+      int index = state(state);
+      long baseStamp = stamp(base);
+      long docGen = cacheGeneration;
+      if (node == lastThemeNode && index == lastThemeState && baseStamp == lastThemeStamp
+          && docGen == lastThemeDocGeneration && lastThemeResult != null) {
+        if (base.effects != null && lastThemeResult.effects != null)
+          lastThemeResult.effects.time = base.effects.time;
+        return lastThemeResult;
+      }
+      Theme resolved = resolveTheme(node, base, index, baseStamp);
+      lastThemeNode = node;
+      lastThemeState = index;
+      lastThemeStamp = baseStamp;
+      lastThemeDocGeneration = docGen;
+      lastThemeResult = resolved;
+      return resolved;
     }
 
     public Theme resolvedTheme(Node node, Theme base, String state, Map<String, String> values) {
@@ -672,6 +1018,7 @@ public final class SkinDocument {
     private long stamp(Theme base) {
       if (base == null) throw new IllegalArgumentException("Theme base is required");
       if (generation == 0) return fingerprint(base);
+      if (base == lastBase && lastBaseGeneration == generation) return lastBaseStamp;
       ThemeStamp stored = stamps.get(base);
       if (stored == null) {
         stored = new ThemeStamp();
@@ -681,6 +1028,9 @@ public final class SkinDocument {
         stored.fingerprint = fingerprint(base);
         stored.generation = generation;
       }
+      lastBase = base;
+      lastBaseGeneration = generation;
+      lastBaseStamp = stored.fingerprint;
       return stored.fingerprint;
     }
   }
@@ -719,9 +1069,14 @@ public final class SkinDocument {
   }
 
   private Theme resolveTheme(Node node, Theme base, int state, long stamp) {
-    ThemePatch[] recipes = patches.get(node);
+    ThemePatch[] recipes = node.ownerDoc == this ? node.ownerPatches : patches.get(node);
     if (recipes == null) return base;
     ThemePatch recipe = recipes[state];
+    long docGen = cacheGeneration;
+    if (recipe.cachedTheme != null && recipe.cachedDocGen == docGen && recipe.cachedStamp == stamp) {
+      if (base.effects != null) recipe.cachedTheme.effects.time = base.effects.time;
+      return recipe.cachedTheme;
+    }
     Object key = recipe.cacheKey;
     if (key == null) {
       assignRecipeKey(recipe);
@@ -749,6 +1104,9 @@ public final class SkinDocument {
       cached.next = head;
       patchThemeCache.put(key, cached);
     }
+    recipe.cachedDocGen = docGen;
+    recipe.cachedStamp = stamp;
+    recipe.cachedTheme = cached.theme;
     if (base.effects != null) cached.theme.effects.time = base.effects.time;
     return cached.theme;
   }
@@ -767,7 +1125,10 @@ public final class SkinDocument {
 
   public boolean usesComponentBackdrop(String id, Theme base) {
     Node component = components.get(id);
-    return component != null && base != null && activeBackdrop(component, base, widget -> true, 0);
+    if (component == null || base == null) return false;
+    Set<Node> mounting = new java.util.HashSet<Node>();
+    mounting.add(component);
+    return activeBackdrop(component, base, widget -> true, 0, mounting);
   }
 
   public boolean usesHudBackdrop(Theme base, java.util.function.Predicate<String> activeWidget) {
@@ -789,7 +1150,7 @@ public final class SkinDocument {
         if (active) values[0] |= 1 << bit;
       }
       return active;
-    }, 0);
+    }, 0, null);
     hudBackdropStamp = stamp;
     hudBackdropDependencies = dependencies[0];
     hudBackdropValues = values[0];
@@ -825,8 +1186,8 @@ public final class SkinDocument {
   private static final Set<String> SURFACE_TAGS = new java.util.HashSet<String>(Arrays.asList(
       "panel", "box", "button", "toggle", "switch", "slider", "input", "choice", "color"));
 
-  private boolean activeBackdrop(
-      Node node, Theme base, java.util.function.Predicate<String> activeWidget, int depth) {
+  private boolean activeBackdrop(Node node, Theme base,
+      java.util.function.Predicate<String> activeWidget, int depth, Set<Node> mounting) {
     if (depth >= 32) return false;
     String tag = node.tag;
     boolean widget = GAME_WIDGETS.contains(tag);
@@ -840,13 +1201,34 @@ public final class SkinDocument {
       Theme t = resolveTheme(node, base, state);
       if (needsBackdrop(t)) return true;
     }
-    if (widget) {
-      Node part = components.get(tag);
-      if (part != null && activeBackdrop(part, base, activeWidget, depth + 1)) return true;
+    if (!"none".equals(node.attribute("visual", "")) && !"component".equals(tag)
+        && !"menu".equals(tag) && !"hud".equals(tag)) {
+      Node part = componentForBackdrop(node, widget);
+      if (part != null && (mounting == null || !mounting.contains(part))) {
+        Set<Node> nextMounting = mounting == null ? new java.util.HashSet<Node>() : mounting;
+        nextMounting.add(part);
+        try {
+          if (activeBackdrop(part, base, activeWidget, depth + 1, nextMounting)) return true;
+        } finally {
+          nextMounting.remove(part);
+        }
+      }
     }
     for (Node child : node.children)
-      if (activeBackdrop(child, base, activeWidget, depth + 1)) return true;
+      if (activeBackdrop(child, base, activeWidget, depth + 1, mounting)) return true;
     return false;
+  }
+
+  private Node componentForBackdrop(Node node, boolean widget) {
+    String variant = node.attribute("visual", "");
+    Node part = variant.isEmpty() ? null : components.get("element." + node.tag + "." + variant);
+    if (part == null && node.id != null) part = components.get(node.id);
+    if (part == null && widget) {
+      part = components.get("hud." + node.tag);
+      if (part == null) part = components.get(node.tag);
+    }
+    if (part == null) part = components.get("element." + node.tag);
+    return part;
   }
 
   private boolean backdrop(Theme base, int scope) {
@@ -943,13 +1325,18 @@ public final class SkinDocument {
     return false;
   }
 
+  private void invalidateBackdropCache() {
+    scopeSurfacePatches = null;
+    hudBackdropDependencies = -1;
+    backdropCached[0] = backdropCached[1] = backdropCached[2] = false;
+  }
+
   public void clearCache() {
+    cacheGeneration++;
     patchThemeCache.clear();
     resolvedPatches.clear();
     resolvedThemes.clear();
-    scopeSurfacePatches = null;
-    hudBackdropDependencies = -1;
-    for (int i = 0; i < backdropCached.length; i++) backdropCached[i] = false;
+    invalidateBackdropCache();
   }
 
   public void invalidate() {
@@ -957,7 +1344,7 @@ public final class SkinDocument {
   }
 
   private static int state(String value) {
-    if (value == null) return 0;
+    if (value == null || value.isEmpty()) return 0;
     return (value.contains("hover") ? 1 : 0) | (value.contains("focus") ? 2 : 0)
         | (value.contains("active") ? 4 : 0);
   }
@@ -1026,6 +1413,8 @@ public final class SkinDocument {
     h = add(h, t.customSurface);
     h = add(h, t.customRaised);
     h = add(h, t.customText);
+    h = add(h, t.customAccent);
+    h = add(h, t.customAccentEnabled ? 1 : 0);
     h = add(h, t.background);
     h = add(h, t.surface);
     h = add(h, t.raised);
@@ -1063,6 +1452,7 @@ public final class SkinDocument {
       h = add(h, m.layout ? 1 : 0);
       h = add(h, m.value ? 1 : 0);
       h = add(h, m.stagger);
+      h = add(h, m.numericMotion);
     }
     ThemeEffects e = t.effects;
     if (e != null) {

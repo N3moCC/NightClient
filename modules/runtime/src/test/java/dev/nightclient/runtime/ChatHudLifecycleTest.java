@@ -226,7 +226,7 @@ class ChatHudLifecycleTest {
   }
 
   @Test
-  void enabledInlineModeDragsAndResizesHudDirectlyInChatWhileKeepingKeyboardInChat() throws Exception {
+  void enabledInlineModeMatchesFullHudEditorOneToOneWhileKeepingKeyboardInChat() throws Exception {
     Platform platform = new Platform(directory);
     ClientRuntime runtime = runtime(platform);
     Object chat = new Object();
@@ -240,9 +240,32 @@ class ChatHudLifecycleTest {
       runtime.settings().fps.offsetY = 30f;
       runtime.settings().fps.scale = 1.0f;
 
+      // Disabled widget must also be visible and draggable 1-to-1 with the full HUD editor
+      runtime.settings().ping.enabled = false;
+      runtime.settings().ping.layoutOrder = 1;
+      runtime.settings().ping.anchorX = 0f;
+      runtime.settings().ping.anchorY = 0f;
+      runtime.settings().ping.offsetX = 200f;
+      runtime.settings().ping.offsetY = 120f;
+      runtime.settings().ping.scale = 1.0f;
+
+      // BetterChat must also be draggable 1-to-1 with the full HUD editor
+      runtime.settings().betterChat.enabled = true;
+      runtime.settings().betterChat.anchorX = 0f;
+      runtime.settings().betterChat.anchorY = 0f;
+      runtime.settings().betterChat.offsetX = 40f;
+      runtime.settings().betterChat.offsetY = 220f;
+      runtime.settings().betterChat.scale = 1.0f;
+
+      runtime.chatHudOpened(chat);
+      assertTrue(runtime.isChatHudOwningHud(), "Inline chat HUD editor must own the HUD pass");
+      assertFalse(runtime.shouldRenderHud(), "Live HUD must be suppressed while inline chat editor owns HUD");
+
+      runtime.renderChatHudEditor(chat, canvas(), 640, 400, -1, -1);
       paint(runtime, chat);
       assertFalse(runtime.isChatHudEditing(), "Inline chat HUD editor must not hide chat or steal focus");
-      assertFalse(platform.editing);
+      assertTrue(platform.editing, "1-to-1 HUD editor must activate viewmodel 3D editor on entry");
+      assertTrue(platform.tntSnapshots > 0, "1-to-1 HUD editor must refresh TNT snapshots");
       assertNull(runtime.chatHudElementBounds("chat-hud-edit"),
           "Inline mode must not render the legacy chat-hud-edit button while toolbar is active");
       assertNotNull(runtime.chatHudElementBounds("editor-toolbar"),
@@ -254,9 +277,9 @@ class ChatHudLifecycleTest {
       assertFalse(runtime.chatHudKeyPressed(chat, Keys.ENTER, 0));
       assertFalse(runtime.chatHudKeyPressed(chat, Keys.ESCAPE, 0));
 
-      assertFalse(runtime.chatHudMouseClicked(chat, 320, 350, 0));
-      assertFalse(runtime.chatHudMouseDragged(chat, 330, 350, 0, 10, 0));
-      assertFalse(runtime.chatHudMouseReleased(chat, 330, 350, 0));
+      assertFalse(runtime.chatHudMouseClicked(chat, 560, 392, 0));
+      assertFalse(runtime.chatHudMouseDragged(chat, 570, 392, 0, 10, 0));
+      assertFalse(runtime.chatHudMouseReleased(chat, 570, 392, 0));
 
       float beforeX = runtime.settings().fps.offsetX;
       float beforeY = runtime.settings().fps.offsetY;
@@ -268,22 +291,55 @@ class ChatHudLifecycleTest {
       assertTrue(runtime.settings().fps.offsetY > beforeY + 30f,
           "Dragging FPS widget inline in chat must update offsetY, got " + runtime.settings().fps.offsetY);
 
+      // Ctrl+Z undo matches full HUD editor
+      assertTrue(runtime.chatHudKeyPressed(chat, 'Z', Keys.MOD_CONTROL));
+      assertEquals(beforeX, runtime.settings().fps.offsetX, 0.5f, "Ctrl+Z must undo HUD drag in chat");
+
+      // Re-drag FPS and verify inspector + scroll resize
+      runtime.renderChatHudEditor(chat, canvas(), 640, 400, -1, -1);
+      paint(runtime, chat);
+      assertTrue(runtime.chatHudMouseClicked(chat, 55, 38, 0));
+      assertTrue(runtime.chatHudMouseDragged(chat, 135, 98, 0, 80, 60));
+      assertTrue(runtime.chatHudMouseReleased(chat, 135, 98, 0));
+
+      runtime.renderChatHudEditor(chat, canvas(), 640, 400, -1, -1);
       paint(runtime, chat);
       assertNotNull(runtime.chatHudElementBounds("editor-inspector"),
           "Selecting a HUD widget in inline chat editor must open the real inspector");
       float beforeScale = runtime.settings().fps.scale;
-      assertFalse(runtime.chatHudMouseScrolled(chat, 320, 350, 1.0, 0),
+      assertFalse(runtime.chatHudMouseScrolled(chat, 560, 380, 1.0, 0),
           "Scrolling outside selected HUD widget and inspector must scroll chat history");
       assertTrue(runtime.chatHudMouseScrolled(chat,
           runtime.settings().fps.offsetX + 12, runtime.settings().fps.offsetY + 8, 1.0, 0),
           "Scrolling over selected HUD widget must resize it");
       assertTrue(runtime.settings().fps.scale > beforeScale);
 
+      // Disabled widget (ping) is directly draggable 1-to-1 with full HUD editor
+      float pingBeforeX = runtime.settings().ping.offsetX;
+      assertTrue(runtime.chatHudMouseClicked(chat, 215, 128, 0),
+          "Disabled HUD widgets must be clickable/draggable 1-to-1 in inline chat editor");
+      assertTrue(runtime.chatHudMouseDragged(chat, 265, 148, 0, 50, 20));
+      assertTrue(runtime.chatHudMouseReleased(chat, 265, 148, 0));
+      assertTrue(runtime.settings().ping.offsetX > pingBeforeX + 20f);
+
+      // BetterChat widget is directly draggable 1-to-1 with full HUD editor
+      runtime.renderChatHudEditor(chat, canvas(), 640, 400, -1, -1);
+      paint(runtime, chat);
+      float chatBeforeX = runtime.settings().betterChat.offsetX;
+      assertTrue(runtime.chatHudMouseClicked(chat, 80, 250, 0),
+          "BetterChat must be clickable/draggable 1-to-1 in inline chat editor");
+      assertTrue(runtime.chatHudMouseDragged(chat, 140, 260, 0, 60, 10));
+      assertTrue(runtime.chatHudMouseReleased(chat, 140, 260, 0));
+      assertTrue(runtime.settings().betterChat.offsetX > chatBeforeX + 20f);
+
       float[] doneBox = runtime.chatHudElementBounds("editor-done");
       assertNotNull(doneBox);
       assertTrue(runtime.chatHudMouseClicked(chat, doneBox[0] + doneBox[2] / 2, doneBox[1] + doneBox[3] / 2, 0));
       assertTrue(runtime.chatHudMouseReleased(chat, doneBox[0] + doneBox[2] / 2, doneBox[1] + doneBox[3] / 2, 0));
       paint(runtime, chat);
+      assertFalse(runtime.isChatHudOwningHud(), "Clicking Done must release HUD pass back to live HUD");
+      assertFalse(platform.editing, "Clicking Done must disable viewmodel editing");
+      assertTrue(runtime.shouldRenderHud(), "Clicking Done must resume normal live HUD rendering");
       assertNotNull(runtime.chatHudElementBounds("chat-hud-edit"),
           "Clicking Done in inline chat editor must collapse toolbar and offer reopen button");
 
@@ -297,9 +353,16 @@ class ChatHudLifecycleTest {
       runtime.settings().menu.chatHudEditor = true;
       assertFalse(runtime.isChatHudEditing());
       assertFalse(platform.editing);
+      runtime.renderChatHudEditor(chat, canvas(), 640, 400, -1, -1);
       paint(runtime, chat);
+      assertTrue(runtime.isChatHudOwningHud());
+      assertTrue(platform.editing);
       assertNull(runtime.chatHudElementBounds("chat-hud-edit"));
       assertNotNull(runtime.chatHudElementBounds("editor-toolbar"));
+
+      runtime.chatHudClosed(chat);
+      assertFalse(runtime.isChatHudOwningHud());
+      assertFalse(platform.editing);
       assertEquals(0, platform.closed);
     } finally {
       runtime.shutdown();

@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.entity.BeaconBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -25,7 +26,8 @@ public abstract class OptimizationBlockEntityCullMixin {
       PoseStack poseStack,
       MultiBufferSource bufferSource,
       CallbackInfo callback) {
-    if (!OptimizationBridge.blockEntityCullingActive()) return;
+    if (!OptimizationBridge.blockEntityCullingActive() || blockEntity == null) return;
+    if (blockEntity instanceof BeaconBlockEntity) return;
     Minecraft minecraft = Minecraft.getInstance();
     if (minecraft.player == null || minecraft.level == null) return;
     if (blockEntity.getLevel() != minecraft.level) return;

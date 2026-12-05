@@ -3,6 +3,7 @@ package dev.nightclient.runtime.music;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import dev.nightclient.config.MusicPlaylist;
 import dev.nightclient.config.MusicSnapshot;
@@ -103,6 +104,7 @@ public final class SoundCloudClient {
       Pattern.compile("#EXTINF:([0-9]+(?:\\.[0-9]+)?)");
 
   private final HttpFetcher fetcher;
+  private final MusicDpiTransport dpiTransport;
   private volatile String cachedClientId = "";
   private volatile long cachedClientIdAt;
   private final AtomicLong artworkRevisionGen = new AtomicLong(1L);
@@ -115,11 +117,32 @@ public final class SoundCloudClient {
       });
 
   public SoundCloudClient() {
-    this(SoundCloudClient::defaultHttpGet);
+    this(null, new MusicDpiTransport());
   }
 
   public SoundCloudClient(HttpFetcher fetcher) {
-    this.fetcher = fetcher == null ? SoundCloudClient::defaultHttpGet : fetcher;
+    this(fetcher, new MusicDpiTransport());
+  }
+
+  SoundCloudClient(HttpFetcher fetcher, MusicDpiTransport dpiTransport) {
+    this.dpiTransport = dpiTransport == null ? new MusicDpiTransport() : dpiTransport;
+    this.fetcher = fetcher != null ? fetcher : this::fetchUrl;
+  }
+
+  public void configureNetwork(boolean dpiBypass, String dpiStrategy, boolean dohEnabled) {
+    dpiTransport.configure(dpiBypass, dpiStrategy, dohEnabled);
+  }
+
+  public String activeDpiStrategyId() {
+    MusicDpiTransport.Strategy s = dpiTransport.lastWorkingStrategy();
+    return s == null ? "" : s.id;
+  }
+
+  private byte[] fetchUrl(String url) throws IOException {
+    if (dpiTransport.isEnabled()) {
+      return dpiTransport.get(url);
+    }
+    return defaultHttpGet(url);
   }
 
   public synchronized String ensureClientId(boolean forceRefresh) throws IOException {
@@ -164,14 +187,35 @@ public final class SoundCloudClient {
         || s.startsWith("soundcloud.com/");
   }
 
+  public static String normalizeSoundCloudUrl(String url) {
+    if (url == null) return "";
+    String q = url.trim();
+    if (q.isEmpty()) return "";
+    String lower = q.toLowerCase(Locale.ROOT);
+    String scheme;
+    String rest;
+    if (lower.startsWith("https://")) {
+      scheme = "https://";
+      rest = q.substring("https://".length());
+    } else if (lower.startsWith("http://")) {
+      scheme = "http://";
+      rest = q.substring("http://".length());
+    } else {
+      scheme = "https://";
+      rest = q;
+    }
+    int slash = rest.indexOf('/');
+    if (slash > 0) {
+      return scheme + rest.substring(0, slash).toLowerCase(Locale.ROOT) + rest.substring(slash);
+    }
+    return scheme + rest;
+  }
+
   public List<MusicTrack> searchOrResolve(String rawQuery, int limit) throws IOException {
     String q = rawQuery == null ? "" : rawQuery.trim();
     if (q.isEmpty()) return Collections.emptyList();
     if (isSoundCloudUrl(q)) {
-      if (!q.startsWith("http://") && !q.startsWith("https://")) {
-        q = "https://" + q;
-      }
-      return resolveUrl(q);
+      return resolveUrl(normalizeSoundCloudUrl(q));
     }
     return searchTracks(q, limit);
   }
@@ -200,10 +244,7 @@ public final class SoundCloudClient {
     String q = query == null ? "" : query.trim();
     if (q.isEmpty()) return Collections.emptyList();
     if (isSoundCloudUrl(q)) {
-      if (!q.startsWith("http://") && !q.startsWith("https://")) {
-        q = "https://" + q;
-      }
-      MusicPlaylist resolved = resolvePlaylistUrl(q);
+      MusicPlaylist resolved = resolvePlaylistUrl(normalizeSoundCloudUrl(q));
       return resolved == null ? Collections.<MusicPlaylist>emptyList() : Collections.singletonList(resolved);
     }
     int safeLimit = Math.max(1, Math.min(20, limit));
@@ -227,7 +268,7 @@ public final class SoundCloudClient {
 
   public MusicPlaylist resolvePlaylistUrl(String url) throws IOException {
     if (url == null || url.trim().isEmpty()) return null;
-    String encoded = URLEncoder.encode(url.trim(), "UTF-8");
+    String encoded = URLEncoder.encode(normalizeSoundCloudUrl(url), "UTF-8");
     String raw = getApiWithRetry("https://api-v2.soundcloud.com/resolve?url=" + encoded);
     JsonObject root = parseObject(raw);
     if (root == null || !"playlist".equals(str(root, "kind"))) return null;
@@ -316,7 +357,8 @@ public final class SoundCloudClient {
   }
 
   public List<MusicTrack> resolveUrl(String url) throws IOException {
-    String encoded = URLEncoder.encode(url.trim(), "UTF-8");
+    if (url == null || url.trim().isEmpty()) return Collections.emptyList();
+    String encoded = URLEncoder.encode(normalizeSoundCloudUrl(url), "UTF-8");
     String raw = getApiWithRetry("https://api-v2.soundcloud.com/resolve?url=" + encoded);
     JsonObject root = parseObject(raw);
     if (root == null) return Collections.emptyList();
@@ -349,8 +391,14 @@ public final class SoundCloudClient {
         sb.append(ids.get(i));
       }
       String raw = getApiWithRetry("https://api-v2.soundcloud.com/tracks?ids=" + sb.toString());
-      JsonElement parsed = new JsonParser().parse(raw);
-      if (!parsed.isJsonArray()) continue;
+      if (raw == null || raw.isEmpty()) continue;
+      JsonElement parsed;
+      try {
+        parsed = new JsonParser().parse(raw);
+      } catch (JsonParseException ex) {
+        throw new IOException("Malformed SoundCloud tracks response", ex);
+      }
+      if (parsed == null || !parsed.isJsonArray()) continue;
       JsonArray arr = parsed.getAsJsonArray();
       for (int i = 0; i < arr.size(); i++) {
         if (!arr.get(i).isJsonObject()) continue;
@@ -389,17 +437,24 @@ public final class SoundCloudClient {
 
   public ResolvedStream resolveStream(MusicTrack track) throws IOException {
     if (track == null) throw new DrmProtectedException();
+    boolean refreshedOnce = false;
     if (track.streamUrl == null || track.streamUrl.isEmpty()) {
       MusicTrack refreshed = refreshTrack(track);
-      if (refreshed == null || refreshed.streamUrl == null || refreshed.streamUrl.isEmpty()) {
+      refreshedOnce = true;
+      if (refreshed == null || refreshed == track
+          || refreshed.streamUrl == null || refreshed.streamUrl.isEmpty()) {
         throw new DrmProtectedException();
       }
       track = refreshed;
     }
     String mediaUrl = fetchMediaStreamUrl(track);
-    if (mediaUrl.isEmpty() && track.id > 0L) {
+    if (mediaUrl.isEmpty() && track.id > 0L && !refreshedOnce) {
       MusicTrack refreshed = refreshTrack(track);
-      if (refreshed != null && refreshed.streamUrl != null && !refreshed.streamUrl.isEmpty()) {
+      if (refreshed == null || refreshed == track
+          || refreshed.streamUrl == null || refreshed.streamUrl.isEmpty()) {
+        throw new DrmProtectedException();
+      }
+      if (!hasSameMediaEndpoint(track, refreshed)) {
         track = refreshed;
         mediaUrl = fetchMediaStreamUrl(track);
       }
@@ -414,6 +469,14 @@ public final class SoundCloudClient {
     }
     String m3u8 = getText(mediaUrl);
     return parseM3u8(m3u8, mediaUrl, formatHint);
+  }
+
+  private static boolean hasSameMediaEndpoint(MusicTrack a, MusicTrack b) {
+    String urlA = a.streamUrl == null ? "" : a.streamUrl;
+    String urlB = b.streamUrl == null ? "" : b.streamUrl;
+    String authA = a.trackAuthorization == null ? "" : a.trackAuthorization;
+    String authB = b.trackAuthorization == null ? "" : b.trackAuthorization;
+    return urlA.equals(urlB) && authA.equals(authB);
   }
 
   private String fetchMediaStreamUrl(MusicTrack track) throws IOException {

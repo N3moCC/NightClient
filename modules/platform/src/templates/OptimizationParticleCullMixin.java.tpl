@@ -19,26 +19,48 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.Map;
+import java.util.Queue;
 
 @Mixin(ParticleEngine.class)
 public abstract class OptimizationParticleCullMixin {
   @Shadow @Final private Map<?, ?> particles;
+  @Shadow @Final private Queue<Particle> particlesToAdd;
   @Unique private long nightclient$countTick = -1L;
   @Unique private int nightclient$cachedCount;
+
+  @Unique
+  private int nightclient$countParticles() {
+    int count = particlesToAdd != null ? particlesToAdd.size() : 0;
+    for (Object group : particles.values()) {
+      if (group instanceof @@PARTICLE_GROUP@@) count += ((@@PARTICLE_GROUP@@) group).size();
+    }
+    return count;
+  }
 
   @Inject(method = "tick()V", at = @At("HEAD"))
   private void nightclient$refreshParticleCount(CallbackInfo ci) {
     if (!OptimizationBridge.particleCullingActive()) {
       nightclient$cachedCount = 0;
+      nightclient$countTick = -1L;
       return;
     }
-    int count = 0;
-    for (Object group : particles.values()) {
-      if (group instanceof @@PARTICLE_GROUP@@) count += ((@@PARTICLE_GROUP@@) group).size();
-    }
+    int count = nightclient$countParticles();
     nightclient$cachedCount = count;
     OptimizationBridge.liveParticleCount = count;
     OptimizationBridge.PARTICLE_CLUSTERS.beginFrame(++OptimizationBridge.particleTickIndex);
+    nightclient$countTick = OptimizationBridge.frameIndex;
+  }
+
+  @Inject(method = "tick()V", at = @At("TAIL"))
+  private void nightclient$syncParticleCountAfterTick(CallbackInfo ci) {
+    if (!OptimizationBridge.particleCullingActive()) {
+      nightclient$cachedCount = 0;
+      nightclient$countTick = -1L;
+      return;
+    }
+    int count = nightclient$countParticles();
+    nightclient$cachedCount = count;
+    OptimizationBridge.liveParticleCount = count;
     nightclient$countTick = OptimizationBridge.frameIndex;
   }
 
@@ -74,11 +96,7 @@ public abstract class OptimizationParticleCullMixin {
       }
     }
     if (nightclient$countTick < 0L) {
-      int count = 0;
-      for (Object group : particles.values()) {
-        if (group instanceof @@PARTICLE_GROUP@@) count += ((@@PARTICLE_GROUP@@) group).size();
-      }
-      nightclient$cachedCount = count;
+      nightclient$cachedCount = nightclient$countParticles();
       nightclient$countTick = OptimizationBridge.frameIndex;
     }
     if (OptimizationBridge.cullParticle(distSq, nightclient$cachedCount)) {

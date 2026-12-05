@@ -1,7 +1,7 @@
 use crate::app::{App, Message};
 use crate::icons::{
-    SVG_CHEVRON_DOWN, SVG_CLOCK, SVG_MODRINTH, SVG_NIGHTCLIENT, SVG_PAUSE, SVG_PLAY, SVG_PLUS,
-    SVG_SLIDERS, SVG_STOP, SVG_VANILLA, icon_svg, loader_icon_svg,
+    SVG_ALERT, SVG_CHEVRON_DOWN, SVG_CLOCK, SVG_CLOSE, SVG_EXTERNAL, SVG_MODRINTH, SVG_NIGHTCLIENT,
+    SVG_PAUSE, SVG_PLAY, SVG_PLUS, SVG_SLIDERS, SVG_STOP, SVG_VANILLA, icon_svg, loader_icon_svg,
 };
 use crate::theme::{TextExt, truncate_ellipsis};
 use crate::video_bg::{HomeVideoProgram, is_wgpu_video_active};
@@ -10,7 +10,7 @@ use iced::alignment::{Horizontal, Vertical};
 use iced::gradient;
 use iced::widget::{Button, Row, Space, button, column, container, image, row, shader, stack, text};
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Shadow, Theme, Vector};
-use nl_core::{InstanceRecord, InstanceStatus, LoaderKind};
+use nl_core::{CrashDiagnosis, CrashKind, InstanceRecord, InstanceStatus, LoaderKind};
 use nl_night::VisualsCompatibility;
 
 const GLASS_BG: Color = Color::from_rgba(0.052, 0.058, 0.076, 0.76);
@@ -28,9 +28,14 @@ const GLASS_CTA_TEXT: Color = Color::from_rgb(0.06, 0.07, 0.09);
 
 pub fn view_home_background(app: &App) -> Element<'_, Message> {
     let inner_radius = (app.corner_radius - 1.0).max(0.0);
+    let right_radius = iced::border::Radius::new(0.0)
+        .top_right(inner_radius)
+        .bottom_right(inner_radius);
+    let wgpu_active = is_wgpu_video_active();
+    let has_frame = app.home_video.has_frame();
 
-    if app.config.home_animated_background {
-        let video_layer = shader(HomeVideoProgram {
+    if app.config.home_animated_background && wgpu_active && has_frame {
+        return shader(HomeVideoProgram {
             source: app.home_video.source(),
             animating: app.should_animate_home_bg(),
             corner_radius: inner_radius,
@@ -38,25 +43,13 @@ pub fn view_home_background(app: &App) -> Element<'_, Message> {
             top_scrim: 0.30,
         })
         .width(Length::Fill)
-        .height(Length::Fill);
-
-        if is_wgpu_video_active() && app.home_video.has_frame() {
-            return video_layer.into();
-        }
-
-        let poster = image(app.home_poster_handle.clone())
-            .content_fit(ContentFit::Cover)
-            .width(Length::Fill)
-            .height(Length::Fill);
-
-        return stack![poster, video_layer]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
+        .height(Length::Fill)
+        .into();
     }
 
     let poster = image(app.home_poster_handle.clone())
         .content_fit(ContentFit::Cover)
+        .border_radius(right_radius)
         .width(Length::Fill)
         .height(Length::Fill);
 
@@ -98,6 +91,23 @@ pub fn view_home_background(app: &App) -> Element<'_, Message> {
         .width(Length::Fill)
         .height(Length::Fill);
 
+    if app.config.home_animated_background && (has_frame || wgpu_active) {
+        let video_layer = shader(HomeVideoProgram {
+            source: app.home_video.source(),
+            animating: app.should_animate_home_bg(),
+            corner_radius: inner_radius,
+            bottom_scrim: 0.74,
+            top_scrim: 0.30,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+        return stack![poster, scrim_overlay, video_layer]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+    }
+
     stack![poster, scrim_overlay]
         .width(Length::Fill)
         .height(Length::Fill)
@@ -109,6 +119,20 @@ pub fn view_home_landing(app: &App) -> Element<'_, Message> {
     let active_inst = app.selected_instance().or_else(|| app.instances.first());
 
     let mut bottom_stack = column![].spacing(8).width(Length::Fill);
+
+    if let Some(inst) = active_inst
+        && let Some(InstanceStatus::Crashed {
+            exit_code,
+            diagnosis,
+        }) = app.statuses.get(&inst.config.id)
+    {
+        bottom_stack = bottom_stack.push(view_home_crash_banner(
+            app,
+            &inst.config.id,
+            *exit_code,
+            diagnosis,
+        ));
+    }
 
     if app.instances.len() > 1 {
         bottom_stack = bottom_stack.push(view_recent_pills(app, active_inst, is_compact));
@@ -138,6 +162,7 @@ fn view_recent_pills<'a>(
     active_inst: Option<&'a InstanceRecord>,
     is_compact: bool,
 ) -> Element<'a, Message> {
+    let p = app.palette;
     let active_id = active_inst.map(|i| i.config.id.as_str());
     let max_pills = if is_compact { 3 } else { 4 };
     let name_budget = if is_compact { 14 } else { 18 };
@@ -145,8 +170,14 @@ fn view_recent_pills<'a>(
     let mut pills = Row::new().spacing(6).align_y(Alignment::Center);
     for inst in app.instances.iter().take(max_pills) {
         let selected = active_id == Some(inst.config.id.as_str());
+        let crashed = matches!(
+            app.statuses.get(&inst.config.id),
+            Some(InstanceStatus::Crashed { .. })
+        );
         let label = truncate_ellipsis(&inst.config.name, name_budget);
-        let ic_col = if selected {
+        let ic_col = if crashed {
+            p.accent_red
+        } else if selected {
             GLASS_TEXT_PRIMARY
         } else {
             GLASS_TEXT_MUTED
@@ -256,15 +287,33 @@ fn view_instance_dock<'a>(
         );
     }
 
-    if let Some(InstanceStatus::Preparing { stage, progress }) = status {
-        let pct = (progress.clamp(0.0, 1.0) * 100.0).round() as u32;
-        meta = meta.push(
-            text(format!("· {} {pct}%", app.i18n.stage_label(stage)))
-                .size(11.5)
-                .mono_medium()
-                .nowrap()
-                .color(GLASS_TEXT_PRIMARY),
-        );
+    match status {
+        Some(InstanceStatus::Preparing { stage, progress }) => {
+            let pct = (progress.clamp(0.0, 1.0) * 100.0).round() as u32;
+            meta = meta.push(
+                text(format!("· {} {pct}%", app.i18n.stage_label(stage)))
+                    .size(11.5)
+                    .mono_medium()
+                    .nowrap()
+                    .color(GLASS_TEXT_PRIMARY),
+            );
+        }
+        Some(InstanceStatus::Crashed { diagnosis, .. }) => {
+            let (crash_title, _) = app.i18n.crash_copy(&diagnosis.kind);
+            meta = meta.push(
+                row![
+                    icon_svg(SVG_ALERT, 11.5, p.accent_red),
+                    text(crash_title)
+                        .size(11.5)
+                        .medium()
+                        .nowrap()
+                        .color(p.accent_red),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+            );
+        }
+        _ => {}
     }
 
     let info_col = container(
@@ -284,7 +333,7 @@ fn view_instance_dock<'a>(
 
     let mut actions = Row::new().spacing(8).align_y(Alignment::Center);
 
-    if app.config.home_animated_background {
+    if app.config.home_animated_background && is_wgpu_video_active() && app.home_video.has_frame() {
         let pause_ic = if app.home_bg_paused {
             SVG_PLAY
         } else {
@@ -407,7 +456,7 @@ fn view_dock_play_button<'a>(app: &'a App, inst: &'a InstanceRecord) -> Element<
         .height(Length::Fixed(38.0))
         .padding(Padding::new(0.0).left(14.0).right(16.0))
         .into(),
-        _ => {
+        Some(InstanceStatus::Crashed { .. }) | Some(InstanceStatus::Idle) | None => {
             let play_main = Button::new(vcenter(
                 row![
                     icon_svg(SVG_PLAY, 12.0, GLASS_CTA_TEXT),
@@ -481,17 +530,20 @@ fn view_empty_dock(app: &App) -> Element<'_, Message> {
             text(app.tr("home.welcome_title"))
                 .size(16.5)
                 .medium()
-                .nowrap()
+                .shaped()
+                .width(Length::Fill)
                 .color(GLASS_TEXT_PRIMARY),
             text(app.tr("empty.subtitle"))
                 .size(12)
                 .shaped()
+                .width(Length::Fill)
                 .color(GLASS_TEXT_SECONDARY),
         ]
         .spacing(2)
         .width(Length::Fill),
     )
-    .width(Length::Fill);
+    .width(Length::Fill)
+    .clip(true);
 
     let import_btn = Button::new(vcenter(
         row![
@@ -537,6 +589,130 @@ fn view_empty_dock(app: &App) -> Element<'_, Message> {
     .padding(Padding::new(12.0).left(14.0).right(14.0))
     .style(glass_dock_style)
     .into()
+}
+
+fn view_home_crash_banner<'a>(
+    app: &'a App,
+    instance_id: &'a str,
+    exit_code: Option<i32>,
+    diag: &'a CrashDiagnosis,
+) -> Element<'a, Message> {
+    let p = app.palette;
+    let (title, summary) = app.i18n.crash_copy(&diag.kind);
+    let title_display = match exit_code {
+        Some(code) if !matches!(diag.kind, CrashKind::Unknown { .. }) => {
+            format!("{title} ({code})")
+        }
+        _ => title,
+    };
+
+    let close_btn = Button::new(
+        container(icon_svg(SVG_CLOSE, 12.5, GLASS_TEXT_MUTED))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Horizontal::Center)
+            .align_y(Vertical::Center),
+    )
+    .on_press(Message::DismissCrash(instance_id.to_string()))
+    .style(glass_icon_button())
+    .width(Length::Fixed(26.0))
+    .height(Length::Fixed(26.0))
+    .padding(0);
+
+    let mut action_btns = Row::new().spacing(8).align_y(Alignment::Center);
+    if let Some(ref fix) = diag.fix_action {
+        action_btns = action_btns.push(
+            Button::new(vcenter(
+                text(app.i18n.crash_fix_label(fix))
+                    .size(11.5)
+                    .medium()
+                    .nowrap()
+                    .color(GLASS_CTA_TEXT),
+            ))
+            .on_press(Message::ApplyCrashFix(instance_id.to_string(), fix.clone()))
+            .style(glass_cta_button())
+            .height(Length::Fixed(28.0))
+            .padding([0, 11]),
+        );
+    }
+    action_btns = action_btns.push(
+        Button::new(vcenter(
+            row![
+                icon_svg(SVG_EXTERNAL, 11.5, GLASS_TEXT_SECONDARY),
+                text(app.tr("crash.upload_logs"))
+                    .size(11.5)
+                    .medium()
+                    .nowrap()
+                    .color(GLASS_TEXT_PRIMARY),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
+        ))
+        .on_press(Message::UploadCrashLog(instance_id.to_string()))
+        .style(glass_icon_button())
+        .height(Length::Fixed(28.0))
+        .padding([0, 10]),
+    );
+
+    let header_row = row![
+        icon_svg(SVG_ALERT, 16.0, p.accent_red),
+        container(
+            column![
+                text(title_display)
+                    .size(13)
+                    .medium()
+                    .shaped()
+                    .width(Length::Fill)
+                    .color(GLASS_TEXT_PRIMARY),
+                text(summary)
+                    .size(11.5)
+                    .shaped()
+                    .width(Length::Fill)
+                    .color(GLASS_TEXT_SECONDARY),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+        )
+        .width(Length::Fill)
+        .clip(true),
+        close_btn,
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
+    let actions_row = container(
+        action_btns
+            .wrap()
+            .vertical_spacing(6)
+            .align_x(Horizontal::Left),
+    )
+    .width(Length::Fill)
+    .padding(Padding::new(0.0).left(26.0));
+
+    let accent_red = p.accent_red;
+    container(column![header_row, actions_row].spacing(8).width(Length::Fill))
+        .width(Length::Fill)
+        .padding(Padding::new(11.0).left(14.0).right(14.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(GLASS_BG)),
+            border: Border {
+                color: Color {
+                    a: 0.48,
+                    ..accent_red
+                },
+                width: 1.0,
+                radius: 12.0.into(),
+            },
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.42),
+                offset: Vector::new(0.0, 8.0),
+                blur_radius: 22.0,
+            },
+            text_color: Some(GLASS_TEXT_PRIMARY),
+            ..Default::default()
+        })
+        .into()
 }
 
 fn glass_dock_style(_theme: &Theme) -> container::Style {

@@ -64,6 +64,8 @@ public final class MusicPlayerView {
   private InputFocus focus = InputFocus.NONE;
   private float scrollOffset;
   private float maxScroll;
+  private float pickerScrollOffset;
+  private float pickerMaxScroll;
   private boolean draggingSeek;
   private boolean draggingVolume;
   private float[] seekBarBounds;
@@ -79,6 +81,63 @@ public final class MusicPlayerView {
   public MusicPlayerView(Settings settings, UiActions actions) {
     this.settings = settings;
     this.actions = actions;
+    if (settings != null && settings.interfaceState != null && settings.interfaceState.saved) {
+      Settings.InterfaceState st = settings.interfaceState;
+      if (st.musicSection != null && !st.musicSection.isEmpty()) {
+        try {
+          section = Section.valueOf(st.musicSection);
+        } catch (IllegalArgumentException ignored) {
+          section = Section.SEARCH;
+        }
+      }
+      if (Float.isFinite(st.musicScroll) && st.musicScroll > 0f) {
+        scrollOffset = st.musicScroll;
+      }
+      if (st.musicSearchDraft != null) {
+        searchDraft = st.musicSearchDraft;
+        searchCaret = searchDraft.length();
+      }
+      searchPlaylistMode = st.musicSearchPlaylistMode;
+      if (st.musicSelectedPlaylistId != null) {
+        selectedPlaylistId = st.musicSelectedPlaylistId;
+      }
+    }
+  }
+
+  public boolean persistInterfaceState() {
+    if (settings == null || settings.interfaceState == null) return false;
+    Settings.InterfaceState st = settings.interfaceState;
+    boolean dirty = false;
+    String nextSection = section == null ? Section.SEARCH.name() : section.name();
+    if (!java.util.Objects.equals(st.musicSection, nextSection)) {
+      st.musicSection = nextSection;
+      dirty = true;
+    }
+    float nextScroll = Float.isFinite(scrollOffset) && scrollOffset > 0.01f
+        ? Math.round(scrollOffset * 100f) / 100f
+        : 0f;
+    if (Math.abs(st.musicScroll - nextScroll) > 0.05f) {
+      st.musicScroll = nextScroll;
+      dirty = true;
+    }
+    String nextSearch = searchDraft == null ? "" : searchDraft;
+    if (!java.util.Objects.equals(st.musicSearchDraft, nextSearch)) {
+      st.musicSearchDraft = nextSearch;
+      dirty = true;
+    }
+    if (st.musicSearchPlaylistMode != searchPlaylistMode) {
+      st.musicSearchPlaylistMode = searchPlaylistMode;
+      dirty = true;
+    }
+    String nextPlaylist = selectedPlaylistId == null ? "" : selectedPlaylistId;
+    if (!java.util.Objects.equals(st.musicSelectedPlaylistId, nextPlaylist)) {
+      st.musicSelectedPlaylistId = nextPlaylist;
+      dirty = true;
+    }
+    if (dirty && !st.saved) {
+      st.saved = true;
+    }
+    return dirty;
   }
 
   public void setWindowCallbacks(Runnable onPopout, Runnable onDock) {
@@ -107,15 +166,33 @@ public final class MusicPlayerView {
     if (next != null && next != section) {
       section = next;
       scrollOffset = 0f;
-      pickerTrack = null;
+      closePlaylistPicker();
       if (next != Section.PLAYLISTS) {
         selectedPlaylistId = "";
       }
-      if (next != Section.PLAYLISTS && next != Section.QUEUE) {
-        playlistCreatorOpen = false;
-        if (focus == InputFocus.PLAYLIST_NAME) focus = InputFocus.NONE;
-      }
+      playlistCreatorOpen = false;
+      creatingFromQueue = false;
+      playlistDraft = "";
+      playlistCaret = 0;
+      if (focus == InputFocus.PLAYLIST_NAME) focus = InputFocus.NONE;
     }
+  }
+
+  private void openPlaylistPicker(MusicTrack track) {
+    pickerTrack = track != null ? track.copy() : null;
+    pickerScrollOffset = 0f;
+    pickerMaxScroll = 0f;
+    focus = InputFocus.NONE;
+  }
+
+  private void closePlaylistPicker() {
+    if (pickerTrack != null) {
+      hits.clear();
+    }
+    pickerTrack = null;
+    pickerScrollOffset = 0f;
+    pickerMaxScroll = 0f;
+    pickerBounds = null;
   }
 
   public void render(
@@ -135,7 +212,11 @@ public final class MusicPlayerView {
     searchBoxBounds = null;
     playlistInputBounds = null;
     pickerBounds = null;
-    if (canvas == null || width < 140f || height < 80f) return;
+    if (canvas == null || width < 140f || height < 80f) {
+      closePlaylistPicker();
+      focus = InputFocus.NONE;
+      return;
+    }
 
     Theme theme = settings.theme;
     String lang = settings.language;
@@ -144,15 +225,21 @@ public final class MusicPlayerView {
     int accent = MusicUiStyle.effectiveAccent(theme, snap.dominantColor, ambient);
 
     if (height < 218f) {
+      closePlaylistPicker();
+      focus = InputFocus.NONE;
       renderMiniMode(canvas, theme, lang, snap, accent, x, y, width, height, mouseX, mouseY, time);
       return;
     }
+
+    boolean pickerOpen = pickerTrack != null;
+    float bgMouseX = pickerOpen ? Float.NaN : mouseX;
+    float bgMouseY = pickerOpen ? Float.NaN : mouseY;
 
     float pad = width >= 420f ? 10f : 8f;
     float topBarH = 24f;
     float topY = y + pad;
     renderTopBar(canvas, theme, lang, accent, x + pad, topY, width - pad * 2f,
-        topBarH, mouseX, mouseY, time, floatingWindow);
+        topBarH, bgMouseX, bgMouseY, time, floatingWindow);
 
     float contentY = topY + topBarH + 8f;
     float contentH = Math.max(40f, height - (contentY - y) - pad);
@@ -164,23 +251,35 @@ public final class MusicPlayerView {
       float leftW = clamp(contentW * 0.375f, 162f, 218f);
       float rightW = Math.max(180f, contentW - leftW - gap);
       renderNowPlayingColumn(canvas, theme, lang, snap, accent, contentX, contentY, leftW, contentH,
-          mouseX, mouseY, time);
+          bgMouseX, bgMouseY, time);
       renderLibraryColumn(canvas, theme, lang, snap, accent,
           contentX + leftW + gap, contentY, rightW, contentH,
-          mouseX, mouseY, time);
+          bgMouseX, bgMouseY, time);
     } else {
       float heroH = Math.min(116f, Math.max(96f, contentH * 0.34f));
       renderCompactHero(canvas, theme, lang, snap, accent, contentX, contentY, contentW, heroH,
-          mouseX, mouseY, time);
+          bgMouseX, bgMouseY, time);
       float listY = contentY + heroH + 8f;
-      float listH = Math.max(40f, contentH - heroH - 8f);
-      renderLibraryColumn(canvas, theme, lang, snap, accent, contentX, listY, contentW, listH,
-          mouseX, mouseY, time);
+      float listH = Math.max(0f, contentH - heroH - 8f);
+      if (listH > 1f) {
+        renderLibraryColumn(canvas, theme, lang, snap, accent, contentX, listY, contentW, listH,
+            bgMouseX, bgMouseY, time);
+      }
     }
 
-    if (pickerTrack != null) {
+    if (pickerOpen) {
+      focus = InputFocus.NONE;
+      hits.clear();
       renderPlaylistPickerOverlay(canvas, theme, lang, snap, accent, x, y, width, height, mouseX, mouseY);
     }
+  }
+
+  private float menuOpacity() {
+    return settings != null && settings.menu != null ? settings.menu.opacity : 1.0f;
+  }
+
+  private int fill(Theme theme, int baseArgb) {
+    return MusicUiStyle.surfaceFill(theme, baseArgb, menuOpacity());
   }
 
   private void renderTopBar(
@@ -216,8 +315,9 @@ public final class MusicPlayerView {
       boolean hov = mouseX >= bx && mouseY >= y && mouseX < bx + hudBtnW && mouseY < y + h;
       int bg = hudOn
           ? Colors.alpha(accent, hov ? 0.24f : 0.16f)
-          : (hov ? Colors.mix(MusicUiStyle.controlFill(theme), MusicUiStyle.textPrimary(theme), 0.06f)
-                 : MusicUiStyle.controlFill(theme));
+          : fill(theme, hov
+              ? Colors.mix(MusicUiStyle.controlFill(theme), MusicUiStyle.textPrimary(theme), 0.06f)
+              : MusicUiStyle.controlFill(theme));
       canvas.roundedRect(bx, y, hudBtnW, h, rCtrl, bg);
       MusicUiStyle.strokeCrisp(canvas, bx, y, hudBtnW, h, rCtrl, 0.55f,
           hudOn ? Colors.alpha(accent, 0.52f) : MusicUiStyle.strongBorderColor(theme));
@@ -237,6 +337,39 @@ public final class MusicPlayerView {
         }
       }));
       rightCursor -= 5f;
+
+      String dpiLabel = I18n.text(lang, "music.dpi_toggle");
+      float dpiLabelW = canvas.textWidthFamily(MusicUiStyle.FONT_MEDIUM, dpiLabel, 6.7f, false, 0f);
+      float dpiBtnW = Math.max(38f, dpiLabelW + 20f);
+      if (rightCursor - dpiBtnW - 5f - x >= 92f) {
+        rightCursor -= dpiBtnW;
+        boolean dpiOn = settings.music.dpiBypass;
+        float dx = rightCursor;
+        boolean dpiHov = mouseX >= dx && mouseY >= y && mouseX < dx + dpiBtnW && mouseY < y + h;
+        int dpiBg = dpiOn
+            ? Colors.alpha(accent, dpiHov ? 0.24f : 0.16f)
+            : fill(theme, dpiHov
+                ? Colors.mix(MusicUiStyle.controlFill(theme), MusicUiStyle.textPrimary(theme), 0.06f)
+                : MusicUiStyle.controlFill(theme));
+        canvas.roundedRect(dx, y, dpiBtnW, h, rCtrl, dpiBg);
+        MusicUiStyle.strokeCrisp(canvas, dx, y, dpiBtnW, h, rCtrl, 0.55f,
+            dpiOn ? Colors.alpha(accent, 0.52f) : MusicUiStyle.strongBorderColor(theme));
+        float dpiGroupW = dotR * 2f + 4.5f + dpiLabelW;
+        float dgx = dx + (dpiBtnW - dpiGroupW) * 0.5f;
+        canvas.circle(dgx + dotR, y + h * 0.5f, dotR,
+            dpiOn ? accent : Colors.alpha(MusicUiStyle.textMuted(theme), 0.55f));
+        canvas.textFamily(MusicUiStyle.FONT_MEDIUM, dpiLabel, dgx + dotR * 2f + 4.5f,
+            y + (h - 6.7f) * 0.5f, 6.7f,
+            dpiOn ? MusicUiStyle.textPrimary(theme) : MusicUiStyle.textMuted(theme), false, 0f);
+        hits.add(new HitRegion(dx, y, dpiBtnW, h, new Runnable() {
+          @Override
+          public void run() {
+            settings.music.dpiBypass = !settings.music.dpiBypass;
+            actions.changed();
+          }
+        }));
+        rightCursor -= 5f;
+      }
     }
 
     float searchW = Math.max(88f, rightCursor - x);
@@ -259,10 +392,10 @@ public final class MusicPlayerView {
     boolean focused = focus == InputFocus.SEARCH;
     boolean hov = mouseX >= x && mouseY >= y && mouseX < x + w && mouseY < y + h;
     float rCtrl = MusicUiStyle.radiusCtrl(theme);
-    int bg = focused
+    int bg = fill(theme, focused
         ? Colors.mix(MusicUiStyle.raisedColor(theme), MusicUiStyle.textPrimary(theme), 0.04f)
         : (hov ? Colors.mix(MusicUiStyle.raisedColor(theme), MusicUiStyle.textPrimary(theme), 0.02f)
-               : MusicUiStyle.raisedColor(theme));
+               : MusicUiStyle.raisedColor(theme)));
     canvas.roundedRect(x, y, w, h, rCtrl, bg);
     MusicUiStyle.strokeCrisp(canvas, x, y, w, h, rCtrl, focused ? 0.85f : 0.6f,
         focused ? Colors.alpha(accent, 0.72f) : MusicUiStyle.strongBorderColor(theme));
@@ -284,7 +417,7 @@ public final class MusicPlayerView {
         canvas.textFamily(MusicUiStyle.FONT_REGULAR, ph, tx, ty, fs,
             MusicUiStyle.textMuted(theme), false, 0f);
       } else {
-        int clampedCaret = Math.max(0, Math.min(searchDraft.length(), searchCaret));
+        int clampedCaret = alignCaret(searchDraft, searchCaret);
         float caretX = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR,
             searchDraft.substring(0, clampedCaret), fs, false, 0f);
         float scrollX = caretX > tw - 4f ? caretX - (tw - 4f) : 0f;
@@ -343,7 +476,7 @@ public final class MusicPlayerView {
       float mouseY) {
     float rCtrl = MusicUiStyle.radiusCtrl(theme);
     float rSm = MusicUiStyle.radiusSm(theme);
-    canvas.roundedRect(x, y, w, h, rCtrl, MusicUiStyle.wellColor(theme));
+    canvas.roundedRect(x, y, w, h, rCtrl, fill(theme, MusicUiStyle.wellColor(theme)));
     MusicUiStyle.strokeCrisp(canvas, x, y, w, h, rCtrl, 0.55f, MusicUiStyle.borderColor(theme));
 
     Section[] sections = Section.values();
@@ -412,11 +545,16 @@ public final class MusicPlayerView {
       float mouseY,
       double time) {
     float rCard = MusicUiStyle.radiusCard(theme);
-    canvas.roundedRect(x, y, w, h, rCard, MusicUiStyle.raisedColor(theme));
+    canvas.roundedRect(x, y, w, h, rCard, fill(theme, MusicUiStyle.raisedColor(theme)));
     boolean ambient = settings.music == null || settings.music.ambientGlow;
     if (ambient && snap.hasTrack()) {
-      canvas.gradientRoundedRect(x, y, w, Math.min(h, h * 0.58f), rCard,
-          Colors.alpha(accent, MusicUiStyle.isLight(theme) ? 0.10f : 0.14f), 0x00000000);
+      float effOp = MusicUiStyle.surfaceOpacity(theme, menuOpacity());
+      if (effOp > 0.01f) {
+        int topCol = Colors.alpha(accent, (MusicUiStyle.isLight(theme) ? 0.10f : 0.14f) * effOp);
+        int botCol = Colors.alpha(accent, 0f);
+        canvas.gradientRoundedRectCorners(
+            x, y, w, Math.min(h, h * 0.58f), rCard, rCard, 0f, 0f, topCol, topCol, botCol, botCol);
+      }
     }
     MusicUiStyle.strokeCrisp(canvas, x, y, w, h, rCard, 0.6f, MusicUiStyle.borderColor(theme));
 
@@ -497,7 +635,7 @@ public final class MusicPlayerView {
           new Runnable() {
             @Override
             public void run() {
-              pickerTrack = cur.copy();
+              openPlaylistPicker(cur);
             }
           });
 
@@ -550,11 +688,14 @@ public final class MusicPlayerView {
       float mouseY,
       double time) {
     float rCard = MusicUiStyle.radiusCard(theme);
-    canvas.roundedRect(x, y, w, h, rCard, MusicUiStyle.raisedColor(theme));
+    canvas.roundedRect(x, y, w, h, rCard, fill(theme, MusicUiStyle.raisedColor(theme)));
     boolean ambient = settings.music == null || settings.music.ambientGlow;
     if (ambient && snap.hasTrack()) {
-      canvas.gradientRoundedRect(x, y, w, h, rCard,
-          Colors.alpha(accent, MusicUiStyle.isLight(theme) ? 0.10f : 0.13f), 0x00000000);
+      float effOp = MusicUiStyle.surfaceOpacity(theme, menuOpacity());
+      if (effOp > 0.01f) {
+        canvas.gradientRoundedRect(x, y, w, h, rCard,
+            Colors.alpha(accent, (MusicUiStyle.isLight(theme) ? 0.10f : 0.13f) * effOp), 0x00000000);
+      }
     }
     MusicUiStyle.strokeCrisp(canvas, x, y, w, h, rCard, 0.6f, MusicUiStyle.borderColor(theme));
 
@@ -585,7 +726,7 @@ public final class MusicPlayerView {
           new Runnable() {
             @Override
             public void run() {
-              pickerTrack = cur.copy();
+              openPlaylistPicker(cur);
             }
           });
       float lx = plX - 18f;
@@ -839,67 +980,92 @@ public final class MusicPlayerView {
       float mouseY,
       double time) {
     float rCard = MusicUiStyle.radiusCard(theme);
-    canvas.roundedRect(x, y, w, h, rCard, MusicUiStyle.raisedColor(theme));
+    canvas.roundedRect(x, y, w, h, rCard, fill(theme, MusicUiStyle.raisedColor(theme)));
     MusicUiStyle.strokeCrisp(canvas, x, y, w, h, rCard, 0.6f, MusicUiStyle.borderColor(theme));
 
     float pad = 7f;
     float innerX = x + pad;
     float innerW = w - pad * 2f;
     float cursorY = y + pad;
+    float contentBottom = y + h - pad;
 
-    float tabH = 22f;
-    renderSectionTabs(canvas, theme, lang, accent, innerX, cursorY, innerW, tabH, mouseX, mouseY);
-    cursorY += tabH + 6f;
+    canvas.pushClip(x, y, w, h);
+    try {
+      float tabH = 22f;
+      renderSectionTabs(canvas, theme, lang, accent, innerX, cursorY, innerW, tabH, mouseX, mouseY);
+      cursorY += tabH + 6f;
 
-    float subH = 20f;
-    renderSectionSubHeader(canvas, theme, lang, snap, accent, innerX, cursorY, innerW, subH, mouseX, mouseY);
-    cursorY += subH + 5f;
+      float subH = 20f;
+      renderSectionSubHeader(canvas, theme, lang, snap, accent, innerX, cursorY, innerW, subH, mouseX, mouseY);
+      cursorY += subH + 5f;
 
-    if (playlistCreatorOpen && (section == Section.PLAYLISTS || section == Section.QUEUE)) {
-      float inputH = 22f;
-      renderPlaylistNameBar(canvas, theme, lang, accent, innerX, cursorY, innerW, inputH, mouseX, mouseY, time);
-      cursorY += inputH + 5f;
-    }
-
-    float listH = Math.max(24f, (y + h - pad) - cursorY);
-    listBounds = new float[] {innerX, cursorY, innerW, listH};
-
-    if (section == Section.SEARCH && searchPlaylistMode) {
-      renderSoundCloudPlaylistList(canvas, theme, lang, snap, accent, innerX, cursorY, innerW, listH, mouseX, mouseY);
-      return;
-    }
-
-    if (section == Section.PLAYLISTS) {
-      MusicPlaylist activePl = snap.playlistById(selectedPlaylistId);
-      if (activePl == null) {
-        selectedPlaylistId = "";
-        renderLocalPlaylistList(canvas, theme, lang, snap, accent, innerX, cursorY, innerW, listH, mouseX, mouseY);
-      } else {
-        renderTrackList(canvas, theme, lang, snap, activePl.tracks, "music.empty_playlist_tracks",
-            accent, innerX, cursorY, innerW, listH, mouseX, mouseY, time, activePl.id);
+      if (playlistCreatorOpen && section == Section.QUEUE && snap.queue.isEmpty()) {
+        playlistCreatorOpen = false;
+        creatingFromQueue = false;
+        playlistDraft = "";
+        playlistCaret = 0;
+        if (focus == InputFocus.PLAYLIST_NAME) focus = InputFocus.NONE;
       }
-      return;
-    }
 
-    final List<MusicTrack> tracks;
-    String emptyKey;
-    if (section == Section.SEARCH) {
-      tracks = snap.searchResults;
-      emptyKey = snap.searching ? "music.searching"
-          : !snap.searchErrorKey.isEmpty() ? snap.searchErrorKey
-          : snap.searchQuery.isEmpty() ? "music.empty_search" : "music.no_results";
-    } else if (section == Section.QUEUE) {
-      tracks = snap.queue;
-      emptyKey = "music.empty_queue";
-    } else if (section == Section.FAVORITES) {
-      tracks = snap.favorites;
-      emptyKey = "music.empty_favorites";
-    } else {
-      tracks = snap.recent;
-      emptyKey = "music.empty_recent";
+      if (playlistCreatorOpen && (section == Section.PLAYLISTS || section == Section.QUEUE)) {
+        float availBarH = contentBottom - cursorY;
+        if (availBarH >= 16f) {
+          float inputH = Math.min(22f, availBarH);
+          renderPlaylistNameBar(canvas, theme, lang, accent, innerX, cursorY, innerW, inputH, mouseX, mouseY, time);
+          cursorY += inputH + 5f;
+        } else if (focus == InputFocus.PLAYLIST_NAME) {
+          focus = InputFocus.NONE;
+        }
+      }
+
+      float listH = Math.max(0f, contentBottom - cursorY);
+      if (listH <= 1f) {
+        listBounds = null;
+        maxScroll = 0f;
+        scrollOffset = 0f;
+        return;
+      }
+      listBounds = new float[] {innerX, cursorY, innerW, listH};
+
+      if (section == Section.SEARCH && searchPlaylistMode) {
+        renderSoundCloudPlaylistList(canvas, theme, lang, snap, accent, innerX, cursorY, innerW, listH, mouseX, mouseY);
+        return;
+      }
+
+      if (section == Section.PLAYLISTS) {
+        MusicPlaylist activePl = snap.playlistById(selectedPlaylistId);
+        if (activePl == null) {
+          selectedPlaylistId = "";
+          renderLocalPlaylistList(canvas, theme, lang, snap, accent, innerX, cursorY, innerW, listH, mouseX, mouseY);
+        } else {
+          renderTrackList(canvas, theme, lang, snap, activePl.tracks, "music.empty_playlist_tracks",
+              accent, innerX, cursorY, innerW, listH, mouseX, mouseY, time, activePl.id);
+        }
+        return;
+      }
+
+      final List<MusicTrack> tracks;
+      String emptyKey;
+      if (section == Section.SEARCH) {
+        tracks = snap.searchResults;
+        emptyKey = snap.searching ? "music.searching"
+            : !snap.searchErrorKey.isEmpty() ? snap.searchErrorKey
+            : snap.searchQuery.isEmpty() ? "music.empty_search" : "music.no_results";
+      } else if (section == Section.QUEUE) {
+        tracks = snap.queue;
+        emptyKey = "music.empty_queue";
+      } else if (section == Section.FAVORITES) {
+        tracks = snap.favorites;
+        emptyKey = "music.empty_favorites";
+      } else {
+        tracks = snap.recent;
+        emptyKey = "music.empty_recent";
+      }
+      renderTrackList(canvas, theme, lang, snap, tracks, emptyKey,
+          accent, innerX, cursorY, innerW, listH, mouseX, mouseY, time, null);
+    } finally {
+      canvas.popClip();
     }
-    renderTrackList(canvas, theme, lang, snap, tracks, emptyKey,
-        accent, innerX, cursorY, innerW, listH, mouseX, mouseY, time, null);
   }
 
   private void renderSectionSubHeader(
@@ -922,7 +1088,7 @@ public final class MusicPlayerView {
       float w1 = canvas.textWidthFamily(MusicUiStyle.FONT_MEDIUM, tracksLbl, 6.2f, false, 0f) + 14f;
       float w2 = canvas.textWidthFamily(MusicUiStyle.FONT_MEDIUM, plLbl, 6.2f, false, 0f) + 14f;
       float toggleW = Math.min(w - 30f, w1 + w2 + 4f);
-      canvas.roundedRect(x, y, toggleW, h, rSm, MusicUiStyle.wellColor(theme));
+      canvas.roundedRect(x, y, toggleW, h, rSm, fill(theme, MusicUiStyle.wellColor(theme)));
       MusicUiStyle.strokeCrisp(canvas, x, y, toggleW, h, rSm, 0.5f, MusicUiStyle.borderColor(theme));
       float p1w = (toggleW - 4f) * (w1 / (w1 + w2));
       float p2w = (toggleW - 4f) - p1w;
@@ -1039,6 +1205,13 @@ public final class MusicPlayerView {
               @Override
               public void run() {
                 actions.musicClearQueue();
+                if (creatingFromQueue) {
+                  playlistCreatorOpen = false;
+                  creatingFromQueue = false;
+                  playlistDraft = "";
+                  playlistCaret = 0;
+                  if (focus == InputFocus.PLAYLIST_NAME) focus = InputFocus.NONE;
+                }
               }
             });
         rx -= 4f;
@@ -1115,7 +1288,7 @@ public final class MusicPlayerView {
 
     boolean focused = focus == InputFocus.PLAYLIST_NAME;
     float rSm = MusicUiStyle.radiusSm(theme);
-    canvas.roundedRect(x, y, fieldW, h, rSm, MusicUiStyle.wellColor(theme));
+    canvas.roundedRect(x, y, fieldW, h, rSm, fill(theme, MusicUiStyle.wellColor(theme)));
     MusicUiStyle.strokeCrisp(canvas, x, y, fieldW, h, rSm, focused ? 0.85f : 0.55f,
         focused ? Colors.alpha(accent, 0.72f) : MusicUiStyle.strongBorderColor(theme));
 
@@ -1131,7 +1304,7 @@ public final class MusicPlayerView {
         canvas.textFamily(MusicUiStyle.FONT_REGULAR, ph, tx, ty, fs,
             MusicUiStyle.textMuted(theme), false, 0f);
       } else {
-        int c = Math.max(0, Math.min(playlistDraft.length(), playlistCaret));
+        int c = alignCaret(playlistDraft, playlistCaret);
         float cx = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, playlistDraft.substring(0, c), fs, false, 0f);
         float sc = cx > tw - 4f ? cx - (tw - 4f) : 0f;
         canvas.textFamily(MusicUiStyle.FONT_REGULAR, playlistDraft, tx - sc, ty, fs,
@@ -1167,6 +1340,7 @@ public final class MusicPlayerView {
           @Override
           public void run() {
             playlistCreatorOpen = false;
+            creatingFromQueue = false;
             playlistDraft = "";
             playlistCaret = 0;
             if (focus == InputFocus.PLAYLIST_NAME) focus = InputFocus.NONE;
@@ -1189,6 +1363,7 @@ public final class MusicPlayerView {
       focus = InputFocus.NONE;
       section = Section.PLAYLISTS;
       selectedPlaylistId = "";
+      scrollOffset = 0f;
     }
   }
 
@@ -1206,11 +1381,16 @@ public final class MusicPlayerView {
       float mouseY) {
     List<MusicPlaylist> lists = snap.playlists;
     if (lists.isEmpty()) {
-      String msg = I18n.text(lang, "music.empty_playlists");
-      String clipped = MusicUiStyle.ellipsize(canvas, MusicUiStyle.FONT_REGULAR, msg, w - 12f, 7.0f);
-      float mw = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, clipped, 7.0f, false, 0f);
-      canvas.textFamily(MusicUiStyle.FONT_REGULAR, clipped, x + Math.max(6f, (w - mw) * 0.5f),
-          y + h * 0.44f, 7.0f, MusicUiStyle.textMuted(theme), false, 0f);
+      canvas.pushClip(x, y, w, h);
+      try {
+        String msg = I18n.text(lang, "music.empty_playlists");
+        String clipped = MusicUiStyle.ellipsize(canvas, MusicUiStyle.FONT_REGULAR, msg, w - 12f, 7.0f);
+        float mw = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, clipped, 7.0f, false, 0f);
+        canvas.textFamily(MusicUiStyle.FONT_REGULAR, clipped, x + Math.max(6f, (w - mw) * 0.5f),
+            y + h * 0.44f, 7.0f, MusicUiStyle.textMuted(theme), false, 0f);
+      } finally {
+        canvas.popClip();
+      }
       maxScroll = 0f;
       scrollOffset = 0f;
       return;
@@ -1223,6 +1403,7 @@ public final class MusicPlayerView {
     scrollOffset = clamp(scrollOffset, 0f, maxScroll);
     float rCtrl = MusicUiStyle.radiusCtrl(theme);
     float rSm = MusicUiStyle.radiusSm(theme);
+    float clipBottom = y + h;
 
     canvas.pushClip(x, y, w, h);
     try {
@@ -1230,10 +1411,9 @@ public final class MusicPlayerView {
       float rowW = w - sbReserve;
       for (int i = 0; i < lists.size(); i++) {
         float ry = y + i * (rowH + rowGap) - scrollOffset;
-        if (ry + rowH < y || ry > y + h) continue;
+        if (ry + rowH <= y || ry >= clipBottom) continue;
         final MusicPlaylist pl = lists.get(i);
-        boolean hov = mouseX >= x && mouseY >= Math.max(y, ry)
-            && mouseX < x + rowW && mouseY < Math.min(y + h, ry + rowH);
+        boolean hov = isHoveredClipped(x, ry, rowW, rowH, y, clipBottom, mouseX, mouseY);
         int bg = hov
             ? Colors.alpha(MusicUiStyle.textPrimary(theme), 0.08f)
             : Colors.alpha(MusicUiStyle.textPrimary(theme), 0.03f);
@@ -1263,35 +1443,35 @@ public final class MusicPlayerView {
         canvas.textFamily(MusicUiStyle.FONT_REGULAR, metaStr, tx, ry + 22f, 6.1f,
             MusicUiStyle.textMuted(theme), false, 0f);
 
-        boolean pHov = mouseX >= playX && mouseY >= btnY && mouseX < playX + btnSize && mouseY < btnY + btnSize;
+        boolean pHov = isHoveredClipped(playX, btnY, btnSize, btnSize, y, clipBottom, mouseX, mouseY);
         canvas.roundedRect(playX, btnY, btnSize, btnSize, btnSize * 0.5f,
             pHov ? accent : Colors.alpha(accent, 0.20f));
         MusicUiStyle.drawCenteredIcon(canvas, "play", playX, btnY, btnSize, btnSize, 8.5f,
             pHov ? MusicUiStyle.onAccent(accent) : accent, 1.5f);
-        hits.add(new HitRegion(playX, btnY, btnSize, btnSize, new Runnable() {
+        addClippedHit(playX, btnY, btnSize, btnSize, y, clipBottom, new Runnable() {
           @Override
           public void run() {
             actions.musicPlayPlaylist(pl.id, 0);
           }
-        }));
+        });
 
         drawCompactIconButton(canvas, theme, "trash", delX, btnY, btnSize, false, MusicUiStyle.DANGER_RED,
-            mouseX, mouseY, new Runnable() {
+            y, clipBottom, mouseX, mouseY, new Runnable() {
               @Override
               public void run() {
                 actions.musicDeletePlaylist(pl.id);
               }
             });
 
-        hits.add(new HitRegion(x, ry, Math.max(0f, playX - x - 2f), rowH, new Runnable() {
+        addClippedHit(x, ry, Math.max(0f, playX - x - 2f), rowH, y, clipBottom, new Runnable() {
           @Override
           public void run() {
             selectedPlaylistId = pl.id;
             scrollOffset = 0f;
           }
-        }));
+        });
       }
-      renderScrollbar(canvas, theme, x, y, w, h);
+      renderScrollbar(canvas, theme, x, y, w, h, scrollOffset, maxScroll);
     } finally {
       canvas.popClip();
     }
@@ -1311,17 +1491,22 @@ public final class MusicPlayerView {
       float mouseY) {
     List<MusicPlaylist> lists = snap.searchPlaylists;
     if (lists.isEmpty()) {
-      String emptyKey = snap.searching ? "music.searching"
-          : !snap.searchErrorKey.isEmpty() ? snap.searchErrorKey
-          : snap.searchQuery.isEmpty() ? "music.empty_search" : "music.no_results";
-      String msg = I18n.text(lang, emptyKey);
-      String clipped = MusicUiStyle.ellipsize(canvas, MusicUiStyle.FONT_REGULAR, msg, w - 12f, 7.0f);
-      float mw = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, clipped, 7.0f, false, 0f);
-      float cy = y + (!snap.searching ? h * 0.30f : h * 0.44f);
-      canvas.textFamily(MusicUiStyle.FONT_REGULAR, clipped, x + Math.max(6f, (w - mw) * 0.5f), cy, 7.0f,
-          snap.searchErrorKey.isEmpty() ? MusicUiStyle.textMuted(theme) : MusicUiStyle.DANGER_RED, false, 0f);
-      if (!snap.searching) {
-        renderQuickDiscoveryChips(canvas, theme, accent, x + 4f, cy + 18f, w - 8f, mouseX, mouseY);
+      canvas.pushClip(x, y, w, h);
+      try {
+        String emptyKey = snap.searching ? "music.searching"
+            : !snap.searchErrorKey.isEmpty() ? snap.searchErrorKey
+            : snap.searchQuery.isEmpty() ? "music.empty_search" : "music.no_results";
+        String msg = I18n.text(lang, emptyKey);
+        String clipped = MusicUiStyle.ellipsize(canvas, MusicUiStyle.FONT_REGULAR, msg, w - 12f, 7.0f);
+        float mw = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, clipped, 7.0f, false, 0f);
+        float cy = y + (!snap.searching ? h * 0.30f : h * 0.44f);
+        canvas.textFamily(MusicUiStyle.FONT_REGULAR, clipped, x + Math.max(6f, (w - mw) * 0.5f), cy, 7.0f,
+            snap.searchErrorKey.isEmpty() ? MusicUiStyle.textMuted(theme) : MusicUiStyle.DANGER_RED, false, 0f);
+        if (!snap.searching) {
+          renderQuickDiscoveryChips(canvas, theme, accent, x + 4f, cy + 18f, w - 8f, y, y + h, mouseX, mouseY);
+        }
+      } finally {
+        canvas.popClip();
       }
       maxScroll = 0f;
       scrollOffset = 0f;
@@ -1335,6 +1520,7 @@ public final class MusicPlayerView {
     scrollOffset = clamp(scrollOffset, 0f, maxScroll);
     float rCtrl = MusicUiStyle.radiusCtrl(theme);
     float rSm = MusicUiStyle.radiusSm(theme);
+    float clipBottom = y + h;
 
     canvas.pushClip(x, y, w, h);
     try {
@@ -1342,11 +1528,10 @@ public final class MusicPlayerView {
       float rowW = w - sbReserve;
       for (int i = 0; i < lists.size(); i++) {
         float ry = y + i * (rowH + rowGap) - scrollOffset;
-        if (ry + rowH < y || ry > y + h) continue;
+        if (ry + rowH <= y || ry >= clipBottom) continue;
         final MusicPlaylist pl = lists.get(i);
         boolean alreadySaved = isPlaylistSaved(snap, pl.sourceUrl);
-        boolean hov = mouseX >= x && mouseY >= Math.max(y, ry)
-            && mouseX < x + rowW && mouseY < Math.min(y + h, ry + rowH);
+        boolean hov = isHoveredClipped(x, ry, rowW, rowH, y, clipBottom, mouseX, mouseY);
         canvas.roundedRect(x, ry, rowW, rowH, rCtrl,
             hov ? Colors.alpha(MusicUiStyle.textPrimary(theme), 0.08f)
                 : Colors.alpha(MusicUiStyle.textPrimary(theme), 0.03f));
@@ -1373,34 +1558,34 @@ public final class MusicPlayerView {
         canvas.textFamily(MusicUiStyle.FONT_REGULAR, metaStr, tx, ry + 22f, 6.0f,
             MusicUiStyle.textMuted(theme), false, 0f);
 
-        boolean pHov = mouseX >= playX && mouseY >= btnY && mouseX < playX + btnSize && mouseY < btnY + btnSize;
+        boolean pHov = isHoveredClipped(playX, btnY, btnSize, btnSize, y, clipBottom, mouseX, mouseY);
         canvas.roundedRect(playX, btnY, btnSize, btnSize, btnSize * 0.5f,
             pHov ? accent : Colors.alpha(accent, 0.20f));
         MusicUiStyle.drawCenteredIcon(canvas, "play", playX, btnY, btnSize, btnSize, 8.5f,
             pHov ? MusicUiStyle.onAccent(accent) : accent, 1.5f);
-        hits.add(new HitRegion(playX, btnY, btnSize, btnSize, new Runnable() {
+        addClippedHit(playX, btnY, btnSize, btnSize, y, clipBottom, new Runnable() {
           @Override
           public void run() {
             actions.musicPlaySoundCloudPlaylist(pl);
           }
-        }));
+        });
 
         drawCompactIconButton(canvas, theme, alreadySaved ? "check" : "save", saveX, btnY, btnSize,
-            alreadySaved, accent, mouseX, mouseY, new Runnable() {
+            alreadySaved, accent, y, clipBottom, mouseX, mouseY, new Runnable() {
               @Override
               public void run() {
                 actions.musicSaveSoundCloudPlaylist(pl);
               }
             });
 
-        hits.add(new HitRegion(x, ry, Math.max(0f, playX - x - 2f), rowH, new Runnable() {
+        addClippedHit(x, ry, Math.max(0f, playX - x - 2f), rowH, y, clipBottom, new Runnable() {
           @Override
           public void run() {
             actions.musicPlaySoundCloudPlaylist(pl);
           }
-        }));
+        });
       }
-      renderScrollbar(canvas, theme, x, y, w, h);
+      renderScrollbar(canvas, theme, x, y, w, h, scrollOffset, maxScroll);
     } finally {
       canvas.popClip();
     }
@@ -1423,18 +1608,24 @@ public final class MusicPlayerView {
       double time,
       final String activePlaylistId) {
     if (tracks.isEmpty()) {
-      String msg = I18n.text(lang, emptyKey);
-      String clipped = MusicUiStyle.ellipsize(canvas, MusicUiStyle.FONT_REGULAR, msg, listW - 12f, 7.0f);
-      float mw = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, clipped, 7.0f, false, 0f);
-      float cy = listY + (section == Section.SEARCH && !snap.searching ? listH * 0.30f : listH * 0.44f);
-      canvas.textFamily(MusicUiStyle.FONT_REGULAR, clipped,
-          listX + Math.max(6f, (listW - mw) * 0.5f), cy, 7.0f,
-          section == Section.SEARCH && !snap.searchErrorKey.isEmpty()
-              ? MusicUiStyle.DANGER_RED
-              : MusicUiStyle.textMuted(theme),
-          false, 0f);
-      if (section == Section.SEARCH && !snap.searching) {
-        renderQuickDiscoveryChips(canvas, theme, accent, listX + 4f, cy + 18f, listW - 8f, mouseX, mouseY);
+      canvas.pushClip(listX, listY, listW, listH);
+      try {
+        String msg = I18n.text(lang, emptyKey);
+        String clipped = MusicUiStyle.ellipsize(canvas, MusicUiStyle.FONT_REGULAR, msg, listW - 12f, 7.0f);
+        float mw = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, clipped, 7.0f, false, 0f);
+        float cy = listY + (section == Section.SEARCH && !snap.searching ? listH * 0.30f : listH * 0.44f);
+        canvas.textFamily(MusicUiStyle.FONT_REGULAR, clipped,
+            listX + Math.max(6f, (listW - mw) * 0.5f), cy, 7.0f,
+            section == Section.SEARCH && !snap.searchErrorKey.isEmpty()
+                ? MusicUiStyle.DANGER_RED
+                : MusicUiStyle.textMuted(theme),
+            false, 0f);
+        if (section == Section.SEARCH && !snap.searching) {
+          renderQuickDiscoveryChips(
+              canvas, theme, accent, listX + 4f, cy + 18f, listW - 8f, listY, listY + listH, mouseX, mouseY);
+        }
+      } finally {
+        canvas.popClip();
       }
       maxScroll = 0f;
       scrollOffset = 0f;
@@ -1448,6 +1639,7 @@ public final class MusicPlayerView {
     scrollOffset = clamp(scrollOffset, 0f, maxScroll);
     float rCtrl = MusicUiStyle.radiusCtrl(theme);
     float rSm = MusicUiStyle.radiusSm(theme);
+    float clipBottom = listY + listH;
 
     canvas.pushClip(listX, listY, listW, listH);
     try {
@@ -1455,13 +1647,12 @@ public final class MusicPlayerView {
       float rowW = listW - scrollbarReserve;
       for (int i = 0; i < tracks.size(); i++) {
         float ry = listY + i * (rowH + rowGap) - scrollOffset;
-        if (ry + rowH < listY || ry > listY + listH) continue;
+        if (ry + rowH <= listY || ry >= clipBottom) continue;
         final int idx = i;
         final MusicTrack track = tracks.get(i);
         boolean isCurrent = snap.currentTrack != null && snap.currentTrack.id == track.id
             && (section != Section.QUEUE || idx == snap.queueIndex);
-        boolean rowHov = mouseX >= listX && mouseY >= Math.max(listY, ry)
-            && mouseX < listX + rowW && mouseY < Math.min(listY + listH, ry + rowH);
+        boolean rowHov = isHoveredClipped(listX, ry, rowW, rowH, listY, clipBottom, mouseX, mouseY);
 
         int bg = isCurrent
             ? Colors.alpha(accent, rowHov ? 0.20f : 0.14f)
@@ -1506,7 +1697,7 @@ public final class MusicPlayerView {
             MusicUiStyle.textMuted(theme), false, 0f);
 
         boolean liked = snap.isFavorite(track.id);
-        boolean favHov = mouseX >= btn1X && mouseY >= btnY && mouseX < btn1X + btnSize && mouseY < btnY + btnSize;
+        boolean favHov = isHoveredClipped(btn1X, btnY, btnSize, btnSize, listY, clipBottom, mouseX, mouseY);
         if (favHov) {
           canvas.roundedRect(btn1X, btnY, btnSize, btnSize, rSm,
               Colors.alpha(MusicUiStyle.textPrimary(theme), 0.08f));
@@ -1515,39 +1706,39 @@ public final class MusicPlayerView {
             btn1X, btnY, btnSize, btnSize, 9.2f,
             liked ? MusicUiStyle.HEART_RED : (favHov ? MusicUiStyle.textPrimary(theme) : MusicUiStyle.textMuted(theme)),
             1.55f);
-        hits.add(new HitRegion(btn1X, btnY, btnSize, btnSize, new Runnable() {
+        addClippedHit(btn1X, btnY, btnSize, btnSize, listY, clipBottom, new Runnable() {
           @Override
           public void run() {
             actions.musicToggleFavorite(track);
           }
-        }));
+        });
 
         if (activePlaylistId != null) {
-          drawCompactIconButton(canvas, theme, "plus", btn2X, btnY, btnSize, false, accent, mouseX, mouseY,
-              new Runnable() {
+          drawCompactIconButton(canvas, theme, "plus", btn2X, btnY, btnSize, false, accent,
+              listY, clipBottom, mouseX, mouseY, new Runnable() {
                 @Override
                 public void run() {
                   actions.musicAddToQueue(track);
                 }
               });
           drawCompactIconButton(canvas, theme, "close", btn3X, btnY, btnSize, false, MusicUiStyle.DANGER_RED,
-              mouseX, mouseY, new Runnable() {
+              listY, clipBottom, mouseX, mouseY, new Runnable() {
                 @Override
                 public void run() {
                   actions.musicRemoveTrackFromPlaylist(activePlaylistId, track.id);
                 }
               });
         } else {
-          drawCompactIconButton(canvas, theme, "layers", btn2X, btnY, btnSize, false, accent, mouseX, mouseY,
-              new Runnable() {
+          drawCompactIconButton(canvas, theme, "layers", btn2X, btnY, btnSize, false, accent,
+              listY, clipBottom, mouseX, mouseY, new Runnable() {
                 @Override
                 public void run() {
-                  pickerTrack = track.copy();
+                  openPlaylistPicker(track);
                 }
               });
           if (section == Section.QUEUE) {
             drawCompactIconButton(canvas, theme, "close", btn3X, btnY, btnSize, false, MusicUiStyle.DANGER_RED,
-                mouseX, mouseY, new Runnable() {
+                listY, clipBottom, mouseX, mouseY, new Runnable() {
                   @Override
                   public void run() {
                     actions.musicRemoveFromQueue(idx);
@@ -1555,15 +1746,15 @@ public final class MusicPlayerView {
                 });
           } else if (section == Section.RECENT) {
             drawCompactIconButton(canvas, theme, "close", btn3X, btnY, btnSize, false, MusicUiStyle.DANGER_RED,
-                mouseX, mouseY, new Runnable() {
+                listY, clipBottom, mouseX, mouseY, new Runnable() {
                   @Override
                   public void run() {
                     actions.musicRemoveRecent(track.id);
                   }
                 });
           } else {
-            drawCompactIconButton(canvas, theme, "plus", btn3X, btnY, btnSize, false, accent, mouseX, mouseY,
-                new Runnable() {
+            drawCompactIconButton(canvas, theme, "plus", btn3X, btnY, btnSize, false, accent,
+                listY, clipBottom, mouseX, mouseY, new Runnable() {
                   @Override
                   public void run() {
                     actions.musicAddToQueue(track);
@@ -1572,7 +1763,7 @@ public final class MusicPlayerView {
           }
         }
 
-        hits.add(new HitRegion(listX, ry, Math.max(0f, btn1X - listX - 2f), rowH, new Runnable() {
+        addClippedHit(listX, ry, Math.max(0f, btn1X - listX - 2f), rowH, listY, clipBottom, new Runnable() {
           @Override
           public void run() {
             if (section == Section.QUEUE) {
@@ -1583,9 +1774,9 @@ public final class MusicPlayerView {
               actions.musicPlayFromList(tracks, idx);
             }
           }
-        }));
+        });
       }
-      renderScrollbar(canvas, theme, listX, listY, listW, listH);
+      renderScrollbar(canvas, theme, listX, listY, listW, listH, scrollOffset, maxScroll);
     } finally {
       canvas.popClip();
     }
@@ -1612,14 +1803,31 @@ public final class MusicPlayerView {
 
     float popW = Math.min(220f, areaW - 24f);
     int itemCount = snap.playlists.size();
-    float listH = itemCount == 0 ? 34f : Math.min(130f, itemCount * 26f);
+    float rowH = 22f;
+    float rowGap = 4f;
+    float rowStride = rowH + rowGap;
+    float contentH = itemCount == 0 ? 34f : itemCount * rowStride - rowGap;
+    float maxListH = Math.max(rowH, Math.min(130f, areaH - 84f));
+    float listH = itemCount == 0 ? 34f : Math.min(maxListH, contentH);
     float popH = 68f + listH;
     float px = areaX + (areaW - popW) * 0.5f;
     float py = areaY + (areaH - popH) * 0.5f;
     pickerBounds = new float[] {px, py, popW, popH};
 
-    canvas.roundedRect(px, py, popW, popH, rCard, MusicUiStyle.surfaceColor(theme));
-    MusicUiStyle.strokeCrisp(canvas, px, py, popW, popH, rCard, 0.7f, MusicUiStyle.strongBorderColor(theme));
+    MusicUiStyle.paintGlassSurface(
+        canvas,
+        theme,
+        px,
+        py,
+        popW,
+        popH,
+        rCard,
+        MusicUiStyle.surfaceColor(theme),
+        menuOpacity(),
+        0.7f,
+        MusicUiStyle.strongBorderColor(theme),
+        0,
+        false);
 
     float pad = 10f;
     String title = I18n.text(lang, "music.add_to_playlist");
@@ -1629,7 +1837,7 @@ public final class MusicPlayerView {
         MusicUiStyle.DANGER_RED, mouseX, mouseY, new Runnable() {
           @Override
           public void run() {
-            pickerTrack = null;
+            closePlaylistPicker();
           }
         });
 
@@ -1640,36 +1848,50 @@ public final class MusicPlayerView {
 
     float iy = py + 36f;
     if (snap.playlists.isEmpty()) {
+      pickerMaxScroll = 0f;
+      pickerScrollOffset = 0f;
       String hint = I18n.text(lang, "music.no_playlists_hint");
       float hw = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, hint, 6.4f, false, 0f);
       canvas.textFamily(MusicUiStyle.FONT_REGULAR, hint, px + (popW - hw) * 0.5f, iy + 10f, 6.4f,
           MusicUiStyle.textMuted(theme), false, 0f);
     } else {
-      int visible = Math.min(5, snap.playlists.size());
-      for (int i = 0; i < visible; i++) {
-        final MusicPlaylist pl = snap.playlists.get(i);
-        float ry = iy + i * 26f;
-        float rw = popW - pad * 2f;
-        float rh = 22f;
-        boolean hov = mouseX >= px + pad && mouseY >= ry && mouseX < px + pad + rw && mouseY < ry + rh;
-        canvas.roundedRect(px + pad, ry, rw, rh, rCtrl,
-            hov ? Colors.alpha(accent, 0.20f) : MusicUiStyle.raisedColor(theme));
-        MusicUiStyle.strokeCrisp(canvas, px + pad, ry, rw, rh, rCtrl, 0.5f,
-            hov ? Colors.alpha(accent, 0.50f) : MusicUiStyle.borderColor(theme));
-        String plName = MusicUiStyle.ellipsize(canvas, MusicUiStyle.FONT_MEDIUM, pl.name, rw - 38f, 6.7f);
-        canvas.textFamily(MusicUiStyle.FONT_MEDIUM, plName, px + pad + 7f, ry + (rh - 6.7f) * 0.5f, 6.7f,
-            MusicUiStyle.textPrimary(theme), false, 0f);
-        String cnt = String.valueOf(pl.effectiveTrackCount());
-        float cw = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, cnt, 6.0f, false, 0f);
-        canvas.textFamily(MusicUiStyle.FONT_REGULAR, cnt, px + pad + rw - cw - 7f,
-            ry + (rh - 6.0f) * 0.5f, 6.0f, MusicUiStyle.textMuted(theme), false, 0f);
-        hits.add(new HitRegion(px + pad, ry, rw, rh, new Runnable() {
-          @Override
-          public void run() {
-            actions.musicAddTrackToPlaylist(pl.id, targetTrack);
-            pickerTrack = null;
-          }
-        }));
+      float listX = px + pad;
+      float listY = iy;
+      float listW = popW - pad * 2f;
+      float clipBottom = listY + listH;
+      pickerMaxScroll = Math.max(0f, contentH - listH);
+      pickerScrollOffset = clamp(pickerScrollOffset, 0f, pickerMaxScroll);
+      float sbReserve = pickerMaxScroll > 1f ? 6f : 0f;
+      float rw = listW - sbReserve;
+      canvas.pushClip(listX, listY, listW, listH);
+      try {
+        for (int i = 0; i < itemCount; i++) {
+          float ry = listY + i * rowStride - pickerScrollOffset;
+          if (ry + rowH <= listY || ry >= clipBottom) continue;
+          final MusicPlaylist pl = snap.playlists.get(i);
+          boolean hov = isHoveredClipped(listX, ry, rw, rowH, listY, clipBottom, mouseX, mouseY);
+          canvas.roundedRect(listX, ry, rw, rowH, rCtrl,
+              hov ? Colors.alpha(accent, 0.20f) : fill(theme, MusicUiStyle.raisedColor(theme)));
+          MusicUiStyle.strokeCrisp(canvas, listX, ry, rw, rowH, rCtrl, 0.5f,
+              hov ? Colors.alpha(accent, 0.50f) : MusicUiStyle.borderColor(theme));
+          String plName = MusicUiStyle.ellipsize(canvas, MusicUiStyle.FONT_MEDIUM, pl.name, rw - 38f, 6.7f);
+          canvas.textFamily(MusicUiStyle.FONT_MEDIUM, plName, listX + 7f, ry + (rowH - 6.7f) * 0.5f, 6.7f,
+              MusicUiStyle.textPrimary(theme), false, 0f);
+          String cnt = String.valueOf(pl.effectiveTrackCount());
+          float cw = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, cnt, 6.0f, false, 0f);
+          canvas.textFamily(MusicUiStyle.FONT_REGULAR, cnt, listX + rw - cw - 7f,
+              ry + (rowH - 6.0f) * 0.5f, 6.0f, MusicUiStyle.textMuted(theme), false, 0f);
+          addClippedHit(listX, ry, rw, rowH, listY, clipBottom, new Runnable() {
+            @Override
+            public void run() {
+              actions.musicAddTrackToPlaylist(pl.id, targetTrack);
+              closePlaylistPicker();
+            }
+          });
+        }
+        renderScrollbar(canvas, theme, listX, listY, listW, listH, pickerScrollOffset, pickerMaxScroll);
+      } finally {
+        canvas.popClip();
       }
     }
 
@@ -1686,9 +1908,10 @@ public final class MusicPlayerView {
     hits.add(new HitRegion(px + pad, footerY, btnW, 20f, new Runnable() {
       @Override
       public void run() {
-        pickerTrack = null;
-        section = Section.PLAYLISTS;
+        closePlaylistPicker();
+        section(Section.PLAYLISTS);
         selectedPlaylistId = "";
+        scrollOffset = 0f;
         creatingFromQueue = false;
         playlistCreatorOpen = true;
         playlistDraft = "";
@@ -1698,10 +1921,11 @@ public final class MusicPlayerView {
     }));
   }
 
-  private void renderScrollbar(Canvas canvas, Theme theme, float x, float y, float w, float h) {
-    if (maxScroll <= 1f) return;
-    float thumbH = Math.max(18f, h * (h / (h + maxScroll)));
-    float thumbY = y + (h - thumbH) * (scrollOffset / maxScroll);
+  private void renderScrollbar(
+      Canvas canvas, Theme theme, float x, float y, float w, float h, float offset, float max) {
+    if (max <= 1f || h <= 4f) return;
+    float thumbH = Math.min(h, Math.max(Math.min(18f, h * 0.5f), h * (h / (h + max))));
+    float thumbY = y + (h - thumbH) * (offset / max);
     canvas.roundedRect(x + w - 2.5f, thumbY, 2.2f, thumbH, 1.1f,
         Colors.alpha(MusicUiStyle.textPrimary(theme), 0.24f));
   }
@@ -1713,6 +1937,8 @@ public final class MusicPlayerView {
       float x,
       float y,
       float w,
+      float clipTop,
+      float clipBottom,
       float mouseX,
       float mouseY) {
     float cx = x;
@@ -1727,16 +1953,21 @@ public final class MusicPlayerView {
         cx = x;
         cy += chipH + gap;
       }
-      boolean hov = mouseX >= cx && mouseY >= cy && mouseX < cx + cw && mouseY < cy + chipH;
+      if (cy >= clipBottom) break;
+      if (cy + chipH <= clipTop) {
+        cx += cw + gap;
+        continue;
+      }
+      boolean hov = isHoveredClipped(cx, cy, cw, chipH, clipTop, clipBottom, mouseX, mouseY);
       canvas.roundedRect(cx, cy, cw, chipH, rCtrl,
-          hov ? Colors.alpha(accent, 0.20f) : MusicUiStyle.controlFill(theme));
+          hov ? Colors.alpha(accent, 0.20f) : fill(theme, MusicUiStyle.controlFill(theme)));
       MusicUiStyle.strokeCrisp(canvas, cx, cy, cw, chipH, rCtrl, 0.55f,
           hov ? Colors.alpha(accent, 0.52f) : MusicUiStyle.borderColor(theme));
       float tw = canvas.textWidthFamily(MusicUiStyle.FONT_MEDIUM, tag, 6.5f, false, 0f);
       canvas.textFamily(MusicUiStyle.FONT_MEDIUM, tag, cx + (cw - tw) * 0.5f,
           cy + (chipH - 6.5f) * 0.5f, 6.5f,
           hov ? accent : MusicUiStyle.textPrimary(theme), false, 0f);
-      hits.add(new HitRegion(cx, cy, cw, chipH, new Runnable() {
+      addClippedHit(cx, cy, cw, chipH, clipTop, clipBottom, new Runnable() {
         @Override
         public void run() {
           searchDraft = tag;
@@ -1748,7 +1979,7 @@ public final class MusicPlayerView {
             actions.musicSearch(tag);
           }
         }
-      }));
+      });
       cx += cw + gap;
     }
   }
@@ -1806,7 +2037,7 @@ public final class MusicPlayerView {
     boolean hov = mouseX >= x && mouseY >= y && mouseX < x + w && mouseY < y + h;
     int bg = primary
         ? (hov ? Colors.mix(accent, MusicUiStyle.textPrimary(theme), 0.12f) : accent)
-        : (hov ? Colors.alpha(accent, 0.18f) : MusicUiStyle.controlFill(theme));
+        : (hov ? Colors.alpha(accent, 0.18f) : fill(theme, MusicUiStyle.controlFill(theme)));
     canvas.roundedRect(x, y, w, h, rSm, bg);
     if (!primary) {
       MusicUiStyle.strokeCrisp(canvas, x, y, w, h, rSm, 0.5f,
@@ -1843,8 +2074,9 @@ public final class MusicPlayerView {
     boolean hov = mouseX >= x && mouseY >= y && mouseX < x + size && mouseY < y + size;
     int bg = primary
         ? (hov ? Colors.mix(accent, MusicUiStyle.textPrimary(theme), 0.12f) : accent)
-        : (hov ? Colors.mix(MusicUiStyle.controlFill(theme), MusicUiStyle.textPrimary(theme), 0.06f)
-               : MusicUiStyle.controlFill(theme));
+        : fill(theme, hov
+            ? Colors.mix(MusicUiStyle.controlFill(theme), MusicUiStyle.textPrimary(theme), 0.06f)
+            : MusicUiStyle.controlFill(theme));
     canvas.roundedRect(x, y, size, size, rCtrl, bg);
     if (!primary) {
       MusicUiStyle.strokeCrisp(canvas, x, y, size, size, rCtrl, 0.55f, MusicUiStyle.strongBorderColor(theme));
@@ -1868,7 +2100,25 @@ public final class MusicPlayerView {
       float mouseX,
       float mouseY,
       Runnable onClick) {
-    boolean hov = mouseX >= x && mouseY >= y && mouseX < x + size && mouseY < y + size;
+    drawCompactIconButton(canvas, theme, iconId, x, y, size, active, accent,
+        Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY, mouseX, mouseY, onClick);
+  }
+
+  private void drawCompactIconButton(
+      Canvas canvas,
+      Theme theme,
+      String iconId,
+      float x,
+      float y,
+      float size,
+      boolean active,
+      int accent,
+      float clipTop,
+      float clipBottom,
+      float mouseX,
+      float mouseY,
+      Runnable onClick) {
+    boolean hov = isHoveredClipped(x, y, size, size, clipTop, clipBottom, mouseX, mouseY);
     if (active || hov) {
       canvas.roundedRect(x, y, size, size, Math.min(MusicUiStyle.radiusSm(theme), size * 0.5f),
           active ? Colors.alpha(accent, hov ? 0.26f : 0.16f)
@@ -1877,7 +2127,25 @@ public final class MusicPlayerView {
     float iconSize = Math.max(8.5f, size * 0.52f);
     int fg = active ? accent : (hov ? accent : MusicUiStyle.textMuted(theme));
     MusicUiStyle.drawCenteredIcon(canvas, iconId, x, y, size, size, iconSize, fg, 1.55f);
-    hits.add(new HitRegion(x, y, size, size, onClick));
+    addClippedHit(x, y, size, size, clipTop, clipBottom, onClick);
+  }
+
+  private void addClippedHit(
+      float x, float y, float w, float h, float clipTop, float clipBottom, Runnable action) {
+    if (w <= 0f || h <= 0f) return;
+    float top = Math.max(clipTop, y);
+    float bottom = Math.min(clipBottom, y + h);
+    if (bottom > top) {
+      hits.add(new HitRegion(x, top, w, bottom - top, action));
+    }
+  }
+
+  private static boolean isHoveredClipped(
+      float x, float y, float w, float h, float clipTop, float clipBottom, float mouseX, float mouseY) {
+    float top = Math.max(clipTop, y);
+    float bottom = Math.min(clipBottom, y + h);
+    return w > 0f && bottom > top
+        && mouseX >= x && mouseX < x + w && mouseY >= top && mouseY < bottom;
   }
 
   private static boolean isPlaylistSaved(MusicSnapshot snap, String sourceUrl) {
@@ -1901,7 +2169,7 @@ public final class MusicPlayerView {
         }
         return true;
       }
-      pickerTrack = null;
+      closePlaylistPicker();
       return true;
     }
     if (MusicUiStyle.contains(seekBarBounds, x, y)) {
@@ -1955,7 +2223,12 @@ public final class MusicPlayerView {
   }
 
   public boolean mouseScrolled(float x, float y, double amount) {
-    if (pickerTrack != null) return true;
+    if (pickerTrack != null) {
+      if (pickerBounds != null && MusicUiStyle.contains(pickerBounds, x, y) && pickerMaxScroll > 0f) {
+        pickerScrollOffset = clamp(pickerScrollOffset - (float) amount * 26f, 0f, pickerMaxScroll);
+      }
+      return true;
+    }
     if (listBounds != null && MusicUiStyle.contains(listBounds, x, y) && maxScroll > 0f) {
       scrollOffset = clamp(scrollOffset - (float) amount * 26f, 0f, maxScroll);
       return true;
@@ -1965,7 +2238,7 @@ public final class MusicPlayerView {
 
   public boolean keyPressed(int key, int modifiers) {
     if (pickerTrack != null && key == Keys.ESCAPE) {
-      pickerTrack = null;
+      closePlaylistPicker();
       return true;
     }
     if (focus == InputFocus.NONE) return false;
@@ -1973,6 +2246,9 @@ public final class MusicPlayerView {
     if (key == Keys.ESCAPE) {
       if (focus == InputFocus.PLAYLIST_NAME) {
         playlistCreatorOpen = false;
+        creatingFromQueue = false;
+        playlistDraft = "";
+        playlistCaret = 0;
       }
       focus = InputFocus.NONE;
       return true;
@@ -1983,7 +2259,7 @@ public final class MusicPlayerView {
         return true;
       }
       focus = InputFocus.NONE;
-      section = Section.SEARCH;
+      section(Section.SEARCH);
       scrollOffset = 0f;
       if (searchPlaylistMode) {
         actions.musicSearchPlaylists(searchDraft);
@@ -2002,20 +2278,26 @@ public final class MusicPlayerView {
 
   private void handleDraftKey(int key, boolean ctrl, boolean forPlaylist) {
     String cur = forPlaylist ? playlistDraft : searchDraft;
-    int caret = forPlaylist ? playlistCaret : searchCaret;
+    int caret = alignCaret(cur, forPlaylist ? playlistCaret : searchCaret);
     if (key == Keys.BACKSPACE) {
       if (caret > 0 && !cur.isEmpty()) {
-        cur = cur.substring(0, caret - 1) + cur.substring(caret);
-        caret--;
+        int prev = cur.offsetByCodePoints(caret, -1);
+        cur = cur.substring(0, prev) + cur.substring(caret);
+        caret = prev;
       }
     } else if (key == Keys.DELETE) {
       if (caret < cur.length()) {
-        cur = cur.substring(0, caret) + cur.substring(caret + 1);
+        int next = cur.offsetByCodePoints(caret, 1);
+        cur = cur.substring(0, caret) + cur.substring(next);
       }
     } else if (key == Keys.LEFT) {
-      if (caret > 0) caret--;
+      if (caret > 0) {
+        caret = cur.offsetByCodePoints(caret, -1);
+      }
     } else if (key == Keys.RIGHT) {
-      if (caret < cur.length()) caret++;
+      if (caret < cur.length()) {
+        caret = cur.offsetByCodePoints(caret, 1);
+      }
     } else if (key == Keys.HOME) {
       caret = 0;
     } else if (key == Keys.END) {
@@ -2023,14 +2305,15 @@ public final class MusicPlayerView {
     } else if (ctrl && key == 'V') {
       String clip = actions.clipboard();
       if (clip != null && !clip.isEmpty()) {
-        String clean = clip.replace("\r", "").replace("\n", "");
+        String clean = sanitizePaste(clip);
         int maxLen = forPlaylist ? 80 : 200;
         int room = maxLen - cur.length();
-        if (room > 0) {
-          String ins = clean.length() > room ? clean.substring(0, room) : clean;
-          int c = Math.max(0, Math.min(cur.length(), caret));
-          cur = cur.substring(0, c) + ins + cur.substring(c);
-          caret = c + ins.length();
+        if (room > 0 && !clean.isEmpty()) {
+          String ins = truncateUtf16(clean, room);
+          if (!ins.isEmpty()) {
+            cur = cur.substring(0, caret) + ins + cur.substring(caret);
+            caret += ins.length();
+          }
         }
       }
     } else if (ctrl && key == 'C') {
@@ -2049,26 +2332,65 @@ public final class MusicPlayerView {
 
   public boolean charTyped(int codePoint) {
     if (focus == InputFocus.NONE) return false;
-    if (codePoint < 32 || codePoint == 127) return false;
+    if (!Character.isValidCodePoint(codePoint)
+        || (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE)
+        || Character.isISOControl(codePoint)) {
+      return false;
+    }
     String text = new String(Character.toChars(codePoint));
     if (focus == InputFocus.PLAYLIST_NAME) {
       int room = 80 - playlistDraft.length();
-      if (room > 0) {
-        String ins = text.length() > room ? text.substring(0, room) : text;
-        int c = Math.max(0, Math.min(playlistDraft.length(), playlistCaret));
-        playlistDraft = playlistDraft.substring(0, c) + ins + playlistDraft.substring(c);
-        playlistCaret = c + ins.length();
+      if (text.length() <= room) {
+        int c = alignCaret(playlistDraft, playlistCaret);
+        playlistDraft = playlistDraft.substring(0, c) + text + playlistDraft.substring(c);
+        playlistCaret = c + text.length();
       }
     } else {
       int room = 200 - searchDraft.length();
-      if (room > 0) {
-        String ins = text.length() > room ? text.substring(0, room) : text;
-        int c = Math.max(0, Math.min(searchDraft.length(), searchCaret));
-        searchDraft = searchDraft.substring(0, c) + ins + searchDraft.substring(c);
-        searchCaret = c + ins.length();
+      if (text.length() <= room) {
+        int c = alignCaret(searchDraft, searchCaret);
+        searchDraft = searchDraft.substring(0, c) + text + searchDraft.substring(c);
+        searchCaret = c + text.length();
       }
     }
     return true;
+  }
+
+  private static int alignCaret(String text, int caret) {
+    int c = Math.max(0, Math.min(text.length(), caret));
+    if (c > 0 && c < text.length()
+        && Character.isLowSurrogate(text.charAt(c))
+        && Character.isHighSurrogate(text.charAt(c - 1))) {
+      c--;
+    }
+    return c;
+  }
+
+  private static String sanitizePaste(String raw) {
+    if (raw == null || raw.isEmpty()) return "";
+    StringBuilder sb = new StringBuilder(raw.length());
+    for (int i = 0; i < raw.length(); ) {
+      int cp = raw.codePointAt(i);
+      int step = Character.charCount(cp);
+      if (Character.isValidCodePoint(cp)
+          && !(cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE)
+          && !Character.isISOControl(cp)) {
+        sb.appendCodePoint(cp);
+      }
+      i += step;
+    }
+    return sb.toString();
+  }
+
+  private static String truncateUtf16(String text, int maxChars) {
+    if (maxChars <= 0 || text.isEmpty()) return "";
+    if (text.length() <= maxChars) return text;
+    int end = maxChars;
+    if (end > 0 && Character.isHighSurrogate(text.charAt(end - 1))
+        && end < text.length() && Character.isLowSurrogate(text.charAt(end))) {
+      end--;
+    }
+    return text.substring(0, end);
   }
 
   private void applySeekAt(float x) {

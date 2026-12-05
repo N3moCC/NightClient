@@ -2,9 +2,15 @@ package dev.nightclient.platform;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureManager;
@@ -40,10 +46,37 @@ public final class CosmeticsBridge {
 
     private CosmeticsBridge(){}
 
+    private static boolean hasValidSkin(Snapshot s){
+        return s.skinPixels!=null && s.skinW>0 && s.skinH>0 && (long)s.skinW*s.skinH<=s.skinPixels.length;
+    }
+
+    private static boolean hasValidCape(Snapshot s){
+        return !s.capeSuppressed && s.capeOverride && s.capePixels!=null && s.capeW>0 && s.capeH>0 && (long)s.capeW*s.capeH<=s.capePixels.length;
+    }
+
     public static void update(int[] skinPixels,int skinW,int skinH,int skinRev,boolean capeOverride,
                               boolean capeSuppressed,int[] capePixels,int capeW,int capeH,int capeRev,
                               Boolean slimOverride){
-        current=new Snapshot(skinPixels,skinW,skinH,skinRev,capeOverride,capeSuppressed,capePixels,capeW,capeH,capeRev,slimOverride);
+        Snapshot next=new Snapshot(skinPixels,skinW,skinH,skinRev,capeOverride,capeSuppressed,capePixels,capeW,capeH,capeRev,slimOverride);
+        current=next;
+        reconcileReleasedTextures(next);
+    }
+
+    private static void reconcileReleasedTextures(Snapshot s){
+        if(hasValidSkin(s) && hasValidCape(s))return;
+        if(RenderSystem.isOnRenderThread()){
+            releaseUnusedTextures();
+        }else{
+            Minecraft mc=Minecraft.getInstance();
+            if(mc!=null)mc.execute(CosmeticsBridge::releaseUnusedTextures);
+        }
+    }
+
+    private static void releaseUnusedTextures(){
+        if(!RenderSystem.isOnRenderThread())return;
+        Snapshot s=current;
+        if(uploadedSkin!=null && !hasValidSkin(s))releaseSkin();
+        if(uploadedCape!=null && !hasValidCape(s))releaseCape();
     }
 
     public static void suspend(boolean value){
@@ -57,16 +90,25 @@ public final class CosmeticsBridge {
         return mc!=null && entity!=null && entity==mc.player;
     }
 
-    public static boolean capeSuppressed(){return current.capeSuppressed;}
+    public static boolean capeSuppressed(){
+        Snapshot s=current;
+        if(RenderSystem.isOnRenderThread() && uploadedCape!=null && !hasValidCape(s))releaseCape();
+        return s.capeSuppressed;
+    }
 
-    public static boolean capeOverridden(){return current.capeOverride;}
+    public static boolean capeOverridden(){
+        Snapshot s=current;
+        if(RenderSystem.isOnRenderThread() && uploadedCape!=null && !hasValidCape(s))releaseCape();
+        return s.capeOverride;
+    }
 
     public static Boolean slimOverride(){return current.slimOverride;}
 
     public static @@COSMETICS_IDENTIFIER@@ skinTexture(){
+        if(!RenderSystem.isOnRenderThread())return null;
         Snapshot s=current;
-        if(s.skinPixels==null || s.skinW<=0 || s.skinH<=0 || (long)s.skinW*s.skinH>s.skinPixels.length){
-            if(uploadedSkin!=null && RenderSystem.isOnRenderThread())releaseSkin();
+        if(!hasValidSkin(s)){
+            if(uploadedSkin!=null)releaseSkin();
             return null;
         }
         @@COSMETICS_IDENTIFIER@@ id=skinResource();
@@ -75,7 +117,6 @@ public final class CosmeticsBridge {
             TextureManager manager=mc==null?null:mc.getTextureManager();
             if(manager!=null && manager.getTexture(id)==uploadedSkin)return id;
         }
-        if(!RenderSystem.isOnRenderThread())return null;
         DynamicTexture next=uploadTexture(id,s.skinPixels,s.skinW,s.skinH,"nightclient:cosmetics/skin");
         if(next==null)return null;
         uploadedSkin=next;
@@ -84,9 +125,10 @@ public final class CosmeticsBridge {
     }
 
     public static @@COSMETICS_IDENTIFIER@@ capeTexture(){
+        if(!RenderSystem.isOnRenderThread())return null;
         Snapshot s=current;
-        if(s.capeSuppressed || !s.capeOverride || s.capePixels==null || s.capeW<=0 || s.capeH<=0 || (long)s.capeW*s.capeH>s.capePixels.length){
-            if(uploadedCape!=null && RenderSystem.isOnRenderThread())releaseCape();
+        if(!hasValidCape(s)){
+            if(uploadedCape!=null)releaseCape();
             return null;
         }
         @@COSMETICS_IDENTIFIER@@ id=capeResource();
@@ -95,7 +137,6 @@ public final class CosmeticsBridge {
             TextureManager manager=mc==null?null:mc.getTextureManager();
             if(manager!=null && manager.getTexture(id)==uploadedCape)return id;
         }
-        if(!RenderSystem.isOnRenderThread())return null;
         DynamicTexture next=uploadTexture(id,s.capePixels,s.capeW,s.capeH,"nightclient:cosmetics/cape");
         if(next==null)return null;
         uploadedCape=next;
@@ -187,7 +228,7 @@ public final class CosmeticsBridge {
             dev.nightclient.i18n.I18n.text(lang,"filePicker.audio")+" (*.mp3, *.wav)");
     }
 
-    private static String openNativeFileDialog(String safeTitle,String[] patterns,String filterDesc){
+    static String openNativeFileDialog(String safeTitle,String[] patterns,String filterDesc){
         try{
             Class<?> tinyfd=Class.forName("org.lwjgl.util.tinyfd.TinyFileDialogs");
             Class<?> pointerBuffer=Class.forName("org.lwjgl.PointerBuffer");
@@ -219,6 +260,8 @@ public final class CosmeticsBridge {
             }
             if(invoked)return picked==null?"":picked.toString().trim();
         }catch(Throwable ignored){}
+        String sdlPicked=openSdlFileDialog(safeTitle,patterns,filterDesc);
+        if(sdlPicked!=null)return sdlPicked;
         String os=System.getProperty("os.name","").toLowerCase(Locale.ROOT);
         if(!os.contains("mac")){
             try{
@@ -236,6 +279,223 @@ public final class CosmeticsBridge {
             }catch(Throwable ignored){}
         }
         return "__NO_PICKER__";
+    }
+
+    private static String openSdlFileDialog(final String safeTitle,final String[] patterns,final String filterDesc){
+        if(RenderSystem.isOnRenderThread())return null;
+        final Minecraft mc=Minecraft.getInstance();
+        if(mc==null || !mc.isRunning())return null;
+        try{
+            final Class<?> sdlDialog=Class.forName("org.lwjgl.sdl.SDLDialog");
+            final Class<?> sdlProps=Class.forName("org.lwjgl.sdl.SDLProperties");
+            final Class<?> cbClass=Class.forName("org.lwjgl.sdl.SDL_DialogFileCallback");
+            final Class<?> cbInterface=Class.forName("org.lwjgl.sdl.SDL_DialogFileCallbackI");
+            final Class<?> filterClass=Class.forName("org.lwjgl.sdl.SDL_DialogFileFilter");
+            final Class<?> filterBufClass=Class.forName("org.lwjgl.sdl.SDL_DialogFileFilter$Buffer");
+            final Class<?> memUtil=Class.forName("org.lwjgl.system.MemoryUtil");
+
+            final Method memUTF8Str=memUtil.getMethod("memUTF8",CharSequence.class);
+            final Method memUTF8Ptr=memUtil.getMethod("memUTF8",long.class);
+            final Method memGetAddress=memUtil.getMethod("memGetAddress",long.class);
+            final Method memFreeBuf=memUtil.getMethod("memFree",ByteBuffer.class);
+
+            final Method createProps=sdlProps.getMethod("SDL_CreateProperties");
+            final Method setStrProp=sdlProps.getMethod("SDL_SetStringProperty",int.class,CharSequence.class,CharSequence.class);
+            final Method setBoolProp=sdlProps.getMethod("SDL_SetBooleanProperty",int.class,CharSequence.class,boolean.class);
+            final Method setPtrProp=sdlProps.getMethod("SDL_SetPointerProperty",int.class,CharSequence.class,long.class);
+            final Method setNumProp=sdlProps.getMethod("SDL_SetNumberProperty",int.class,CharSequence.class,long.class);
+            final Method destroyProps=sdlProps.getMethod("SDL_DestroyProperties",int.class);
+            final Method showWithProps=sdlDialog.getMethod("SDL_ShowFileDialogWithProperties",int.class,cbInterface,long.class,int.class);
+            final int openFileType=sdlDialog.getField("SDL_FILEDIALOG_OPENFILE").getInt(null);
+
+            final CountDownLatch done=new CountDownLatch(1);
+            final AtomicReference<String> picked=new AtomicReference<String>(null);
+            final AtomicBoolean failed=new AtomicBoolean(false);
+            final AtomicBoolean dispatched=new AtomicBoolean(false);
+
+            Object proxy=Proxy.newProxyInstance(
+                cbInterface.getClassLoader(),
+                new Class<?>[]{cbInterface},
+                new InvocationHandler(){
+                    @Override
+                    public Object invoke(Object p,Method method,Object[] args) throws Throwable{
+                        String name=method.getName();
+                        if("invoke".equals(name) && args!=null && args.length==3){
+                            try{
+                                long filelist=((Number)args[1]).longValue();
+                                if(filelist==0L){
+                                    failed.set(true);
+                                }else{
+                                    long first=((Number)memGetAddress.invoke(null,filelist)).longValue();
+                                    if(first==0L){
+                                        picked.set("");
+                                    }else{
+                                        Object str=memUTF8Ptr.invoke(null,first);
+                                        picked.set(str==null?"":str.toString().trim());
+                                    }
+                                }
+                            }catch(Throwable ignored){
+                                failed.set(true);
+                            }finally{
+                                done.countDown();
+                            }
+                            return null;
+                        }
+                        if(method.isDefault()){
+                            return InvocationHandler.invokeDefault(p,method,args==null?new Object[0]:args);
+                        }
+                        if("equals".equals(name) && args!=null && args.length==1)return p==args[0];
+                        if("hashCode".equals(name))return System.identityHashCode(p);
+                        if("toString".equals(name))return "NightClientSDLDialogCallback";
+                        return null;
+                    }
+                });
+
+            final Object callback=cbClass.getMethod("create",cbInterface).invoke(null,proxy);
+            final Method callbackFree=cbClass.getMethod("free");
+
+            ByteBuffer nameBuf=null;
+            ByteBuffer patternBuf=null;
+            Object filterBuf=null;
+            long filterAddr=0L;
+            try{
+                String sdlPattern=sdlFilterPattern(patterns);
+                if(!sdlPattern.isEmpty()){
+                    String label=(filterDesc!=null && !filterDesc.trim().isEmpty())?filterDesc.trim():"Files";
+                    nameBuf=(ByteBuffer)memUTF8Str.invoke(null,label);
+                    patternBuf=(ByteBuffer)memUTF8Str.invoke(null,sdlPattern);
+                    filterBuf=filterClass.getMethod("calloc",int.class).invoke(null,1);
+                    filterBufClass.getMethod("name",ByteBuffer.class).invoke(filterBuf,nameBuf);
+                    filterBufClass.getMethod("pattern",ByteBuffer.class).invoke(filterBuf,patternBuf);
+                    filterAddr=((Number)filterBufClass.getMethod("address").invoke(filterBuf)).longValue();
+                }
+            }catch(Throwable allocFailure){
+                freeSdlNativeResources(callback,callbackFree,filterBuf,filterBufClass,nameBuf,patternBuf,memFreeBuf);
+                return null;
+            }
+
+            final ByteBuffer fNameBuf=nameBuf;
+            final ByteBuffer fPatternBuf=patternBuf;
+            final Object fFilterBuf=filterBuf;
+            final long fFilterAddr=filterAddr;
+
+            try{
+                mc.execute(new Runnable(){
+                    @Override
+                    public void run(){
+                        int props=0;
+                        try{
+                            props=((Number)createProps.invoke(null)).intValue();
+                            if(props==0){
+                                failed.set(true);
+                                done.countDown();
+                                return;
+                            }
+                            if(safeTitle!=null && !safeTitle.isEmpty()){
+                                setStrProp.invoke(null,props,"SDL.filedialog.title",safeTitle);
+                            }
+                            setBoolProp.invoke(null,props,"SDL.filedialog.many",Boolean.FALSE);
+                            Object win=mc.getWindow();
+                            if(win!=null){
+                                try{
+                                    long handle=((Number)win.getClass().getMethod("handle").invoke(win)).longValue();
+                                    if(handle!=0L){
+                                        setPtrProp.invoke(null,props,"SDL.filedialog.window",handle);
+                                    }
+                                }catch(Throwable ignored){}
+                            }
+                            if(fFilterAddr!=0L){
+                                setPtrProp.invoke(null,props,"SDL.filedialog.filters",fFilterAddr);
+                                setNumProp.invoke(null,props,"SDL.filedialog.nfilters",1L);
+                            }
+                            dispatched.set(true);
+                            showWithProps.invoke(null,openFileType,callback,0L,props);
+                        }catch(Throwable failure){
+                            dispatched.set(false);
+                            failed.set(true);
+                            done.countDown();
+                        }finally{
+                            if(props!=0){
+                                try{destroyProps.invoke(null,props);}catch(Throwable ignored){}
+                            }
+                        }
+                    }
+                });
+            }catch(Throwable submitFailure){
+                freeSdlNativeResources(callback,callbackFree,fFilterBuf,filterBufClass,fNameBuf,fPatternBuf,memFreeBuf);
+                return null;
+            }
+
+            boolean completed=false;
+            while(!completed){
+                try{
+                    if(done.await(250L,TimeUnit.MILLISECONDS)){
+                        completed=true;
+                    }else if(!mc.isRunning()){
+                        return "";
+                    }
+                }catch(InterruptedException interrupted){
+                    Thread.currentThread().interrupt();
+                    return "";
+                }
+            }
+
+            Runnable cleanup=new Runnable(){
+                @Override
+                public void run(){
+                    freeSdlNativeResources(callback,callbackFree,fFilterBuf,filterBufClass,fNameBuf,fPatternBuf,memFreeBuf);
+                }
+            };
+            if(dispatched.get() && mc.isRunning()){
+                try{mc.execute(cleanup);}catch(Throwable ignored){}
+            }else if(!dispatched.get()){
+                cleanup.run();
+            }
+
+            if(failed.get())return null;
+            return picked.get();
+        }catch(Throwable ignored){
+            return null;
+        }
+    }
+
+    private static void freeSdlNativeResources(Object callback,Method callbackFree,Object filterBuf,
+                                               Class<?> filterBufClass,ByteBuffer nameBuf,ByteBuffer patternBuf,
+                                               Method memFreeBuf){
+        if(callback!=null && callbackFree!=null){
+            try{callbackFree.invoke(callback);}catch(Throwable ignored){}
+        }
+        if(filterBuf!=null && filterBufClass!=null){
+            try{filterBufClass.getMethod("free").invoke(filterBuf);}catch(Throwable ignored){}
+        }
+        if(nameBuf!=null && memFreeBuf!=null){
+            try{memFreeBuf.invoke(null,nameBuf);}catch(Throwable ignored){}
+        }
+        if(patternBuf!=null && memFreeBuf!=null){
+            try{memFreeBuf.invoke(null,patternBuf);}catch(Throwable ignored){}
+        }
+    }
+
+    private static String sdlFilterPattern(String[] patterns){
+        if(patterns==null || patterns.length==0)return "";
+        StringBuilder sb=new StringBuilder();
+        for(String raw:patterns){
+            if(raw==null)continue;
+            String ext=raw.trim();
+            while(ext.startsWith("*") || ext.startsWith("."))ext=ext.substring(1);
+            StringBuilder clean=new StringBuilder();
+            for(int i=0;i<ext.length();i++){
+                char c=ext.charAt(i);
+                if((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-' || c=='_' || c=='.'){
+                    clean.append(c);
+                }
+            }
+            if(clean.length()>0){
+                if(sb.length()>0)sb.append(';');
+                sb.append(clean);
+            }
+        }
+        return sb.toString();
     }
 
     private static String sanitizeTitle(String title,String fallback){

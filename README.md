@@ -48,7 +48,7 @@
 | **Zero Dependencies** | Only **Fabric Loader** (`>= 0.19.5`) is required — **Fabric API is not needed**. |
 | **Optional Rust JNI Engine** | `nightclient-native` accelerates entity/hologram batching, async PBO texture uploads, packet compression, and native SoundCloud HLS audio decoding. Works **with or without the launcher**, and degrades cleanly to pure Java. |
 | **Cross-Platform Rust Launcher** | Native Iced 0.14 launcher (Linux, Windows, macOS) with Modrinth browser, 5 mod loaders, Discord Rich Presence, auto-updated universal JAR, and built-in self-updater with Markdown changelog. |
-| **Server Feature Control (`LiteAPI`)** | Native zero-Fabric-API `liteapi:feature-control` support across all 13 versions (`79` granular feature IDs). Restricted features are disabled and completely hidden in-game without mutating configs. |
+| **Server Feature Control (`LiteAPI`)** | Native zero-Fabric-API `liteapi:feature-control` support across all 13 versions (`81` granular feature IDs). Restricted features are disabled and completely hidden in-game without mutating configs. |
 | **Bilingual UI, Profiles & `.nc` Themes** | Instant **English / Русский** toggle, Dark / Light / Custom palettes, live drag-and-drop HUD editor, instant search, config profiles, and declarative `.nc` themes. |
 
 ---
@@ -64,8 +64,8 @@ NightClient organizes its client-side visuals, camera tools, atmosphere shaders,
 | :--- | :--- |
 | **Saturation** | Adjust overall scene color intensity. |
 | **Hit Color** | Customize entity damage flash tint. |
-| **No Render** | Hide overlays, hurt camera shake, totem animation, pumpkin, freeze, portal, nausea, vignette, boss bar, water/lava overlays & fog, and weather. |
-| **Low Fire** | Lower or completely hide the first-person fire overlay. |
+| **No Render** | Hide overlays, lower or hide first-person fire, hurt camera shake, totem animation, pumpkin, freeze, portal, nausea, vignette, boss bar, water/lava overlays & fog, and weather. |
+| **FullBright** | Full brightness in darkness with adjustable strength. |
 | **Enchant Glint** | Customize enchantment glint color, preset/chroma mode, intensity (`0` to hide), and scroll speed. |
 | **Wavy Capes** | Realistic 2D cloth physics, wind gusts, underwater buoyancy, and sculpted folds for player capes. |
 | **Motion Blur** | Directional camera-motion blur with adjustable strength and sample quality (`8` / `12` / `16` taps). |
@@ -91,7 +91,7 @@ NightClient organizes its client-side visuals, camera tools, atmosphere shaders,
 </details>
 
 <details>
-<summary><strong>Atmosphere &amp; World (11 modules)</strong></summary>
+<summary><strong>Atmosphere &amp; World (9 modules)</strong></summary>
 
 | Module | Description |
 | :--- | :--- |
@@ -99,21 +99,20 @@ NightClient organizes its client-side visuals, camera tools, atmosphere shaders,
 | **Custom Sky** | Procedural vector skybox, planets, stars, clouds/nebula, and client-side time changer. |
 | **World Map** | Fullscreen map with disk region cache, relief shading, zoom, radar layers, and waypoint management. |
 | **Waypoints** | 3D spatial markers with glass badges, death points, `/way` commands, and clickable chat coordinates. |
-| **Player Health** | In-world health bars above players with golden absorption hearts and enchanted apple indicator. |
-| **Totem Counter** | Enemy totem pop counter displayed under nametags. |
-| **Player Ping** | Player latency badges above nametags and in the Tab list. |
+| **Nametags** | Unified player nametag overlays: HP bars/hearts (with absorption & enchanted apple indicator), enemy totem pop counter, latency in-world & Tab, own nametag, and drag-and-drop element layout. |
+| **Target ESP** | 3D combat target highlight & animated effects around the active target. |
 | **Damage Indicator** | Floating combat damage & critical hit numbers. |
-| **Explosion Ring** | Danger radius rings for TNT, End Crystals, and Respawn Anchors with fuse countdown & armor-aware lethal zone. |
 | **Hitboxes & Block Overlay** | Clean entity hitbox outlines and smooth hovered-block highlight (outline, fill, corner brackets). |
 | **Item Physics** | Realistic client-side physics for dropped items on the ground. |
 
 </details>
 
 <details>
-<summary><strong>Player &amp; Utilities (10 modules)</strong></summary>
+<summary><strong>Player &amp; Utilities (11 modules)</strong></summary>
 
 | Module | Description |
 | :--- | :--- |
+| **Instant Replay** | Zero-overhead GPU ring-buffer clip recorder (NVENC / VA-API / Media Foundation / VideoToolbox, HEVC & H.264, game-only audio, RAM or disk ring, hotkey save to MP4; Full build only). |
 | **Account Switcher** | Switch offline nicknames and restore your original launcher session (Modern 3D & Classic layouts, quick reconnect). |
 | **Discord RPC** | Zero-dependency cross-platform Discord Rich Presence (Windows, Linux/Flatpak/Snap, macOS) showing game state, optional server address, live SoundCloud track, session timer, and GitHub/Discord buttons. |
 | **Protect** | Mask your nickname, saved accounts, and typed passwords for streams and screenshots. |
@@ -123,7 +122,7 @@ NightClient organizes its client-side visuals, camera tools, atmosphere shaders,
 | **TapeMouse** | Continuous hold or tick-timed clicker with Alt+Tab background mode and `/tapemouse` commands. |
 | **Sound Control** | Per-block sound filter, custom TNT `.mp3`/`.wav` audio, PvP volume mixer, and chat mention alerts. |
 | **Effect Alert** | Audio and HUD alerts before selected potion effects expire. |
-| **Tweaks** | `MainLeftFix`, `CommandFix`, `CursorFix`, adjustable `Full Bright`, own nametag in F5, and invisible-armor nametags/hitboxes. |
+| **Tweaks** | `MainLeftFix`, `CommandFix`, `CursorFix`, own nametag in F5, and invisible-armor nametags/hitboxes. |
 
 </details>
 
@@ -159,7 +158,7 @@ NightClient organizes its client-side visuals, camera tools, atmosphere shaders,
 ### Option B — Standalone Fabric Mod *(No Launcher Required)*
 
 1. Install **Fabric Loader** (`>= 0.19.5`) for any supported release (`1.21.4` – `26.3`). **Fabric API is not required.**
-2. Download `NightClient-<version>.jar` (full build with bundled cross-platform natives) or `NightClient-<version>-modrinth.jar` (pure-Java Modrinth build without natives, Mojang capes, offline account switching, or SoundCloud player) from [GitHub Releases](https://github.com/N3moCC/NightClient/releases) and place it in `.minecraft/mods/`.
+2. Download `NightClient-<version>.jar` (full build with bundled cross-platform natives) or `NightClient-<version>-modrinth.jar` (pure-Java Modrinth build without natives, Instant Replay, Mojang capes, offline account switching, or SoundCloud player) from [GitHub Releases](https://github.com/N3moCC/NightClient/releases) and place it in `.minecraft/mods/`.
 3. Launch Minecraft with the matching Java runtime:
 
 | Minecraft Versions | Required Java | Graphics Backend |

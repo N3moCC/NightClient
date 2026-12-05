@@ -182,8 +182,7 @@ class HudFrameSnapshotTest {
       runtime.settings().armor.enabled = false;
       runtime.settings().food.enabled = false;
       runtime.settings().minimap.enabled = false;
-      runtime.settings().playerHealth.enabled = false;
-      runtime.settings().playerPing.enabled = false;
+      runtime.settings().nametags.enabled = false;
       runtime.settings().safeCtLeave.enabled = false;
       runtime.settings().menu.animationSpeed = 1000000f;
       runtime.changed();
@@ -284,6 +283,11 @@ class HudFrameSnapshotTest {
     try {
       allPanels(runtime.settings());
       runtime.settings().optimization.enabled = true;
+      runtime.settings().ping.enabled = true;
+      runtime.settings().fps.enabled = true;
+      runtime.settings().keystrokes.enabled = true;
+      runtime.settings().coordinates.enabled = true;
+      runtime.settings().scoreboard.enabled = true;
       runtime.changed();
       runtime.prepareHudFrame(.5f, 640, 400);
       assertTrue(runtime.shouldRenderHud());
@@ -293,9 +297,25 @@ class HudFrameSnapshotTest {
       assertEquals(1, platform.keystrokes, "keystrokes");
       assertEquals(1, platform.coordinates, "coordinates");
       assertEquals(1, platform.scoreboard, "scoreboard");
-      assertEquals(1, platform.localPlayer, "localPlayer");
+      assertEquals(0, platform.localPlayer, "localPlayer");
       assertEquals(1, platform.ping, "ping");
-      assertEquals(1, platform.gameVersion, "gameVersion");
+      assertEquals(0, platform.gameVersion, "gameVersion");
+
+      Path skin = directory.resolve("nightclient/skin.nc");
+      Files.createDirectories(skin.getParent());
+      Files.write(skin, "theme { accent = #ff7788 }".getBytes(StandardCharsets.UTF_8));
+      runtime.settings().skin.enabled = true;
+      runtime.reloadSkin();
+      runtime.prepareHudFrame(.5f, 640, 400);
+      platform.reset();
+      runtime.renderHud(metricsCanvas(), 640, 400, .5f);
+      assertEquals(1, platform.networkInfo, "custom networkInfo");
+      assertEquals(1, platform.keystrokes, "custom keystrokes");
+      assertEquals(1, platform.coordinates, "custom coordinates");
+      assertEquals(1, platform.scoreboard, "custom scoreboard");
+      assertEquals(1, platform.localPlayer, "custom localPlayer");
+      assertEquals(1, platform.ping, "custom ping");
+      assertEquals(1, platform.gameVersion, "custom gameVersion");
     } finally {
       runtime.shutdown();
     }

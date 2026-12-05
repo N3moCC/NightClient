@@ -142,8 +142,11 @@ class WaypointCommandsTest {
       s.skin.enabled = false;
       s.armor.enabled = false;
       s.minimap.enabled = false;
-      s.playerHealth.enabled = true;
-      s.playerHealth.style = "pill";
+      s.nametags.enabled = true;
+      s.nametags.showHealth = true;
+      s.nametags.showTotems = false;
+      s.nametags.showPing = false;
+      s.nametags.healthStyle = "pill";
       runtime.changed();
 
       final List<Float> barWidths = new ArrayList<Float>();

@@ -4,8 +4,11 @@ use crate::manifest::{
 use nl_net::{DownloadItem, ExpectedHash, NetClient, NetError};
 use nl_platform::{LauncherPaths, write_json_atomic};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
@@ -72,6 +75,8 @@ pub enum LauncherUpdateError {
     Io(#[from] std::io::Error),
     #[error("no downloadable binary for this platform in release {tag}")]
     MissingPlatformAsset { tag: String },
+    #[error("missing SHA-256 checksum for release {tag}; download manually from GitHub")]
+    MissingChecksum { tag: String },
     #[error("cannot write update next to executable ({path}); download manually from GitHub")]
     NotWritable { path: String },
 }
@@ -83,45 +88,76 @@ pub async fn fetch_github_releases_bundle(
     current_launcher_version: &str,
     cancel: &CancellationToken,
 ) -> GitHubReleaseBundle {
-    match net
-        .fetch_json_cached::<Vec<GitHubRelease>>(
-            GITHUB_RELEASES_API,
-            &paths.http_cache_dir(),
-            cancel,
+    let offline_fallback = || {
+        let manifest = nl_platform::read_json_with_backup::<NightClientManifest>(
+            &paths.nightclient_manifest_cache(),
         )
-        .await
-    {
+        .unwrap_or_else(default_embedded_manifest);
+        GitHubReleaseBundle {
+            manifest,
+            launcher_update: None,
+            fetched_online: false,
+        }
+    };
+
+    match fetch_releases_online(net, GITHUB_RELEASES_API, &paths.http_cache_dir(), cancel).await {
         Ok(releases) if !releases.is_empty() => {
             let mut checksums_by_tag: HashMap<String, HashMap<String, String>> = HashMap::new();
             let stable_rel = select_release(&releases, NightClientChannel::Stable);
             let beta_rel = select_release(&releases, NightClientChannel::Beta);
+            let stable_mod_rel = select_mod_release(&releases, NightClientChannel::Stable);
+            let beta_mod_rel = select_mod_release(&releases, NightClientChannel::Beta);
 
             let mut tags_to_hash: Vec<&GitHubRelease> = Vec::new();
-            if let Some(r) = stable_rel {
-                tags_to_hash.push(r);
-            }
-            if let Some(r) = beta_rel
-                && tags_to_hash.iter().all(|x| x.tag_name != r.tag_name)
+            for rel in [stable_rel, beta_rel, stable_mod_rel, beta_mod_rel]
+                .into_iter()
+                .flatten()
             {
-                tags_to_hash.push(r);
+                if tags_to_hash.iter().all(|x| x.tag_name != rel.tag_name) {
+                    tags_to_hash.push(rel);
+                }
             }
 
             for rel in tags_to_hash {
+                if cancel.is_cancelled() {
+                    return offline_fallback();
+                }
                 if let Some(sums_asset) = rel
                     .assets
                     .iter()
                     .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
-                    && let Ok(bytes) = net
-                        .fetch_bytes(&sums_asset.browser_download_url, cancel)
-                        .await
-                    && let Ok(text) = std::str::from_utf8(&bytes)
+                    && let Some(parsed) = fetch_sha256sums_with_cache(
+                        net,
+                        &sums_asset.browser_download_url,
+                        &paths.http_cache_dir(),
+                        cancel,
+                    )
+                    .await
                 {
-                    checksums_by_tag.insert(rel.tag_name.clone(), parse_sha256sums(text));
+                    checksums_by_tag.insert(rel.tag_name.clone(), parsed);
                 }
             }
 
-            let manifest = build_manifest_from_releases(&releases, &checksums_by_tag);
-            let _ = write_json_atomic(&paths.nightclient_manifest_cache(), &manifest);
+            if cancel.is_cancelled() {
+                return offline_fallback();
+            }
+
+            let existing_manifest = nl_platform::read_json_with_backup::<NightClientManifest>(
+                &paths.nightclient_manifest_cache(),
+            );
+            let mut manifest = build_manifest_from_releases(&releases, &checksums_by_tag);
+            let has_mod_release = manifest
+                .channels
+                .values()
+                .any(|r| !r.jar_url.trim().is_empty());
+            if has_mod_release {
+                if let Some(ref prev) = existing_manifest {
+                    preserve_cached_checksums(&mut manifest, prev);
+                }
+                let _ = write_json_atomic(&paths.nightclient_manifest_cache(), &manifest);
+            } else if let Some(prev) = existing_manifest {
+                manifest = prev;
+            }
 
             let active_rel = select_release(&releases, channel).or(stable_rel).or(beta_rel);
             let launcher_update = active_rel.map(|rel| {
@@ -135,18 +171,160 @@ pub async fn fetch_github_releases_bundle(
                 fetched_online: true,
             }
         }
-        _ => {
-            let manifest = nl_platform::read_json_with_backup::<NightClientManifest>(
-                &paths.nightclient_manifest_cache(),
-            )
-            .unwrap_or_else(default_embedded_manifest);
-            GitHubReleaseBundle {
-                manifest,
-                launcher_update: None,
-                fetched_online: false,
+        _ => offline_fallback(),
+    }
+}
+
+async fn fetch_releases_online(
+    net: &NetClient,
+    url: &str,
+    cache_dir: &Path,
+    cancel: &CancellationToken,
+) -> Result<Vec<GitHubRelease>, NetError> {
+    if cancel.is_cancelled() {
+        return Err(NetError::Cancelled);
+    }
+
+    let key = short_sha256(url.as_bytes());
+    let body_path = cache_dir.join(format!("{key}.json"));
+    let etag_path = cache_dir.join(format!("{key}.etag"));
+
+    let cached_value = std::fs::read(&body_path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Vec<GitHubRelease>>(&raw).ok());
+    let existing_etag = if cached_value.is_some() {
+        std::fs::read_to_string(&etag_path)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        if etag_path.exists() {
+            let _ = std::fs::remove_file(&etag_path);
+        }
+        None
+    };
+
+    let mut req = net.inner().get(url);
+    if let Some(etag) = existing_etag.as_deref() {
+        req = req.header("If-None-Match", etag);
+    }
+
+    let send_res = tokio::select! {
+        _ = cancel.cancelled() => return Err(NetError::Cancelled),
+        r = req.send() => r,
+    };
+
+    let resp = send_res?;
+    let status = resp.status();
+    if status.as_u16() == 304 {
+        if let Some(parsed) = cached_value {
+            return Ok(parsed);
+        }
+        let _ = std::fs::remove_file(&etag_path);
+        let bytes = net.fetch_bytes(url, cancel).await?;
+        let parsed: Vec<GitHubRelease> = serde_json::from_slice(&bytes)?;
+        let _ = std::fs::create_dir_all(cache_dir);
+        let _ = nl_platform::atomic_write(&body_path, &bytes);
+        return Ok(parsed);
+    }
+
+    if !status.is_success() {
+        return Err(NetError::HttpStatus {
+            status: status.as_u16(),
+            url: url.to_string(),
+        });
+    }
+
+    let new_etag = resp
+        .headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let bytes = tokio::select! {
+        _ = cancel.cancelled() => return Err(NetError::Cancelled),
+        b = resp.bytes() => b?,
+    };
+    let parsed: Vec<GitHubRelease> = serde_json::from_slice(&bytes)?;
+
+    let _ = std::fs::create_dir_all(cache_dir);
+    if nl_platform::atomic_write(&body_path, &bytes).is_ok() {
+        if let Some(etag) = new_etag {
+            let _ = nl_platform::atomic_write(&etag_path, etag.as_bytes());
+        } else if etag_path.exists() {
+            let _ = std::fs::remove_file(&etag_path);
+        }
+    } else if etag_path.exists() {
+        let _ = std::fs::remove_file(&etag_path);
+    }
+
+    Ok(parsed)
+}
+
+async fn fetch_sha256sums_with_cache(
+    net: &NetClient,
+    url: &str,
+    cache_dir: &Path,
+    cancel: &CancellationToken,
+) -> Option<HashMap<String, String>> {
+    let key = short_sha256(url.as_bytes());
+    let cache_path = cache_dir.join(format!("{key}.sha256sums"));
+
+    match net.fetch_bytes(url, cancel).await {
+        Ok(bytes) => {
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                let parsed = parse_sha256sums(text);
+                if !parsed.is_empty() {
+                    let _ = std::fs::create_dir_all(cache_dir);
+                    let _ = nl_platform::atomic_write(&cache_path, &bytes);
+                    return Some(parsed);
+                }
             }
         }
+        Err(NetError::Cancelled) => return None,
+        Err(err) => {
+            tracing::warn!("Failed to fetch SHA256SUMS.txt from {url}: {err}");
+        }
     }
+
+    if cancel.is_cancelled() {
+        return None;
+    }
+    let cached = std::fs::read_to_string(&cache_path).ok()?;
+    let parsed = parse_sha256sums(&cached);
+    (!parsed.is_empty()).then_some(parsed)
+}
+
+fn preserve_cached_checksums(
+    manifest: &mut NightClientManifest,
+    previous: &NightClientManifest,
+) {
+    for (channel, rel) in &mut manifest.channels {
+        if rel.sha256.is_some() {
+            continue;
+        }
+        let preserved = previous
+            .channels
+            .get(channel)
+            .filter(|prev| prev.version == rel.version && prev.jar_url == rel.jar_url)
+            .and_then(|prev| prev.sha256.as_ref())
+            .or_else(|| {
+                previous
+                    .channels
+                    .values()
+                    .find(|prev| prev.version == rel.version && prev.jar_url == rel.jar_url)
+                    .and_then(|prev| prev.sha256.as_ref())
+            });
+        if let Some(hash) = preserved {
+            rel.sha256 = Some(hash.clone());
+        }
+    }
+}
+
+fn short_sha256(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    hex::encode(&digest[..12])
 }
 
 pub fn select_release(
@@ -159,6 +337,18 @@ pub fn select_release(
     }
 }
 
+fn select_mod_release(
+    releases: &[GitHubRelease],
+    channel: NightClientChannel,
+) -> Option<&GitHubRelease> {
+    releases.iter().find(|r| {
+        !r.draft
+            && (channel == NightClientChannel::Beta || !r.prerelease)
+            && pick_mod_jar_asset(&r.assets)
+                .is_some_and(|a| !a.browser_download_url.trim().is_empty())
+    })
+}
+
 pub fn build_manifest_from_releases(
     releases: &[GitHubRelease],
     checksums_by_tag: &HashMap<String, HashMap<String, String>>,
@@ -167,7 +357,7 @@ pub fn build_manifest_from_releases(
     let template = base.release(NightClientChannel::Stable).cloned();
     let mut channels: BTreeMap<String, NightClientRelease> = BTreeMap::new();
 
-    if let Some(rel) = select_release(releases, NightClientChannel::Stable)
+    if let Some(rel) = select_mod_release(releases, NightClientChannel::Stable)
         && let Some(entry) = release_to_mod_entry(
             rel,
             checksums_by_tag.get(&rel.tag_name),
@@ -177,7 +367,7 @@ pub fn build_manifest_from_releases(
         channels.insert("stable".to_string(), entry);
     }
 
-    if let Some(rel) = select_release(releases, NightClientChannel::Beta)
+    if let Some(rel) = select_mod_release(releases, NightClientChannel::Beta)
         && let Some(entry) = release_to_mod_entry(
             rel,
             checksums_by_tag.get(&rel.tag_name),
@@ -203,21 +393,34 @@ pub fn build_manifest_from_releases(
     }
 }
 
+fn lookup_checksum(
+    checksums: Option<&HashMap<String, String>>,
+    asset_name: &str,
+) -> Option<String> {
+    let map = checksums?;
+    map.get(asset_name)
+        .or_else(|| {
+            map.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(asset_name))
+                .map(|(_, v)| v)
+        })
+        .cloned()
+}
+
 fn release_to_mod_entry(
     rel: &GitHubRelease,
     checksums: Option<&HashMap<String, String>>,
     template: Option<&NightClientRelease>,
 ) -> Option<NightClientRelease> {
+    let asset = pick_mod_jar_asset(&rel.assets)?;
+    if asset.browser_download_url.trim().is_empty() {
+        return None;
+    }
+
     let version = strip_v_prefix(&rel.tag_name).to_string();
-    let jar_asset = pick_mod_jar_asset(&rel.assets);
-    let (jar_url, sha256, size) = match jar_asset {
-        Some(asset) => (
-            asset.browser_download_url.clone(),
-            checksums.and_then(|m| m.get(&asset.name).cloned()),
-            (asset.size > 0).then_some(asset.size),
-        ),
-        None => (String::new(), None, None),
-    };
+    let jar_url = asset.browser_download_url.clone();
+    let sha256 = lookup_checksum(checksums, &asset.name);
+    let size = (asset.size > 0).then_some(asset.size);
 
     let default_mc = template
         .map(|t| t.supported_mc.clone())
@@ -337,7 +540,7 @@ pub fn build_launcher_update_info(
             Some(a.browser_download_url.clone()),
             Some(a.name.clone()),
             (a.size > 0).then_some(a.size),
-            checksums.and_then(|m| m.get(&a.name).cloned()),
+            lookup_checksum(checksums, &a.name),
         ),
         None => (None, None, None, None),
     };
@@ -397,41 +600,139 @@ pub fn strip_v_prefix(tag: &str) -> &str {
         .unwrap_or(trimmed)
 }
 
-pub fn version_gt(candidate: &str, current: &str) -> bool {
-    let parse_parts = |raw: &str| -> (Vec<u32>, Option<String>) {
-        let cleaned = strip_v_prefix(raw);
-        let (core, pre) = match cleaned.split_once('-') {
-            Some((c, p)) => (c, Some(p.trim().to_ascii_lowercase())),
-            None => (cleaned, None),
-        };
-        let nums: Vec<u32> = core
-            .split('.')
-            .filter_map(|p| p.parse::<u32>().ok())
-            .collect();
-        (nums, pre)
-    };
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PreIdent {
+    Numeric(String),
+    Alpha(String),
+}
 
-    let (ca, pa) = parse_parts(candidate);
-    let (cb, pb) = parse_parts(current);
-    if ca.is_empty() || cb.is_empty() {
-        return false;
-    }
-
-    let max_len = ca.len().max(cb.len());
-    for i in 0..max_len {
-        let a = ca.get(i).copied().unwrap_or(0);
-        let b = cb.get(i).copied().unwrap_or(0);
-        if a != b {
-            return a > b;
+impl Ord for PreIdent {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (PreIdent::Numeric(a), PreIdent::Numeric(b)) => {
+                a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+            }
+            (PreIdent::Numeric(_), PreIdent::Alpha(_)) => Ordering::Less,
+            (PreIdent::Alpha(_), PreIdent::Numeric(_)) => Ordering::Greater,
+            (PreIdent::Alpha(a), PreIdent::Alpha(b)) => a.cmp(b),
         }
     }
+}
 
-    match (pa, pb) {
-        (None, Some(_)) => true,
-        (Some(_), None) => false,
-        (Some(a), Some(b)) => a > b,
-        (None, None) => false,
+impl PartialOrd for PreIdent {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum ReleaseStage {
+    Pre(Vec<PreIdent>),
+    Final,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct SemVer {
+    core: Vec<u64>,
+    stage: ReleaseStage,
+}
+
+impl SemVer {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let cleaned = strip_v_prefix(raw);
+        let without_build = cleaned
+            .split_once('+')
+            .map_or(cleaned, |(ver, _)| ver)
+            .trim();
+        let (core_str, stage) = match without_build.split_once('-') {
+            Some((c, p)) => {
+                let pre = p.trim();
+                if pre.is_empty() {
+                    return None;
+                }
+                let idents = pre
+                    .split('.')
+                    .map(|ident| {
+                        if !ident.is_empty() && ident.bytes().all(|b| b.is_ascii_digit()) {
+                            PreIdent::Numeric(ident.trim_start_matches('0').to_string())
+                        } else {
+                            PreIdent::Alpha(ident.to_ascii_lowercase())
+                        }
+                    })
+                    .collect();
+                (c.trim(), ReleaseStage::Pre(idents))
+            }
+            None => (without_build, ReleaseStage::Final),
+        };
+
+        if core_str.is_empty() {
+            return None;
+        }
+        let mut core = Vec::new();
+        for part in core_str.split('.') {
+            let p = part.trim();
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            core.push(p.parse::<u64>().ok()?);
+        }
+        while core.last() == Some(&0) {
+            core.pop();
+        }
+        Some(Self { core, stage })
+    }
+}
+
+pub(crate) fn is_full_nightclient_variant(file_name: &str) -> bool {
+    let lower = file_name.to_ascii_lowercase();
+    !lower.contains("no-native")
+        && !lower.contains("nonative")
+        && !lower.contains("pure-java")
+        && !lower.contains("modrinth")
+        && !lower.contains("store")
+        && !lower.ends_with("-dev.jar")
+        && !lower.contains("-dev-")
+        && !lower.contains("-dev+")
+}
+
+pub(crate) fn extract_version_from_jar_filename(file_name: &str) -> Option<SemVer> {
+    let lower = file_name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".jar").unwrap_or(&lower);
+    let without_build = stem.split_once('+').map_or(stem, |(head, _)| head);
+
+    let mut trimmed = without_build;
+    while let Some(s) = trimmed
+        .strip_suffix("-no-native")
+        .or_else(|| trimmed.strip_suffix("-nonative"))
+        .or_else(|| trimmed.strip_suffix("-pure-java"))
+        .or_else(|| trimmed.strip_suffix("-modrinth"))
+        .or_else(|| trimmed.strip_suffix("-store"))
+        .or_else(|| trimmed.strip_suffix("-dev"))
+    {
+        trimmed = s;
+    }
+
+    let idx = trimmed.find("nightclient")?;
+    let mut candidate = trimmed[idx + "nightclient".len()..].trim_start_matches(['-', '_']);
+    while let Some(s) = candidate
+        .strip_prefix("store-")
+        .or_else(|| candidate.strip_prefix("dev-"))
+        .or_else(|| candidate.strip_prefix("modrinth-"))
+        .or_else(|| candidate.strip_prefix("pure-java-"))
+        .or_else(|| candidate.strip_prefix("no-native-"))
+        .or_else(|| candidate.strip_prefix("nonative-"))
+    {
+        candidate = s;
+    }
+
+    SemVer::parse(candidate)
+}
+
+pub fn version_gt(candidate: &str, current: &str) -> bool {
+    let (Some(va), Some(vb)) = (SemVer::parse(candidate), SemVer::parse(current)) else {
+        return false;
+    };
+    va > vb
 }
 
 pub async fn download_and_apply_launcher_update<F>(
@@ -449,6 +750,18 @@ where
         .filter(|s| !s.trim().is_empty())
     else {
         return Err(LauncherUpdateError::MissingPlatformAsset {
+            tag: update.tag_name.clone(),
+        });
+    };
+
+    let Some(expected_sha256) = update
+        .asset_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+    else {
+        return Err(LauncherUpdateError::MissingChecksum {
             tag: update.tag_name.clone(),
         });
     };
@@ -481,7 +794,7 @@ where
     let item = DownloadItem {
         urls: vec![url.to_string()],
         dest: staged.clone(),
-        expected_hash: update.asset_sha256.clone().map(ExpectedHash::Sha256),
+        expected_hash: Some(ExpectedHash::Sha256(expected_sha256)),
         expected_size: update.asset_size,
         label: update
             .asset_name
@@ -522,9 +835,44 @@ pub fn cleanup_stale_old_binary() {
     if let Ok(exe) = std::env::current_exe() {
         let backup = old_binary_path(&exe);
         if backup.is_file() {
-            let _ = std::fs::remove_file(backup);
+            let _ = remove_file_with_retry(&backup, 5, Duration::from_millis(50));
         }
     }
+}
+
+fn is_retryable_remove_error(err: &std::io::Error) -> bool {
+    let retryable = matches!(
+        err.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
+    );
+    #[cfg(windows)]
+    {
+        retryable || matches!(err.raw_os_error(), Some(5 | 32 | 33))
+    }
+    #[cfg(not(windows))]
+    {
+        retryable
+    }
+}
+
+fn remove_file_with_retry(path: &Path, max_retries: usize, delay: Duration) -> bool {
+    for attempt in 0..=max_retries {
+        match std::fs::remove_file(path) {
+            Ok(()) => return true,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(err) if attempt < max_retries && is_retryable_remove_error(&err) => {
+                std::thread::sleep(delay);
+            }
+            Err(err) => {
+                tracing::debug!(
+                    "Could not remove stale backup binary {}: {err}",
+                    path.display()
+                );
+                return false;
+            }
+        }
+    }
+    false
 }
 
 fn old_binary_path(exe: &Path) -> PathBuf {
@@ -635,7 +983,117 @@ mod tests {
         assert!(version_gt("1.0.0", "1.0.0-beta.1"));
         assert!(!version_gt("1.0.0-beta.1", "1.0.0"));
         assert!(version_gt("1.0.0-beta.2", "1.0.0-beta.1"));
+        assert!(version_gt("1.5.0-beta.10", "1.5.0-beta.2"));
+        assert!(!version_gt("1.5.0-beta.2", "1.5.0-beta.10"));
+        assert!(!version_gt("1.5.0-beta.9", "1.5.0-beta.10"));
+        assert!(version_gt("1.5.0-alpha.1", "1.5.0-alpha"));
+        assert!(version_gt("1.5.0-alpha.beta", "1.5.0-alpha.1"));
+        assert!(version_gt("1.5.1+build1", "1.5.0"));
+        assert!(!version_gt("1.5.0+build2", "1.5.0+build1"));
+        assert!(version_gt("1.5.0-beta.10+build1", "1.5.0-beta.2+build9"));
         assert!(!version_gt("0.1.0", "0.1.0"));
         assert!(!version_gt("0.0.9", "0.1.0"));
+    }
+
+    #[test]
+    fn skips_launcher_only_releases_without_mod_jar() {
+        let mut releases = sample_releases();
+        releases.insert(
+            0,
+            GitHubRelease {
+                tag_name: "v1.4.3".to_string(),
+                name: Some("Launcher Hotfix 1.4.3".to_string()),
+                body: Some("Launcher-only update".to_string()),
+                html_url: "https://github.com/N3moCC/NightClient/releases/tag/v1.4.3".to_string(),
+                draft: false,
+                prerelease: false,
+                published_at: Some("2026-11-26T12:00:00Z".to_string()),
+                assets: vec![GitHubAsset {
+                    name: "nightclient-launcher-linux-x64".to_string(),
+                    browser_download_url: "https://example.invalid/launcher-1.4.3".to_string(),
+                    size: 18_500_000,
+                }],
+            },
+        );
+
+        assert_eq!(
+            select_release(&releases, NightClientChannel::Stable).map(|r| r.tag_name.as_str()),
+            Some("v1.4.3")
+        );
+        assert!(release_to_mod_entry(&releases[0], None, None).is_none());
+
+        let manifest = build_manifest_from_releases(&releases, &HashMap::new());
+        let stable = manifest.release(NightClientChannel::Stable).unwrap();
+        assert_eq!(stable.version, "1.4.2");
+        assert_eq!(stable.jar_url, "https://example.invalid/stable.jar");
+    }
+
+    #[test]
+    fn preserves_cached_checksums_when_missing_in_new_manifest() {
+        let hash = "a".repeat(64);
+        let mut previous = default_embedded_manifest();
+        if let Some(rel) = previous.channels.get_mut("stable") {
+            rel.jar_url = "https://example.invalid/NightClient-1.5.0.jar".to_string();
+            rel.sha256 = Some(hash.clone());
+        }
+
+        let mut next = default_embedded_manifest();
+        if let Some(rel) = next.channels.get_mut("stable") {
+            rel.jar_url = "https://example.invalid/NightClient-1.5.0.jar".to_string();
+            rel.sha256 = None;
+        }
+
+        preserve_cached_checksums(&mut next, &previous);
+        assert_eq!(
+            next.release(NightClientChannel::Stable)
+                .and_then(|r| r.sha256.as_deref()),
+            Some(hash.as_str())
+        );
+    }
+
+    #[tokio::test]
+    async fn launcher_self_updater_rejects_missing_or_invalid_checksum() {
+        let net = NetClient::new(nl_net::NetConfig::default()).unwrap();
+        let cancel = CancellationToken::new();
+        let update = LauncherUpdateInfo {
+            current_version: "1.4.0".to_string(),
+            latest_version: "1.5.0".to_string(),
+            tag_name: "v1.5.0".to_string(),
+            title: "v1.5.0".to_string(),
+            changelog: String::new(),
+            published_at: String::new(),
+            html_url: GITHUB_RELEASES_PAGE.to_string(),
+            prerelease: false,
+            download_url: Some("https://example.invalid/nightclient-launcher".to_string()),
+            asset_name: Some("nightclient-launcher".to_string()),
+            asset_size: Some(1234),
+            asset_sha256: None,
+            is_update_available: true,
+        };
+
+        let err = download_and_apply_launcher_update(&net, &update, &cancel, |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            LauncherUpdateError::MissingChecksum { ref tag } if tag == "v1.5.0"
+        ));
+
+        let mut bad_hex = update;
+        bad_hex.asset_sha256 = Some("not-a-sha256".to_string());
+        let err = download_and_apply_launcher_update(&net, &bad_hex, &cancel, |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(err, LauncherUpdateError::MissingChecksum { .. }));
+    }
+
+    #[test]
+    fn remove_file_with_retry_cleans_up_existing_and_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join("nightclient-launcher.exe.old");
+        std::fs::write(&backup, b"old-binary").unwrap();
+        assert!(remove_file_with_retry(&backup, 2, Duration::from_millis(1)));
+        assert!(!backup.exists());
+        assert!(remove_file_with_retry(&backup, 2, Duration::from_millis(1)));
     }
 }

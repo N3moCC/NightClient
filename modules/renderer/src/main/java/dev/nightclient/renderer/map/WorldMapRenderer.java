@@ -164,13 +164,14 @@ public final class WorldMapRenderer {
 
     if (!FeaturePolicy.isBlocked("waypoints") && wm.showWaypoints && settings.waypoints != null && settings.waypoints.points != null) {
       String worldId = radar != null ? radar.worldId : (cache != null ? cache.identity().worldId() : "");
+      String normWorld = (worldId != null && !worldId.isEmpty()) ? Waypoint.normalizeWorld(worldId) : "";
       String dim = radar != null ? radar.dimension : (cache != null ? cache.identity().dimension() : "");
       for (int i = 0; i < settings.waypoints.points.size(); i++) {
         Waypoint wp = settings.waypoints.points.get(i);
         if (wp == null) continue;
         if (dim != null && !dim.isEmpty() && wp.dimension != null && !dim.equalsIgnoreCase(wp.dimension))
           continue;
-        if (worldId != null && !worldId.isEmpty() && !wp.matchesWorld(worldId)) continue;
+        if (!normWorld.isEmpty() && !wp.matchesNormalizedWorld(normWorld)) continue;
         float sx = (float) (halfW + (wp.x - state.centerX) * zoom);
         float sy = (float) (halfH + (wp.z - state.centerZ) * zoom);
         if (sx < -60 || sy < -40 || sx > width + 60 || sy > height + 40) continue;

@@ -107,7 +107,10 @@ public final class EffectAlertLogic {
         st.name = (pv.name == null || pv.name.isEmpty()) ? fallbackName(key) : pv.name;
         st.amplifier = pv.amplifier;
         st.color = (pv.color & 0xFFFFFF) | 0xFF000000;
-        st.expiredAtMs = 0L;
+        if (st.expiredAtMs != 0L) {
+          st.expiredAtMs = 0L;
+          st.warned = false;
+        }
 
         if (pv.durationSeconds < 0f) {
           st.lastRemaining = 9999f;
@@ -162,8 +165,8 @@ public final class EffectAlertLogic {
       }
 
       long age = nowMs - st.expiredAtMs;
-      if (age >= EXPIRE_BANNER_MS || !wantHud) {
-        if (age >= EXPIRE_BANNER_MS) it.remove();
+      if (!wantHud || age >= EXPIRE_BANNER_MS) {
+        it.remove();
       } else {
         float fade = age > EXPIRE_BANNER_MS - 500L
             ? Math.max(0f, (EXPIRE_BANNER_MS - age) / 500f)

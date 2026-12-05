@@ -24,8 +24,8 @@ public final class HudRenderer {
 
   private static final Comparator<Cooldown> BY_NAME = new Comparator<Cooldown>() {
     public int compare(Cooldown a, Cooldown b) {
-      String left = a == null || a.name == null ? "" : a.name;
-      String right = b == null || b.name == null ? "" : b.name;
+      String left = a == null ? "" : cleanCooldownName(a.name);
+      String right = b == null ? "" : cleanCooldownName(b.name);
       return left.compareToIgnoreCase(right);
     }
   };

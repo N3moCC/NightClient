@@ -61,16 +61,24 @@ public final class PlayerPreviewSkinReader {
                 @Override public void run() {
                     try {
                         Path bodyPath=texturePath(gameDir,"skins",skinId);
-                        Path capePath=texturePath(gameDir,"capes",capeId);
+                        Path capePath=texturePath(gameDir,"skins",capeId);
+                        if(capePath==null) capePath=texturePath(gameDir,"capes",capeId);
                         long bodyTime=stamp(bodyPath), capeTime=stamp(capePath);
                         if(cached!=null && skinId.equals(bodyKey) && capeId.equals(capeKey)
                                 && bodyTime==bodyStamp && capeTime==capeStamp && slimModel==slim) {
                             return;
                         }
                         int[] body=readBody(bodyPath);
-                        PlayerSkinData next=body==null
-                                ? DefaultSkins.forModel(slim)
-                                : new PlayerSkinData(body,readCape(capePath),slim);
+                        int[] capePixels=readCape(capePath);
+                        PlayerSkinData next;
+                        if(body==null) {
+                            PlayerSkinData fallback=DefaultSkins.forModel(slim);
+                            next=capePixels!=null
+                                    ? fallback.withCape(capePixels,PlayerSkin.CAPE_WIDTH,PlayerSkin.CAPE_HEIGHT)
+                                    : fallback;
+                        } else {
+                            next=new PlayerSkinData(body,capePixels,slim);
+                        }
                         bodyKey=skinId; capeKey=capeId; bodyStamp=bodyTime; capeStamp=capeTime; slimModel=slim;
                         cached=next;
                     } catch(Throwable ignored) {
@@ -151,9 +159,18 @@ public final class PlayerPreviewSkinReader {
         copy(image,out,0,16,0,16,16,16);
         copy(image,out,16,16,16,16,24,16);
         copy(image,out,40,16,40,16,16,16);
-        mirror(out,40,16,32,48,16,16);
-        mirror(out,0,16,16,48,16,16);
+        mirrorLimb(out,40,16,32,48);
+        mirrorLimb(out,0,16,16,48);
         return out;
+    }
+
+    private static void mirrorLimb(int[] out,int sx,int sy,int dx,int dy) {
+        mirror(out,sx+4,sy,dx+4,dy,4,4);
+        mirror(out,sx+8,sy,dx+8,dy,4,4);
+        mirror(out,sx,sy+4,dx+8,dy+4,4,12);
+        mirror(out,sx+4,sy+4,dx+4,dy+4,4,12);
+        mirror(out,sx+8,sy+4,dx,dy+4,4,12);
+        mirror(out,sx+12,sy+4,dx+12,dy+4,4,12);
     }
 
     private static void copy(BufferedImage image,int[] out,int sx,int sy,int dx,int dy,int w,int h) {

@@ -40,7 +40,7 @@ public final class NightVanillaAccountScreen extends Screen {
     private boolean statusIsError;
     private double scrollOffset;
     private long lastClickMs;
-    private int lastClickIndex = -1;
+    private String lastClickId;
 
     private EditBox searchBox;
     private EditBox nameBox;
@@ -780,8 +780,8 @@ public final class NightVanillaAccountScreen extends Screen {
         }
     }
 
-    private boolean handleListClick(double mouseX, double mouseY, int rawButton) {
-        if (mode != MODE_LIST || GameBridge.mouseButton(rawButton) != 0) return false;
+    private boolean handleListClick(double mouseX, double mouseY, int button) {
+        if (mode != MODE_LIST || button != 0) return false;
         if (mouseX < listLeft + 2 || mouseX > listRight - 2 || mouseY < listTop + 1 || mouseY > listBottom - 1) {
             return false;
         }
@@ -790,11 +790,17 @@ public final class NightVanillaAccountScreen extends Screen {
         int idx = relY / ROW_HEIGHT;
         if (idx < 0 || idx >= entries.size()) return false;
         Entry clicked = entries.get(idx);
+        String clickedId = clicked.id == null ? "" : clicked.id;
         long now = System.currentTimeMillis();
-        boolean isDouble = idx == lastClickIndex && (now - lastClickMs) <= 320L;
-        lastClickIndex = idx;
-        lastClickMs = now;
-        selectedId = clicked.id;
+        boolean isDouble = lastClickId != null && clickedId.equals(lastClickId) && (now - lastClickMs) <= 320L;
+        if (isDouble) {
+            lastClickId = null;
+            lastClickMs = 0L;
+        } else {
+            lastClickId = clickedId;
+            lastClickMs = now;
+        }
+        selectedId = clickedId;
         playClickSound();
         refreshButtonStates();
         if (isDouble) {
@@ -864,21 +870,16 @@ public final class NightVanillaAccountScreen extends Screen {
     }
 
     private void syncFormBoxFocusOnClick(double mx, double my) {
-        if (mode == MODE_LIST) {
-            if (searchBox != null && !hitBox(searchBox, mx, my)) {
-                setBoxFocus(searchBox, false);
-            }
-            return;
+        Object focused = this.getFocused();
+        if (focused instanceof EditBox && !hitBox((EditBox) focused, mx, my)) {
+            this.setFocused(null);
         }
-        if (nameBox != null) setBoxFocus(nameBox, hitBox(nameBox, mx, my));
-        if (noteBox != null) setBoxFocus(noteBox, hitBox(noteBox, mx, my));
-        if (skinBox != null) setBoxFocus(skinBox, hitBox(skinBox, mx, my));
     }
 
     private static boolean hitBox(EditBox box, double mx, double my) {
         int bx = @@WIDGET_GET_X_BOX@@;
         int by = @@WIDGET_GET_Y_BOX@@;
-        return mx >= bx && mx <= bx + box.getWidth() && my >= by && my <= by + box.getHeight();
+        return mx >= bx && mx < bx + box.getWidth() && my >= by && my < by + box.getHeight();
     }
 
     private void focusBox(EditBox box) {

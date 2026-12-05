@@ -29,14 +29,13 @@
       "category": "render"
     },
     {
-      "id": "lowFire",
-      "label": "module.lowFire.label",
-      "summary": "module.lowFire.summary",
-      "icon": "fire",
-      "bind": "lowFire.enabled",
+      "id": "fullBright",
+      "label": "module.fullBright.label",
+      "summary": "module.fullBright.summary",
+      "icon": "glow",
+      "bind": "fullBright.enabled",
       "hud": false,
-      "category": "render",
-      "menuVisible": false
+      "category": "render"
     },
     {
       "id": "enchantGlint",
@@ -93,6 +92,15 @@
       "category": "render"
     },
     {
+      "id": "holidayDecor",
+      "label": "module.holidayDecor.label",
+      "summary": "module.holidayDecor.summary",
+      "icon": "enchant-glint",
+      "bind": "holidayDecor.enabled",
+      "hud": false,
+      "category": "render"
+    },
+    {
       "id": "crosshair",
       "label": "module.crosshair.label",
       "summary": "module.crosshair.summary",
@@ -144,8 +152,7 @@
       "icon": "move",
       "bind": "viewmodel.enabled",
       "hud": false,
-      "category": "camera",
-      "menuVisible": false
+      "category": "camera"
     },
     {
       "id": "protect",
@@ -202,15 +209,6 @@
       "category": "player"
     },
     {
-      "id": "effectAlert",
-      "label": "module.effectAlert.label",
-      "summary": "module.effectAlert.summary",
-      "icon": "effect-alert",
-      "bind": "effectAlert.enabled",
-      "hud": false,
-      "category": "player"
-    },
-    {
       "id": "tweaksy",
       "label": "module.tweaksy.label",
       "summary": "module.tweaksy.summary",
@@ -234,6 +232,15 @@
       "summary": "module.discordRpc.summary",
       "icon": "link",
       "bind": "discordRpc.enabled",
+      "hud": false,
+      "category": "player"
+    },
+    {
+      "id": "replay",
+      "label": "module.replay.label",
+      "summary": "module.replay.summary",
+      "icon": "camera",
+      "bind": "replay.enabled",
       "hud": false,
       "category": "player"
     },
@@ -274,29 +281,11 @@
       "category": "world"
     },
     {
-      "id": "playerHealth",
-      "label": "module.playerHealth.label",
-      "summary": "module.playerHealth.summary",
-      "icon": "heart",
-      "bind": "playerHealth.enabled",
-      "hud": false,
-      "category": "world"
-    },
-    {
-      "id": "totemCounter",
-      "label": "module.totemCounter.label",
-      "summary": "module.totemCounter.summary",
-      "icon": "protect",
-      "bind": "totemCounter.enabled",
-      "hud": false,
-      "category": "world"
-    },
-    {
-      "id": "playerPing",
-      "label": "module.playerPing.label",
-      "summary": "module.playerPing.summary",
-      "icon": "ping",
-      "bind": "playerPing.enabled",
+      "id": "nametags",
+      "label": "module.nametags.label",
+      "summary": "module.nametags.summary",
+      "icon": "user",
+      "bind": "nametags.enabled",
       "hud": false,
       "category": "world"
     },
@@ -310,11 +299,11 @@
       "category": "world"
     },
     {
-      "id": "explosionRing",
-      "label": "module.explosionRing.label",
-      "summary": "module.explosionRing.summary",
-      "icon": "explosion-ring",
-      "bind": "explosionRing.enabled",
+      "id": "targetEsp",
+      "label": "module.targetEsp.label",
+      "summary": "module.targetEsp.summary",
+      "icon": "target",
+      "bind": "targetEsp.enabled",
       "hud": false,
       "category": "world"
     },
@@ -387,6 +376,15 @@
       "summary": "module.potions.summary",
       "icon": "potions",
       "bind": "potions.enabled",
+      "hud": true,
+      "category": "hud"
+    },
+    {
+      "id": "effectAlert",
+      "label": "module.effectAlert.label",
+      "summary": "module.effectAlert.summary",
+      "icon": "effect-alert",
+      "bind": "effectAlert.enabled",
       "hud": true,
       "category": "hud"
     },
@@ -555,7 +553,8 @@
     },
     "protect.replacement": {
       "label": "field.replacement",
-      "kind": "input"
+      "kind": "input",
+      "condition": "protect.hideNickname"
     },
     "crosshair.colorMode": {
       "label": "field.colorMode",
@@ -613,7 +612,8 @@
     "crosshair.color": {
       "label": "field.color",
       "kind": "color",
-      "format": "hex"
+      "format": "hex",
+      "condition": "crosshair.colorMode=custom"
     },
     "crosshair.opacity": {
       "label": "field.crosshairOpacity",
@@ -981,7 +981,7 @@
       "kind": "slider",
       "range": [
         0.01,
-        0.5,
+        0.25,
         0.01
       ]
     },
@@ -990,7 +990,7 @@
       "kind": "slider",
       "range": [
         1.0,
-        90.0,
+        45.0,
         1.0
       ]
     },
@@ -999,7 +999,7 @@
       "kind": "slider",
       "range": [
         0.01,
-        1.0,
+        0.25,
         0.01
       ]
     },
@@ -1221,67 +1221,84 @@
           "value": "custom",
           "label": "choice.optimization.profile.custom"
         }
-      ]
+      ],
+      "tooltip": "desc.optimization.profile"
     },
     "optimization.autoCompatibility": {
       "label": "field.optimization.autoCompatibility",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.autoCompatibility"
     },
     "optimization.renderProfiler": {
       "label": "field.optimization.renderProfiler",
-      "kind": "toggle"
+      "kind": "toggle",
+      "condition": "devRenderProfiler",
+      "tooltip": "desc.optimization.renderProfiler"
     },
     "optimization.undergroundCaveCulling": {
       "label": "field.optimization.undergroundCaveCulling",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.undergroundCaveCulling"
     },
     "optimization.retainedTerrainCache": {
       "label": "field.optimization.retainedTerrainCache",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.retainedTerrainCache"
     },
     "optimization.leafCulling": {
       "label": "field.optimization.leafCulling",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.leafCulling"
     },
     "optimization.fastModelRendering": {
       "label": "field.optimization.fastModelRendering",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.fastModelRendering"
     },
     "optimization.occlusionCulling": {
       "label": "field.optimization.occlusionCulling",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.occlusionCulling"
     },
     "optimization.staticBlockEntityBatching": {
       "label": "field.optimization.staticBlockEntityBatching",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.staticBlockEntityBatching"
     },
     "optimization.staticEntityBatching": {
       "label": "field.optimization.staticEntityBatching",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.staticEntityBatching"
     },
     "optimization.hologramTextCache": {
       "label": "field.optimization.hologramTextCache",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.hologramTextCache"
     },
     "optimization.nativeGpuInstancing": {
       "label": "field.optimization.nativeGpuInstancing",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.nativeGpuInstancing"
     },
     "optimization.nativePboUploads": {
       "label": "field.optimization.nativePboUploads",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.nativePboUploads"
     },
     "optimization.nativePacketCodec": {
       "label": "field.optimization.nativePacketCodec",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.nativePacketCodec"
     },
     "optimization.emptyBlockEntitySkip": {
       "label": "field.optimization.emptyBlockEntitySkip",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.emptyBlockEntitySkip"
     },
     "optimization.signTextCulling": {
       "label": "field.optimization.signTextCulling",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.signTextCulling"
     },
     "optimization.signTextDistance": {
       "label": "field.optimization.signTextDistance",
@@ -1291,11 +1308,13 @@
         96,
         4
       ],
-      "condition": "optimization.signTextCulling"
+      "condition": "optimization.signTextCulling",
+      "tooltip": "desc.optimization.signTextDistance"
     },
     "optimization.itemClustering": {
       "label": "field.optimization.itemClustering",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.itemClustering"
     },
     "optimization.itemClusterLimit": {
       "label": "field.optimization.itemClusterLimit",
@@ -1305,53 +1324,61 @@
         16,
         1
       ],
-      "condition": "optimization.itemClustering"
+      "condition": "optimization.itemClustering",
+      "tooltip": "desc.optimization.itemClusterLimit"
     },
     "optimization.nametagCulling": {
       "label": "field.nametagCulling",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.nametagCulling"
     },
     "optimization.nametagDistance": {
       "label": "field.nametagDistance",
       "kind": "slider",
       "range": [
         8,
-        64,
+        128,
         2
       ],
-      "condition": "optimization.nametagCulling"
+      "condition": "optimization.nametagCulling",
+      "tooltip": "desc.optimization.nametagDistance"
     },
     "optimization.entityCulling": {
       "label": "field.entityCulling",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.entityCulling"
     },
     "optimization.entityDistance": {
       "label": "field.entityDistance",
       "kind": "slider",
       "range": [
         16,
-        128,
+        256,
         4
       ],
-      "condition": "optimization.entityCulling"
+      "condition": "optimization.entityCulling",
+      "tooltip": "desc.optimization.entityDistance"
     },
     "optimization.blockEntityCulling": {
       "label": "field.blockEntityCulling",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.blockEntityCulling"
     },
     "optimization.blockEntityDistance": {
       "label": "field.blockEntityDistance",
       "kind": "slider",
       "range": [
         16,
-        128,
+        256,
         4
       ],
-      "condition": "optimization.blockEntityCulling"
+      "condition": "optimization.blockEntityCulling",
+      "tooltip": "desc.optimization.blockEntityDistance"
     },
     "optimization.particleCulling": {
       "label": "field.particleCulling",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.particleCulling"
     },
     "optimization.particleDistance": {
       "label": "field.particleDistance",
@@ -1361,33 +1388,39 @@
         128,
         4
       ],
-      "condition": "optimization.particleCulling"
+      "condition": "optimization.particleCulling",
+      "tooltip": "desc.optimization.particleDistance"
     },
     "optimization.particleLimit": {
       "label": "field.particleLimit",
       "kind": "slider",
       "range": [
         100,
-        4000,
+        10000,
         100
       ],
-      "condition": "optimization.particleCulling"
+      "condition": "optimization.particleCulling",
+      "tooltip": "desc.optimization.particleLimit"
     },
     "optimization.fastParticlePhysics": {
       "label": "field.optimization.fastParticlePhysics",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.fastParticlePhysics"
     },
     "optimization.hudCache": {
       "label": "field.hudCache",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.hudCache"
     },
     "optimization.vanillaHudCache": {
       "label": "field.optimization.vanillaHudCache",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.vanillaHudCache"
     },
     "optimization.scoreboardCache": {
       "label": "field.optimization.scoreboardCache",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.optimization.scoreboardCache"
     },
     "noRender.fire": {
       "label": "field.noRender.fire",
@@ -1406,7 +1439,7 @@
         1.5,
         0.01
       ],
-      "condition": "!noRender.hideFire"
+      "condition": "noRender.fire && !noRender.hideFire"
     },
     "noRender.hurtCam": {
       "label": "field.noRender.hurtCam",
@@ -1472,33 +1505,6 @@
       "label": "field.cursorFix",
       "kind": "toggle"
     },
-    "tweaksy.fullBright.enabled": {
-      "label": "field.fullBright",
-      "kind": "toggle"
-    },
-    "tweaksy.fullBright.strength": {
-      "label": "field.fullBrightStrength",
-      "kind": "slider",
-      "range": [
-        0,
-        1,
-        0.01
-      ],
-      "condition": "tweaksy.fullBright.enabled"
-    },
-    "tweaksy.ownNametag.enabled": {
-      "label": "field.ownNametag",
-      "kind": "toggle"
-    },
-    "tweaksy.invisibleArmorNametag.enabled": {
-      "label": "field.invisibleArmorNametag",
-      "kind": "toggle"
-    },
-    "tweaksy.invisibleArmorNametag.hitbox": {
-      "label": "field.invisibleArmorHitbox",
-      "kind": "toggle",
-      "condition": "tweaksy.invisibleArmorNametag.enabled"
-    },
     "swing.style": {
       "label": "field.style",
       "kind": "choice",
@@ -1516,8 +1522,16 @@
           "label": "option.old"
         },
         {
+          "value": "swipe",
+          "label": "choice.swing.swipe"
+        },
+        {
           "value": "spin",
           "label": "option.spin"
+        },
+        {
+          "value": "custom",
+          "label": "option.custom"
         }
       ]
     },
@@ -1546,7 +1560,8 @@
         -360.0,
         360.0,
         1.0
-      ]
+      ],
+      "condition": "swing.style=custom"
     },
     "swing.rotateY": {
       "label": "field.rotateY",
@@ -1555,7 +1570,8 @@
         -360.0,
         360.0,
         1.0
-      ]
+      ],
+      "condition": "swing.style=custom"
     },
     "swing.rotateZ": {
       "label": "field.rotateZ",
@@ -1564,7 +1580,8 @@
         -360.0,
         360.0,
         1.0
-      ]
+      ],
+      "condition": "swing.style=custom"
     },
     "swing.equip": {
       "label": "field.equip",
@@ -1594,7 +1611,8 @@
         1.0,
         30.0,
         0.5
-      ]
+      ],
+      "condition": "freelook.smoothReturn"
     },
     "freelook.sensitivity": {
       "label": "field.sensitivity",
@@ -1603,19 +1621,6 @@
         0.1,
         3.0,
         0.05
-      ]
-    },
-    "lowFire.hidden": {
-      "label": "field.hidden",
-      "kind": "toggle"
-    },
-    "lowFire.offsetY": {
-      "label": "field.offsetY",
-      "kind": "slider",
-      "range": [
-        0.0,
-        1.5,
-        0.01
       ]
     },
     "hud.opacity": {
@@ -1658,9 +1663,9 @@
       "label": "field.width",
       "kind": "slider",
       "range": [
-        80,
-        500,
-        1
+        120,
+        380,
+        2
       ]
     },
     "hud.spacing": {
@@ -1668,7 +1673,7 @@
       "kind": "slider",
       "range": [
         0,
-        24,
+        20,
         1
       ]
     },
@@ -1677,7 +1682,7 @@
       "kind": "slider",
       "range": [
         1,
-        16,
+        20,
         1
       ]
     },
@@ -1735,8 +1740,8 @@
       "label": "field.fontScale",
       "kind": "slider",
       "range": [
-        0.6,
-        2,
+        0.7,
+        1.5,
         0.05
       ]
     },
@@ -1744,7 +1749,7 @@
       "label": "field.rowHeight",
       "kind": "slider",
       "range": [
-        24,
+        28,
         64,
         1
       ]
@@ -1754,9 +1759,10 @@
       "kind": "slider",
       "range": [
         0.6,
-        2,
+        1.4,
         0.05
-      ]
+      ],
+      "condition": "hud.icons"
     },
     "hud.progressHeight": {
       "label": "field.progressHeight",
@@ -1765,7 +1771,8 @@
         1,
         6,
         0.1
-      ]
+      ],
+      "condition": "hud.progress"
     },
     "hud.showHeader": {
       "label": "field.showHeader",
@@ -2180,7 +2187,7 @@
       ]
     },
     "menu.scale": {
-      "label": "field.scale",
+      "label": "ui.gui_size",
       "kind": "slider",
       "range": [
         0.75,
@@ -2204,24 +2211,6 @@
         0.25,
         3.0,
         0.05
-      ]
-    },
-    "menu.width": {
-      "label": "field.width",
-      "kind": "slider",
-      "range": [
-        440,
-        1600,
-        10
-      ]
-    },
-    "menu.height": {
-      "label": "field.height",
-      "kind": "slider",
-      "range": [
-        360,
-        1000,
-        10
       ]
     },
     "theme.accent": {
@@ -2257,7 +2246,7 @@
       "kind": "slider",
       "range": [
         0.0,
-        3.0,
+        2.0,
         0.1
       ]
     },
@@ -2297,7 +2286,7 @@
       "range": [
         0.0,
         32.0,
-        0.5
+        1.0
       ],
       "condition": "theme.effects.backgroundBlur"
     },
@@ -2358,7 +2347,7 @@
       "range": [
         0.5,
         4.0,
-        0.05
+        0.1
       ],
       "condition": "theme.effects.grain"
     },
@@ -2567,7 +2556,7 @@
       ]
     },
     "damageSplash.duration": {
-      "label": "field.duration",
+      "label": "field.displaySeconds",
       "kind": "slider",
       "range": [
         0.5,
@@ -2595,11 +2584,13 @@
     },
     "damageSplash.color": {
       "label": "field.color",
-      "kind": "color"
+      "kind": "color",
+      "condition": "damageSplash.colorMode=custom"
     },
     "damageSplash.critColor": {
       "label": "field.damageSplash.critColor",
-      "kind": "color"
+      "kind": "color",
+      "condition": "damageSplash.colorMode=custom"
     },
     "scoreboard.font": {
       "label": "field.scoreboard.font",
@@ -2655,7 +2646,8 @@
     },
     "keystrokes.cps": {
       "label": "field.keystrokes.cps",
-      "kind": "toggle"
+      "kind": "toggle",
+      "condition": "keystrokes.mouseButtons"
     },
     "keystrokes.opacity": {
       "label": "field.opacity",
@@ -2753,98 +2745,6 @@
       "label": "field.hwhelper.betterSell",
       "kind": "toggle"
     },
-    "playerHealth.style": {
-      "label": "field.style",
-      "kind": "choice",
-      "options": [
-        {
-          "value": "pill",
-          "label": "choice.playerHealth.pill"
-        },
-        {
-          "value": "hearts",
-          "label": "choice.playerHealth.hearts"
-        }
-      ]
-    },
-    "playerHealth.height": {
-      "label": "field.playerHealth.height",
-      "kind": "slider",
-      "range": [
-        0.0,
-        1.5,
-        0.05
-      ]
-    },
-    "playerHealth.scale": {
-      "label": "field.scale",
-      "kind": "slider",
-      "range": [
-        0.6,
-        1.6,
-        0.05
-      ]
-    },
-    "playerHealth.showInvisible": {
-      "label": "field.playerHealth.showInvisible",
-      "kind": "toggle"
-    },
-    "playerHealth.showAbsorption": {
-      "label": "field.playerHealth.showAbsorption",
-      "kind": "toggle"
-    },
-    "playerHealth.showEnchanted": {
-      "label": "field.playerHealth.showEnchanted",
-      "kind": "toggle"
-    },
-    "playerHealth.maxDistance": {
-      "label": "field.range",
-      "kind": "slider",
-      "range": [
-        8.0,
-        128.0,
-        1.0
-      ]
-    },
-    "totemCounter.height": {
-      "label": "field.totemCounter.height",
-      "kind": "slider",
-      "range": [
-        -0.5,
-        0.8,
-        0.05
-      ]
-    },
-    "totemCounter.scale": {
-      "label": "field.scale",
-      "kind": "slider",
-      "range": [
-        0.6,
-        1.6,
-        0.05
-      ]
-    },
-    "totemCounter.showZero": {
-      "label": "field.totemCounter.showZero",
-      "kind": "toggle"
-    },
-    "totemCounter.showInvisible": {
-      "label": "field.totemCounter.showInvisible",
-      "kind": "toggle"
-    },
-    "totemCounter.resetOnDeath": {
-      "label": "field.totemCounter.resetOnDeath",
-      "kind": "toggle"
-    },
-    "totemCounter.maxDistance": {
-      "label": "field.range",
-      "kind": "slider",
-      "range": [
-        8.0,
-        128.0,
-        1.0
-      ]
-    },
     "customSky.style": {
       "label": "field.customSky.style",
       "kind": "choice",
@@ -2916,7 +2816,8 @@
         0.0,
         24000.0,
         250.0
-      ]
+      ],
+      "condition": "customSky.timeMode=custom"
     },
     "customSky.useCustomColors": {
       "label": "field.customSky.useCustomColors",
@@ -2924,15 +2825,18 @@
     },
     "customSky.topColor": {
       "label": "field.customSky.topColor",
-      "kind": "color"
+      "kind": "color",
+      "condition": "customSky.useCustomColors"
     },
     "customSky.horizonColor": {
       "label": "field.customSky.horizonColor",
-      "kind": "color"
+      "kind": "color",
+      "condition": "customSky.useCustomColors"
     },
     "customSky.accentColor": {
       "label": "field.customSky.accentColor",
-      "kind": "color"
+      "kind": "color",
+      "condition": "customSky.useCustomColors"
     },
     "customSky.brightness": {
       "label": "field.customSky.brightness",
@@ -2981,7 +2885,8 @@
         40.0,
         220.0,
         5.0
-      ]
+      ],
+      "condition": "customSky.celestial"
     },
     "customSky.celestialHeight": {
       "label": "field.customSky.celestialHeight",
@@ -2990,7 +2895,8 @@
         5.0,
         75.0,
         1.0
-      ]
+      ],
+      "condition": "customSky.celestial"
     },
     "customSky.horizonGlow": {
       "label": "field.customSky.horizonGlow",
@@ -3066,10 +2972,6 @@
           "label": "choice.atmosphere.mode.dawn"
         },
         {
-          "value": "snow",
-          "label": "choice.atmosphere.mode.snow"
-        },
-        {
           "value": "sakura",
           "label": "choice.atmosphere.mode.sakura"
         },
@@ -3077,7 +2979,8 @@
           "value": "autumn",
           "label": "choice.atmosphere.mode.autumn"
         }
-      ]
+      ],
+      "tooltip": "desc.atmosphere.mode"
     },
     "atmosphere.density": {
       "label": "field.atmosphere.density",
@@ -3086,7 +2989,9 @@
         0.05,
         0.8,
         0.01
-      ]
+      ],
+      "condition": "atmosphere.mode=dawn",
+      "tooltip": "desc.atmosphere.density"
     },
     "atmosphere.scatterHeight": {
       "label": "field.atmosphere.scatterHeight",
@@ -3095,7 +3000,9 @@
         60,
         120,
         1
-      ]
+      ],
+      "condition": "atmosphere.mode=dawn",
+      "tooltip": "desc.atmosphere.scatterHeight"
     },
     "atmosphere.godRays": {
       "label": "field.atmosphere.godRays",
@@ -3104,7 +3011,9 @@
         0,
         100,
         1
-      ]
+      ],
+      "condition": "atmosphere.mode=dawn",
+      "tooltip": "desc.atmosphere.godRays"
     },
     "atmosphere.softness": {
       "label": "field.atmosphere.softness",
@@ -3113,11 +3022,15 @@
         0,
         100,
         1
-      ]
+      ],
+      "condition": "atmosphere.mode=dawn",
+      "tooltip": "desc.atmosphere.softness"
     },
     "atmosphere.dawnColor": {
       "label": "field.atmosphere.dawnColor",
-      "kind": "color"
+      "kind": "color",
+      "condition": "atmosphere.mode=dawn",
+      "tooltip": "desc.atmosphere.dawnColor"
     },
     "atmosphere.amount": {
       "label": "field.atmosphere.amount",
@@ -3126,7 +3039,9 @@
         0,
         100,
         1
-      ]
+      ],
+      "condition": "atmosphere.mode!=dawn",
+      "tooltip": "desc.atmosphere.amount"
     },
     "atmosphere.ground": {
       "label": "field.atmosphere.ground",
@@ -3135,7 +3050,9 @@
         0,
         200,
         5
-      ]
+      ],
+      "condition": "atmosphere.mode=sakura || atmosphere.mode=autumn",
+      "tooltip": "desc.atmosphere.ground"
     },
     "atmosphere.speed": {
       "label": "field.atmosphere.speed",
@@ -3144,7 +3061,9 @@
         10,
         300,
         5
-      ]
+      ],
+      "condition": "atmosphere.mode!=dawn",
+      "tooltip": "desc.atmosphere.speed"
     },
     "atmosphere.haze": {
       "label": "field.atmosphere.haze",
@@ -3153,7 +3072,9 @@
         0,
         100,
         1
-      ]
+      ],
+      "condition": "atmosphere.mode!=dawn",
+      "tooltip": "desc.atmosphere.haze"
     },
     "atmosphere.grade": {
       "label": "field.atmosphere.grade",
@@ -3162,7 +3083,9 @@
         0,
         100,
         1
-      ]
+      ],
+      "condition": "atmosphere.mode!=dawn",
+      "tooltip": "desc.atmosphere.grade"
     },
     "atmosphere.vignette": {
       "label": "field.atmosphere.vignette",
@@ -3171,181 +3094,9 @@
         0,
         100,
         1
-      ]
-    },
-    "atmosphere.snowCover.cornerFrost": {
-      "label": "field.atmosphere.snowCover.cornerFrost",
-      "kind": "toggle"
-    },
-    "atmosphere.snowCover.frost": {
-      "label": "field.atmosphere.snowCover.frost",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.shelter": {
-      "label": "field.atmosphere.snowCover.shelter",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.coldShadows": {
-      "label": "field.atmosphere.snowCover.coldShadows",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.drifts": {
-      "label": "field.atmosphere.snowCover.drifts",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.thickness": {
-      "label": "field.atmosphere.snowCover.thickness",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        1
-      ]
-    },
-    "atmosphere.snowCover.texture": {
-      "label": "field.atmosphere.snowCover.texture",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.sparkle": {
-      "label": "field.atmosphere.snowCover.sparkle",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.leaves": {
-      "label": "field.atmosphere.snowCover.leaves",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.footprints": {
-      "label": "field.atmosphere.snowCover.footprints",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.entities": {
-      "label": "field.atmosphere.snowCover.entities",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.warmMelt": {
-      "label": "field.atmosphere.snowCover.warmMelt",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.ice": {
-      "label": "field.atmosphere.snowCover.ice",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.cloudShadows": {
-      "label": "field.atmosphere.snowCover.cloudShadows",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowCover.playerSnow": {
-      "label": "field.atmosphere.snowCover.playerSnow",
-      "kind": "toggle"
-    },
-    "atmosphere.snowCover.daytime": {
-      "label": "field.atmosphere.snowCover.daytime",
-      "kind": "toggle"
-    },
-    "atmosphere.snowfall.flakeSize": {
-      "label": "field.atmosphere.snowfall.flakeSize",
-      "kind": "slider",
-      "range": [
-        50,
-        200,
-        5
-      ]
-    },
-    "atmosphere.snowfall.clumps": {
-      "label": "field.atmosphere.snowfall.clumps",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowfall.wind": {
-      "label": "field.atmosphere.snowfall.wind",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowfall.spindrift": {
-      "label": "field.atmosphere.snowfall.spindrift",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
-    },
-    "atmosphere.snowfall.farSnow": {
-      "label": "field.atmosphere.snowfall.farSnow",
-      "kind": "slider",
-      "range": [
-        0,
-        100,
-        5
-      ]
+      ],
+      "condition": "atmosphere.mode!=dawn",
+      "tooltip": "desc.atmosphere.vignette"
     },
     "atmosphere.sakura.blossom": {
       "label": "field.atmosphere.sakura.blossom",
@@ -3354,11 +3105,13 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakura.blossom"
     },
     "atmosphere.sakura.blossomColor": {
       "label": "field.atmosphere.sakura.blossomColor",
-      "kind": "color"
+      "kind": "color",
+      "tooltip": "desc.atmosphere.sakura.blossomColor"
     },
     "atmosphere.sakura.wholeFlowers": {
       "label": "field.atmosphere.sakura.wholeFlowers",
@@ -3367,7 +3120,8 @@
         0,
         30,
         1
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakura.wholeFlowers"
     },
     "atmosphere.sakura.gusts": {
       "label": "field.atmosphere.sakura.gusts",
@@ -3376,7 +3130,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakura.gusts"
     },
     "atmosphere.sakura.nearTrees": {
       "label": "field.atmosphere.sakura.nearTrees",
@@ -3385,7 +3140,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakura.nearTrees"
     },
     "atmosphere.sakura.hotaru": {
       "label": "field.atmosphere.sakura.hotaru",
@@ -3394,7 +3150,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakura.hotaru"
     },
     "atmosphere.sakuraWater.petals": {
       "label": "field.atmosphere.sakuraWater.petals",
@@ -3403,7 +3160,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakuraWater.petals"
     },
     "atmosphere.sakuraWater.moonPath": {
       "label": "field.atmosphere.sakuraWater.moonPath",
@@ -3412,7 +3170,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakuraWater.moonPath"
     },
     "atmosphere.sakuraWater.reflections": {
       "label": "field.atmosphere.sakuraWater.reflections",
@@ -3421,7 +3180,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakuraWater.reflections"
     },
     "atmosphere.sakuraWater.mist": {
       "label": "field.atmosphere.sakuraWater.mist",
@@ -3430,15 +3190,18 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakuraWater.mist"
     },
     "atmosphere.sakuraSky.volcano": {
       "label": "field.atmosphere.sakuraSky.volcano",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.atmosphere.sakuraSky.volcano"
     },
     "atmosphere.sakuraSky.pagoda": {
       "label": "field.atmosphere.sakuraSky.pagoda",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.atmosphere.sakuraSky.pagoda"
     },
     "atmosphere.sakuraSky.clouds": {
       "label": "field.atmosphere.sakuraSky.clouds",
@@ -3447,7 +3210,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakuraSky.clouds"
     },
     "atmosphere.sakuraSky.stars": {
       "label": "field.atmosphere.sakuraSky.stars",
@@ -3456,7 +3220,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.sakuraSky.stars"
     },
     "atmosphere.autumnTrees.treeColors": {
       "label": "field.atmosphere.autumnTrees.treeColors",
@@ -3465,11 +3230,13 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnTrees.treeColors"
     },
     "atmosphere.autumnTrees.evergreen": {
       "label": "field.atmosphere.autumnTrees.evergreen",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.atmosphere.autumnTrees.evergreen"
     },
     "atmosphere.autumnTrees.bareTrees": {
       "label": "field.atmosphere.autumnTrees.bareTrees",
@@ -3478,7 +3245,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnTrees.bareTrees"
     },
     "atmosphere.autumnGround.piles": {
       "label": "field.atmosphere.autumnGround.piles",
@@ -3487,7 +3255,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnGround.piles"
     },
     "atmosphere.autumnGround.dryGrass": {
       "label": "field.atmosphere.autumnGround.dryGrass",
@@ -3496,7 +3265,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnGround.dryGrass"
     },
     "atmosphere.autumnGround.puddles": {
       "label": "field.atmosphere.autumnGround.puddles",
@@ -3505,7 +3275,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnGround.puddles"
     },
     "atmosphere.autumnGround.dew": {
       "label": "field.atmosphere.autumnGround.dew",
@@ -3514,11 +3285,13 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnGround.dew"
     },
     "atmosphere.autumnAir.leafShapes": {
       "label": "field.atmosphere.autumnAir.leafShapes",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.atmosphere.autumnAir.leafShapes"
     },
     "atmosphere.autumnAir.leafGlow": {
       "label": "field.atmosphere.autumnAir.leafGlow",
@@ -3527,7 +3300,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnAir.leafGlow"
     },
     "atmosphere.autumnAir.whirls": {
       "label": "field.atmosphere.autumnAir.whirls",
@@ -3536,7 +3310,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnAir.whirls"
     },
     "atmosphere.autumnAir.skitter": {
       "label": "field.atmosphere.autumnAir.skitter",
@@ -3545,7 +3320,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnAir.skitter"
     },
     "atmosphere.autumnAir.gossamer": {
       "label": "field.atmosphere.autumnAir.gossamer",
@@ -3554,7 +3330,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnAir.gossamer"
     },
     "atmosphere.autumnSky.clouds": {
       "label": "field.atmosphere.autumnSky.clouds",
@@ -3563,7 +3340,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnSky.clouds"
     },
     "atmosphere.autumnSky.birds": {
       "label": "field.atmosphere.autumnSky.birds",
@@ -3572,11 +3350,13 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnSky.birds"
     },
     "atmosphere.autumnSky.farForest": {
       "label": "field.atmosphere.autumnSky.farForest",
-      "kind": "toggle"
+      "kind": "toggle",
+      "tooltip": "desc.atmosphere.autumnSky.farForest"
     },
     "atmosphere.autumnSky.mist": {
       "label": "field.atmosphere.autumnSky.mist",
@@ -3585,7 +3365,8 @@
         0,
         100,
         5
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnSky.mist"
     },
     "atmosphere.autumnSky.sunHeight": {
       "label": "field.atmosphere.autumnSky.sunHeight",
@@ -3594,7 +3375,8 @@
         5,
         35,
         1
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnSky.sunHeight"
     },
     "atmosphere.autumnSky.sunRays": {
       "label": "field.atmosphere.autumnSky.sunRays",
@@ -3603,79 +3385,8 @@
         0,
         100,
         5
-      ]
-    },
-    "playerPing.inWorld": {
-      "label": "field.playerPing.inWorld",
-      "kind": "toggle"
-    },
-    "playerPing.inTab": {
-      "label": "field.playerPing.inTab",
-      "kind": "toggle"
-    },
-    "playerPing.tabKeepBars": {
-      "label": "field.playerPing.tabKeepBars",
-      "kind": "toggle",
-      "condition": "playerPing.inTab"
-    },
-    "playerPing.style": {
-      "label": "field.style",
-      "kind": "choice",
-      "condition": "playerPing.inWorld",
-      "options": [
-        {
-          "value": "badge",
-          "label": "choice.playerPing.badge"
-        },
-        {
-          "value": "text",
-          "label": "choice.playerPing.text"
-        }
-      ]
-    },
-    "playerPing.colored": {
-      "label": "field.ping.colored",
-      "kind": "toggle"
-    },
-    "playerPing.showSelf": {
-      "label": "field.playerPing.showSelf",
-      "kind": "toggle",
-      "condition": "playerPing.inWorld"
-    },
-    "playerPing.showInvisible": {
-      "label": "field.playerHealth.showInvisible",
-      "kind": "toggle",
-      "condition": "playerPing.inWorld"
-    },
-    "playerPing.height": {
-      "label": "field.playerPing.height",
-      "kind": "slider",
-      "condition": "playerPing.inWorld",
-      "range": [
-        -0.5,
-        1.5,
-        0.05
-      ]
-    },
-    "playerPing.scale": {
-      "label": "field.scale",
-      "kind": "slider",
-      "condition": "playerPing.inWorld",
-      "range": [
-        0.6,
-        1.6,
-        0.05
-      ]
-    },
-    "playerPing.maxDistance": {
-      "label": "field.range",
-      "kind": "slider",
-      "condition": "playerPing.inWorld",
-      "range": [
-        8.0,
-        128.0,
-        1.0
-      ]
+      ],
+      "tooltip": "desc.atmosphere.autumnSky.sunRays"
     },
     "safeCtLeave.mode": {
       "label": "field.safeCtLeave.mode",
@@ -3712,7 +3423,7 @@
     "safeCtLeave.blockCommandsOutsideCombat": {
       "label": "field.safeCtLeave.blockCommandsOutsideCombat",
       "kind": "toggle",
-      "condition": "safeCtLeave.mode=bossbar && safeCtLeave.blockCommands"
+      "condition": "safeCtLeave.blockCommands"
     },
     "safeCtLeave.shiftBypass": {
       "label": "field.safeCtLeave.shiftBypass",
@@ -3768,11 +3479,13 @@
         0.0,
         1.0,
         0.05
-      ]
+      ],
+      "condition": "betterChat.backgroundStyle!=transparent"
     },
     "betterChat.blur": {
       "label": "field.betterChat.blur",
-      "kind": "toggle"
+      "kind": "toggle",
+      "condition": "betterChat.backgroundStyle=rounded || betterChat.backgroundStyle=compact"
     },
     "betterChat.animation": {
       "label": "field.betterChat.animation",
@@ -3874,7 +3587,8 @@
         0.05,
         1.0,
         0.05
-      ]
+      ],
+      "condition": "blockOverlay.mode!=fill"
     },
     "blockOverlay.fillOpacity": {
       "label": "field.blockOverlay.fillOpacity",
@@ -3883,7 +3597,8 @@
         0.0,
         0.6,
         0.02
-      ]
+      ],
+      "condition": "blockOverlay.mode!=outline"
     },
     "blockOverlay.lineWidth": {
       "label": "field.lineWidth",
@@ -3892,7 +3607,8 @@
         0.5,
         5.0,
         0.1
-      ]
+      ],
+      "condition": "blockOverlay.mode!=fill"
     },
     "blockOverlay.smooth": {
       "label": "field.blockOverlay.smooth",
@@ -3970,12 +3686,14 @@
           "value": "white",
           "label": "choice.enchantGlint.preset.white"
         }
-      ]
+      ],
+      "condition": "enchantGlint.colorMode=preset"
     },
     "enchantGlint.color": {
       "label": "field.color",
       "kind": "color",
-      "format": "hex"
+      "format": "hex",
+      "condition": "enchantGlint.colorMode=custom"
     },
     "enchantGlint.intensity": {
       "label": "field.enchantGlint.intensity",
@@ -4206,84 +3924,458 @@
         16,
         128,
         8
-      ]
-    },
-    "explosionRing.showTnt": {
-      "label": "field.explosionRing.showTnt",
-      "kind": "toggle"
-    },
-    "explosionRing.showCrystals": {
-      "label": "field.explosionRing.showCrystals",
-      "kind": "toggle"
-    },
-    "explosionRing.showAnchors": {
-      "label": "field.explosionRing.showAnchors",
-      "kind": "toggle"
-    },
-    "explosionRing.showFill": {
-      "label": "field.explosionRing.showFill",
-      "kind": "toggle"
-    },
-    "explosionRing.fillOpacity": {
-      "label": "field.explosionRing.fillOpacity",
-      "kind": "slider",
-      "range": [
-        0.0,
-        0.45,
-        0.02
       ],
-      "condition": "explosionRing.showFill"
+      "condition": "wavyCapes.players=all"
     },
-    "explosionRing.showFuseRing": {
-      "label": "field.explosionRing.showFuseRing",
-      "kind": "toggle"
-    },
-    "explosionRing.showLethalRing": {
-      "label": "field.explosionRing.showLethalRing",
-      "kind": "toggle"
-    },
-    "explosionRing.showDamageBadge": {
-      "label": "field.explosionRing.showDamageBadge",
-      "kind": "toggle"
-    },
-    "explosionRing.autoLearnRadius": {
-      "label": "field.explosionRing.autoLearnRadius",
-      "kind": "toggle"
-    },
-    "explosionRing.customTntRadius": {
-      "label": "field.explosionRing.customTntRadius",
-      "kind": "slider",
-      "range": [
-        0.0,
-        24.0,
-        0.5
+    "targetEsp.mode": {
+      "label": "field.targetEsp.mode",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "eclipse",
+          "label": "choice.targetEsp.mode.eclipse"
+        },
+        {
+          "value": "shards",
+          "label": "choice.targetEsp.mode.shards"
+        },
+        {
+          "value": "ribbons",
+          "label": "choice.targetEsp.mode.ribbons"
+        },
+        {
+          "value": "seal",
+          "label": "choice.targetEsp.mode.seal"
+        }
       ]
     },
-    "explosionRing.damageMultiplier": {
-      "label": "field.explosionRing.damageMultiplier",
+    "targetEsp.sigilStyle": {
+      "label": "field.targetEsp.sigilStyle",
+      "kind": "choice",
+      "condition": "targetEsp.mode=eclipse",
+      "options": [
+        {
+          "value": "lunar",
+          "label": "choice.targetEsp.sigilStyle.lunar"
+        },
+        {
+          "value": "tactical",
+          "label": "choice.targetEsp.sigilStyle.tactical"
+        }
+      ]
+    },
+    "targetEsp.trigger": {
+      "label": "field.targetEsp.trigger",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "both",
+          "label": "choice.targetEsp.trigger.both"
+        },
+        {
+          "value": "attack",
+          "label": "choice.targetEsp.trigger.attack"
+        },
+        {
+          "value": "crosshair",
+          "label": "choice.targetEsp.trigger.crosshair"
+        }
+      ]
+    },
+    "targetEsp.players": {
+      "label": "field.targetEsp.players",
+      "kind": "toggle"
+    },
+    "targetEsp.mobs": {
+      "label": "field.targetEsp.mobs",
+      "kind": "toggle"
+    },
+    "targetEsp.holdSeconds": {
+      "label": "field.targetEsp.holdSeconds",
       "kind": "slider",
       "range": [
         0.5,
-        4.0,
-        0.1
+        12.0,
+        0.5
       ]
     },
-    "explosionRing.lineWidth": {
-      "label": "field.lineWidth",
-      "kind": "slider",
-      "range": [
-        0.8,
-        5.0,
-        0.2
-      ]
-    },
-    "explosionRing.maxDistance": {
+    "targetEsp.maxDistance": {
       "label": "field.range",
       "kind": "slider",
       "range": [
-        12.0,
-        96.0,
-        4.0
+        6.0,
+        64.0,
+        2.0
+      ]
+    },
+    "targetEsp.colorMode": {
+      "label": "field.targetEsp.colorMode",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "theme",
+          "label": "choice.targetEsp.colorMode.theme"
+        },
+        {
+          "value": "custom",
+          "label": "choice.targetEsp.colorMode.custom"
+        },
+        {
+          "value": "gradient",
+          "label": "choice.targetEsp.colorMode.gradient"
+        },
+        {
+          "value": "health",
+          "label": "choice.targetEsp.colorMode.health"
+        }
+      ]
+    },
+    "targetEsp.color": {
+      "label": "field.color",
+      "kind": "color",
+      "format": "hex",
+      "condition": "targetEsp.colorMode=custom || targetEsp.colorMode=gradient"
+    },
+    "targetEsp.secondaryColor": {
+      "label": "field.targetEsp.secondaryColor",
+      "kind": "color",
+      "format": "hex",
+      "condition": "targetEsp.colorMode=gradient"
+    },
+    "targetEsp.scale": {
+      "label": "field.scale",
+      "kind": "slider",
+      "range": [
+        0.5,
+        1.8,
+        0.05
+      ]
+    },
+    "targetEsp.speed": {
+      "label": "field.targetEsp.speed",
+      "kind": "slider",
+      "range": [
+        0.3,
+        2.5,
+        0.05
+      ]
+    },
+    "targetEsp.bloom": {
+      "label": "field.targetEsp.bloom",
+      "kind": "slider",
+      "range": [
+        0.2,
+        2.0,
+        0.05
+      ]
+    },
+    "targetEsp.opacity": {
+      "label": "field.opacity",
+      "kind": "slider",
+      "range": [
+        0.2,
+        1.0,
+        0.02
+      ]
+    },
+    "targetEsp.shardCount": {
+      "label": "field.targetEsp.shardCount",
+      "kind": "slider",
+      "condition": "targetEsp.mode=shards",
+      "range": [
+        4,
+        10,
+        1
+      ]
+    },
+    "targetEsp.ribbonCount": {
+      "label": "field.targetEsp.ribbonCount",
+      "kind": "slider",
+      "condition": "targetEsp.mode=ribbons",
+      "range": [
+        2,
+        5,
+        1
+      ]
+    },
+    "targetEsp.ribbonLength": {
+      "label": "field.targetEsp.ribbonLength",
+      "kind": "slider",
+      "condition": "targetEsp.mode=ribbons",
+      "range": [
+        0.3,
+        1.2,
+        0.05
+      ]
+    },
+    "targetEsp.sealBeams": {
+      "label": "field.targetEsp.sealBeams",
+      "kind": "toggle",
+      "condition": "targetEsp.mode=seal"
+    },
+    "targetEsp.hitReact": {
+      "label": "field.targetEsp.hitReact",
+      "kind": "toggle"
+    },
+    "targetEsp.hitColor": {
+      "label": "field.targetEsp.hitColor",
+      "kind": "color",
+      "format": "hex",
+      "condition": "targetEsp.hitReact"
+    },
+    "targetEsp.critBurst": {
+      "label": "field.targetEsp.critBurst",
+      "kind": "toggle",
+      "condition": "targetEsp.hitReact"
+    },
+    "targetEsp.totemBurst": {
+      "label": "field.targetEsp.totemBurst",
+      "kind": "toggle"
+    },
+    "replay.durationSeconds": {
+      "label": "field.replay.durationSeconds",
+      "kind": "slider",
+      "range": [
+        30.0,
+        600.0,
+        15.0
+      ]
+    },
+    "replay.fps": {
+      "label": "field.replay.fps",
+      "kind": "slider",
+      "range": [
+        30.0,
+        120.0,
+        30.0
+      ]
+    },
+    "replay.resolution": {
+      "label": "field.replay.resolution",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "native",
+          "label": "choice.replay.resolution.native"
+        },
+        {
+          "value": "fhd",
+          "label": "choice.replay.resolution.fhd"
+        },
+        {
+          "value": "hd",
+          "label": "choice.replay.resolution.hd"
+        }
+      ]
+    },
+    "replay.bitrateMbps": {
+      "label": "field.replay.bitrateMbps",
+      "kind": "slider",
+      "range": [
+        10.0,
+        80.0,
+        5.0
+      ]
+    },
+    "replay.codec": {
+      "label": "field.replay.codec",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "auto",
+          "label": "choice.replay.codec.auto"
+        },
+        {
+          "value": "hevc",
+          "label": "choice.replay.codec.hevc"
+        },
+        {
+          "value": "h264",
+          "label": "choice.replay.codec.h264"
+        }
+      ]
+    },
+    "replay.storage": {
+      "label": "field.replay.storage",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "auto",
+          "label": "choice.replay.storage.auto"
+        },
+        {
+          "value": "ram",
+          "label": "choice.replay.storage.ram"
+        },
+        {
+          "value": "disk",
+          "label": "choice.replay.storage.disk"
+        }
+      ]
+    },
+    "replay.gameAudio": {
+      "label": "field.replay.gameAudio",
+      "kind": "toggle"
+    },
+    "replay.audioVolume": {
+      "label": "field.replay.audioVolume",
+      "kind": "slider",
+      "condition": "replay.gameAudio",
+      "range": [
+        0.2,
+        1.5,
+        0.05
+      ]
+    },
+    "replay.showHudIndicator": {
+      "label": "field.replay.showHudIndicator",
+      "kind": "toggle"
+    },
+    "replay.showToast": {
+      "label": "field.replay.showToast",
+      "kind": "toggle"
+    },
+    "replay.autoClipKill": {
+      "label": "field.replay.autoClipKill",
+      "kind": "toggle"
+    },
+    "replay.autoClipTotem": {
+      "label": "field.replay.autoClipTotem",
+      "kind": "toggle"
+    },
+    "replay.autoClipCooldownSec": {
+      "label": "field.replay.autoClipCooldownSec",
+      "kind": "slider",
+      "condition": "replay.autoClipKill || replay.autoClipTotem",
+      "range": [
+        10.0,
+        120.0,
+        5.0
+      ]
+    },
+    "holidayDecor.scope": {
+      "label": "field.holidayDecor.scope",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "both",
+          "label": "choice.holidayDecor.scope.both"
+        },
+        {
+          "value": "clickgui",
+          "label": "choice.holidayDecor.scope.clickgui"
+        },
+        {
+          "value": "hud",
+          "label": "choice.holidayDecor.scope.hud"
+        }
+      ]
+    },
+    "holidayDecor.mode": {
+      "label": "field.holidayDecor.mode",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "auto",
+          "label": "choice.holidayDecor.mode.auto"
+        },
+        {
+          "value": "always",
+          "label": "choice.holidayDecor.mode.always"
+        }
+      ]
+    },
+    "holidayDecor.garland": {
+      "label": "field.holidayDecor.garland",
+      "kind": "toggle",
+      "condition": "!holidayDecor.scope=hud"
+    },
+    "holidayDecor.garlandPalette": {
+      "label": "field.holidayDecor.garlandPalette",
+      "kind": "choice",
+      "condition": "!holidayDecor.scope=hud && holidayDecor.garland || !holidayDecor.scope=clickgui && holidayDecor.hudGarland",
+      "options": [
+        {
+          "value": "warm",
+          "label": "choice.holidayDecor.garlandPalette.warm"
+        },
+        {
+          "value": "classic",
+          "label": "choice.holidayDecor.garlandPalette.classic"
+        },
+        {
+          "value": "frost",
+          "label": "choice.holidayDecor.garlandPalette.frost"
+        },
+        {
+          "value": "theme",
+          "label": "choice.holidayDecor.garlandPalette.theme"
+        }
+      ]
+    },
+    "holidayDecor.garlandStyle": {
+      "label": "field.holidayDecor.garlandStyle",
+      "kind": "choice",
+      "condition": "!holidayDecor.scope=hud && holidayDecor.garland || !holidayDecor.scope=clickgui && holidayDecor.hudGarland",
+      "options": [
+        {
+          "value": "wave",
+          "label": "choice.holidayDecor.garlandStyle.wave"
+        },
+        {
+          "value": "twinkle",
+          "label": "choice.holidayDecor.garlandStyle.twinkle"
+        },
+        {
+          "value": "breathe",
+          "label": "choice.holidayDecor.garlandStyle.breathe"
+        },
+        {
+          "value": "steady",
+          "label": "choice.holidayDecor.garlandStyle.steady"
+        }
+      ]
+    },
+    "holidayDecor.snowfall": {
+      "label": "field.holidayDecor.snowfall",
+      "kind": "toggle",
+      "condition": "!holidayDecor.scope=hud"
+    },
+    "holidayDecor.snowDensity": {
+      "label": "field.holidayDecor.snowDensity",
+      "kind": "slider",
+      "condition": "!holidayDecor.scope=hud && holidayDecor.snowfall",
+      "range": [
+        0.2,
+        1.5,
+        0.05
+      ]
+    },
+    "holidayDecor.snowCaps": {
+      "label": "field.holidayDecor.snowCaps",
+      "kind": "toggle"
+    },
+    "holidayDecor.frost": {
+      "label": "field.holidayDecor.frost",
+      "kind": "toggle"
+    },
+    "holidayDecor.hudGarland": {
+      "label": "field.holidayDecor.hudGarland",
+      "kind": "toggle",
+      "condition": "!holidayDecor.scope=clickgui"
+    },
+    "holidayDecor.countdown": {
+      "label": "field.holidayDecor.countdown",
+      "kind": "toggle",
+      "condition": "!holidayDecor.scope=hud"
+    },
+    "holidayDecor.intensity": {
+      "label": "field.holidayDecor.intensity",
+      "kind": "slider",
+      "range": [
+        0.25,
+        1.25,
+        0.05
       ]
     },
     "tooltips.style": {
@@ -4347,45 +4439,6 @@
       "label": "field.tooltips.hideVanillaList",
       "kind": "toggle",
       "condition": "tooltips.shulkerPeek"
-    },
-    "tooltips.hwTooltips": {
-      "label": "field.tooltips.hwTooltips",
-      "kind": "toggle"
-    },
-    "tooltips.hwAuctionPrice": {
-      "label": "field.tooltips.hwAuctionPrice",
-      "kind": "toggle",
-      "condition": "tooltips.hwTooltips"
-    },
-    "tooltips.hwRarityBorder": {
-      "label": "field.tooltips.hwRarityBorder",
-      "kind": "toggle",
-      "condition": "tooltips.hwTooltips"
-    },
-    "tooltips.hwGoldenSpawners": {
-      "label": "field.tooltips.hwGoldenSpawners",
-      "kind": "toggle",
-      "condition": "tooltips.hwTooltips"
-    },
-    "tooltips.hwSpawnerHighlight": {
-      "label": "field.tooltips.hwSpawnerHighlight",
-      "kind": "toggle",
-      "condition": "tooltips.hwTooltips"
-    },
-    "tooltips.hwSpecialCompass": {
-      "label": "field.tooltips.hwSpecialCompass",
-      "kind": "toggle",
-      "condition": "tooltips.hwTooltips"
-    },
-    "tooltips.hwCoinExchange": {
-      "label": "field.tooltips.hwCoinExchange",
-      "kind": "toggle",
-      "condition": "tooltips.hwTooltips"
-    },
-    "tooltips.hwKnockbackHighlight": {
-      "label": "field.tooltips.hwKnockbackHighlight",
-      "kind": "toggle",
-      "condition": "tooltips.hwTooltips"
     },
     "tooltips.showDurability": {
       "label": "field.tooltips.showDurability",
@@ -4833,24 +4886,6 @@
         {
           "value": "headerLeft",
           "label": "choice.accountSwitcher.pos.headerLeft"
-        },
-        {
-          "value": "bottomLeft",
-          "label": "choice.accountSwitcher.overlayPosition.bottomLeft"
-        }
-      ]
-    },
-    "accountSwitcher.overlayPosition": {
-      "label": "field.accountSwitcher.overlayPosition",
-      "kind": "choice",
-      "options": [
-        {
-          "value": "topLeft",
-          "label": "choice.accountSwitcher.overlayPosition.topLeft"
-        },
-        {
-          "value": "topRight",
-          "label": "choice.accountSwitcher.overlayPosition.topRight"
         },
         {
           "value": "bottomLeft",
@@ -5361,7 +5396,8 @@
           "value": "bass",
           "label": "choice.soundPreset.bass"
         }
-      ]
+      ],
+      "condition": "effectAlert.mode!=hud"
     },
     "effectAlert.soundVolume": {
       "label": "field.effectAlert.soundVolume",
@@ -5370,7 +5406,8 @@
         0.0,
         2.0,
         0.05
-      ]
+      ],
+      "condition": "effectAlert.mode!=hud"
     },
     "effectAlert.soundPitch": {
       "label": "field.effectAlert.soundPitch",
@@ -5379,7 +5416,8 @@
         0.5,
         2.0,
         0.05
-      ]
+      ],
+      "condition": "effectAlert.mode!=hud"
     },
     "effectAlert.scale": {
       "label": "field.effectAlert.scale",
@@ -5388,7 +5426,8 @@
         0.7,
         1.6,
         0.05
-      ]
+      ],
+      "condition": "effectAlert.mode!=sound"
     },
     "effectAlert.strength": {
       "label": "field.effectAlert.strength",
@@ -5571,6 +5610,46 @@
         0.05
       ]
     },
+    "music.dpiBypass": {
+      "label": "field.music.dpiBypass",
+      "kind": "toggle"
+    },
+    "music.dpiStrategy": {
+      "label": "field.music.dpiStrategy",
+      "kind": "choice",
+      "condition": "music.dpiBypass",
+      "options": [
+        {
+          "value": "auto",
+          "label": "option.music.dpiStrategy.auto"
+        },
+        {
+          "value": "tls_sni",
+          "label": "option.music.dpiStrategy.tls_sni"
+        },
+        {
+          "value": "tls_multi",
+          "label": "option.music.dpiStrategy.tls_multi"
+        },
+        {
+          "value": "tls_oob",
+          "label": "option.music.dpiStrategy.tls_oob"
+        },
+        {
+          "value": "tcp_oob",
+          "label": "option.music.dpiStrategy.tcp_oob"
+        },
+        {
+          "value": "tcp_split",
+          "label": "option.music.dpiStrategy.tcp_split"
+        }
+      ]
+    },
+    "music.dohEnabled": {
+      "label": "field.music.dohEnabled",
+      "kind": "toggle",
+      "condition": "music.dpiBypass"
+    },
     "discordRpc.showServer": {
       "label": "field.discordRpc.showServer",
       "kind": "toggle"
@@ -5586,6 +5665,215 @@
     "discordRpc.showButtons": {
       "label": "field.discordRpc.showButtons",
       "kind": "toggle"
+    },
+    "fullBright.strength": {
+      "label": "field.fullBrightStrength",
+      "kind": "slider",
+      "range": [
+        0.0,
+        1.0,
+        0.01
+      ]
+    },
+    "hitbox.invisibleArmored": {
+      "label": "field.hitbox.invisibleArmored",
+      "kind": "toggle"
+    },
+    "coordinates.background": {
+      "label": "field.background",
+      "kind": "toggle"
+    },
+    "ping.background": {
+      "label": "field.background",
+      "kind": "toggle"
+    },
+    "keystrokes.background": {
+      "label": "field.background",
+      "kind": "toggle"
+    },
+    "nametags.ownNametag": {
+      "label": "field.ownNametag",
+      "kind": "toggle"
+    },
+    "nametags.invisibleArmorNametag": {
+      "label": "field.invisibleArmorNametag",
+      "kind": "toggle"
+    },
+    "nametags.showInvisible": {
+      "label": "field.showInvisible",
+      "kind": "toggle"
+    },
+    "nametags.scale": {
+      "label": "field.scale",
+      "kind": "slider",
+      "range": [
+        0.5,
+        2.0,
+        0.05
+      ]
+    },
+    "nametags.height": {
+      "label": "field.height",
+      "kind": "slider",
+      "range": [
+        0.0,
+        1.2,
+        0.02
+      ]
+    },
+    "nametags.gapX": {
+      "label": "field.nametags.gapX",
+      "kind": "slider",
+      "range": [
+        0.0,
+        16.0,
+        0.5
+      ]
+    },
+    "nametags.gapY": {
+      "label": "field.nametags.gapY",
+      "kind": "slider",
+      "range": [
+        0.0,
+        16.0,
+        0.5
+      ]
+    },
+    "nametags.maxDistance": {
+      "label": "field.maxDistance",
+      "kind": "slider",
+      "range": [
+        8.0,
+        128.0,
+        2.0
+      ]
+    },
+    "nametags.showHealth": {
+      "label": "field.nametags.showHealth",
+      "kind": "toggle"
+    },
+    "nametags.healthStyle": {
+      "label": "field.style",
+      "kind": "choice",
+      "condition": "nametags.showHealth",
+      "options": [
+        {
+          "value": "hearts",
+          "label": "choice.playerHealth.hearts"
+        },
+        {
+          "value": "pill",
+          "label": "choice.playerHealth.pill"
+        }
+      ]
+    },
+    "nametags.showTotems": {
+      "label": "field.nametags.showTotems",
+      "kind": "toggle"
+    },
+    "nametags.totemShowZero": {
+      "label": "field.totemCounter.showZero",
+      "kind": "toggle",
+      "condition": "nametags.showTotems"
+    },
+    "nametags.totemResetOnDeath": {
+      "label": "field.totemCounter.resetOnDeath",
+      "kind": "toggle",
+      "condition": "nametags.showTotems"
+    },
+    "nametags.showPing": {
+      "label": "field.nametags.showPing",
+      "kind": "toggle"
+    },
+    "nametags.pingStyle": {
+      "label": "field.style",
+      "kind": "choice",
+      "condition": "nametags.showPing",
+      "options": [
+        {
+          "value": "badge",
+          "label": "choice.playerPing.badge"
+        },
+        {
+          "value": "text",
+          "label": "choice.playerPing.text"
+        }
+      ]
+    },
+    "nametags.pingShowSelf": {
+      "label": "field.playerPing.showSelf",
+      "kind": "toggle",
+      "condition": "nametags.showPing"
+    },
+    "nametags.pingInTab": {
+      "label": "field.playerPing.inTab",
+      "kind": "toggle"
+    },
+    "nametags.pingTabKeepBars": {
+      "label": "field.playerPing.tabKeepBars",
+      "kind": "toggle",
+      "condition": "nametags.pingInTab",
+      "tooltip": "desc.nametags.pingTabKeepBars"
+    },
+    "nametags.pingColored": {
+      "label": "field.playerPing.colored",
+      "kind": "toggle",
+      "condition": "nametags.showPing || nametags.pingInTab",
+      "tooltip": "desc.nametags.pingColored"
+    },
+    "hwhelper.tooltips.enabled": {
+      "label": "field.tooltips.hwTooltips",
+      "kind": "toggle"
+    },
+    "hwhelper.tooltips.auctionPrice": {
+      "label": "field.tooltips.hwAuctionPrice",
+      "kind": "toggle",
+      "condition": "hwhelper.tooltips.enabled"
+    },
+    "hwhelper.tooltips.rarityBorder": {
+      "label": "field.tooltips.hwRarityBorder",
+      "kind": "toggle",
+      "condition": "hwhelper.tooltips.enabled"
+    },
+    "hwhelper.tooltips.goldenSpawners": {
+      "label": "field.tooltips.hwGoldenSpawners",
+      "kind": "toggle",
+      "condition": "hwhelper.tooltips.enabled"
+    },
+    "hwhelper.tooltips.spawnerHighlight": {
+      "label": "field.tooltips.hwSpawnerHighlight",
+      "kind": "toggle",
+      "condition": "hwhelper.tooltips.enabled"
+    },
+    "hwhelper.tooltips.specialCompass": {
+      "label": "field.tooltips.hwSpecialCompass",
+      "kind": "toggle",
+      "condition": "hwhelper.tooltips.enabled"
+    },
+    "hwhelper.tooltips.coinExchange": {
+      "label": "field.tooltips.hwCoinExchange",
+      "kind": "toggle",
+      "condition": "hwhelper.tooltips.enabled"
+    },
+    "hwhelper.tooltips.knockbackHighlight": {
+      "label": "field.tooltips.hwKnockbackHighlight",
+      "kind": "toggle",
+      "condition": "hwhelper.tooltips.enabled"
+    },
+    "effectAlert._btn_sound_test_effect_btn": {
+      "kind": "button",
+      "id": "sound-test-effect-btn",
+      "label": "effectAlert.preview_btn",
+      "action": "sound-test-effect",
+      "condition": "effectAlert.mode!=hud"
+    },
+    "hwhelper._btn_hwhelper_open_events_btn": {
+      "kind": "button",
+      "id": "hwhelper-open-events-btn",
+      "label": "hwhelper.open_events_tab",
+      "action": "page:events",
+      "primary": true,
+      "condition": "hwhelper.enabled && hwhelper.events.enabled"
     }
   },
   "groups": {
@@ -5701,12 +5989,7 @@
     "tweaksy": [
       "tweaksy.mainLeftFix.enabled",
       "tweaksy.commandFix.enabled",
-      "tweaksy.cursorFix.enabled",
-      "tweaksy.ownNametag.enabled",
-      "tweaksy.invisibleArmorNametag.enabled",
-      "tweaksy.invisibleArmorNametag.hitbox",
-      "tweaksy.fullBright.enabled",
-      "tweaksy.fullBright.strength"
+      "tweaksy.cursorFix.enabled"
     ],
     "itemScroller": [
       "itemScroller.dragMatching",
@@ -5729,6 +6012,7 @@
     ],
     "hitbox": [
       "hitbox.players",
+      "hitbox.invisibleArmored",
       "hitbox.mobs",
       "hitbox.items",
       "hitbox.eyeLine",
@@ -5747,35 +6031,6 @@
       "damageSplash.colorMode",
       "damageSplash.color",
       "damageSplash.critColor"
-    ],
-    "playerHealth": [
-      "playerHealth.style",
-      "playerHealth.height",
-      "playerHealth.scale",
-      "playerHealth.showInvisible",
-      "playerHealth.showAbsorption",
-      "playerHealth.showEnchanted",
-      "playerHealth.maxDistance"
-    ],
-    "totemCounter": [
-      "totemCounter.height",
-      "totemCounter.scale",
-      "totemCounter.showZero",
-      "totemCounter.showInvisible",
-      "totemCounter.resetOnDeath",
-      "totemCounter.maxDistance"
-    ],
-    "playerPing": [
-      "playerPing.inWorld",
-      "playerPing.inTab",
-      "playerPing.tabKeepBars",
-      "playerPing.colored",
-      "playerPing.style",
-      "playerPing.showSelf",
-      "playerPing.showInvisible",
-      "playerPing.height",
-      "playerPing.scale",
-      "playerPing.maxDistance"
     ],
     "safeCtLeave": [
       "safeCtLeave.mode",
@@ -5865,20 +6120,58 @@
       "wavyCapes.bodyCollision",
       "wavyCapes.maxDistance"
     ],
-    "explosionRing": [
-      "explosionRing.showTnt",
-      "explosionRing.showCrystals",
-      "explosionRing.showAnchors",
-      "explosionRing.showFill",
-      "explosionRing.fillOpacity",
-      "explosionRing.showFuseRing",
-      "explosionRing.showLethalRing",
-      "explosionRing.showDamageBadge",
-      "explosionRing.autoLearnRadius",
-      "explosionRing.customTntRadius",
-      "explosionRing.damageMultiplier",
-      "explosionRing.lineWidth",
-      "explosionRing.maxDistance"
+    "targetEsp": [
+      "targetEsp.mode",
+      "targetEsp.sigilStyle",
+      "targetEsp.shardCount",
+      "targetEsp.ribbonCount",
+      "targetEsp.ribbonLength",
+      "targetEsp.sealBeams",
+      "targetEsp.colorMode",
+      "targetEsp.color",
+      "targetEsp.secondaryColor",
+      "targetEsp.scale",
+      "targetEsp.speed",
+      "targetEsp.bloom",
+      "targetEsp.opacity",
+      "targetEsp.hitReact",
+      "targetEsp.hitColor",
+      "targetEsp.critBurst",
+      "targetEsp.totemBurst",
+      "targetEsp.trigger",
+      "targetEsp.players",
+      "targetEsp.mobs",
+      "targetEsp.holdSeconds",
+      "targetEsp.maxDistance"
+    ],
+    "replay": [
+      "replay.durationSeconds",
+      "replay.fps",
+      "replay.resolution",
+      "replay.bitrateMbps",
+      "replay.codec",
+      "replay.storage",
+      "replay.gameAudio",
+      "replay.audioVolume",
+      "replay.showHudIndicator",
+      "replay.showToast",
+      "replay.autoClipKill",
+      "replay.autoClipTotem",
+      "replay.autoClipCooldownSec"
+    ],
+    "holidayDecor": [
+      "holidayDecor.scope",
+      "holidayDecor.mode",
+      "holidayDecor.intensity",
+      "holidayDecor.snowfall",
+      "holidayDecor.snowDensity",
+      "holidayDecor.frost",
+      "holidayDecor.snowCaps",
+      "holidayDecor.garland",
+      "holidayDecor.hudGarland",
+      "holidayDecor.garlandPalette",
+      "holidayDecor.garlandStyle",
+      "holidayDecor.countdown"
     ],
     "tooltips": [
       "tooltips.style",
@@ -5887,14 +6180,6 @@
       "tooltips.peekTrigger",
       "tooltips.colorByShulker",
       "tooltips.hideVanillaList",
-      "tooltips.hwTooltips",
-      "tooltips.hwAuctionPrice",
-      "tooltips.hwRarityBorder",
-      "tooltips.hwGoldenSpawners",
-      "tooltips.hwSpawnerHighlight",
-      "tooltips.hwSpecialCompass",
-      "tooltips.hwCoinExchange",
-      "tooltips.hwKnockbackHighlight",
       "tooltips.showDurability",
       "tooltips.showItemHeader"
     ],
@@ -5934,16 +6219,9 @@
       "noRender.lavaFog",
       "noRender.weather"
     ],
-    "lowFire": [
-      "lowFire.hidden",
-      "lowFire.offsetY"
-    ],
     "hud": [
       "hud.opacity",
       "hud.scale",
-      "hud.offsetX",
-      "hud.offsetY",
-      "hud.width",
       "hud.spacing",
       "hud.maxVisible",
       "hud.icons",
@@ -5952,9 +6230,7 @@
       "hud.progress",
       "hud.background",
       "hud.hideWhenEmpty",
-      "hud.hideWithGameHud",
       "hud.horizontal",
-      "hud.snap",
       "hud.sort",
       "hud.fontScale",
       "hud.rowHeight",
@@ -5966,11 +6242,7 @@
       "tnt.range",
       "tnt.showDistance",
       "tnt.scale",
-      "tnt.opacity",
-      "tnt.offsetX",
-      "tnt.offsetY",
-      "tnt.width",
-      "tnt.height"
+      "tnt.opacity"
     ],
     "inventory": [
       "inventory.hotbar",
@@ -5978,11 +6250,7 @@
       "inventory.counts",
       "inventory.durability",
       "inventory.scale",
-      "inventory.opacity",
-      "inventory.offsetX",
-      "inventory.offsetY",
-      "inventory.width",
-      "inventory.height"
+      "inventory.opacity"
     ],
     "armor": [
       "armor.style",
@@ -5993,9 +6261,7 @@
       "armor.percent",
       "armor.names",
       "armor.scale",
-      "armor.opacity",
-      "armor.offsetX",
-      "armor.offsetY"
+      "armor.opacity"
     ],
     "potions": [
       "potions.format",
@@ -6005,10 +6271,7 @@
       "potions.icons",
       "potions.hideWhenEmpty",
       "potions.scale",
-      "potions.opacity",
-      "potions.offsetX",
-      "potions.offsetY",
-      "potions.width"
+      "potions.opacity"
     ],
     "food": [],
     "target": [
@@ -6017,11 +6280,7 @@
       "target.absorption",
       "target.distance",
       "target.scale",
-      "target.opacity",
-      "target.offsetX",
-      "target.offsetY",
-      "target.width",
-      "target.height"
+      "target.opacity"
     ],
     "scoreboard": [
       "scoreboard.font",
@@ -6035,15 +6294,18 @@
       "keystrokes.mouseButtons",
       "keystrokes.space",
       "keystrokes.cps",
+      "keystrokes.background",
       "keystrokes.opacity",
       "keystrokes.scale"
     ],
     "coordinates": [
+      "coordinates.background",
       "coordinates.opacity",
       "coordinates.scale"
     ],
     "ping": [
       "ping.colored",
+      "ping.background",
       "ping.opacity",
       "ping.scale"
     ],
@@ -6059,8 +6321,8 @@
       "menu.fontScale",
       "menu.animationSpeed",
       "menu.chatHudEditor",
-      "music.tabEnabled",
-      "music.sidebarMiniPlayer"
+      "hud.hideWithGameHud",
+      "hud.snap"
     ],
     "theme": [
       "theme.mode",
@@ -6112,7 +6374,15 @@
       "hwhelper.timers.trapSeconds",
       "hwhelper.timers.stunSeconds",
       "hwhelper.timers.snowballSeconds",
-      "hwhelper.timers.scale"
+      "hwhelper.timers.scale",
+      "hwhelper.tooltips.enabled",
+      "hwhelper.tooltips.auctionPrice",
+      "hwhelper.tooltips.rarityBorder",
+      "hwhelper.tooltips.goldenSpawners",
+      "hwhelper.tooltips.spawnerHighlight",
+      "hwhelper.tooltips.specialCompass",
+      "hwhelper.tooltips.coinExchange",
+      "hwhelper.tooltips.knockbackHighlight"
     ],
     "soundControl": [
       "soundControl.muteBlocks",
@@ -6181,27 +6451,6 @@
       "atmosphere.haze",
       "atmosphere.grade",
       "atmosphere.vignette",
-      "atmosphere.snowCover.cornerFrost",
-      "atmosphere.snowCover.frost",
-      "atmosphere.snowCover.shelter",
-      "atmosphere.snowCover.coldShadows",
-      "atmosphere.snowCover.drifts",
-      "atmosphere.snowCover.thickness",
-      "atmosphere.snowCover.texture",
-      "atmosphere.snowCover.sparkle",
-      "atmosphere.snowCover.leaves",
-      "atmosphere.snowCover.footprints",
-      "atmosphere.snowCover.entities",
-      "atmosphere.snowCover.warmMelt",
-      "atmosphere.snowCover.ice",
-      "atmosphere.snowCover.cloudShadows",
-      "atmosphere.snowCover.playerSnow",
-      "atmosphere.snowCover.daytime",
-      "atmosphere.snowfall.flakeSize",
-      "atmosphere.snowfall.clumps",
-      "atmosphere.snowfall.wind",
-      "atmosphere.snowfall.spindrift",
-      "atmosphere.snowfall.farSnow",
       "atmosphere.sakura.blossom",
       "atmosphere.sakura.blossomColor",
       "atmosphere.sakura.wholeFlowers",
@@ -6308,14 +6557,43 @@
       "music.ambientGlow",
       "music.showProgress",
       "music.islandAutoExpand",
+      "music.dpiBypass",
+      "music.dpiStrategy",
+      "music.dohEnabled",
       "music.scale",
-      "music.opacity"
+      "music.opacity",
+      "music.tabEnabled",
+      "music.sidebarMiniPlayer"
     ],
     "discordRpc": [
       "discordRpc.showServer",
       "discordRpc.showMusic",
       "discordRpc.showTimestamp",
       "discordRpc.showButtons"
+    ],
+    "fullBright": [
+      "fullBright.strength"
+    ],
+    "nametags": [
+      "nametags.ownNametag",
+      "nametags.invisibleArmorNametag",
+      "nametags.showInvisible",
+      "nametags.scale",
+      "nametags.height",
+      "nametags.gapX",
+      "nametags.gapY",
+      "nametags.maxDistance",
+      "nametags.showHealth",
+      "nametags.healthStyle",
+      "nametags.showTotems",
+      "nametags.totemShowZero",
+      "nametags.totemResetOnDeath",
+      "nametags.showPing",
+      "nametags.pingStyle",
+      "nametags.pingShowSelf",
+      "nametags.pingInTab",
+      "nametags.pingTabKeepBars",
+      "nametags.pingColored"
     ]
   },
   "editorGroups": {
@@ -6397,6 +6675,7 @@
     ],
     "hitbox": [
       "hitbox.players",
+      "hitbox.invisibleArmored",
       "hitbox.mobs",
       "hitbox.items",
       "hitbox.eyeLine",
@@ -6415,35 +6694,6 @@
       "damageSplash.colorMode",
       "damageSplash.color",
       "damageSplash.critColor"
-    ],
-    "playerHealth": [
-      "playerHealth.style",
-      "playerHealth.height",
-      "playerHealth.scale",
-      "playerHealth.showInvisible",
-      "playerHealth.showAbsorption",
-      "playerHealth.showEnchanted",
-      "playerHealth.maxDistance"
-    ],
-    "totemCounter": [
-      "totemCounter.height",
-      "totemCounter.scale",
-      "totemCounter.showZero",
-      "totemCounter.showInvisible",
-      "totemCounter.resetOnDeath",
-      "totemCounter.maxDistance"
-    ],
-    "playerPing": [
-      "playerPing.inWorld",
-      "playerPing.inTab",
-      "playerPing.tabKeepBars",
-      "playerPing.colored",
-      "playerPing.style",
-      "playerPing.showSelf",
-      "playerPing.showInvisible",
-      "playerPing.height",
-      "playerPing.scale",
-      "playerPing.maxDistance"
     ],
     "safeCtLeave": [
       "safeCtLeave.mode",
@@ -6533,20 +6783,58 @@
       "wavyCapes.bodyCollision",
       "wavyCapes.maxDistance"
     ],
-    "explosionRing": [
-      "explosionRing.showTnt",
-      "explosionRing.showCrystals",
-      "explosionRing.showAnchors",
-      "explosionRing.showFill",
-      "explosionRing.fillOpacity",
-      "explosionRing.showFuseRing",
-      "explosionRing.showLethalRing",
-      "explosionRing.showDamageBadge",
-      "explosionRing.autoLearnRadius",
-      "explosionRing.customTntRadius",
-      "explosionRing.damageMultiplier",
-      "explosionRing.lineWidth",
-      "explosionRing.maxDistance"
+    "targetEsp": [
+      "targetEsp.mode",
+      "targetEsp.sigilStyle",
+      "targetEsp.shardCount",
+      "targetEsp.ribbonCount",
+      "targetEsp.ribbonLength",
+      "targetEsp.sealBeams",
+      "targetEsp.colorMode",
+      "targetEsp.color",
+      "targetEsp.secondaryColor",
+      "targetEsp.scale",
+      "targetEsp.speed",
+      "targetEsp.bloom",
+      "targetEsp.opacity",
+      "targetEsp.hitReact",
+      "targetEsp.hitColor",
+      "targetEsp.critBurst",
+      "targetEsp.totemBurst",
+      "targetEsp.trigger",
+      "targetEsp.players",
+      "targetEsp.mobs",
+      "targetEsp.holdSeconds",
+      "targetEsp.maxDistance"
+    ],
+    "replay": [
+      "replay.durationSeconds",
+      "replay.fps",
+      "replay.resolution",
+      "replay.bitrateMbps",
+      "replay.codec",
+      "replay.storage",
+      "replay.gameAudio",
+      "replay.audioVolume",
+      "replay.showHudIndicator",
+      "replay.showToast",
+      "replay.autoClipKill",
+      "replay.autoClipTotem",
+      "replay.autoClipCooldownSec"
+    ],
+    "holidayDecor": [
+      "holidayDecor.scope",
+      "holidayDecor.mode",
+      "holidayDecor.intensity",
+      "holidayDecor.snowfall",
+      "holidayDecor.snowDensity",
+      "holidayDecor.frost",
+      "holidayDecor.snowCaps",
+      "holidayDecor.garland",
+      "holidayDecor.hudGarland",
+      "holidayDecor.garlandPalette",
+      "holidayDecor.garlandStyle",
+      "holidayDecor.countdown"
     ],
     "tooltips": [
       "tooltips.style",
@@ -6555,14 +6843,6 @@
       "tooltips.peekTrigger",
       "tooltips.colorByShulker",
       "tooltips.hideVanillaList",
-      "tooltips.hwTooltips",
-      "tooltips.hwAuctionPrice",
-      "tooltips.hwRarityBorder",
-      "tooltips.hwGoldenSpawners",
-      "tooltips.hwSpawnerHighlight",
-      "tooltips.hwSpecialCompass",
-      "tooltips.hwCoinExchange",
-      "tooltips.hwKnockbackHighlight",
       "tooltips.showDurability",
       "tooltips.showItemHeader"
     ],
@@ -6583,9 +6863,6 @@
       "freelook.smoothReturn",
       "freelook.returnSpeed",
       "freelook.sensitivity"
-    ],
-    "lowFire": [
-      "lowFire.hidden"
     ],
     "hud": [
       "hud.maxVisible",
@@ -6641,11 +6918,15 @@
     "keystrokes": [
       "keystrokes.mouseButtons",
       "keystrokes.space",
-      "keystrokes.cps"
+      "keystrokes.cps",
+      "keystrokes.background"
     ],
-    "coordinates": [],
+    "coordinates": [
+      "coordinates.background"
+    ],
     "ping": [
-      "ping.colored"
+      "ping.colored",
+      "ping.background"
     ],
     "fps": [
       "fps.colored",
@@ -6691,9 +6972,7 @@
     "tweaksy": [
       "tweaksy.mainLeftFix.enabled",
       "tweaksy.commandFix.enabled",
-      "tweaksy.cursorFix.enabled",
-      "tweaksy.fullBright.enabled",
-      "tweaksy.fullBright.strength"
+      "tweaksy.cursorFix.enabled"
     ],
     "minimap": [
       "minimap.shape",
@@ -6776,7 +7055,15 @@
       "hwhelper.events.showHud",
       "hwhelper.timers.enabled",
       "hwhelper.timers.actionbarTimer",
-      "hwhelper.timers.scale"
+      "hwhelper.timers.scale",
+      "hwhelper.tooltips.enabled",
+      "hwhelper.tooltips.auctionPrice",
+      "hwhelper.tooltips.rarityBorder",
+      "hwhelper.tooltips.goldenSpawners",
+      "hwhelper.tooltips.spawnerHighlight",
+      "hwhelper.tooltips.specialCompass",
+      "hwhelper.tooltips.coinExchange",
+      "hwhelper.tooltips.knockbackHighlight"
     ],
     "effectAlert": [
       "effectAlert.mode",
@@ -6805,6 +7092,9 @@
       "music.ambientGlow",
       "music.showProgress",
       "music.islandAutoExpand",
+      "music.dpiBypass",
+      "music.dpiStrategy",
+      "music.dohEnabled",
       "music.opacity"
     ],
     "discordRpc": [
@@ -6812,6 +7102,30 @@
       "discordRpc.showMusic",
       "discordRpc.showTimestamp",
       "discordRpc.showButtons"
+    ],
+    "fullBright": [
+      "fullBright.strength"
+    ],
+    "nametags": [
+      "nametags.ownNametag",
+      "nametags.invisibleArmorNametag",
+      "nametags.showInvisible",
+      "nametags.scale",
+      "nametags.height",
+      "nametags.gapX",
+      "nametags.gapY",
+      "nametags.maxDistance",
+      "nametags.showHealth",
+      "nametags.healthStyle",
+      "nametags.showTotems",
+      "nametags.totemShowZero",
+      "nametags.totemResetOnDeath",
+      "nametags.showPing",
+      "nametags.pingStyle",
+      "nametags.pingShowSelf",
+      "nametags.pingInTab",
+      "nametags.pingTabKeepBars",
+      "nametags.pingColored"
     ]
   },
   "styleGroups": {
@@ -6840,6 +7154,645 @@
       "theme.blurRadius",
       "theme.blurQuality",
       "theme.blurMix"
+    ]
+  },
+  "moduleSections": {
+    "tweaksy": [
+      {
+        "id": "tweaksy_s1",
+        "controls": [
+          "tweaksy.commandFix.enabled",
+          "tweaksy.mainLeftFix.enabled",
+          "tweaksy.cursorFix.enabled"
+        ]
+      }
+    ],
+    "noRender": [
+      {
+        "id": "noRender_s1",
+        "controls": [
+          "noRender.fire",
+          "noRender.hideFire",
+          "noRender.fireOffset"
+        ]
+      },
+      {
+        "id": "noRender_s2",
+        "controls": [
+          "noRender.hurtCam",
+          "noRender.totem",
+          "noRender.nausea"
+        ]
+      },
+      {
+        "id": "noRender_s3",
+        "controls": [
+          "noRender.pumpkin",
+          "noRender.powderSnow",
+          "noRender.blockOverlay",
+          "noRender.portal",
+          "noRender.vignette",
+          "noRender.bossBar"
+        ]
+      },
+      {
+        "id": "noRender_s4",
+        "controls": [
+          "noRender.waterOverlay",
+          "noRender.waterFog",
+          "noRender.lavaFog",
+          "noRender.weather"
+        ]
+      }
+    ],
+    "customSky": [
+      {
+        "id": "customSky_s1",
+        "controls": [
+          "customSky.style",
+          "customSky.timeMode",
+          "customSky.customTime"
+        ]
+      },
+      {
+        "id": "customSky_s2",
+        "controls": [
+          "customSky.useCustomColors",
+          "customSky.topColor",
+          "customSky.horizonColor",
+          "customSky.accentColor",
+          "customSky.brightness",
+          "customSky.horizonGlow"
+        ],
+        "condition": "customSky.style!=vanilla"
+      },
+      {
+        "id": "customSky_s3",
+        "controls": [
+          "customSky.stars",
+          "customSky.clouds",
+          "customSky.rotationSpeed"
+        ],
+        "condition": "customSky.style!=vanilla"
+      },
+      {
+        "id": "customSky_s4",
+        "controls": [
+          "customSky.celestial",
+          "customSky.celestialSize",
+          "customSky.celestialHeight",
+          "customSky.endAndNether"
+        ],
+        "condition": "customSky.style!=vanilla"
+      }
+    ],
+    "safeCtLeave": [
+      {
+        "id": "safeCtLeave_s1",
+        "controls": [
+          "safeCtLeave.mode",
+          "safeCtLeave.blockDisconnect",
+          "safeCtLeave.blockCommands",
+          "safeCtLeave.blockCommandsOutsideCombat"
+        ]
+      },
+      {
+        "id": "safeCtLeave_s2",
+        "controls": [
+          "safeCtLeave.confirmDisconnect",
+          "safeCtLeave.blockWindowClose",
+          "safeCtLeave.shiftBypass"
+        ],
+        "condition": "safeCtLeave.mode=extended"
+      },
+      {
+        "id": "safeCtLeave_s3",
+        "controls": [
+          "safeCtLeave.showBanner",
+          "safeCtLeave.detectPvpHits",
+          "safeCtLeave.fallbackSeconds",
+          "safeCtLeave.dangerGuard",
+          "safeCtLeave.dangerRadius"
+        ],
+        "condition": "safeCtLeave.mode=extended"
+      }
+    ],
+    "betterChat": [
+      {
+        "id": "betterChat_s1",
+        "controls": [
+          "betterChat.backgroundStyle",
+          "betterChat.backgroundOpacity",
+          "betterChat.blur"
+        ]
+      },
+      {
+        "id": "betterChat_s2",
+        "controls": [
+          "betterChat.animation",
+          "betterChat.animationSpeed",
+          "betterChat.stackDuplicates",
+          "betterChat.timestamps",
+          "betterChat.timestampSeconds"
+        ]
+      },
+      {
+        "id": "betterChat_s3",
+        "controls": [
+          "betterChat.keepHistory",
+          "betterChat.historyLimit",
+          "betterChat.copyOnClick",
+          "betterChat.keepDraft",
+          "betterChat.hideSignatureBar"
+        ]
+      }
+    ],
+    "blockOverlay": [
+      {
+        "id": "blockOverlay_s1",
+        "controls": [
+          "blockOverlay.mode",
+          "blockOverlay.useThemeAccent",
+          "blockOverlay.color"
+        ]
+      },
+      {
+        "id": "blockOverlay_s2",
+        "controls": [
+          "blockOverlay.outlineOpacity",
+          "blockOverlay.lineWidth",
+          "blockOverlay.fillOpacity"
+        ]
+      },
+      {
+        "id": "blockOverlay_s3",
+        "controls": [
+          "blockOverlay.smooth",
+          "blockOverlay.smoothSpeed",
+          "blockOverlay.exactShape",
+          "blockOverlay.pulse"
+        ]
+      }
+    ],
+    "enchantGlint": [
+      {
+        "id": "enchantGlint_s1",
+        "controls": [
+          "enchantGlint.colorMode",
+          "enchantGlint.preset",
+          "enchantGlint.color"
+        ]
+      },
+      {
+        "id": "enchantGlint_s2",
+        "controls": [
+          "enchantGlint.intensity",
+          "enchantGlint.speed"
+        ]
+      }
+    ],
+    "wavyCapes": [
+      {
+        "id": "wavyCapes_s1",
+        "controls": [
+          "wavyCapes.preset",
+          "wavyCapes.style",
+          "wavyCapes.quality",
+          "wavyCapes.players"
+        ]
+      },
+      {
+        "id": "wavyCapes_s2",
+        "controls": [
+          "wavyCapes.gravity",
+          "wavyCapes.stiffness",
+          "wavyCapes.damping",
+          "wavyCapes.drag",
+          "wavyCapes.turnSwing"
+        ]
+      },
+      {
+        "id": "wavyCapes_s3",
+        "controls": [
+          "wavyCapes.wind",
+          "wavyCapes.flutter",
+          "wavyCapes.weatherWind",
+          "wavyCapes.waterPhysics"
+        ]
+      },
+      {
+        "id": "wavyCapes_s4",
+        "controls": [
+          "wavyCapes.thickness",
+          "wavyCapes.widthScale",
+          "wavyCapes.lengthScale",
+          "wavyCapes.hemFlare",
+          "wavyCapes.foldShading",
+          "wavyCapes.bodyCollision",
+          "wavyCapes.maxDistance"
+        ]
+      }
+    ],
+    "targetEsp": [
+      {
+        "id": "targetEsp_s1",
+        "controls": [
+          "targetEsp.mode",
+          "targetEsp.sigilStyle",
+          "targetEsp.shardCount",
+          "targetEsp.ribbonCount",
+          "targetEsp.ribbonLength",
+          "targetEsp.sealBeams"
+        ]
+      },
+      {
+        "id": "targetEsp_s2",
+        "controls": [
+          "targetEsp.colorMode",
+          "targetEsp.color",
+          "targetEsp.secondaryColor",
+          "targetEsp.scale",
+          "targetEsp.speed",
+          "targetEsp.bloom",
+          "targetEsp.opacity"
+        ]
+      },
+      {
+        "id": "targetEsp_s3",
+        "controls": [
+          "targetEsp.hitReact",
+          "targetEsp.hitColor",
+          "targetEsp.critBurst",
+          "targetEsp.totemBurst"
+        ]
+      },
+      {
+        "id": "targetEsp_s4",
+        "controls": [
+          "targetEsp.trigger",
+          "targetEsp.players",
+          "targetEsp.mobs",
+          "targetEsp.holdSeconds",
+          "targetEsp.maxDistance"
+        ]
+      }
+    ],
+    "holidayDecor": [
+      {
+        "id": "holidayDecor_s1",
+        "controls": [
+          "holidayDecor.scope",
+          "holidayDecor.mode",
+          "holidayDecor.intensity"
+        ]
+      },
+      {
+        "id": "holidayDecor_s2",
+        "controls": [
+          "holidayDecor.snowfall",
+          "holidayDecor.snowDensity",
+          "holidayDecor.frost",
+          "holidayDecor.snowCaps"
+        ]
+      },
+      {
+        "id": "holidayDecor_s3",
+        "controls": [
+          "holidayDecor.garland",
+          "holidayDecor.hudGarland",
+          "holidayDecor.garlandPalette",
+          "holidayDecor.garlandStyle",
+          "holidayDecor.countdown"
+        ]
+      }
+    ],
+    "accountSwitcher": [
+      {
+        "id": "accountSwitcher_s1",
+        "controls": [
+          "accountSwitcher.layout",
+          "accountSwitcher.titlePosition",
+          "accountSwitcher.multiplayerPosition"
+        ]
+      },
+      {
+        "id": "accountSwitcher_s2",
+        "controls": [
+          "accountSwitcher.titleScreen",
+          "accountSwitcher.multiplayerScreen",
+          "accountSwitcher.closeOnSwitch",
+          "accountSwitcher.hideAltsInProtect"
+        ]
+      }
+    ],
+    "effectAlert": [
+      {
+        "id": "effectAlert_s1",
+        "controls": [
+          "effectAlert.mode",
+          "effectAlert.warnSeconds",
+          "effectAlert.notifyOnExpire"
+        ],
+        "title": "effectAlert.group.mode"
+      },
+      {
+        "id": "effectAlert_s2",
+        "controls": [
+          "effectAlert.soundPreset",
+          "effectAlert.soundVolume",
+          "effectAlert.soundPitch",
+          "effectAlert.scale",
+          "effectAlert._btn_sound_test_effect_btn"
+        ],
+        "title": "effectAlert.group.sound"
+      },
+      {
+        "id": "effectAlert_s3",
+        "controls": [
+          "effectAlert.strength",
+          "effectAlert.speed",
+          "effectAlert.fireResistance",
+          "effectAlert.invisibility",
+          "effectAlert.regeneration",
+          "effectAlert.resistance",
+          "effectAlert.absorption",
+          "effectAlert.haste",
+          "effectAlert.slowFalling",
+          "effectAlert.waterBreathing",
+          "effectAlert.nightVision"
+        ],
+        "title": "effectAlert.group.effects"
+      }
+    ],
+    "hwhelper": [
+      {
+        "id": "hwhelper_s1",
+        "controls": [
+          "hwhelper.aucprice.enabled",
+          "hwhelper.answap.enabled",
+          "hwhelper.betterSell.enabled",
+          "hwhelper.compassWaypoint"
+        ],
+        "title": "hwhelper.group.economy"
+      },
+      {
+        "id": "hwhelper_s2",
+        "controls": [
+          "hwhelper.tooltips.enabled",
+          "hwhelper.tooltips.auctionPrice",
+          "hwhelper.tooltips.rarityBorder",
+          "hwhelper.tooltips.goldenSpawners",
+          "hwhelper.tooltips.spawnerHighlight",
+          "hwhelper.tooltips.specialCompass",
+          "hwhelper.tooltips.coinExchange",
+          "hwhelper.tooltips.knockbackHighlight"
+        ],
+        "title": "hwhelper.group.tooltips"
+      },
+      {
+        "id": "hwhelper_s3",
+        "controls": [
+          "hwhelper.events.enabled",
+          "hwhelper._btn_hwhelper_open_events_btn",
+          "hwhelper.events.showHud",
+          "hwhelper.events.soundAlert",
+          "hwhelper.events.pollIntervalSeconds"
+        ],
+        "title": "hwhelper.group.events"
+      },
+      {
+        "id": "hwhelper_s4",
+        "controls": [
+          "hwhelper.esp.enabled",
+          "hwhelper.esp.stun",
+          "hwhelper.esp.explosiveTrap",
+          "hwhelper.esp.trap",
+          "hwhelper.esp.snowball",
+          "hwhelper.esp.jakeLuminaire",
+          "hwhelper.esp.drillHelper",
+          "hwhelper.esp.idleColor",
+          "hwhelper.esp.enemyColor",
+          "hwhelper.esp.drillColor",
+          "hwhelper.esp.fillOpacity",
+          "hwhelper.esp.lineWidth"
+        ],
+        "title": "hwhelper.group.previews"
+      },
+      {
+        "id": "hwhelper_s5",
+        "controls": [
+          "hwhelper.timers.enabled",
+          "hwhelper.timers.traps",
+          "hwhelper.timers.explosiveTraps",
+          "hwhelper.timers.stuns",
+          "hwhelper.timers.snowball",
+          "hwhelper.timers.farewell",
+          "hwhelper.timers.actionbarTimer",
+          "hwhelper.timers.trapSeconds",
+          "hwhelper.timers.stunSeconds",
+          "hwhelper.timers.snowballSeconds",
+          "hwhelper.timers.scale"
+        ],
+        "title": "hwhelper.group.timers"
+      }
+    ],
+    "optimization": [
+      {
+        "id": "optimization_s1",
+        "controls": [
+          "optimization.profile",
+          "optimization.autoCompatibility",
+          "optimization.renderProfiler"
+        ]
+      },
+      {
+        "id": "opt.world",
+        "headerId": "opt.head.world",
+        "scope": "opt.world",
+        "title": "group.optimization.world.title",
+        "desc": "group.optimization.world.desc",
+        "collapsible": true,
+        "controls": [
+          "optimization.undergroundCaveCulling",
+          "optimization.retainedTerrainCache",
+          "optimization.leafCulling",
+          "optimization.fastModelRendering",
+          "optimization.nativeGpuInstancing",
+          "optimization.nativePboUploads",
+          "optimization.nativePacketCodec"
+        ]
+      },
+      {
+        "id": "opt.entities",
+        "headerId": "opt.head.entities",
+        "scope": "opt.entities",
+        "title": "group.optimization.entities.title",
+        "desc": "group.optimization.entities.desc",
+        "collapsible": true,
+        "controls": [
+          "optimization.occlusionCulling",
+          "optimization.staticBlockEntityBatching",
+          "optimization.staticEntityBatching",
+          "optimization.hologramTextCache",
+          "optimization.emptyBlockEntitySkip",
+          "optimization.signTextCulling",
+          "optimization.signTextDistance",
+          "optimization.itemClustering",
+          "optimization.itemClusterLimit",
+          "optimization.nametagCulling",
+          "optimization.nametagDistance",
+          "optimization.entityCulling",
+          "optimization.entityDistance",
+          "optimization.blockEntityCulling",
+          "optimization.blockEntityDistance"
+        ]
+      },
+      {
+        "id": "opt.particlesHud",
+        "headerId": "opt.head.particlesHud",
+        "scope": "opt.particlesHud",
+        "title": "group.optimization.particlesHud.title",
+        "desc": "group.optimization.particlesHud.desc",
+        "collapsible": true,
+        "controls": [
+          "optimization.particleCulling",
+          "optimization.particleDistance",
+          "optimization.particleLimit",
+          "optimization.fastParticlePhysics",
+          "optimization.hudCache",
+          "optimization.vanillaHudCache",
+          "optimization.scoreboardCache"
+        ]
+      }
+    ],
+    "atmosphere": [
+      {
+        "id": "atmosphere_top",
+        "style": "plain",
+        "controls": [
+          "atmosphere.mode",
+          "atmosphere.density",
+          "atmosphere.scatterHeight",
+          "atmosphere.godRays",
+          "atmosphere.softness",
+          "atmosphere.dawnColor",
+          "atmosphere.amount",
+          "atmosphere.ground",
+          "atmosphere.speed",
+          "atmosphere.haze",
+          "atmosphere.grade",
+          "atmosphere.vignette"
+        ]
+      },
+      {
+        "id": "atmo.sakura",
+        "headerId": "atmo.head.sakura",
+        "scope": "atmo.sakura",
+        "title": "group.atmosphere.sakura.title",
+        "desc": "group.atmosphere.sakura.desc",
+        "collapsible": true,
+        "controls": [
+          "atmosphere.sakura.blossom",
+          "atmosphere.sakura.blossomColor",
+          "atmosphere.sakura.wholeFlowers",
+          "atmosphere.sakura.gusts",
+          "atmosphere.sakura.nearTrees",
+          "atmosphere.sakura.hotaru"
+        ],
+        "condition": "atmosphere.mode=sakura"
+      },
+      {
+        "id": "atmo.sakuraWater",
+        "headerId": "atmo.head.sakuraWater",
+        "scope": "atmo.sakuraWater",
+        "title": "group.atmosphere.sakuraWater.title",
+        "desc": "group.atmosphere.sakuraWater.desc",
+        "collapsible": true,
+        "controls": [
+          "atmosphere.sakuraWater.petals",
+          "atmosphere.sakuraWater.moonPath",
+          "atmosphere.sakuraWater.reflections",
+          "atmosphere.sakuraWater.mist"
+        ],
+        "condition": "atmosphere.mode=sakura"
+      },
+      {
+        "id": "atmo.sakuraSky",
+        "headerId": "atmo.head.sakuraSky",
+        "scope": "atmo.sakuraSky",
+        "title": "group.atmosphere.sakuraSky.title",
+        "desc": "group.atmosphere.sakuraSky.desc",
+        "collapsible": true,
+        "controls": [
+          "atmosphere.sakuraSky.volcano",
+          "atmosphere.sakuraSky.pagoda",
+          "atmosphere.sakuraSky.clouds",
+          "atmosphere.sakuraSky.stars"
+        ],
+        "condition": "atmosphere.mode=sakura"
+      },
+      {
+        "id": "atmo.autumnTrees",
+        "headerId": "atmo.head.autumnTrees",
+        "scope": "atmo.autumnTrees",
+        "title": "group.atmosphere.autumnTrees.title",
+        "desc": "group.atmosphere.autumnTrees.desc",
+        "collapsible": true,
+        "controls": [
+          "atmosphere.autumnTrees.treeColors",
+          "atmosphere.autumnTrees.evergreen",
+          "atmosphere.autumnTrees.bareTrees"
+        ],
+        "condition": "atmosphere.mode=autumn"
+      },
+      {
+        "id": "atmo.autumnGround",
+        "headerId": "atmo.head.autumnGround",
+        "scope": "atmo.autumnGround",
+        "title": "group.atmosphere.autumnGround.title",
+        "desc": "group.atmosphere.autumnGround.desc",
+        "collapsible": true,
+        "controls": [
+          "atmosphere.autumnGround.piles",
+          "atmosphere.autumnGround.dryGrass",
+          "atmosphere.autumnGround.puddles",
+          "atmosphere.autumnGround.dew"
+        ],
+        "condition": "atmosphere.mode=autumn"
+      },
+      {
+        "id": "atmo.autumnAir",
+        "headerId": "atmo.head.autumnAir",
+        "scope": "atmo.autumnAir",
+        "title": "group.atmosphere.autumnAir.title",
+        "desc": "group.atmosphere.autumnAir.desc",
+        "collapsible": true,
+        "controls": [
+          "atmosphere.autumnAir.leafShapes",
+          "atmosphere.autumnAir.leafGlow",
+          "atmosphere.autumnAir.whirls",
+          "atmosphere.autumnAir.skitter",
+          "atmosphere.autumnAir.gossamer"
+        ],
+        "condition": "atmosphere.mode=autumn"
+      },
+      {
+        "id": "atmo.autumnSky",
+        "headerId": "atmo.head.autumnSky",
+        "scope": "atmo.autumnSky",
+        "title": "group.atmosphere.autumnSky.title",
+        "desc": "group.atmosphere.autumnSky.desc",
+        "collapsible": true,
+        "controls": [
+          "atmosphere.autumnSky.clouds",
+          "atmosphere.autumnSky.birds",
+          "atmosphere.autumnSky.farForest",
+          "atmosphere.autumnSky.mist",
+          "atmosphere.autumnSky.sunHeight",
+          "atmosphere.autumnSky.sunRays"
+        ],
+        "condition": "atmosphere.mode=autumn"
+      }
     ]
   }
 }

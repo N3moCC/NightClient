@@ -15,15 +15,18 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -38,6 +41,19 @@ public final class HwHelperManager {
       Pattern.compile("^/(?:an|lt)(?:archy)?(?:\\s*(\\d+))?$", Pattern.CASE_INSENSITIVE);
   private static final Pattern LEGACY_SERVER_ID =
       Pattern.compile("^(?:lanarchy|lite)(\\d*)$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern CLASSIC_LITE_SERVER_KEY =
+      Pattern.compile("^LITE_ANARCHY_(\\d+)$", Pattern.CASE_INSENSITIVE);
+  private static final Pattern RANGE_BEFORE_PATTERN =
+      Pattern.compile("\\d\\s*(?:[-–—]|\\.{2,3})\\s*(?:#|№)?\\s*$");
+  private static final Pattern RANGE_AFTER_PATTERN =
+      Pattern.compile("^\\s*(?:[-–—]|\\.{2,3})\\s*(?:#|№)?\\s*\\d");
+  private static final Pattern RANGE_IN_TEXT_PATTERN =
+      Pattern.compile("\\d\\s*(?:[-–—]|\\.{2,3})\\s*(?:#|№)?\\s*\\d");
+  private static final Pattern ANARCHY_TAG_PATTERN =
+      Pattern.compile("(?:#|№)\\s*(\\d+)(?![\\d.])");
+  private static final Pattern ANARCHY_WORD_PATTERN = Pattern.compile(
+      "(?:лайт|lite|анарх[\\p{L}]*|anarch[\\p{L}]*)(?:\\s*(?:[-–—:_#№]\\s*)?)(?<!\\d)(\\d+)(?![\\d.])");
+  private static final long CHAT_COORD_TTL_MS = 15 * 60_000L;
   private static final int MENU_SETTLE_TICKS = 3;
   private static final Pattern AH_SELL_PATTERN =
       Pattern.compile("^/(?:ah|ahs)\\s+(sell|sells)\\s+(.+)$", Pattern.CASE_INSENSITIVE);
@@ -60,10 +76,18 @@ public final class HwHelperManager {
       Collections.emptyMap();
   private volatile List<HwPvpAndEventsLogic.EventItem> cachedEvents = Collections.emptyList();
   private final Map<String, Long> eventFirstSeenMs = new java.util.concurrent.ConcurrentHashMap<String, Long>();
+  private final Object chatCoordsLock = new Object();
   private final Map<String, String> chatCoordsByType = new java.util.concurrent.ConcurrentHashMap<String, String>();
+  private final Map<String, Long> chatCoordRecordedMs = new java.util.concurrent.ConcurrentHashMap<String, Long>();
+  private final Map<String, Set<String>> chatCoordBoundInstances =
+      new java.util.concurrent.ConcurrentHashMap<String, Set<String>>();
+  private Object lastCoordsWorldToken;
+  private boolean hasCoordsWorldToken;
+  private long chatCoordsEpoch;
   private volatile long lastServersFetchMs = 0L;
   private volatile long lastEventsFetchMs = 0L;
-  private volatile boolean eventsFetchInFlight = false;
+  private volatile long lastEventsAttemptMs = 0L;
+  private final AtomicBoolean eventsFetchInFlight = new AtomicBoolean(false);
   private volatile boolean initialEventsBatchSeen = false;
   private volatile String pendingEventAlertSound = null;
 
@@ -82,6 +106,8 @@ public final class HwHelperManager {
   private Object prevWorldToken;
   private int swapTicks;
   private int stateTicks;
+  private int closedMenuTicks;
+  private int noMeaningfulSlotsTicks;
   private int delayTicks;
   private int openStage;
   private int menuSteps;
@@ -145,30 +171,108 @@ public final class HwHelperManager {
   }
 
   public boolean isEventsLoading() {
-    return eventsFetchInFlight;
+    return eventsFetchInFlight.get();
   }
 
   public void requestEventsRefresh() {
-    if (eventsFetchInFlight) return;
-    lastEventsFetchMs = 0L;
-    scheduler.execute(this::fetchEventsNow);
+    if (!eventsFetchInFlight.compareAndSet(false, true)) return;
+    try {
+      scheduler.execute(this::runClaimedEventsFetch);
+    } catch (Throwable rejected) {
+      eventsFetchInFlight.set(false);
+      if (rejected instanceof Error) throw (Error) rejected;
+    }
+  }
+
+  public void clearChatCoords() {
+    synchronized (chatCoordsLock) {
+      chatCoordsByType.clear();
+      chatCoordRecordedMs.clear();
+      chatCoordBoundInstances.clear();
+      chatCoordsEpoch++;
+    }
+    stripCachedEventCoords();
+  }
+
+  private void syncChatCoordsWorld() {
+    Object currentWorld = platform.currentWorldToken();
+    boolean cleared = false;
+    synchronized (chatCoordsLock) {
+      if (!hasCoordsWorldToken) {
+        lastCoordsWorldToken = currentWorld;
+        hasCoordsWorldToken = true;
+        return;
+      }
+      if (!Objects.equals(currentWorld, lastCoordsWorldToken)) {
+        lastCoordsWorldToken = currentWorld;
+        chatCoordsByType.clear();
+        chatCoordRecordedMs.clear();
+        chatCoordBoundInstances.clear();
+        chatCoordsEpoch++;
+        cleared = true;
+      }
+    }
+    if (cleared) {
+      stripCachedEventCoords();
+    }
+  }
+
+  private void stripCachedEventCoords() {
+    List<HwPvpAndEventsLogic.EventItem> cur = cachedEvents;
+    if (cur == null || cur.isEmpty()) return;
+    boolean anyCoords = false;
+    for (int i = 0; i < cur.size(); i++) {
+      if (!cur.get(i).coordsHint.isEmpty()) {
+        anyCoords = true;
+        break;
+      }
+    }
+    if (!anyCoords) return;
+    List<HwPvpAndEventsLogic.EventItem> cleaned =
+        new ArrayList<HwPvpAndEventsLogic.EventItem>(cur.size());
+    for (int i = 0; i < cur.size(); i++) {
+      HwPvpAndEventsLogic.EventItem item = cur.get(i);
+      if (!item.coordsHint.isEmpty()) {
+        cleaned.add(new HwPvpAndEventsLogic.EventItem(
+            item.instanceId, item.eventTypeId, item.title, item.serverKey,
+            item.serverName, item.mode, item.anarchyNumber, item.lite121,
+            item.rarityTier, item.rawRarity, item.rarityColor, item.firstSeenMs, ""));
+      } else {
+        cleaned.add(item);
+      }
+    }
+    cachedEvents = Collections.unmodifiableList(cleaned);
   }
 
   public void observeChatLine(String line) {
+    syncChatCoordsWorld();
     if (line == null || line.isEmpty() || FeaturePolicy.isBlocked("hwhelper")
         || settings.hwhelper == null || !settings.hwhelper.enabled)
       return;
-    HwPvpAndEventsLogic.observeEventChatLine(line, chatCoordsByType);
+    Map<String, String> extracted = new LinkedHashMap<String, String>(2);
+    HwPvpAndEventsLogic.observeEventChatLine(line, extracted);
+    if (extracted.isEmpty()) return;
+    long now = System.currentTimeMillis();
+    synchronized (chatCoordsLock) {
+      for (Map.Entry<String, String> entry : extracted.entrySet()) {
+        String key = entry.getKey();
+        chatCoordsByType.put(key, entry.getValue());
+        chatCoordRecordedMs.put(key, Long.valueOf(now));
+        chatCoordBoundInstances.remove(key);
+      }
+    }
   }
 
   public boolean joinEventByInstanceOrServer(String token) {
     if (token == null || token.isEmpty() || FeaturePolicy.isBlocked("hwhelper.events")
         || FeaturePolicy.isBlocked("hwhelper.answap")) return false;
+    String trimmed = token.trim();
+    if (trimmed.isEmpty()) return false;
     List<HwPvpAndEventsLogic.EventItem> snapshot = cachedEvents;
     HwPvpAndEventsLogic.EventItem match = null;
     for (int i = 0; i < snapshot.size(); i++) {
       HwPvpAndEventsLogic.EventItem ev = snapshot.get(i);
-      if (token.equals(ev.instanceId) || token.equals(ev.serverKey)) {
+      if (trimmed.equals(ev.instanceId) || trimmed.equals(ev.serverKey)) {
         match = ev;
         break;
       }
@@ -183,8 +287,12 @@ public final class HwHelperManager {
       initiateAnSwap(match.anarchyNumber);
       return true;
     }
-    HwPvpAndEventsLogic.ServerInfo info = HwPvpAndEventsLogic.classifyServer(token, "");
-    if (!info.lite121 && info.anarchyNumber >= 1) {
+    HwPvpAndEventsLogic.ServerInfo info = cachedServers.get(trimmed);
+    if (info == null && CLASSIC_LITE_SERVER_KEY.matcher(trimmed).matches()) {
+      info = HwPvpAndEventsLogic.classifyServer(trimmed, "");
+    }
+    if (info != null && !"other".equals(info.mode) && !info.lite121
+        && info.anarchyNumber >= 1 && info.anarchyNumber <= 200) {
       initiateAnSwap(info.anarchyNumber);
       return true;
     }
@@ -199,42 +307,90 @@ public final class HwHelperManager {
     }
     long now = System.currentTimeMillis();
     long intervalMs = Math.max(10, settings.hwhelper.events.pollIntervalSeconds) * 1000L;
-    if (now - lastEventsFetchMs < intervalMs) return;
+    if (now - Math.max(lastEventsFetchMs, lastEventsAttemptMs) < intervalMs) return;
     fetchEventsNow();
   }
 
   private void fetchEventsNow() {
-    if (eventsFetchInFlight) return;
-    eventsFetchInFlight = true;
+    if (!eventsFetchInFlight.compareAndSet(false, true)) return;
+    runClaimedEventsFetch();
+  }
+
+  private void runClaimedEventsFetch() {
     try {
-      long now = System.currentTimeMillis();
-      if (cachedServers.isEmpty() || now - lastServersFetchMs > 300_000L) {
+      long fetchStartMs = System.currentTimeMillis();
+      lastEventsAttemptMs = fetchStartMs;
+      if (cachedServers.isEmpty() || fetchStartMs - lastServersFetchMs > 300_000L) {
         String sJson = httpGetString(SERVERS_ENDPOINT);
         if (sJson != null && !sJson.isEmpty()) {
           Map<String, HwPvpAndEventsLogic.ServerInfo> parsed =
               HwPvpAndEventsLogic.parseServersJson(sJson);
           if (!parsed.isEmpty()) {
             cachedServers = parsed;
-            lastServersFetchMs = now;
+            lastServersFetchMs = System.currentTimeMillis();
           }
         }
       }
       String eJson = httpGetString(EVENTS_ENDPOINT);
       if (eJson != null && !eJson.isEmpty()) {
+        long now = System.currentTimeMillis();
+        long epochBeforeParse;
+        Map<String, String> coordsSnapshot;
+        synchronized (chatCoordsLock) {
+          pruneExpiredChatCoordsLocked(now);
+          epochBeforeParse = chatCoordsEpoch;
+          coordsSnapshot = chatCoordsByType.isEmpty()
+              ? Collections.<String, String>emptyMap()
+              : new LinkedHashMap<String, String>(chatCoordsByType);
+        }
         Set<String> prevIds = new LinkedHashSet<String>(eventFirstSeenMs.keySet());
         List<HwPvpAndEventsLogic.EventItem> next = HwPvpAndEventsLogic.parseEventsJson(
-            eJson, cachedServers, eventFirstSeenMs, chatCoordsByType, now);
+            eJson, cachedServers, eventFirstSeenMs, coordsSnapshot, now);
         Set<String> activeIds = new LinkedHashSet<String>();
+        Map<String, Set<String>> activeInstancesByType = new LinkedHashMap<String, Set<String>>();
         boolean newHighTier = false;
         for (int i = 0; i < next.size(); i++) {
           HwPvpAndEventsLogic.EventItem item = next.get(i);
           activeIds.add(item.instanceId);
+          if (item.eventTypeId != null && !item.eventTypeId.isEmpty()) {
+            String typeKey = item.eventTypeId.toUpperCase(Locale.ROOT);
+            Set<String> instances = activeInstancesByType.get(typeKey);
+            if (instances == null) {
+              instances = new LinkedHashSet<String>();
+              activeInstancesByType.put(typeKey, instances);
+            }
+            instances.add(item.instanceId);
+          }
           if (initialEventsBatchSeen && !prevIds.contains(item.instanceId)
               && ("legendary".equals(item.rarityTier) || "mythic".equals(item.rarityTier))) {
             newHighTier = true;
           }
         }
         eventFirstSeenMs.keySet().retainAll(activeIds);
+        boolean epochChanged;
+        Set<String> invalidatedTypes;
+        synchronized (chatCoordsLock) {
+          epochChanged = chatCoordsEpoch != epochBeforeParse;
+          invalidatedTypes = reconcileChatCoordsLocked(activeInstancesByType, fetchStartMs, now);
+        }
+        if (epochChanged || !invalidatedTypes.isEmpty()) {
+          List<HwPvpAndEventsLogic.EventItem> cleaned =
+              new ArrayList<HwPvpAndEventsLogic.EventItem>(next.size());
+          for (int i = 0; i < next.size(); i++) {
+            HwPvpAndEventsLogic.EventItem item = next.get(i);
+            String typeKey = item.eventTypeId != null
+                ? item.eventTypeId.toUpperCase(Locale.ROOT) : "";
+            if (!item.coordsHint.isEmpty() && (epochChanged || invalidatedTypes.contains(typeKey))) {
+              cleaned.add(new HwPvpAndEventsLogic.EventItem(
+                  item.instanceId, item.eventTypeId, item.title, item.serverKey,
+                  item.serverName, item.mode, item.anarchyNumber, item.lite121,
+                  item.rarityTier, item.rawRarity, item.rarityColor, item.firstSeenMs, ""));
+            } else {
+              cleaned.add(item);
+            }
+          }
+          next = cleaned;
+        }
         cachedEvents = Collections.unmodifiableList(next);
         lastEventsFetchMs = now;
         if (newHighTier && settings.hwhelper != null && settings.hwhelper.events != null
@@ -245,8 +401,73 @@ public final class HwHelperManager {
       }
     } catch (Throwable ignored) {
     } finally {
-      eventsFetchInFlight = false;
+      lastEventsAttemptMs = System.currentTimeMillis();
+      eventsFetchInFlight.set(false);
     }
+  }
+
+  private void pruneExpiredChatCoordsLocked(long now) {
+    if (chatCoordsByType.isEmpty()) return;
+    Iterator<String> it = chatCoordsByType.keySet().iterator();
+    while (it.hasNext()) {
+      String typeKey = it.next();
+      Long recorded = chatCoordRecordedMs.get(typeKey);
+      if (recorded == null || now - recorded.longValue() > CHAT_COORD_TTL_MS) {
+        it.remove();
+        chatCoordRecordedMs.remove(typeKey);
+        chatCoordBoundInstances.remove(typeKey);
+      }
+    }
+  }
+
+  private Set<String> reconcileChatCoordsLocked(
+      Map<String, Set<String>> activeInstancesByType, long fetchStartMs, long now) {
+    Set<String> invalidatedTypes = Collections.emptySet();
+    if (chatCoordsByType.isEmpty()) return invalidatedTypes;
+    Iterator<String> it = chatCoordsByType.keySet().iterator();
+    while (it.hasNext()) {
+      String typeKey = it.next();
+      Long recorded = chatCoordRecordedMs.get(typeKey);
+      long recordedMs = recorded != null ? recorded.longValue() : 0L;
+      if (recorded == null || now - recordedMs > CHAT_COORD_TTL_MS) {
+        it.remove();
+        chatCoordRecordedMs.remove(typeKey);
+        chatCoordBoundInstances.remove(typeKey);
+        if (invalidatedTypes.isEmpty()) invalidatedTypes = new LinkedHashSet<String>();
+        invalidatedTypes.add(typeKey);
+        continue;
+      }
+      if (recordedMs > fetchStartMs) {
+        continue;
+      }
+      Set<String> currentInstances = activeInstancesByType.get(typeKey);
+      if (currentInstances == null || currentInstances.isEmpty()) {
+        it.remove();
+        chatCoordRecordedMs.remove(typeKey);
+        chatCoordBoundInstances.remove(typeKey);
+        continue;
+      }
+      Set<String> bound = chatCoordBoundInstances.get(typeKey);
+      if (bound == null) {
+        chatCoordBoundInstances.put(typeKey, new LinkedHashSet<String>(currentInstances));
+      } else {
+        boolean stillActive = false;
+        for (String id : bound) {
+          if (currentInstances.contains(id)) {
+            stillActive = true;
+            break;
+          }
+        }
+        if (!stillActive) {
+          it.remove();
+          chatCoordRecordedMs.remove(typeKey);
+          chatCoordBoundInstances.remove(typeKey);
+          if (invalidatedTypes.isEmpty()) invalidatedTypes = new LinkedHashSet<String>();
+          invalidatedTypes.add(typeKey);
+        }
+      }
+    }
+    return invalidatedTypes;
   }
 
   private static String httpGetString(String endpoint) {
@@ -273,12 +494,21 @@ public final class HwHelperManager {
     }
   }
 
-  private void fetchRate() {
-    boolean needForAuc = settings.hwhelper != null && settings.hwhelper.enabled
+  boolean shouldFetchRate() {
+    if (settings == null) return false;
+    boolean hwEnabled = !FeaturePolicy.isBlocked("hwhelper")
+        && settings.hwhelper != null && settings.hwhelper.enabled;
+    if (!hwEnabled) return false;
+    boolean needForAuc = !FeaturePolicy.isBlocked("hwhelper.aucprice")
         && settings.hwhelper.aucprice != null && settings.hwhelper.aucprice.enabled;
-    boolean needForExchange = settings.tooltips != null && settings.tooltips.enabled
-        && settings.tooltips.hwTooltips && settings.tooltips.hwCoinExchange;
-    if (!needForAuc && !needForExchange) {
+    boolean needForExchange = !FeaturePolicy.isBlocked("hwhelper.tooltips")
+        && settings.hwhelper.tooltips != null && settings.hwhelper.tooltips.enabled
+        && settings.hwhelper.tooltips.coinExchange;
+    return needForAuc || needForExchange;
+  }
+
+  private void fetchRate() {
+    if (!shouldFetchRate()) {
       return;
     }
     HttpURLConnection conn = null;
@@ -346,7 +576,7 @@ public final class HwHelperManager {
   public String formatTooltipPrice(String line) {
     if (FeaturePolicy.isBlocked("hwhelper.aucprice")
         || settings.hwhelper == null || !settings.hwhelper.enabled
-        || !settings.hwhelper.aucprice.enabled) {
+        || settings.hwhelper.aucprice == null || !settings.hwhelper.aucprice.enabled) {
       return line;
     }
     long currentRate = rate;
@@ -355,10 +585,11 @@ public final class HwHelperManager {
         || line.contains("(") || line.contains("§#") || line.contains("₽")) {
       return line;
     }
+    String clean = stripFormatting(line);
     for (String blocked : BLOCKED) {
-      if (line.contains(blocked)) return line;
+      if (line.contains(blocked) || clean.contains(blocked)) return line;
     }
-    Matcher m = PRICE_PATTERN.matcher(line);
+    Matcher m = PRICE_PATTERN.matcher(clean);
     if (!m.find()) return line;
 
     String rawNum = m.group(1);
@@ -574,10 +805,11 @@ public final class HwHelperManager {
     detectedCategories.clear();
     visitedCategories.clear();
     prevWorldToken = platform.currentWorldToken();
-    chatBeforeSwap = safe(platform.lastChatMessage());
-    chatTokenBeforeSwap = platform.lastChatToken();
+    refreshChatBaseline();
     swapTicks = 0;
     stateTicks = 0;
+    closedMenuTicks = 0;
+    noMeaningfulSlotsTicks = 0;
     delayTicks = 0;
     openStage = 0;
     menuSteps = 0;
@@ -606,6 +838,11 @@ public final class HwHelperManager {
     return "";
   }
 
+  private void refreshChatBaseline() {
+    chatBeforeSwap = safe(platform.lastChatMessage());
+    chatTokenBeforeSwap = platform.lastChatToken();
+  }
+
   private boolean isNewChatContaining(String needle) {
     String latestChatMessage = safe(platform.lastChatMessage());
     if (latestChatMessage.isEmpty()) return false;
@@ -618,6 +855,7 @@ public final class HwHelperManager {
   }
 
   public void tick() {
+    syncChatCoordsWorld();
     String alertSound = pendingEventAlertSound;
     if (alertSound != null) {
       pendingEventAlertSound = null;
@@ -628,7 +866,8 @@ public final class HwHelperManager {
       resetSwap();
       return;
     }
-    if (isNewChatContaining("выполняется подключение") || isNewChatContaining("подключение к")) {
+    if (swapState == SwapState.WAITING_MENU_STEP
+        && (isNewChatContaining("выполняется подключение") || isNewChatContaining("подключение к"))) {
       resetSwap();
       return;
     }
@@ -658,6 +897,9 @@ public final class HwHelperManager {
       if (hasMeaningfulSlots(open)) {
         swapState = SwapState.WAITING_MENU_STEP;
         stateTicks = 0;
+        closedMenuTicks = 0;
+        noMeaningfulSlotsTicks = 0;
+        refreshChatBaseline();
         stepOpenMenu(open);
         return;
       }
@@ -672,6 +914,7 @@ public final class HwHelperManager {
         openStage = 0;
         stateTicks = 0;
         swapTicks = 0;
+        refreshChatBaseline();
         return;
       }
       return;
@@ -682,6 +925,9 @@ public final class HwHelperManager {
       if (hasMeaningfulSlots(slots)) {
         swapState = SwapState.WAITING_MENU_STEP;
         stateTicks = 0;
+        closedMenuTicks = 0;
+        noMeaningfulSlotsTicks = 0;
+        refreshChatBaseline();
         stepOpenMenu(slots);
         return;
       }
@@ -704,26 +950,38 @@ public final class HwHelperManager {
     if (swapState == SwapState.WAITING_MENU_STEP) {
       List<PlatformServices.ContainerSlot> slots = platform.containerSlots();
       if (!hasMeaningfulSlots(slots)) {
-        if (slots.isEmpty() && stateTicks == 6 && needsMoreCategoryNavigation() && reopenAttempts < 8) {
-          reopenAttempts++;
-          activeCategory = "";
-          clickedFingerprint = "";
-          if (reopenAttempts <= 4) {
-            platform.sendCommandToServer("lite");
-          } else {
-            platform.useSelectorItem();
+        noMeaningfulSlotsTicks++;
+        if (slots.isEmpty()) {
+          closedMenuTicks++;
+          if (closedMenuTicks >= 6 && needsMoreCategoryNavigation() && reopenAttempts < 8) {
+            reopenAttempts++;
+            activeCategory = "";
+            clickedFingerprint = "";
+            closedMenuTicks = 0;
+            noMeaningfulSlotsTicks = 0;
+            if (reopenAttempts <= 4) {
+              platform.sendCommandToServer("lite");
+            } else {
+              platform.useSelectorItem();
+            }
+            swapState = SwapState.OPENING_MENU;
+            openStage = 0;
+            stateTicks = 0;
+            delayTicks = 2;
+            return;
           }
-          swapState = SwapState.OPENING_MENU;
-          openStage = 0;
-          stateTicks = 0;
-          delayTicks = 2;
-          return;
+        } else {
+          closedMenuTicks = 0;
         }
-        if (stateTicks >= 35) {
+        boolean pendingReopen =
+            slots.isEmpty() && closedMenuTicks < 6 && needsMoreCategoryNavigation() && reopenAttempts < 8;
+        if (noMeaningfulSlotsTicks >= 35 && !pendingReopen) {
           failSwap(I18n.text(lang(), "hwhelper.msg.menu_closed"));
         }
         return;
       }
+      closedMenuTicks = 0;
+      noMeaningfulSlotsTicks = 0;
       stepOpenMenu(slots);
     }
   }
@@ -763,7 +1021,7 @@ public final class HwHelperManager {
       }
       String screenCat = !activeCategory.isEmpty()
           ? activeCategory
-          : inferScreenCategory(platform.openContainerTitle(), slots, anarchySlots);
+          : inferScreenCategory(platform.openContainerTitle(), anarchySlots);
       Map<String, PlatformServices.ContainerSlot> inScreenTabs =
           findInScreenCategoryTabs(slots, screenCat);
       recordDetectedCategories(inScreenTabs.keySet());
@@ -877,16 +1135,6 @@ public final class HwHelperManager {
       if (leaveSubmenuForNextCategory(fp, backSlot, tab, false)) {
         return true;
       }
-    }
-
-    PlatformServices.ContainerSlot directCatSlot = findCategorySlot(slots, targetCat);
-    if (directCatSlot != null && platform.clickContainerSlot(directCatSlot.index)) {
-      activeCategory = targetCat;
-      clickedFingerprint = fp;
-      menuSteps++;
-      stateTicks = 0;
-      delayTicks = 3;
-      return true;
     }
 
     PlatformServices.ContainerSlot modeSlot = findMainMenuLiteSlot(slots);
@@ -1096,17 +1344,37 @@ public final class HwHelperManager {
     if (isBackKeyword(rawType) || isIgnoredServiceType(rawType)) return true;
     String name = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
     String lore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
-    if (isCloseOrPageKeyword(name, lore)) return true;
-    String joined = name + " " + lore;
-    return (joined.contains("гриф") && !joined.contains("лайт"))
-        || (joined.contains("grief") && !joined.contains("lite"));
+    return isIgnoredCategoryText(name, lore);
+  }
+
+  private static boolean isGriefWithoutLite(String lower) {
+    return (lower.contains("гриф") && !lower.contains("лайт"))
+        || (lower.contains("grief") && !lower.contains("lite"));
+  }
+
+  private static boolean isIgnoredCategoryText(String cleanNameLower, String cleanLoreLower) {
+    if (isBackPhrase(cleanNameLower) || isCloseOrPageKeyword(cleanNameLower, cleanLoreLower)) {
+      return true;
+    }
+    if (isGriefWithoutLite(cleanNameLower)) {
+      return true;
+    }
+    String joined = cleanNameLower + " " + cleanLoreLower;
+    if (isGriefWithoutLite(joined)) {
+      return true;
+    }
+    return cleanNameLower.contains("1.20") || cleanNameLower.contains("1.21")
+        || ((cleanLoreLower.contains("1.20") || cleanLoreLower.contains("1.21"))
+            && !joined.contains("1.16"));
   }
 
   private static boolean isIgnoredServiceType(String rawType) {
-    if (rawType == null || rawType.isEmpty()) return false;
-    return rawType.contains("close") || rawType.contains("exit") || rawType.contains("info")
-        || rawType.contains("grief") || "none".equals(rawType) || rawType.contains("page")
-        || rawType.contains("next") || rawType.contains("prev");
+    if (rawType == null) return false;
+    String normalized = rawType.trim().toLowerCase(Locale.ROOT);
+    if (normalized.isEmpty()) return false;
+    return normalized.contains("close") || normalized.contains("exit") || normalized.contains("info")
+        || normalized.contains("grief") || "none".equals(normalized) || normalized.contains("page")
+        || normalized.contains("next") || normalized.contains("prev");
   }
 
   private static boolean isCloseOrPageKeyword(String cleanName, String cleanLore) {
@@ -1115,6 +1383,17 @@ public final class HwHelperManager {
         || combined.contains("страниц") || combined.contains("page")
         || safe(cleanName).contains("следующ") || safe(cleanName).contains("next")
         || safe(cleanName).contains("предыдущ") || safe(cleanName).contains("prev");
+  }
+
+  private static int countMatchedCategories(String text) {
+    String clean = stripFormatting(safe(text)).toLowerCase(Locale.ROOT);
+    if (clean.isEmpty()) return 0;
+    String[] orderedCats = {"solo", "duo", "trio", "clans"};
+    int count = 0;
+    for (String cat : orderedCats) {
+      if (matchesCategoryText(clean, cat)) count++;
+    }
+    return count;
   }
 
   private static String matchSingleCategoryName(String text) {
@@ -1144,32 +1423,40 @@ public final class HwHelperManager {
         mappedSlotIndices.add(slot.index);
       }
     }
-    String[] orderedCats = {"solo", "duo", "trio", "clans"};
     for (PlatformServices.ContainerSlot slot : slots) {
       if (mappedSlotIndices.contains(slot.index) || !safe(slot.server).isEmpty()
           || extractAnarchyNumber(slot) > 0) {
         continue;
       }
-      if (isBackKeyword(safe(slot.serverType)) || isIgnoredServiceType(safe(slot.serverType).toLowerCase(Locale.ROOT))) {
+      String rawType = safe(slot.serverType).trim().toLowerCase(Locale.ROOT);
+      if (isIgnoredTypeOrText(slot, rawType)) {
         continue;
       }
-      String name = stripFormatting(slot.name);
-      String lore = stripFormatting(slot.lore);
-      String joined = (name + " " + lore).toLowerCase(Locale.ROOT);
-      if (isCloseOrPageKeyword(name.toLowerCase(Locale.ROOT), lore.toLowerCase(Locale.ROOT))) {
+      String cat = matchSingleCategoryName(slot.name);
+      if (!cat.isEmpty() && !map.containsKey(cat)) {
+        map.put(cat, slot);
+        mappedSlotIndices.add(slot.index);
+      }
+    }
+    for (PlatformServices.ContainerSlot slot : slots) {
+      if (mappedSlotIndices.contains(slot.index) || !safe(slot.server).isEmpty()
+          || extractAnarchyNumber(slot) > 0) {
         continue;
       }
-      if ((joined.contains("гриф") && !joined.contains("лайт"))
-          || (joined.contains("grief") && !joined.contains("lite"))) {
+      String rawType = safe(slot.serverType).trim().toLowerCase(Locale.ROOT);
+      if (isIgnoredTypeOrText(slot, rawType)) {
         continue;
       }
-      for (String cat : orderedCats) {
-        if (!map.containsKey(cat)
-            && (matchesCategoryText(name, cat) || matchesCategoryText(lore, cat))) {
-          map.put(cat, slot);
-          mappedSlotIndices.add(slot.index);
-          break;
-        }
+      String nameLower = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
+      String loreLower = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
+      if (countMatchedCategories(nameLower) > 0 || isBackPhrase(loreLower)
+          || hasBackSymbol(nameLower)) {
+        continue;
+      }
+      String cat = matchSingleCategoryName(loreLower);
+      if (!cat.isEmpty() && !map.containsKey(cat)) {
+        map.put(cat, slot);
+        mappedSlotIndices.add(slot.index);
       }
     }
     return map;
@@ -1189,9 +1476,9 @@ public final class HwHelperManager {
         }
         continue;
       }
-      String name = stripFormatting(slot.name);
-      String lore = stripFormatting(slot.lore);
-      if (isCloseOrPageKeyword(name.toLowerCase(Locale.ROOT), lore.toLowerCase(Locale.ROOT))) {
+      String name = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
+      String lore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
+      if (isIgnoredCategoryText(name, lore)) {
         continue;
       }
       String cat = matchSingleCategoryName(name);
@@ -1236,14 +1523,15 @@ public final class HwHelperManager {
   }
 
   private static boolean isRangeMatch(String text, int numStart, int numEnd) {
-    if (Pattern.compile("\\d\\s*[-–—]\\s*(?:#|№)?\\s*$")
-        .matcher(text.substring(0, numStart))
-        .find()) {
+    if (RANGE_BEFORE_PATTERN.matcher(text.substring(0, numStart)).find()) {
       return true;
     }
-    return Pattern.compile("^\\s*(?:[-–—]\\s*(?:#|№)?\\s*\\d|\\.\\.\\s*(?:#|№)?\\s*\\d)")
-        .matcher(text.substring(numEnd))
-        .find();
+    return RANGE_AFTER_PATTERN.matcher(text.substring(numEnd)).find();
+  }
+
+  private static String scrubVersionAndRatio(String text) {
+    return text.replaceAll("\\d+\\.\\d+(?:\\.\\d+)?", " ")
+        .replaceAll("\\d+\\s*/\\s*\\d+", " ");
   }
 
   private static int extractAnarchyNumber(PlatformServices.ContainerSlot slot) {
@@ -1253,7 +1541,7 @@ public final class HwHelperManager {
     String cleanName = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
     String cleanLore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
     if (cleanName.isEmpty() || !canUseAnarchyLabel(slot, cleanName, cleanLore)) return -1;
-    Matcher tagMatcher = Pattern.compile("(?:#|№)\\s*(\\d+)(?![\\d.])").matcher(cleanName);
+    Matcher tagMatcher = ANARCHY_TAG_PATTERN.matcher(cleanName);
     while (tagMatcher.find()) {
       if (isRangeMatch(cleanName, tagMatcher.start(1), tagMatcher.end(1))) continue;
       try {
@@ -1262,11 +1550,8 @@ public final class HwHelperManager {
       } catch (NumberFormatException ignored) {
       }
     }
-    String scrubbedName = cleanName
-        .replaceAll("\\d+\\.\\d+(?:\\.\\d+)?", " ")
-        .replaceAll("\\d+\\s*/\\s*\\d+", " ");
-    Matcher wordMatcher =
-        Pattern.compile("(?:лайт|lite|анарх\\S*|anarch\\S*)\\s*(\\d+)(?![\\d.])").matcher(scrubbedName);
+    String scrubbedName = scrubVersionAndRatio(cleanName);
+    Matcher wordMatcher = ANARCHY_WORD_PATTERN.matcher(scrubbedName);
     while (wordMatcher.find()) {
       if (isRangeMatch(scrubbedName, wordMatcher.start(1), wordMatcher.end(1))) continue;
       try {
@@ -1275,11 +1560,9 @@ public final class HwHelperManager {
       } catch (NumberFormatException ignored) {
       }
     }
-    if (!cleanLore.isEmpty()
-        && !Pattern.compile("\\d\\s*[-–—]\\s*(?:#|№)?\\s*\\d").matcher(cleanName).find()) {
-      if (!((cleanLore.contains("гриф") && !cleanLore.contains("лайт"))
-              || (cleanLore.contains("grief") && !cleanLore.contains("lite")))) {
-        Matcher loreTagMatcher = Pattern.compile("(?:#|№)\\s*(\\d+)(?!\\d)").matcher(cleanLore);
+    if (!cleanLore.isEmpty() && !RANGE_IN_TEXT_PATTERN.matcher(scrubbedName).find()) {
+      if (!isGriefWithoutLite(cleanLore)) {
+        Matcher loreTagMatcher = ANARCHY_TAG_PATTERN.matcher(cleanLore);
         while (loreTagMatcher.find()) {
           if (isRangeMatch(cleanLore, loreTagMatcher.start(1), loreTagMatcher.end(1))) continue;
           try {
@@ -1312,39 +1595,28 @@ public final class HwHelperManager {
 
   private static boolean canUseAnarchyLabel(
       PlatformServices.ContainerSlot slot, String name, String lore) {
-    String server = safe(slot.server).trim().toLowerCase(Locale.ROOT);
-    if (!safe(slot.serverType).trim().isEmpty() || isLite121Slot(slot)
-        || isBackKeyword(server) || isIgnoredServiceType(server)
+    if (!safe(slot.server).trim().isEmpty() || !safe(slot.serverType).trim().isEmpty()
         || isBackPhrase(name) || isCloseOrPageKeyword(name, lore)) {
       return false;
     }
     return !lore.contains("выбора категории") && !lore.contains("открытия раздела")
-        && !(name.contains("гриф") && !name.contains("лайт"))
-        && !(name.contains("grief") && !name.contains("lite"));
+        && !isGriefWithoutLite(name);
   }
 
-  private static String inferScreenCategory(String title,
-      List<PlatformServices.ContainerSlot> slots, Map<Integer, PlatformServices.ContainerSlot> anarchies) {
+  private static String inferScreenCategory(
+      String title, Map<Integer, PlatformServices.ContainerSlot> anarchies) {
     String cleanTitle = stripFormatting(safe(title)).toLowerCase(Locale.ROOT);
-    String[] orderedCats = {"solo", "duo", "trio", "clans"};
-    for (String cat : orderedCats) {
-      if (matchesCategoryText(cleanTitle, cat)) return cat;
-    }
+    String titleCat = matchSingleCategoryName(cleanTitle);
+    if (!titleCat.isEmpty()) return titleCat;
     for (PlatformServices.ContainerSlot slot : anarchies.values()) {
-      String combined =
-          (stripFormatting(slot.name) + " " + stripFormatting(slot.lore) + " " + safe(slot.serverType))
-              .toLowerCase(Locale.ROOT);
-      for (String cat : orderedCats) {
-        if (cat.equalsIgnoreCase(safe(slot.serverType)) || matchesCategoryText(combined, cat)) {
-          return cat;
-        }
-      }
-    }
-    for (PlatformServices.ContainerSlot slot : slots) {
       String srvType = safe(slot.serverType).trim().toLowerCase(Locale.ROOT);
-      if (!srvType.isEmpty() && !isBackKeyword(srvType) && !isIgnoredServiceType(srvType)) {
+      if (!srvType.isEmpty() && !isIgnoredTypeOrText(slot, srvType)) {
         return srvType;
       }
+      String nameCat = matchSingleCategoryName(slot.name);
+      if (!nameCat.isEmpty()) return nameCat;
+      String loreCat = matchSingleCategoryName(slot.lore);
+      if (!loreCat.isEmpty()) return loreCat;
     }
     return "";
   }
@@ -1358,6 +1630,19 @@ public final class HwHelperManager {
         || text.contains("main menu");
   }
 
+  private static boolean hasBackLorePhrase(String cleanLoreLower) {
+    return cleanLoreLower.contains("назад") || cleanLoreLower.contains("вернут")
+        || cleanLoreLower.contains("возврат") || cleanLoreLower.contains("обратно")
+        || cleanLoreLower.contains("на главную") || cleanLoreLower.contains("главное меню")
+        || cleanLoreLower.contains("back") || cleanLoreLower.contains("return")
+        || cleanLoreLower.contains("main menu");
+  }
+
+  private static boolean hasBackSymbol(String cleanName) {
+    return cleanName.contains("◀") || cleanName.contains("←") || cleanName.contains("◄")
+        || (cleanName.startsWith("«") && !cleanName.contains("»"));
+  }
+
   private static PlatformServices.ContainerSlot findBackSlot(
       List<PlatformServices.ContainerSlot> slots) {
     for (PlatformServices.ContainerSlot slot : slots) {
@@ -1365,19 +1650,25 @@ public final class HwHelperManager {
       if (isBackKeyword(safe(slot.server)) || isBackKeyword(safe(slot.serverType))) return slot;
     }
     for (PlatformServices.ContainerSlot slot : slots) {
-      if (extractAnarchyNumber(slot) > 0) continue;
+      if (extractAnarchyNumber(slot) > 0 || !safe(slot.server).trim().isEmpty()
+          || !safe(slot.serverType).trim().isEmpty()) {
+        continue;
+      }
       String cleanName = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
       String cleanLore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
-      if (cleanName.isEmpty() || isCloseOrPageKeyword(cleanName, cleanLore)) continue;
-      if (isBackPhrase(cleanName) || cleanName.contains("◀") || cleanName.contains("←")
-          || cleanName.contains("◄") || cleanName.startsWith("«")) {
+      if (cleanName.isEmpty() || !matchSingleCategoryName(cleanName).isEmpty()
+          || isCloseOrPageKeyword(cleanName, cleanLore)) {
+        continue;
+      }
+      if (isBackPhrase(cleanName) || hasBackSymbol(cleanName)) {
         return slot;
       }
     }
     for (PlatformServices.ContainerSlot slot : slots) {
-      if (extractAnarchyNumber(slot) > 0) continue;
-      String srvType = safe(slot.serverType).trim().toLowerCase(Locale.ROOT);
-      if (isIgnoredServiceType(srvType)) continue;
+      if (extractAnarchyNumber(slot) > 0 || !safe(slot.server).trim().isEmpty()
+          || !safe(slot.serverType).trim().isEmpty()) {
+        continue;
+      }
       String cleanName = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
       String cleanLore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
       if (!matchSingleCategoryName(cleanName).isEmpty() || isCloseOrPageKeyword(cleanName, cleanLore)) {
@@ -1388,9 +1679,10 @@ public final class HwHelperManager {
       }
     }
     for (PlatformServices.ContainerSlot slot : slots) {
-      if (extractAnarchyNumber(slot) > 0) continue;
-      String srvType = safe(slot.serverType).trim().toLowerCase(Locale.ROOT);
-      if (!srvType.isEmpty() && !isBackKeyword(srvType)) continue;
+      if (extractAnarchyNumber(slot) > 0 || !safe(slot.server).trim().isEmpty()
+          || !safe(slot.serverType).trim().isEmpty()) {
+        continue;
+      }
       String id = safe(slot.itemId).toLowerCase(Locale.ROOT);
       if (!id.endsWith("arrow") && !id.endsWith("_door")) continue;
       String cleanName = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
@@ -1420,6 +1712,8 @@ public final class HwHelperManager {
     swapState = SwapState.IDLE;
     swapTicks = 0;
     stateTicks = 0;
+    closedMenuTicks = 0;
+    noMeaningfulSlotsTicks = 0;
     delayTicks = 0;
     openStage = 0;
     menuSteps = 0;
@@ -1443,10 +1737,7 @@ public final class HwHelperManager {
   }
 
   private static String stripFormatting(String text) {
-    if (text == null || text.isEmpty()) return "";
-    return text.replaceAll("§[0-9a-fk-orxA-FK-ORX]", "")
-        .replaceAll("&[0-9a-fk-orA-FK-OR]", "")
-        .trim();
+    return dev.nightclient.api.FormattedText.stripFormattingAndAmpersand(text).trim();
   }
 
   private static String menuFingerprint(String title, List<PlatformServices.ContainerSlot> slots) {
@@ -1470,10 +1761,21 @@ public final class HwHelperManager {
     PlatformServices.ContainerSlot generic = null;
     PlatformServices.ContainerSlot legacyVersionOnly = null;
     for (PlatformServices.ContainerSlot slot : slots) {
-      if (isLite121Slot(slot) || extractAnarchyNumber(slot) > 0) continue;
+      if (slot == null || isLite121Slot(slot) || extractAnarchyNumber(slot) > 0) continue;
+      String rawType = safe(slot.serverType).trim().toLowerCase(Locale.ROOT);
+      String rawServer = safe(slot.server).trim().toLowerCase(Locale.ROOT);
+      if (isBackKeyword(rawType) || isBackKeyword(rawServer)
+          || isIgnoredServiceType(rawType) || isIgnoredServiceType(rawServer)) {
+        continue;
+      }
       String name = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
-      String joined = (name + " " + stripFormatting(slot.lore) + " "
-          + safe(slot.serverType) + " " + safe(slot.server)).toLowerCase(Locale.ROOT);
+      String lore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
+      if (isBackPhrase(name) || hasBackSymbol(name) || hasBackLorePhrase(lore)
+          || isCloseOrPageKeyword(name, lore)
+          || name.contains("информац") || "инфо".equals(name) || "info".equals(name)) {
+        continue;
+      }
+      String joined = name + " " + lore + " " + rawType + " " + rawServer;
       if (joined.contains("1.20") || joined.contains("1.21")
           || joined.contains("гриф") || joined.contains("grief")) {
         continue;
@@ -1488,40 +1790,43 @@ public final class HwHelperManager {
     return generic != null ? generic : legacyVersionOnly;
   }
 
-  private static PlatformServices.ContainerSlot findCategorySlot(
-      List<PlatformServices.ContainerSlot> slots, String cat) {
-    for (PlatformServices.ContainerSlot slot : slots) {
-      if (cat.equalsIgnoreCase(safe(slot.serverType))) return slot;
-    }
-    for (PlatformServices.ContainerSlot slot : slots) {
-      if (matchesCategoryText(stripFormatting(slot.name), cat)
-          || matchesCategoryText(stripFormatting(slot.lore), cat)) {
-        return slot;
-      }
-    }
-    return null;
-  }
-
   private static PlatformServices.ContainerSlot findTargetServerSlot(
       List<PlatformServices.ContainerSlot> slots, int anka, String key) {
     for (PlatformServices.ContainerSlot slot : slots) {
-      if (key.equalsIgnoreCase(safe(slot.server))) return slot;
-    }
-    for (PlatformServices.ContainerSlot slot : slots) {
-      String cleanName = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
-      String cleanLore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
-      String srv = safe(slot.server).toLowerCase(Locale.ROOT);
-      if (!canUseAnarchyLabel(slot, cleanName, cleanLore)) continue;
-      if (matchesExactAnarchyTag(cleanName, anka) || matchesExactAnarchyTag(srv, anka)
-          || matchesExactAnarchyTag(cleanLore, anka)) {
+      if (slot == null) continue;
+      String srv = safe(slot.server).trim();
+      if (!srv.isEmpty() && (key.equalsIgnoreCase(srv) || legacyServerNumber(srv) == anka)) {
         return slot;
       }
     }
     for (PlatformServices.ContainerSlot slot : slots) {
+      if (slot == null) continue;
+      int extracted = extractAnarchyNumber(slot);
+      if (extracted > 0 && extracted != anka) continue;
       String cleanName = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
       String cleanLore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
-      if (canUseAnarchyLabel(slot, cleanName, cleanLore)
-          && matchesServerStandaloneNumber(cleanName, anka)) return slot;
+      if (!canUseAnarchyLabel(slot, cleanName, cleanLore)) continue;
+      if (matchesExactAnarchyTag(cleanName, anka)) {
+        return slot;
+      }
+      String scrubbedName = scrubVersionAndRatio(cleanName);
+      if (!RANGE_IN_TEXT_PATTERN.matcher(scrubbedName).find()
+          && matchesExactAnarchyTag(cleanLore, anka)) {
+        return slot;
+      }
+    }
+    for (PlatformServices.ContainerSlot slot : slots) {
+      if (slot == null) continue;
+      int extracted = extractAnarchyNumber(slot);
+      if (extracted > 0 && extracted != anka) continue;
+      String cleanName = stripFormatting(slot.name).toLowerCase(Locale.ROOT);
+      String cleanLore = stripFormatting(slot.lore).toLowerCase(Locale.ROOT);
+      if (!canUseAnarchyLabel(slot, cleanName, cleanLore)) continue;
+      String scrubbedName = scrubVersionAndRatio(cleanName);
+      if (!RANGE_IN_TEXT_PATTERN.matcher(scrubbedName).find()
+          && matchesServerStandaloneNumber(cleanName, anka)) {
+        return slot;
+      }
     }
     return null;
   }
@@ -1544,26 +1849,27 @@ public final class HwHelperManager {
   }
 
   static boolean matchesExactAnarchyTag(String text, int anka) {
-    if (text == null || text.isEmpty()) return false;
-    if (text.contains("гриф") && !text.contains("лайт")) return false;
-    Matcher tag = Pattern.compile("(?:#|№)\\s*(" + anka + ")(?!\\d)").matcher(text);
+    if (text == null || text.isEmpty() || anka < 1) return false;
+    String lower = stripFormatting(text).toLowerCase(Locale.ROOT);
+    if (lower.isEmpty() || isGriefWithoutLite(lower)) return false;
+    Matcher tag = Pattern.compile("(?:#|№)\\s*(" + anka + ")(?![\\d.])").matcher(lower);
     while (tag.find()) {
-      if (!isRangeMatch(text, tag.start(1), tag.end(1))) return true;
+      if (!isRangeMatch(lower, tag.start(1), tag.end(1))) return true;
     }
-    return legacyServerNumber(text) == anka;
+    return legacyServerNumber(lower) == anka;
   }
 
   static boolean matchesServerStandaloneNumber(String text, int anka) {
-    if (text == null || text.isEmpty()) return false;
-    if (text.contains("гриф") && !text.contains("лайт")) return false;
-    if (!(text.contains("лайт") || text.contains("lite") || text.contains("анарх")
-            || text.contains("anarch") || text.contains("соло") || text.contains("дуо")
-            || text.contains("трио") || text.contains("клан"))) {
+    if (text == null || text.isEmpty() || anka < 1) return false;
+    String lower = stripFormatting(text).toLowerCase(Locale.ROOT);
+    if (lower.isEmpty() || isGriefWithoutLite(lower)) return false;
+    if (!(lower.contains("лайт") || lower.contains("lite") || lower.contains("анарх")
+            || lower.contains("anarch") || lower.contains("соло") || lower.contains("дуо")
+            || lower.contains("трио") || lower.contains("клан"))) {
       return false;
     }
-    String scrubbed = text.replaceAll("\\d+\\.\\d+(?:\\.\\d+)?", " ")
-        .replaceAll("\\d+\\s*/\\s*\\d+", " ");
-    Matcher number = Pattern.compile("(?<!\\d)" + anka + "(?!\\d)").matcher(scrubbed);
+    String scrubbed = scrubVersionAndRatio(lower);
+    Matcher number = Pattern.compile("(?<!\\d)" + anka + "(?![\\d.])").matcher(scrubbed);
     while (number.find()) {
       if (!isRangeMatch(scrubbed, number.start(), number.end())) return true;
     }

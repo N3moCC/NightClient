@@ -4,7 +4,7 @@ use openh264::decoder::{Decoder, DecoderConfig, Flush};
 use openh264::formats::YUVSource;
 use openh264::nal_units;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -17,11 +17,20 @@ const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / TARGET_FPS
 const PREDECODE_QUEUE_CAP: usize = 6;
 const VSYNC_60_MIN: Duration = Duration::from_millis(13);
 const VSYNC_60_MAX: Duration = Duration::from_millis(22);
+const FALLBACK_DETECT_THRESHOLD: u32 = 4;
 
 static WGPU_PIPELINE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static WGPU_RENDERER_SEEN: AtomicBool = AtomicBool::new(false);
+static SOFTWARE_FALLBACK_DETECTED: AtomicBool = AtomicBool::new(false);
+static FALLBACK_PAUSED: AtomicBool = AtomicBool::new(false);
+static UNPREPARED_DRAWS: AtomicU32 = AtomicU32::new(0);
 
 pub fn is_wgpu_video_active() -> bool {
     WGPU_PIPELINE_ACTIVE.load(Ordering::Relaxed)
+}
+
+fn is_software_fallback() -> bool {
+    SOFTWARE_FALLBACK_DETECTED.load(Ordering::Relaxed)
 }
 
 #[derive(Debug)]
@@ -38,6 +47,7 @@ pub struct YuvFrame {
 }
 
 struct VideoQueueState {
+    desired_playing: bool,
     playing: bool,
     shutdown: bool,
     queue: VecDeque<Arc<YuvFrame>>,
@@ -48,9 +58,10 @@ struct VideoQueueState {
 }
 
 impl VideoQueueState {
-    fn new(initially_playing: bool) -> Self {
+    fn new(desired_playing: bool, playing: bool) -> Self {
         Self {
-            playing: initially_playing,
+            desired_playing,
+            playing,
             shutdown: false,
             queue: VecDeque::with_capacity(PREDECODE_QUEUE_CAP),
             current: None,
@@ -82,7 +93,31 @@ impl std::fmt::Debug for VideoFrameSource {
 }
 
 impl VideoFrameSource {
+    fn disable_for_software_fallback(&self) {
+        if let Ok(mut st) = self.state.lock() {
+            st.playing = false;
+            st.current = None;
+            st.queue.clear();
+            st.pool.clear();
+            st.last_present = None;
+            st.accum = Duration::ZERO;
+        }
+    }
+
+    fn restore_playback(&self) {
+        if let Ok(mut st) = self.state.lock()
+            && st.desired_playing
+            && !st.playing
+        {
+            st.playing = true;
+            self.wake.notify_all();
+        }
+    }
+
     pub fn frame_for_present(&self, now: Instant, animating: bool) -> Option<Arc<YuvFrame>> {
+        if is_software_fallback() {
+            return None;
+        }
         let Ok(mut st) = self.state.lock() else {
             return None;
         };
@@ -154,7 +189,11 @@ pub struct BackgroundVideoPlayer {
 
 impl BackgroundVideoPlayer {
     pub fn spawn(initially_playing: bool) -> Self {
-        let state = Arc::new(Mutex::new(VideoQueueState::new(initially_playing)));
+        let effective_playing = initially_playing && !is_software_fallback();
+        let state = Arc::new(Mutex::new(VideoQueueState::new(
+            initially_playing,
+            effective_playing,
+        )));
         let wake = Arc::new(Condvar::new());
         let source = VideoFrameSource {
             state: state.clone(),
@@ -182,15 +221,17 @@ impl BackgroundVideoPlayer {
     }
 
     pub fn set_playing(&self, playing: bool) {
-        if let Ok(mut st) = self.source.state.lock()
-            && st.playing != playing
-        {
-            st.playing = playing;
-            if !playing {
-                st.last_present = None;
-                st.accum = Duration::ZERO;
-            } else {
-                self.source.wake.notify_all();
+        if let Ok(mut st) = self.source.state.lock() {
+            st.desired_playing = playing;
+            let effective_playing = playing && !is_software_fallback();
+            if st.playing != effective_playing {
+                st.playing = effective_playing;
+                if !effective_playing {
+                    st.last_present = None;
+                    st.accum = Duration::ZERO;
+                } else {
+                    self.source.wake.notify_all();
+                }
             }
         }
     }
@@ -328,6 +369,9 @@ fn decode_loop(
             if st.shutdown {
                 break;
             }
+            if !st.playing && is_software_fallback() {
+                continue;
+            }
             if st.current.is_none() {
                 st.current = Some(frame);
             } else {
@@ -357,7 +401,10 @@ impl<Message> shader::Program<Message> for HomeVideoProgram {
         _bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
-        if self.animating && matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+        if self.animating
+            && !is_software_fallback()
+            && matches!(event, Event::Window(window::Event::RedrawRequested(_)))
+        {
             return Some(Action::request_redraw());
         }
         None
@@ -367,9 +414,42 @@ impl<Message> shader::Program<Message> for HomeVideoProgram {
         &self,
         _state: &Self::State,
         _cursor: mouse::Cursor,
-        _bounds: Rectangle,
+        bounds: Rectangle,
     ) -> Self::Primitive {
-        let frame = self.source.frame_for_present(Instant::now(), self.animating);
+        let wgpu_seen = WGPU_RENDERER_SEEN.load(Ordering::Relaxed);
+        if wgpu_seen {
+            if FALLBACK_PAUSED.swap(false, Ordering::Relaxed) {
+                self.source.restore_playback();
+            }
+        } else if is_software_fallback() {
+            return HomeVideoPrimitive {
+                frame: None,
+                corner_radius: self.corner_radius,
+                bottom_scrim: self.bottom_scrim,
+                top_scrim: self.top_scrim,
+            };
+        } else if bounds.width > 0.0 && bounds.height > 0.0 {
+            let draws = UNPREPARED_DRAWS.fetch_add(1, Ordering::Relaxed) + 1;
+            if draws >= FALLBACK_DETECT_THRESHOLD {
+                if !SOFTWARE_FALLBACK_DETECTED.swap(true, Ordering::Relaxed) {
+                    tracing::info!(
+                        "Home background video disabled: wgpu shader pipeline inactive (software renderer fallback)"
+                    );
+                }
+                FALLBACK_PAUSED.store(true, Ordering::Relaxed);
+                self.source.disable_for_software_fallback();
+                return HomeVideoPrimitive {
+                    frame: None,
+                    corner_radius: self.corner_radius,
+                    bottom_scrim: self.bottom_scrim,
+                    top_scrim: self.top_scrim,
+                };
+            }
+        }
+
+        let frame = self
+            .source
+            .frame_for_present(Instant::now(), self.animating && wgpu_seen);
         HomeVideoPrimitive {
             frame,
             corner_radius: self.corner_radius,
@@ -606,7 +686,7 @@ impl shader::Pipeline for HomeVideoPipeline {
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::REPLACE),
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -656,6 +736,10 @@ impl shader::Primitive for HomeVideoPrimitive {
         bounds: &Rectangle,
         viewport: &Viewport,
     ) {
+        WGPU_RENDERER_SEEN.store(true, Ordering::Relaxed);
+        UNPREPARED_DRAWS.store(0, Ordering::Relaxed);
+        SOFTWARE_FALLBACK_DETECTED.store(false, Ordering::Relaxed);
+
         let Some(ref f) = self.frame else {
             return;
         };

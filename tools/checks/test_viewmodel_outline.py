@@ -56,7 +56,10 @@ class ViewmodelOutlineContract(unittest.TestCase):
    self.assertNotIn('copyTextureToBuffer',source)
    self.assertNotIn('glReadPixels',source)
    self.assertIn('captureMain',source)
-   self.assertIn('ready&&"hover".equals(hand)',source)
+   if tuple(map(int,version.split('.')))<(1,21,6):
+    self.assertIn('ready&&"hover".equals(hand)',source)
+   else:
+    self.assertIn('if(!ready||!"hover".equals(hand)||outline==null)',source)
  def test_live_hover_never_requests_a_cpu_pick(self):
   source=(ROOT/'modules/platform/src/templates/CameraFeatureBridge.java.tpl').read_text()
   method=source.split('public static void hover(float x,float y){',1)[1].split('private static float outlineMouseX',1)[0]
@@ -65,8 +68,10 @@ class ViewmodelOutlineContract(unittest.TestCase):
   self.assertIn('final boolean readRequested=pickRequested',source)
   self.assertIn('if(!readRequested)continue;',source)
  def test_contour_has_no_interior_fill_and_excludes_occluding_offhand(self):
+  self.assertIn('if(pointer.x<0.0 || pointer.x>=1.0 || pointer.y<=0.0 || pointer.y>1.0) return 0.0;',FUNCTION)
   self.assertIn('if(center>0.0001) return 0.0;',FUNCTION)
   self.assertIn('if(!offHand && texture(OffSampler,uv).a>0.0001) return 0.0;',FUNCTION)
+  self.assertIn('if(offHand && texture(MainSampler,uv).a>0.0001) return 0.0;',FUNCTION)
   self.assertIn('for(int i=0;i<12;i++)',FUNCTION)
  def test_all_packaged_assets_and_pearl_shaders_are_mounted_and_prewarm_waits_for_overlay(self):
   mounted=set(resource_assets())

@@ -323,7 +323,6 @@ class HudFrameCacheStressTest {
     settings.coordinates.background = random.nextBoolean();
     settings.ping.enabled = random.nextBoolean();
     settings.ping.colored = random.nextBoolean();
-    settings.ping.serverIp = random.nextBoolean();
     settings.ping.background = random.nextBoolean();
   }
 

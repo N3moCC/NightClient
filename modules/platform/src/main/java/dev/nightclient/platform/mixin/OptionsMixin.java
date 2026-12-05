@@ -25,6 +25,9 @@ public abstract class OptionsMixin {
         GameBridge.menuKey(), GameBridge.zoomKey(), GameBridge.freelookKey(),
         GameBridge.waypointKey(), GameBridge.worldMapKey(), GameBridge.mapSettingsKey(),
         GameBridge.mapEnlargeKey(), GameBridge.waypointsMenuKey()));
+    if (BuildCapabilities.INSTANT_REPLAY) {
+      keys.add(GameBridge.replayKey());
+    }
     if (BuildCapabilities.MUSIC_PLAYER) {
       keys.add(GameBridge.musicWindowKey());
       keys.add(GameBridge.musicPlayPauseKey());

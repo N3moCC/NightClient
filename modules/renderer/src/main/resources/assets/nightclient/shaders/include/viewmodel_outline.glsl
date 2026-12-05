@@ -4,11 +4,12 @@ float ncHandAlpha(vec2 uv, bool offHand) {
     return offHand ? offAlpha : texture(MainSampler,uv).a*(1.0-step(0.0001,offAlpha));
 }
 float ncHandOutline(vec2 uv, vec2 pointer, float radius) {
-    if(any(lessThan(pointer,vec2(0.0))) || any(greaterThanEqual(pointer,vec2(1.0)))) return 0.0;
+    if(pointer.x<0.0 || pointer.x>=1.0 || pointer.y<=0.0 || pointer.y>1.0) return 0.0;
     bool offHand=texture(OffSampler,pointer).a>0.0001;
     if(!offHand && texture(MainSampler,pointer).a<=0.0001) return 0.0;
 
     if(!offHand && texture(OffSampler,uv).a>0.0001) return 0.0;
+    if(offHand && texture(MainSampler,uv).a>0.0001) return 0.0;
     float center=ncHandAlpha(uv,offHand);
     if(center>0.0001) return 0.0;
     vec2 texel=1.0/vec2(textureSize(MainSampler,0));

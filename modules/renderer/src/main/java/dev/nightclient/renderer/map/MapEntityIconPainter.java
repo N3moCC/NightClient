@@ -33,6 +33,9 @@ public final class MapEntityIconPainter {
       }
       canvas.circle(sx, sy, r + 0.75f * scale, Colors.alpha(0xDC080B12, alpha));
       canvas.circle(sx, sy, r, Colors.alpha(col, alpha));
+      if ((showName || boss) && m.name != null && !m.name.isEmpty()) {
+        drawNameLabel(canvas, m.name, sx, sy + r + 0.75f * scale, scale, alpha, boss);
+      }
       return;
     }
 
@@ -141,17 +144,22 @@ public final class MapEntityIconPainter {
     }
 
     if ((showName || boss) && !explosive && m.name != null && !m.name.isEmpty()) {
-      float nfs = 4.8f * Math.max(0.8f, Math.min(1.25f, scale));
-      String label = m.name.length() > 14 ? m.name.substring(0, 14) : m.name;
-      float nw = canvas.textWidthFamily("studio-sans-medium", label, nfs, false, 0f);
-      float pw = nw + 3.6f * scale;
-      float ph = nfs + 1.8f * scale;
-      float px = sx - pw * 0.5f;
-      float py = y + size + 1.6f * scale;
-      canvas.roundedRect(px, py, pw, ph, 1.8f * scale, Colors.alpha(0xCC090D16, iconAlpha));
-      canvas.textFamily("studio-sans-medium", label, px + 1.8f * scale, py + 0.8f * scale, nfs,
-          Colors.alpha(boss ? 0xFFF0ABFC : 0xFFE2E8F0, iconAlpha), false, 0f);
+      drawNameLabel(canvas, m.name, sx, y + size, scale, iconAlpha, boss);
     }
+  }
+
+  private static void drawNameLabel(Canvas canvas, String name, float sx, float bottomY,
+      float scale, float labelAlpha, boolean boss) {
+    float nfs = 4.8f * Math.max(0.8f, Math.min(1.25f, scale));
+    String label = name.length() > 14 ? name.substring(0, 14) : name;
+    float nw = canvas.textWidthFamily("studio-sans-medium", label, nfs, false, 0f);
+    float pw = nw + 3.6f * scale;
+    float ph = nfs + 1.8f * scale;
+    float px = sx - pw * 0.5f;
+    float py = bottomY + 1.6f * scale;
+    canvas.roundedRect(px, py, pw, ph, 1.8f * scale, Colors.alpha(0xCC090D16, labelAlpha));
+    canvas.textFamily("studio-sans-medium", label, px + 1.8f * scale, py + 0.8f * scale, nfs,
+        Colors.alpha(boss ? 0xFFF0ABFC : 0xFFE2E8F0, labelAlpha), false, 0f);
   }
 
   private static float auraPulse(double timeSeconds) {
@@ -210,7 +218,7 @@ public final class MapEntityIconPainter {
     if (kind == MapRadarModels.MOB_TNT) return "tnt";
     if (kind == MapRadarModels.MOB_CRYSTAL) return "end_crystal";
     if (id.isEmpty()) return "kind_" + kind;
-    return id;
+    return "k" + kind + "_" + id;
   }
 
   private static synchronized int[] getOrBuildSprite(String key, String id, int kind) {
@@ -246,6 +254,7 @@ public final class MapEntityIconPainter {
     if (id.contains("zombie_horse")) { paintHorse(g, 0xFF5A8A4A, 0xFF39592E, 0xFF1A2814, false); return; }
     if (id.contains("skeleton_horse")) { paintHorse(g, 0xFFD5D7DC, 0xFF9CA3AF, 0xFF1F242B, false); return; }
     if (id.contains("drowned")) { paintZombie(g, 0xFF6BA89E, 0xFF3E706A, 0xFF67E8F9, 0xFF285858); return; }
+    if (id.contains("camel_husk")) { paintCamel(g, true); return; }
     if (id.contains("husk")) { paintZombie(g, 0xFFA8986E, 0xFF7A6D4E, 0xFF231F18, 0xFF695D42); return; }
     if (id.contains("zombie_nautilus")) { paintNautilus(g, true); return; }
     if (id.contains("zombified_piglin")) { paintPiglin(g, true, false); return; }
@@ -302,7 +311,6 @@ public final class MapEntityIconPainter {
     if (id.contains("donkey") || id.contains("mule")) { paintHorse(g, 0xFF8C7B6E, 0xFF5A4C43, 0xFF1C1917, true); return; }
     if (id.contains("horse")) { paintHorse(g, 0xFF9E663C, 0xFF54321B, 0xFF1C1917, false); return; }
     if (id.contains("llama")) { paintLlama(g, id.contains("trader")); return; }
-    if (id.contains("camel_husk")) { paintCamel(g, true); return; }
     if (id.contains("camel")) { paintCamel(g, false); return; }
     if (id.contains("goat")) { paintGoat(g); return; }
     if (id.contains("frog")) { paintFrog(g); return; }

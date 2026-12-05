@@ -5,6 +5,9 @@ import com.google.gson.JsonObject;
 import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.FeatureSupport;
 import dev.nightclient.config.Settings;
+import dev.nightclient.config.schema.OneOf;
+import dev.nightclient.config.schema.Range;
+import dev.nightclient.config.schema.SettingsSchemaValidator;
 import dev.nightclient.i18n.I18n;
 import dev.nightclient.i18n.JsonResources;
 import java.lang.reflect.Field;
@@ -18,16 +21,64 @@ import java.util.Map;
 import java.util.Set;
 
 public final class UiCatalog {
+  public static final class Keybind {
+    public final String id, labelKey, label, action;
+
+    private Keybind(KeybindSpec spec, String language) {
+      id = spec.id;
+      labelKey = spec.label;
+      label = I18n.text(language, labelKey);
+      action = "bind-key:" + spec.id;
+    }
+  }
+
+  public static final class Section {
+    public final String id, titleKey, title, descKey, desc, headerId, scope, condition, style;
+    public final boolean collapsible, plain;
+    public final List<Control> controls;
+
+    private Section(SectionSpec spec, String language, List<Control> controls) {
+      id = spec.id;
+      titleKey = spec.title;
+      title = titleKey.isEmpty() ? "" : I18n.text(language, titleKey);
+      descKey = spec.desc;
+      desc = descKey.isEmpty() ? "" : I18n.text(language, descKey);
+      headerId = spec.headerId;
+      scope = spec.scope;
+      condition = spec.condition;
+      style = spec.style;
+      collapsible = spec.collapsible;
+      plain = "plain".equals(style);
+      this.controls = Collections.unmodifiableList(controls);
+    }
+
+    private Section(List<Control> controls) {
+      id = "default";
+      titleKey = "";
+      title = "";
+      descKey = "";
+      desc = "";
+      headerId = "default";
+      scope = "";
+      condition = "";
+      style = "nc-controls";
+      collapsible = false;
+      plain = true;
+      this.controls = Collections.unmodifiableList(controls);
+    }
+  }
+
   public static final class Module {
-    public final String id, label, labelKey, icon, bind, summary, summaryKey, category;
-    public final boolean hud, hasControls, menuVisible;
+    public final String id, label, labelKey, icon, bind, summary, summaryKey, category, customWidget;
+    public final boolean hud, hasControls, hasSections, menuVisible;
+    public final List<Keybind> keybinds;
     public boolean enabled;
     public String bindingLabel = "";
     public String cardBindingLabel = "";
     private final Field[] fields;
     private final String bindingTarget;
 
-    private Module(ModuleSpec spec, String language) {
+    private Module(ModuleSpec spec, Metadata metadata, String language) {
       id = spec.id;
       labelKey = spec.label;
       summaryKey = spec.summary;
@@ -37,22 +88,38 @@ public final class UiCatalog {
       bind = spec.bind;
       hud = spec.hud;
       category = spec.category;
+      customWidget = spec.customWidget;
       menuVisible = spec.menuVisible;
       fields = spec.fields;
       bindingTarget = "module:" + id;
-      hasControls = METADATA.groups.containsKey(id) && !METADATA.groups.get(id).isEmpty();
+      List<Keybind> kb = new ArrayList<Keybind>(spec.keybinds.size());
+      for (KeybindSpec ks : spec.keybinds) kb.add(new Keybind(ks, language));
+      keybinds = Collections.unmodifiableList(kb);
+      hasSections = metadata.sections.containsKey(id) && !metadata.sections.get(id).isEmpty();
+      hasControls = hasSections
+          || (metadata.groups.containsKey(id) && !metadata.groups.get(id).isEmpty());
     }
   }
 
   public static final class Control {
-    public final String bind, label, labelKey, kind, options, optionLabels, format, condition;
+    public final String id, bind, label, labelKey, tooltipKey, tooltip, kind, options, optionLabels,
+        format, condition, visual, action;
     public final float min, max, step;
+    public final int maxlength;
+    public final boolean primary;
 
     private Control(ControlSpec spec, String language) {
+      id = spec.id;
       bind = spec.bind;
       labelKey = spec.label;
       label = I18n.text(language, labelKey);
+      tooltipKey = spec.tooltip;
+      tooltip = tooltipKey.isEmpty() ? "" : I18n.text(language, tooltipKey);
       kind = spec.kind;
+      visual = spec.visual;
+      action = spec.action;
+      primary = spec.primary;
+      maxlength = spec.maxlength;
       min = spec.min;
       max = spec.max;
       step = spec.step;
@@ -72,7 +139,18 @@ public final class UiCatalog {
     }
   }
 
-  private static final Metadata METADATA = Metadata.load();
+  private static volatile Metadata defaultMetadata;
+
+  private static Metadata defaultMetadata() {
+    Metadata loaded = defaultMetadata;
+    if (loaded == null) {
+      loaded = Metadata.load();
+      defaultMetadata = loaded;
+    }
+    return loaded;
+  }
+
+  private final Metadata metadata;
   private final Settings settings;
   private final dev.nightclient.ui.UiActions actions;
   private String language;
@@ -84,12 +162,23 @@ public final class UiCatalog {
   private Map<String, Module> modulesById = Collections.emptyMap();
   private final Map<String, Control> localizedControls = new LinkedHashMap<String, Control>();
   private final Map<String, List<Control>> cache = new LinkedHashMap<String, List<Control>>();
+  private final Map<String, List<Section>> sectionCache = new LinkedHashMap<String, List<Section>>();
 
   public UiCatalog(Settings settings) {
-    this(settings, null);
+    this(settings, null, defaultMetadata());
   }
 
   public UiCatalog(Settings settings, dev.nightclient.ui.UiActions actions) {
+    this(settings, actions, defaultMetadata());
+  }
+
+  public static UiCatalog fromJson(
+      JsonObject data, Settings settings, dev.nightclient.ui.UiActions actions) {
+    return new UiCatalog(settings, actions, new Metadata(object(data)));
+  }
+
+  private UiCatalog(Settings settings, dev.nightclient.ui.UiActions actions, Metadata metadata) {
+    this.metadata = metadata;
     this.settings = settings;
     this.actions = actions;
     refresh();
@@ -106,12 +195,13 @@ public final class UiCatalog {
     language = next;
     policyRevision = rev;
     cache.clear();
+    sectionCache.clear();
     localizedControls.clear();
     List<Module> rows = new ArrayList<Module>(), features = new ArrayList<Module>(),
                  hud = new ArrayList<Module>();
-    for (ModuleSpec spec : METADATA.modules)
+    for (ModuleSpec spec : metadata.modules)
       if (!FeaturePolicy.isBlocked(spec.id) && read(spec.fields) != null) {
-        Module module = new Module(spec, language);
+        Module module = new Module(spec, metadata, language);
         rows.add(module);
         if (module.menuVisible) (module.hud ? hud : features).add(module);
       }
@@ -152,6 +242,7 @@ public final class UiCatalog {
     if ("worldMap".equals(id)) return "worldMap";
     if ("waypoints".equals(id)) return "waypoint";
     if ("minimap".equals(id)) return "mapEnlarge";
+    if ("replay".equals(id)) return "replay";
     return null;
   }
 
@@ -187,27 +278,61 @@ public final class UiCatalog {
 
   public List<Control> controls(String group) {
     refreshLanguage();
-    return localized("group:" + group, METADATA.groups.get(group));
+    return localized("group:" + group, metadata.groups.get(group));
+  }
+
+  /**
+   * Returns structured UI sections for a module. If {@code moduleSections} defines explicit
+   * {@code nc-sub}/collapsible sections for {@code moduleId}, those are returned; otherwise the
+   * module's flat {@code groups} controls are wrapped in a single default section.
+   */
+  public List<Section> sections(String moduleId) {
+    refreshLanguage();
+    List<Section> cached = sectionCache.get(moduleId);
+    if (cached != null) return cached;
+    List<SectionSpec> specs = metadata.sections.get(moduleId);
+    List<Section> result;
+    if (specs != null && !specs.isEmpty()) {
+      result = new ArrayList<Section>(specs.size());
+      for (SectionSpec spec : specs) {
+        List<Control> items = localized("sec:" + moduleId + ":" + spec.id, spec.controls);
+        if (!items.isEmpty()) {
+          result.add(new Section(spec, language, items));
+        }
+      }
+    } else {
+      List<Control> flat = controls(moduleId);
+      result = flat.isEmpty()
+          ? Collections.<Section>emptyList()
+          : Collections.singletonList(new Section(flat));
+    }
+    List<Section> unmodifiable = Collections.unmodifiableList(result);
+    sectionCache.put(moduleId, unmodifiable);
+    return unmodifiable;
   }
 
   public List<Control> editorControls(String group) {
     refreshLanguage();
-    return localized("editor:" + group, METADATA.editorGroups.get(group));
+    return localized("editor:" + group, metadata.editorGroups.get(group));
   }
 
   public List<Control> styleControls(boolean detailed) {
     refreshLanguage();
     String group = detailed ? "detailed" : "simple";
-    return localized("style:" + group, METADATA.styleGroups.get(group));
+    return localized("style:" + group, metadata.styleGroups.get(group));
   }
 
   public Control control(String bind) {
     refreshLanguage();
-    if (FeaturePolicy.isControlBlocked(bind) || !FeatureSupport.isControlSupported(bind)) return null;
+    ControlSpec spec = metadata.controls.get(bind);
+    if (spec == null) return null;
+    if (!"button".equals(spec.kind)
+        && (FeaturePolicy.isControlBlocked(bind) || !FeatureSupport.isControlSupported(bind))) {
+      return null;
+    }
+    if ("button".equals(spec.kind) && FeaturePolicy.isActionBlocked(spec.action)) return null;
     Control localized = localizedControls.get(bind);
     if (localized == null) {
-      ControlSpec spec = METADATA.controls.get(bind);
-      if (spec == null) return null;
       localized = new Control(spec, language);
       localizedControls.put(bind, localized);
     }
@@ -231,12 +356,12 @@ public final class UiCatalog {
   }
 
   public Set<String> groups() {
-    return METADATA.groups.keySet();
+    return metadata.groups.keySet();
   }
 
   private static final String[] GLOBAL_BINDINGS = {
       "menu", "zoom", "freelook", "waypoint", "worldMap", "mapSettings", "mapEnlarge",
-      "waypointsMenu", "tapeMouseKey"
+      "waypointsMenu", "replay", "tapeMouseKey"
   };
 
   public long bindingSignature() {
@@ -254,9 +379,19 @@ public final class UiCatalog {
   }
 
   public boolean visible(Control control, SkinBindings bindings, Map<String, Object> context) {
-    if (control == null || FeaturePolicy.isControlBlocked(control.bind)
-        || !FeatureSupport.isControlSupported(control.bind)) return false;
+    if (control == null) return false;
+    if ("button".equals(control.kind)) {
+      if (FeaturePolicy.isActionBlocked(control.action)) return false;
+    } else if (FeaturePolicy.isControlBlocked(control.bind)
+        || !FeatureSupport.isControlSupported(control.bind)) {
+      return false;
+    }
     return control.condition.isEmpty() || bindings.condition(control.condition, context);
+  }
+
+  public boolean sectionVisible(Section section, SkinBindings bindings, Map<String, Object> context) {
+    if (section == null || section.controls.isEmpty()) return false;
+    return section.condition.isEmpty() || bindings.condition(section.condition, context);
   }
 
   private List<Control> localized(String key, List<String> binds) {
@@ -265,7 +400,6 @@ public final class UiCatalog {
     if (binds == null) return Collections.emptyList();
     List<Control> rows = new ArrayList<Control>();
     for (String bind : binds) {
-      if (FeaturePolicy.isControlBlocked(bind) || !FeatureSupport.isControlSupported(bind)) continue;
       Control ctrl = control(bind);
       if (ctrl != null) rows.add(ctrl);
     }
@@ -287,10 +421,57 @@ public final class UiCatalog {
     }
   }
 
+  private static final class KeybindSpec {
+    final String id, label;
+
+    KeybindSpec(JsonObject data) {
+      id = identifier(string(data, "id"));
+      label = label(data, "label");
+    }
+  }
+
+  private static final class SectionSpec {
+    final String id, title, desc, headerId, scope, condition, style;
+    final boolean collapsible;
+    final List<String> controls;
+
+    SectionSpec(JsonObject data, Map<String, ControlSpec> allControls) {
+      id = string(data, "id");
+      if (!id.matches("[a-zA-Z][a-zA-Z0-9_.-]{0,63}")) throw invalid("section id: " + id);
+      title = data.has("title") ? label(data, "title") : "";
+      desc = data.has("desc") ? label(data, "desc") : "";
+      headerId = data.has("headerId") ? string(data, "headerId") : id;
+      scope = data.has("scope") ? string(data, "scope") : "";
+      condition = data.has("condition") ? string(data, "condition") : "";
+      style = data.has("style") ? string(data, "style") : "nc-sub";
+      collapsible = data.has("collapsible") && data.get("collapsible").isJsonPrimitive()
+          && data.get("collapsible").getAsJsonPrimitive().isBoolean()
+          && data.get("collapsible").getAsBoolean();
+      if (collapsible && scope.isEmpty()) throw invalid("collapsible section requires scope: " + id);
+      JsonElement entries = data.get("controls");
+      if (entries == null || !entries.isJsonArray() || entries.getAsJsonArray().size() > 128) {
+        throw invalid("section controls: " + id);
+      }
+      List<String> binds = new ArrayList<String>();
+      for (JsonElement value : entries.getAsJsonArray()) {
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+          throw invalid("section control bind: " + id);
+        }
+        String bind = value.getAsString();
+        if (!allControls.containsKey(bind)) {
+          throw invalid("unknown section control: " + bind);
+        }
+        binds.add(bind);
+      }
+      controls = Collections.unmodifiableList(binds);
+    }
+  }
+
   private static final class ModuleSpec {
-    final String id, label, summary, icon, bind, category;
+    final String id, label, summary, icon, bind, category, customWidget;
     final boolean hud, menuVisible;
     final Field[] fields;
+    final List<KeybindSpec> keybinds;
 
     ModuleSpec(JsonObject data) {
       id = identifier(string(data, "id"));
@@ -312,6 +493,16 @@ public final class UiCatalog {
       menuVisible = visible == null || visible.getAsBoolean();
       category = data.has("category") ? string(data, "category") : (hud ? "hud" : "render");
       if (!category.matches("render|camera|world|player|hud")) throw invalid("module category");
+      customWidget = data.has("customWidget") ? identifier(string(data, "customWidget")) : "";
+      List<KeybindSpec> kbs = new ArrayList<KeybindSpec>();
+      if (data.has("keybinds")) {
+        JsonElement raw = data.get("keybinds");
+        if (!raw.isJsonArray() || raw.getAsJsonArray().size() > 16) throw invalid("module keybinds");
+        for (JsonElement entry : raw.getAsJsonArray()) {
+          kbs.add(new KeybindSpec(object(entry)));
+        }
+      }
+      keybinds = Collections.unmodifiableList(kbs);
     }
   }
 
@@ -326,34 +517,70 @@ public final class UiCatalog {
   }
 
   private static final class ControlSpec {
-    final String bind, label, kind, condition, format;
+    final String id, bind, label, tooltip, kind, condition, format, visual, action;
     final float min, max, step;
+    final int maxlength;
+    final boolean primary;
     final List<OptionSpec> options;
 
     ControlSpec(String path, JsonObject data) {
-      bind = binding(path);
-      label = label(data, "label");
       kind = string(data, "kind");
-      Class<?> type = fieldType(bind);
-      if (!("toggle".equals(kind) && type == boolean.class
-              || "color".equals(kind) && type == int.class
-              || "choice".equals(kind) && type == String.class
-              || "input".equals(kind) && type == String.class
-              || "slider".equals(kind) && (type == int.class || type == float.class)))
-        throw invalid("control kind/type: " + bind);
-      if ("slider".equals(kind)) {
-        JsonElement range = data.get("range");
-        if (range == null || !range.isJsonArray() || range.getAsJsonArray().size() != 3)
-          throw invalid("control range: " + bind);
-        min = number(range.getAsJsonArray().get(0));
-        max = number(range.getAsJsonArray().get(1));
-        step = number(range.getAsJsonArray().get(2));
-        if (min >= max || step <= 0 || step > max - min)
-          throw invalid("control range bounds: " + bind);
-      } else {
+      label = label(data, "label");
+      tooltip = data.has("tooltip") ? label(data, "tooltip") : "";
+      visual = data.has("visual") ? string(data, "visual") : "";
+      if (!visual.isEmpty() && !visual.matches("compact|segmented|default")) {
+        throw invalid("control visual: " + path);
+      }
+      primary = data.has("primary") && data.get("primary").isJsonPrimitive()
+          && data.get("primary").getAsJsonPrimitive().isBoolean()
+          && data.get("primary").getAsBoolean();
+      if ("button".equals(kind)) {
+        id = data.has("id") ? string(data, "id") : path;
+        bind = path;
+        action = string(data, "action");
+        if (action.isEmpty()) throw invalid("button action: " + path);
+        maxlength = 0;
         min = 0;
         max = 1;
         step = 1;
+      } else {
+        bind = binding(path);
+        id = data.has("id") ? string(data, "id") : bind;
+        action = "";
+        Class<?> type = fieldType(bind);
+        if (!("toggle".equals(kind) && type == boolean.class
+                || "color".equals(kind) && type == int.class
+                || "choice".equals(kind) && type == String.class
+                || "input".equals(kind) && type == String.class
+                || "slider".equals(kind) && (type == int.class || type == float.class)))
+          throw invalid("control kind/type: " + bind);
+        maxlength = data.has("maxlength") ? Math.max(1, Math.round(number(data.get("maxlength")))) : 128;
+        if ("slider".equals(kind)) {
+          JsonElement range = data.get("range");
+          Range schemaRange = SettingsSchemaValidator.rangeFor(bind);
+          if (range != null && range.isJsonArray() && range.getAsJsonArray().size() == 3) {
+            min = number(range.getAsJsonArray().get(0));
+            max = number(range.getAsJsonArray().get(1));
+            step = number(range.getAsJsonArray().get(2));
+            if (schemaRange != null) {
+              if (Math.abs(min - schemaRange.min()) > 1e-4 || Math.abs(max - schemaRange.max()) > 1e-4) {
+                throw invalid("control range diverges from @Range on " + bind);
+              }
+            }
+          } else if (schemaRange != null && schemaRange.step() > 0) {
+            min = (float) schemaRange.min();
+            max = (float) schemaRange.max();
+            step = (float) schemaRange.step();
+          } else {
+            throw invalid("control range: " + bind);
+          }
+          if (min >= max || step <= 0 || step > max - min)
+            throw invalid("control range bounds: " + bind);
+        } else {
+          min = 0;
+          max = 1;
+          step = 1;
+        }
       }
       condition = data.has("condition") ? string(data, "condition") : "";
       if (!condition.isEmpty()) {
@@ -362,12 +589,14 @@ public final class UiCatalog {
             String term = rawTerm.trim();
             if (term.isEmpty()) throw invalid("control condition: " + bind);
             String conditionBind = term.startsWith("!") ? term.substring(1).trim() : term;
-            int eq = conditionBind.indexOf('=');
+            int eq = conditionBind.indexOf("!=");
+            if (eq < 0) eq = conditionBind.indexOf('=');
             if (eq > 0) {
               Class<?> ctype = fieldType(binding(conditionBind.substring(0, eq).trim()));
               if (ctype != String.class && ctype != int.class && ctype != boolean.class)
                 throw invalid("control condition: " + bind);
-            } else if (fieldType(binding(conditionBind)) != boolean.class)
+            } else if (!"devRenderProfiler".equals(conditionBind)
+                && fieldType(binding(conditionBind)) != boolean.class)
               throw invalid("control condition: " + bind);
           }
         }
@@ -387,6 +616,15 @@ public final class UiCatalog {
         }
       }
       if ("choice".equals(kind) != !choices.isEmpty()) throw invalid("choice options: " + bind);
+      if ("choice".equals(kind)) {
+        OneOf schemaOneOf = SettingsSchemaValidator.oneOfFor(bind);
+        if (schemaOneOf != null) {
+          Set<String> allowed = new HashSet<String>(java.util.Arrays.asList(schemaOneOf.value()));
+          if (!allowed.equals(values)) {
+            throw invalid("choice options diverge from @OneOf on " + bind);
+          }
+        }
+      }
       options = Collections.unmodifiableList(choices);
     }
   }
@@ -395,6 +633,7 @@ public final class UiCatalog {
     final List<ModuleSpec> modules;
     final Map<String, ControlSpec> controls;
     final Map<String, List<String>> groups, editorGroups, styleGroups;
+    final Map<String, List<SectionSpec>> sections;
 
     private Metadata(JsonObject data) {
       if (!data.has("schemaVersion") || number(data.get("schemaVersion")) != 1)
@@ -419,6 +658,23 @@ public final class UiCatalog {
       groups = lists(object(data.get("groups")), fields);
       editorGroups = lists(object(data.get("editorGroups")), fields);
       styleGroups = lists(object(data.get("styleGroups")), fields);
+      Map<String, List<SectionSpec>> secMap = new LinkedHashMap<String, List<SectionSpec>>();
+      if (data.has("moduleSections")) {
+        JsonObject rawSections = object(data.get("moduleSections"));
+        for (Map.Entry<String, JsonElement> entry : rawSections.entrySet()) {
+          String modId = identifier(entry.getKey());
+          JsonElement arr = entry.getValue();
+          if (!arr.isJsonArray() || arr.getAsJsonArray().size() > 32) {
+            throw invalid("moduleSections list: " + modId);
+          }
+          List<SectionSpec> modSections = new ArrayList<SectionSpec>();
+          for (JsonElement item : arr.getAsJsonArray()) {
+            modSections.add(new SectionSpec(object(item), fields));
+          }
+          secMap.put(modId, Collections.unmodifiableList(modSections));
+        }
+      }
+      sections = Collections.unmodifiableMap(secMap);
     }
 
     static Metadata load() {

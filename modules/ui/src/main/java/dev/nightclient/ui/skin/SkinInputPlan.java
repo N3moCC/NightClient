@@ -19,7 +19,7 @@ final class SkinInputPlan {
   private static final java.util.regex
       .Pattern FORMAT = java.util.regex.Pattern.compile("format\\s*\\("),
                MEASUREMENT = java.util.regex.Pattern.compile(
-                   "(?:textWidth|maxTextWidth|maxRowTextWidth)\\s*\\("),
+                   "(?:textWidth|maxTextWidth|maxRowTextWidth|maxRowGameTextWidth)\\s*\\("),
                RETAINED_COUNT = java.util.regex.Pattern.compile(
                    "retainedCount\\s*\\(\\s*(['\"])([^'\"]*)\\1\\s*\\)");
   private static final Set<String> SEMANTIC_ROWS =
@@ -223,13 +223,14 @@ final class SkinInputPlan {
       return "crosshair".equals(tag) || "slider".equals(tag) || "toggle".equals(tag)
           || "switch".equals(tag) || "choice".equals(tag) || "input".equals(tag)
           || "button".equals(tag) || "color".equals(tag) || "color-plane".equals(tag)
-          || "hue-strip".equals(tag) || "alpha-strip".equals(tag) || "viewmodel".equals(tag);
+          || "hue-strip".equals(tag) || "alpha-strip".equals(tag) || "viewmodel".equals(tag)
+          || "nametag-layout".equals(tag);
     }
 
     void condition(String source, Map<String, String> styles, Set<String> aliases) {
-      if (source == null || source.trim().isEmpty()) return;
+      if (!safe || source == null || source.trim().isEmpty()) return;
       source = source.trim();
-      if (source.contains("{{")) {
+      if (source.startsWith("{{")) {
         template(source, styles, aliases, new HashSet<String>());
         return;
       }
@@ -237,10 +238,28 @@ final class SkinInputPlan {
         expression(source.substring(1), styles, aliases, new HashSet<String>());
         return;
       }
+      if (source.contains("||")) {
+        for (String branch : source.split("\\|\\|"))
+          condition(branch, styles, aliases);
+        return;
+      }
+      if (source.contains("&&")) {
+        for (String term : source.split("&&"))
+          condition(term, styles, aliases);
+        return;
+      }
       if (source.startsWith("!")) source = source.substring(1).trim();
-      int equal = source.indexOf('=');
-      path(equal < 0 ? source : source.substring(0, equal).trim(), styles, aliases,
-          new HashSet<String>());
+      int equal = source.indexOf("==");
+      if (equal < 0) equal = source.indexOf('=');
+      if (equal >= 0) {
+        int skip = source.startsWith("==", equal) ? 2 : 1;
+        path(source.substring(0, equal).trim(), styles, aliases, new HashSet<String>());
+        String expected = source.substring(equal + skip).trim();
+        if (expected.contains("{{"))
+          template(expected, styles, aliases, new HashSet<String>());
+      } else {
+        path(source, styles, aliases, new HashSet<String>());
+      }
     }
 
     void template(

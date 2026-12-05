@@ -16,6 +16,12 @@ public final class Keys {
   public static final int HOME = 268;
   public static final int END = 269;
   public static final int F5 = 294;
+  public static final int KP_0 = 320;
+  public static final int KP_9 = 329;
+  public static final int KP_DECIMAL = 330;
+  public static final int KP_SUBTRACT = 333;
+  public static final int KP_ADD = 334;
+  public static final int KP_ENTER = 335;
   public static final int LEFT_SHIFT = 340;
   public static final int LEFT_CONTROL = 341;
   public static final int LEFT_ALT = 342;

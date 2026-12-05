@@ -219,11 +219,13 @@ class CrosshairTargetAndPlayerPingTest {
     runtime.settings().armor.enabled = false;
     runtime.settings().food.enabled = false;
     runtime.settings().minimap.enabled = false;
-    runtime.settings().playerHealth.enabled = false;
-    runtime.settings().playerPing.enabled = true;
-    runtime.settings().playerPing.height = 0.0f;
-    runtime.settings().totemCounter.enabled = true;
-    runtime.settings().totemCounter.height = 0.0f;
+    runtime.settings().nametags.enabled = true;
+    runtime.settings().nametags.showHealth = false;
+    runtime.settings().nametags.showPing = true;
+    runtime.settings().nametags.showTotems = true;
+    runtime.settings().nametags.pingZone = dev.nightclient.config.NametagLayout.ZONE_BOTTOM_OUTER;
+    runtime.settings().nametags.totemsZone = dev.nightclient.config.NametagLayout.ZONE_BOTTOM;
+    runtime.settings().nametags.height = 0.0f;
     runtime.settings().safeCtLeave.enabled = true;
 
     RecordingCanvas defaultCanvas = new RecordingCanvas();
@@ -254,17 +256,27 @@ class CrosshairTargetAndPlayerPingTest {
     int pingIdx = canvas.texts.lastIndexOf("42ms");
     int totemIdx = canvas.texts.lastIndexOf("\u00d73");
     assertTrue(canvas.textYs.get(pingIdx) > canvas.textYs.get(totemIdx),
-        "Ping badge should offset below totem counter to avoid overlap");
+        "Ping badge in bottom_outer should offset below totem counter to avoid overlap");
 
-    runtime.settings().playerPing.inWorld = false;
-    runtime.settings().playerPing.inTab = true;
-    runtime.settings().totemCounter.enabled = false;
+    // Adaptive compaction: disabling totems causes bottom_outer ping to slide up into bottom
+    float pingYWithTotems = canvas.textYs.get(pingIdx);
+    runtime.settings().nametags.showTotems = false;
+    RecordingCanvas compactedCanvas = new RecordingCanvas();
+    runtime.renderHud(compactedCanvas, 960, 540, 0f);
+    int compactedPingIdx = compactedCanvas.texts.lastIndexOf("42ms");
+    assertTrue(compactedPingIdx >= 0);
+    assertTrue(compactedCanvas.textYs.get(compactedPingIdx) < pingYWithTotems,
+        "Disabling totems must adaptively compact bottom_outer ping up toward the nametag");
+
+    runtime.settings().nametags.showPing = false;
+    runtime.settings().nametags.pingInTab = true;
+    runtime.settings().nametags.showTotems = false;
     runtime.settings().safeCtLeave.enabled = false;
-    assertFalse(runtime.shouldRenderHud(), "Tab-only Player Ping should not wake world HUD");
+    assertFalse(runtime.shouldRenderHud(), "Tab-only Nametags ping should not wake world HUD");
     RecordingCanvas tabOnlyCanvas = new RecordingCanvas();
     runtime.renderHud(tabOnlyCanvas, 960, 540, 0f);
     assertFalse(tabOnlyCanvas.texts.contains("42ms"),
-        "World ping badge must not render when inWorld is disabled");
+        "World ping badge must not render when showPing is disabled");
     runtime.shutdown();
   }
 
@@ -272,30 +284,29 @@ class CrosshairTargetAndPlayerPingTest {
   void tabPingLogicFormatsColorsReservesWidthAndPreservesLegacyDefaults(@TempDir Path tempDir)
       throws Exception {
     Settings defaults = new Settings();
-    assertTrue(defaults.playerPing.enabled);
-    assertTrue(defaults.playerPing.inWorld);
-    assertTrue(defaults.playerPing.inTab);
-    assertFalse(defaults.playerPing.tabKeepBars);
-    assertEquals("text", defaults.playerPing.style);
-    assertTrue(defaults.playerPing.showSelf);
-    assertEquals(0.0f, defaults.playerPing.height, 0.001f);
-    assertTrue(TabPingLogic.isWorldActive(defaults.playerPing));
-    assertTrue(TabPingLogic.isTabActive(defaults.playerPing));
+    assertTrue(defaults.nametags.enabled);
+    assertTrue(defaults.nametags.showPing);
+    assertTrue(defaults.nametags.pingInTab);
+    assertFalse(defaults.nametags.pingTabKeepBars);
+    assertEquals("text", defaults.nametags.pingStyle);
+    assertTrue(defaults.nametags.pingShowSelf);
+    assertTrue(TabPingLogic.isWorldActive(defaults.nametags));
+    assertTrue(TabPingLogic.isTabActive(defaults.nametags));
 
     try (dev.nightclient.config.ConfigStore store =
              new dev.nightclient.config.ConfigStore(tempDir)) {
       Settings legacy = store.decode("{\"playerPing\":{\"enabled\":true,\"inTab\":false,\"style\":\"text\"}}");
-      assertTrue(legacy.playerPing.enabled);
-      assertTrue(legacy.playerPing.inWorld);
-      assertFalse(legacy.playerPing.inTab);
-      assertFalse(legacy.playerPing.tabKeepBars);
-      assertTrue(TabPingLogic.isWorldActive(legacy.playerPing));
-      assertFalse(TabPingLogic.isTabActive(legacy.playerPing));
+      assertTrue(legacy.nametags.enabled);
+      assertTrue(legacy.nametags.showPing);
+      assertFalse(legacy.nametags.pingInTab);
+      assertFalse(legacy.nametags.pingTabKeepBars);
+      assertTrue(TabPingLogic.isWorldActive(legacy.nametags));
+      assertFalse(TabPingLogic.isTabActive(legacy.nametags));
     }
 
-    defaults.playerPing.enabled = true;
-    defaults.playerPing.inTab = true;
-    assertTrue(TabPingLogic.isTabActive(defaults.playerPing));
+    defaults.nametags.enabled = true;
+    defaults.nametags.pingInTab = true;
+    assertTrue(TabPingLogic.isTabActive(defaults.nametags));
     assertEquals("0ms", TabPingLogic.formatLabel(-12));
     assertEquals("42ms", TabPingLogic.formatLabel(42));
     assertEquals(0xffe2e8f0, TabPingLogic.colorFor(42, false));
@@ -304,18 +315,18 @@ class CrosshairTargetAndPlayerPingTest {
     assertEquals(0xfffb923c, TabPingLogic.colorFor(155, true));
     assertEquals(0xfff87171, TabPingLogic.colorFor(260, true));
 
-    Settings.PlayerPing cfg = defaults.playerPing;
-    cfg.tabKeepBars = false;
+    Settings.Nametags cfg = defaults.nametags;
+    cfg.pingTabKeepBars = false;
     assertEquals(29, TabPingLogic.reserveColumnWidth(cfg, 13, 24));
     assertEquals(13, TabPingLogic.reserveColumnWidth(cfg, 13, 6));
     assertEquals(53, TabPingLogic.reserveColumnWidth(cfg, 13, 200), "Huge ping text width is clamped");
     assertEquals(100 + 120 - 1 - 24, TabPingLogic.computeTextX(100, 120, 24, false));
 
-    cfg.tabKeepBars = true;
+    cfg.pingTabKeepBars = true;
     assertEquals(40, TabPingLogic.reserveColumnWidth(cfg, 13, 24));
     assertEquals(100 + 120 - 13 - 24, TabPingLogic.computeTextX(100, 120, 24, true));
 
-    cfg.inTab = false;
+    cfg.pingInTab = false;
     assertEquals(13, TabPingLogic.reserveColumnWidth(cfg, 13, 24));
   }
 }

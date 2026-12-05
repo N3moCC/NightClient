@@ -7,8 +7,10 @@ import dev.nightclient.platform.StaticEntityVboCache;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
@@ -28,7 +30,7 @@ public abstract class OptEntityEarlyCullMixin {
       method = "@@ENTITY_SHOULD_RENDER_METHOD@@",
       at = @At("HEAD"),
       cancellable = true)
-  private <E extends Entity> void nightclient$earlyCullEntity(
+  private <E extends Entity> void nightclient$skipStaticBakedEntity(
       E entity,
       Frustum frustum,
       double camX,
@@ -36,17 +38,33 @@ public abstract class OptEntityEarlyCullMixin {
       double camZ,
       @@ENTITY_SHOULD_RENDER_EXTRA_ARG@@CallbackInfoReturnable<Boolean> cir) {
     if (!OptimizationBridge.anyEntityEarlyOpt || entity == null) return;
-    if ((OptimizationBridge.opt028StaticEntityBake || OptimizationBridge.opt147StaticVramBatch)
+    if ((OptimizationBridge.opt028StaticEntityBake || OptimizationBridge.opt147StaticEntityVramBatch)
         && StaticEntityVboCache.trySkipStaticEntity(entity)) {
       cir.setReturnValue(false);
-      return;
     }
+  }
+
+  @Inject(
+      method = "@@ENTITY_SHOULD_RENDER_METHOD@@",
+      at = @At("RETURN"),
+      cancellable = true)
+  private <E extends Entity> void nightclient$earlyCullEntity(
+      E entity,
+      Frustum frustum,
+      double camX,
+      double camY,
+      double camZ,
+      @@ENTITY_SHOULD_RENDER_EXTRA_ARG@@CallbackInfoReturnable<Boolean> cir) {
+    if (!Boolean.TRUE.equals(cir.getReturnValue())) return;
+    if (!OptimizationBridge.anyEntityEarlyOpt || entity == null) return;
     if (entity instanceof Player
         || entity.isCurrentlyGlowing()
         || entity instanceof PrimedTnt
         || entity instanceof EndCrystal
         || entity instanceof EnderDragon
-        || entity instanceof WitherBoss) {
+        || entity instanceof WitherBoss
+        || entity instanceof LightningBolt
+        || entity instanceof Display) {
       return;
     }
 
@@ -83,20 +101,27 @@ public abstract class OptEntityEarlyCullMixin {
       return;
     }
 
-    if (OptimizationBridge.isOptActive(OptimizationFlags.OPT_023_EARLY_ENTITY_CULL)) {
+    AABB bb = entity.getBoundingBox();
+    boolean degenerateBounds = bb == null
+        || bb.hasNaN()
+        || bb.maxX <= bb.minX
+        || bb.maxY <= bb.minY
+        || bb.maxZ <= bb.minZ;
+
+    if (!degenerateBounds && OptimizationBridge.isOptActive(OptimizationFlags.OPT_023_EARLY_ENTITY_CULL)) {
       double hw = entity.getBbWidth() * 0.5;
       double hh = entity.getBbHeight() * 0.5;
-      if (OptimizationBridge.cullEntity(distSq, hw * hw + hh * hh, true, false, false)) {
+      if (hw > 0.0 && hh > 0.0
+          && OptimizationBridge.cullEntity(distSq, hw * hw + hh * hh, true, false, false)) {
         if (BenchmarkDirector.isRecording()) BenchmarkDirector.recorder().addCulledEntity();
         cir.setReturnValue(false);
         return;
       }
     }
 
-    if (OptimizationBridge.isOptActive(OptimizationFlags.OPT_024_ASYNC_3D_DDA_OCCLUSION)) {
+    if (!degenerateBounds && OptimizationBridge.isOptActive(OptimizationFlags.OPT_024_ASYNC_3D_DDA_OCCLUSION)) {
       Minecraft mc = Minecraft.getInstance();
       if (entity.level() == mc.level && OptimizationBridge.isOcclusionWorldCurrent(mc.level)) {
-        AABB bb = entity.getBoundingBox();
         if (OptimizationBridge.OCCLUSION.isOccluded(
             0x100000000L | (entity.getId() & 0xFFFFFFFFL),
             camX, camY, camZ,

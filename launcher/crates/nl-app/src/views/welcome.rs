@@ -128,34 +128,43 @@ fn view_intro_step(app: &App) -> Element<'_, Message> {
         ..Default::default()
     });
 
+    let card_h = 296.0;
+
     let migrate_card = container(
         column![
-            row![
-                container(icon_svg(SVG_DOWNLOAD, 18.0, p.accent_brand))
-                    .width(38)
-                    .height(38)
-                    .align_x(Horizontal::Center)
-                    .align_y(Vertical::Center)
-                    .style(p.monogram_tile_style(true, 9.0)),
+            container(
                 column![
-                    text(app.tr("welcome.card.migrate_title"))
-                        .size(15)
-                        .medium()
-                        .color(p.text_primary),
-                    text(app.tr("welcome.card.migrate_launchers"))
-                        .size(11.5)
-                        .color(p.text_muted),
+                    row![
+                        container(icon_svg(SVG_DOWNLOAD, 18.0, p.accent_brand))
+                            .width(38)
+                            .height(38)
+                            .align_x(Horizontal::Center)
+                            .align_y(Vertical::Center)
+                            .style(p.monogram_tile_style(true, 9.0)),
+                        column![
+                            text(app.tr("welcome.card.migrate_title"))
+                                .size(15)
+                                .medium()
+                                .color(p.text_primary),
+                            text(app.tr("welcome.card.migrate_launchers"))
+                                .size(11.5)
+                                .color(p.text_muted),
+                        ]
+                        .spacing(2),
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
+                    text(app.tr("welcome.card.migrate_desc"))
+                        .size(12.5)
+                        .shaped()
+                        .color(p.text_secondary),
+                    privacy_pill,
                 ]
-                .spacing(2),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
-            text(app.tr("welcome.card.migrate_desc"))
-                .size(12.5)
-                .shaped()
-                .color(p.text_secondary),
-            privacy_pill,
-            Space::new().height(Length::Fill),
+                .spacing(12)
+                .width(Length::Fill),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill),
             Button::new(center_box(
                 row![
                     icon_svg(SVG_DOWNLOAD, 13.5, p.cta_text),
@@ -177,37 +186,44 @@ fn view_intro_step(app: &App) -> Element<'_, Message> {
         .height(Length::Fill),
     )
     .width(Length::FillPortion(1))
-    .height(Length::Fixed(272.0))
+    .height(Length::Fixed(card_h))
     .padding(18)
     .style(p.card_style());
 
     let fresh_card = container(
         column![
-            row![
-                container(icon_svg(SVG_PLUS, 18.0, p.text_secondary))
-                    .width(38)
-                    .height(38)
-                    .align_x(Horizontal::Center)
-                    .align_y(Vertical::Center)
-                    .style(p.monogram_tile_style(false, 9.0)),
+            container(
                 column![
-                    text(app.tr("welcome.card.fresh_title"))
-                        .size(15)
-                        .medium()
-                        .color(p.text_primary),
-                    text(app.tr("welcome.card.fresh_sub"))
-                        .size(11.5)
-                        .color(p.text_muted),
+                    row![
+                        container(icon_svg(SVG_PLUS, 18.0, p.text_secondary))
+                            .width(38)
+                            .height(38)
+                            .align_x(Horizontal::Center)
+                            .align_y(Vertical::Center)
+                            .style(p.monogram_tile_style(false, 9.0)),
+                        column![
+                            text(app.tr("welcome.card.fresh_title"))
+                                .size(15)
+                                .medium()
+                                .color(p.text_primary),
+                            text(app.tr("welcome.card.fresh_sub"))
+                                .size(11.5)
+                                .color(p.text_muted),
+                        ]
+                        .spacing(2),
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
+                    text(app.tr("welcome.card.fresh_desc"))
+                        .size(12.5)
+                        .shaped()
+                        .color(p.text_secondary),
                 ]
-                .spacing(2),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
-            text(app.tr("welcome.card.fresh_desc"))
-                .size(12.5)
-                .shaped()
-                .color(p.text_secondary),
-            Space::new().height(Length::Fill),
+                .spacing(12)
+                .width(Length::Fill),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill),
             Button::new(center_box(
                 row![
                     text(app.tr("welcome.card.fresh_cta"))
@@ -229,7 +245,7 @@ fn view_intro_step(app: &App) -> Element<'_, Message> {
         .height(Length::Fill),
     )
     .width(Length::FillPortion(1))
-    .height(Length::Fixed(272.0))
+    .height(Length::Fixed(card_h))
     .padding(18)
     .style(p.card_style());
 
@@ -602,7 +618,7 @@ fn view_pick_step<'a>(app: &'a App, state: &'a WelcomeState) -> Element<'a, Mess
                 .spacing(8),
                 row![
                     opt_row(
-                        format!("{} ({})", app.tr("tab.resourcepacks"), prof.resourcepack_count),
+                        format!("{} ({})", app.tr("tab.packs"), prof.resourcepack_count),
                         state.selection.copy_resourcepacks,
                         prof.resourcepack_count > 0,
                         "resourcepacks",
@@ -736,14 +752,16 @@ fn view_pick_step<'a>(app: &'a App, state: &'a WelcomeState) -> Element<'a, Mess
         .padding(14)
         .style(p.card_style());
 
+    let can_import = selected_profile.is_some();
+    let import_fg = if can_import { p.cta_text } else { p.text_dim };
     let mut import_btn = Button::new(vcenter(
         row![
-            icon_svg(SVG_DOWNLOAD, 13.5, p.cta_text),
+            icon_svg(SVG_DOWNLOAD, 13.5, import_fg),
             text(app.tr("welcome.import_cta"))
                 .size(13)
                 .medium()
                 .nowrap()
-                .color(p.cta_text),
+                .color(import_fg),
         ]
         .spacing(7)
         .align_y(Alignment::Center),
@@ -752,7 +770,7 @@ fn view_pick_step<'a>(app: &'a App, state: &'a WelcomeState) -> Element<'a, Mess
     .height(Length::Fixed(36.0))
     .padding([0, 18]);
 
-    if selected_profile.is_some() {
+    if can_import {
         import_btn = import_btn.on_press(Message::WelcomeStartImport);
     }
 
@@ -942,7 +960,7 @@ fn format_profile_stats(app: &App, prof: &DetectedProfile) -> String {
         parts.push(app.tr_fmt("header.mods_count", &[("count", &prof.mod_count.to_string())]));
     }
     if prof.resourcepack_count > 0 {
-        parts.push(format!("{} {}", prof.resourcepack_count, app.tr("tab.resourcepacks")));
+        parts.push(format!("{} {}", prof.resourcepack_count, app.tr("tab.packs")));
     }
     if prof.shader_count > 0 {
         parts.push(format!("{} {}", prof.shader_count, app.tr("tab.shaders")));

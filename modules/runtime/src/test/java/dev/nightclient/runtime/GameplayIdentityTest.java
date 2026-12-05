@@ -103,7 +103,7 @@ class GameplayIdentityTest {
       Settings s = r.settings();
       s.hud.enabled = s.inventory.enabled = s.tnt.enabled = s.crosshair.enabled = false;
       s.armor.enabled = s.potions.enabled = s.food.enabled = s.target.enabled = false;
-      s.minimap.enabled = s.playerHealth.enabled = s.playerPing.enabled = s.safeCtLeave.enabled = false;
+      s.minimap.enabled = s.nametags.enabled = s.safeCtLeave.enabled = false;
       s.menu.animationSpeed = 1000000f;
       for (String name :
           new String[] {"scoreboard", "keystrokes", "coordinates", "ping", "fps"}) {

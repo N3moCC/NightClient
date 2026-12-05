@@ -285,61 +285,24 @@ class WorldMapAndMinimapUiTest {
   @Test
   void vanillaMapSettingsAndWaypointsMenusOperateEndToEnd() throws Exception {
     final Settings s = new Settings();
-    final int[] clearedWorld = {0};
-    final int[] clearedAll = {0};
-    final String[] bound = {""};
-    final boolean[] closed = {false};
+    assertFalse(dev.nightclient.ui.form.MapSettingsFormModel.buildEntries(s, 0, "en").isEmpty());
+    boolean beforeNorth = s.minimap.lockNorth;
+    assertTrue(dev.nightclient.ui.form.MapSettingsFormModel.applyEntryAction(s, "m.lockNorth", 1));
+    assertEquals(!beforeNorth, s.minimap.lockNorth);
 
-    MapSettingsController mapSettings = new MapSettingsController(s, new MapSettingsController.Host() {
-      @Override public RegionCacheManager mapCache() { return null; }
-      @Override public String keyBindingLabel(String id) { return "Y"; }
-      @Override public void setKeyBinding(String id, String nativeKeyName) { bound[0] = id + "=" + nativeKeyName; }
-      @Override public void clearCurrentWorldCache() { clearedWorld[0]++; }
-      @Override public void clearAllMapCache() { clearedAll[0]++; }
-      @Override public void openWorldMap() {}
-      @Override public void openWaypointsMenu() {}
-      @Override public void openHudEditor() {}
-      @Override public void checkpoint() {}
-      @Override public void changed() {}
-      @Override public void close() { closed[0] = true; }
-    });
-    mapSettings.onOpen();
-    RecordingCanvas c = new RecordingCanvas();
-    mapSettings.render(c, 640, 360, 320, 180, 1.0);
-    assertTrue(c.rects > 10);
-    assertTrue(mapSettings.mouseClicked(10, 10, 0));
-    assertTrue(closed[0]);
-    closed[0] = false;
-    mapSettings.onOpen();
-    mapSettings.render(c, 640, 360, 320, 180, 1.1);
-    assertTrue(mapSettings.keyPressed(Keys.ESCAPE, 0));
-    assertTrue(closed[0]);
-
-    final String[] lastTp = {""};
-    WaypointsScreenController wpMenu = new WaypointsScreenController(s, new WaypointsScreenController.Host() {
-      @Override public double[] playerPosition() { return new double[] {12, 65, -34}; }
-      @Override public String currentDimension() { return Waypoint.DEFAULT_DIMENSION; }
-      @Override public String currentWorldId() { return "sp:demo"; }
-      @Override public String currentWorldLabel() { return "Demo"; }
-      @Override public void teleportTo(int x, int y, int z) { lastTp[0] = x + "," + y + "," + z; }
-      @Override public void clipboard(String value) {}
-      @Override public void checkpoint() {}
-      @Override public void changed() {}
-      @Override public void close() {}
-    });
-    wpMenu.onOpen();
-    wpMenu.openAddDraft(12, 65, -34);
-    assertTrue(wpMenu.isEditing());
-    assertTrue(wpMenu.charTyped('B'));
-    assertTrue(wpMenu.charTyped('a'));
-    assertTrue(wpMenu.charTyped('s'));
-    assertTrue(wpMenu.charTyped('e'));
-    assertTrue(wpMenu.keyPressed(Keys.ENTER, 0));
-    assertFalse(wpMenu.isEditing());
+    String savedId = dev.nightclient.ui.form.WaypointsFormModel.saveDraft(
+        s, "", "Base", "12", "65", "-34",
+        dev.nightclient.ui.form.WaypointsFormModel.defaultColorForCount(0), false,
+        Waypoint.DEFAULT_DIMENSION, "sp:demo", "Demo");
+    assertNotNull(savedId);
+    assertFalse(savedId.isEmpty());
     assertEquals(1, s.waypoints.points.size());
     assertEquals("Base", s.waypoints.points.get(0).displayName());
-    wpMenu.render(new RecordingCanvas(), 640, 360, 320, 180, 2.0);
-    assertFalse(wpMenu.selectedWaypointId().isEmpty());
+    java.util.List<Waypoint> filtered = dev.nightclient.ui.form.WaypointsFormModel.filter(
+        s, false, "sp:demo", Waypoint.DEFAULT_DIMENSION, "base");
+    assertEquals(1, filtered.size());
+    assertEquals(savedId,
+        dev.nightclient.ui.form.WaypointsFormModel.ensureValidSelection(filtered, ""));
 
     Path mapSettingsTpl = Path.of("../platform/src/templates/NightMapSettingsScreen.java.tpl");
     Path waypointsTpl = Path.of("../platform/src/templates/NightWaypointsScreen.java.tpl");
@@ -351,6 +314,12 @@ class WorldMapAndMinimapUiTest {
       assertTrue(wpSrc.contains("NightVanillaAccountScreen.createVanillaButton"));
       assertTrue(wpSrc.contains("new EditBox("));
       assertTrue(wpSrc.contains("forCreate("));
+    }
+    Path gameBridgeTpl = Path.of("../platform/src/templates/GameBridge.java.tpl");
+    if (Files.isRegularFile(gameBridgeTpl)) {
+      String bridgeSrc = Files.readString(gameBridgeTpl);
+      assertTrue(bridgeSrc.contains("@@SET_MAP_SETTINGS_SCREEN_OPEN@@"));
+      assertTrue(bridgeSrc.contains("@@SET_WAYPOINTS_SCREEN_OPEN@@"));
     }
   }
 

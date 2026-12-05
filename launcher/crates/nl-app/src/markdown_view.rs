@@ -5,20 +5,167 @@ use iced::font::{Family, Stretch, Style, Weight};
 use iced::widget::{Button, Column, Row, Space, column, container, image, rich_text, row, span, text};
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, Padding};
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
-const FONT_SANS_ITALIC: Font = Font {
-    family: Family::Name("Geist"),
-    weight: Weight::Normal,
-    stretch: Stretch::Normal,
-    style: Style::Italic,
-};
+const MAX_HTML_TAG_LEN: usize = 2048;
+const SENTINEL_CENTER_ON: &str = "\x1eCENTER_ON\x1e";
+const SENTINEL_CENTER_OFF: &str = "\x1eCENTER_OFF\x1e";
 
-const FONT_SANS_BOLD_ITALIC: Font = Font {
-    family: Family::Name("Geist"),
-    weight: Weight::Medium,
-    stretch: Stretch::Normal,
-    style: Style::Italic,
-};
+fn resolved_italic_fonts() -> (Font, Font) {
+    static ITALIC_FONTS: OnceLock<(Font, Font)> = OnceLock::new();
+    *ITALIC_FONTS.get_or_init(detect_italic_fonts)
+}
+
+fn map_fontdb_weight(weight: u16) -> Weight {
+    match weight {
+        0..=150 => Weight::Thin,
+        151..=250 => Weight::ExtraLight,
+        251..=350 => Weight::Light,
+        351..=450 => Weight::Normal,
+        451..=550 => Weight::Medium,
+        551..=650 => Weight::Semibold,
+        651..=750 => Weight::Bold,
+        751..=850 => Weight::ExtraBold,
+        _ => Weight::Black,
+    }
+}
+
+fn detect_italic_fonts() -> (Font, Font) {
+    use iced::advanced::graphics::text::cosmic_text::fontdb;
+    use iced::advanced::graphics::text::font_system;
+
+    fn find_slanted_face(
+        db: &fontdb::Database,
+        family_name: &str,
+        bold: bool,
+    ) -> Option<(Style, Weight)> {
+        let target_weight: u16 = if bold { 680 } else { 400 };
+        let mut best: Option<(u8, u16, Style, Weight)> = None;
+        for face in db.faces() {
+            if face.stretch != fontdb::Stretch::Normal {
+                continue;
+            }
+            let (style_rank, iced_style) = match face.style {
+                fontdb::Style::Italic => (0u8, Style::Italic),
+                fontdb::Style::Oblique => (1u8, Style::Oblique),
+                fontdb::Style::Normal => continue,
+            };
+            if !face.families.iter().any(|(name, _)| name == family_name) {
+                continue;
+            }
+            let weight_diff = face.weight.0.abs_diff(target_weight);
+            let candidate = (
+                style_rank,
+                weight_diff,
+                iced_style,
+                map_fontdb_weight(face.weight.0),
+            );
+            if best.is_none_or(|(br, bw, _, _)| (style_rank, weight_diff) < (br, bw)) {
+                best = Some(candidate);
+            }
+        }
+        best.map(|(_, _, style, weight)| (style, weight))
+    }
+
+    const PREFERRED_FAMILIES: &[&str] = &[
+        "Geist",
+        "Inter",
+        "Segoe UI",
+        "SF Pro Text",
+        "Helvetica Neue",
+        "Noto Sans",
+        "Open Sans",
+        "Roboto",
+        "Ubuntu",
+        "Cantarell",
+        "Liberation Sans",
+        "DejaVu Sans",
+        "Arial",
+        "FreeSans",
+    ];
+
+    let Ok(mut fs) = font_system().write() else {
+        return (FONT_SANS, FONT_SANS_MEDIUM);
+    };
+    let db = fs.raw().db();
+
+    for &family in PREFERRED_FAMILIES {
+        if let Some((style, weight)) = find_slanted_face(db, family, false) {
+            let (bold_style, bold_weight) =
+                find_slanted_face(db, family, true).unwrap_or((style, Weight::Bold));
+            return (
+                Font {
+                    family: Family::Name(family),
+                    weight,
+                    stretch: Stretch::Normal,
+                    style,
+                },
+                Font {
+                    family: Family::Name(family),
+                    weight: bold_weight,
+                    stretch: Stretch::Normal,
+                    style: bold_style,
+                },
+            );
+        }
+    }
+
+    let mut fallback: Option<(u8, u8, String)> = None;
+    for face in db.faces() {
+        if face.monospaced || face.stretch != fontdb::Stretch::Normal {
+            continue;
+        }
+        let style_rank = match face.style {
+            fontdb::Style::Italic => 0u8,
+            fontdb::Style::Oblique => 1u8,
+            fontdb::Style::Normal => continue,
+        };
+        let Some((fam_name, _)) = face.families.first() else {
+            continue;
+        };
+        let lower = fam_name.to_ascii_lowercase();
+        if lower.contains("emoji")
+            || lower.contains("symbol")
+            || lower.contains("icon")
+            || lower.contains("dingbat")
+            || lower.contains("math")
+        {
+            continue;
+        }
+        let sans_rank = u8::from(!lower.contains("sans"));
+        if fallback
+            .as_ref()
+            .is_none_or(|(sr, st, _)| (sans_rank, style_rank) < (*sr, *st))
+        {
+            fallback = Some((sans_rank, style_rank, fam_name.clone()));
+        }
+    }
+
+    if let Some((_, _, fam_name)) = fallback {
+        let regular = find_slanted_face(db, &fam_name, false);
+        let bold = find_slanted_face(db, &fam_name, true);
+        if let Some((style, weight)) = regular {
+            let (bold_style, bold_weight) = bold.unwrap_or((style, Weight::Bold));
+            let static_name: &'static str = Box::leak(fam_name.into_boxed_str());
+            return (
+                Font {
+                    family: Family::Name(static_name),
+                    weight,
+                    stretch: Stretch::Normal,
+                    style,
+                },
+                Font {
+                    family: Family::Name(static_name),
+                    weight: bold_weight,
+                    stretch: Stretch::Normal,
+                    style: bold_style,
+                },
+            );
+        }
+    }
+
+    (FONT_SANS, FONT_SANS_MEDIUM)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CalloutKind {
@@ -148,33 +295,485 @@ fn collect_images_rec(blocks: &[MdBlock], seen: &mut HashSet<String>, out: &mut 
     }
 }
 
-fn strip_comments_and_ignored_blocks(input: &str) -> String {
-    let mut s = input.replace("\r\n", "\n").replace('\r', "\n");
-    while let Some(start) = s.find("<!--") {
-        if let Some(rel_end) = s[start + 4..].find("-->") {
-            s.replace_range(start..start + 4 + rel_end + 3, "");
-        } else {
-            s.truncate(start);
-            break;
+#[derive(Debug, Clone, Copy)]
+struct FenceState {
+    ch: u8,
+    len: usize,
+    quote_depth: usize,
+}
+
+fn parse_line_prefix(s: &str, line_start: usize) -> (usize, usize) {
+    let bytes = s.as_bytes();
+    let mut i = line_start;
+    let mut quote_depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b' ' | b'\t' => i += 1,
+            b'>' => {
+                quote_depth += 1;
+                i += 1;
+            }
+            _ => break,
         }
     }
-    for tag in ["style", "script"] {
-        let open = format!("<{tag}");
-        let close = format!("</{tag}>");
-        loop {
-            let lower = s.to_ascii_lowercase();
-            let Some(start) = lower.find(&open) else {
-                break;
-            };
-            if let Some(rel_end) = lower[start..].find(&close) {
-                s.replace_range(start..start + rel_end + close.len(), "");
-            } else {
-                s.truncate(start);
+    (i, quote_depth)
+}
+
+fn try_open_fence(s: &str, pos: usize, quote_depth: usize) -> Option<(FenceState, usize)> {
+    let bytes = s.as_bytes();
+    let ch = *bytes.get(pos)?;
+    if ch != b'`' && ch != b'~' {
+        return None;
+    }
+    let len = bytes[pos..].iter().take_while(|&&b| b == ch).count();
+    if len < 3 {
+        return None;
+    }
+    let line_end = s[pos + len..]
+        .find('\n')
+        .map_or(bytes.len(), |r| pos + len + r);
+    // CommonMark forbids backticks in backtick fence info strings, preventing single-line ```foo``` from opening a fence.
+    if ch == b'`' && bytes[pos + len..line_end].contains(&b'`') {
+        return None;
+    }
+    Some((
+        FenceState {
+            ch,
+            len,
+            quote_depth,
+        },
+        pos + len,
+    ))
+}
+
+fn is_closing_fence(s: &str, pos: usize, fence: FenceState) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.get(pos) != Some(&fence.ch) {
+        return false;
+    }
+    let count = bytes[pos..].iter().take_while(|&&b| b == fence.ch).count();
+    if count < fence.len {
+        return false;
+    }
+    let line_end = s[pos + count..]
+        .find('\n')
+        .map_or(bytes.len(), |r| pos + count + r);
+    bytes[pos + count..line_end]
+        .iter()
+        .all(|&b| b == b' ' || b == b'\t')
+}
+
+fn find_inline_code_end(s: &str, start: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.get(start) != Some(&b'`') {
+        return None;
+    }
+    let ticks = bytes[start..].iter().take_while(|&&b| b == b'`').count();
+    let mut i = start + ticks;
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            let mut j = i + 1;
+            while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'\n' {
+                return None;
+            }
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'`' {
+            let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+            if run == ticks {
+                return Some(i + run);
+            }
+            i += run;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn compute_code_ranges(input: &str) -> Vec<(usize, usize)> {
+    let bytes = input.as_bytes();
+    let mut ranges = Vec::new();
+    let mut i = 0usize;
+    let mut at_line_start = true;
+    let mut fence: Option<(FenceState, usize)> = None;
+
+    while i < bytes.len() {
+        if at_line_start {
+            let (content_pos, qdepth) = parse_line_prefix(input, i);
+            if let Some((f, fence_start)) = fence {
+                if qdepth < f.quote_depth {
+                    ranges.push((fence_start, i));
+                    fence = None;
+                } else {
+                    let line_end = input[content_pos..]
+                        .find('\n')
+                        .map_or(bytes.len(), |r| content_pos + r + 1);
+                    if is_closing_fence(input, content_pos, f) {
+                        ranges.push((fence_start, line_end));
+                        fence = None;
+                    }
+                    i = line_end;
+                    at_line_start = true;
+                    continue;
+                }
+            }
+            if let Some((new_fence, _)) = try_open_fence(input, content_pos, qdepth) {
+                let line_end = input[content_pos..]
+                    .find('\n')
+                    .map_or(bytes.len(), |r| content_pos + r + 1);
+                fence = Some((new_fence, i));
+                i = line_end;
+                at_line_start = true;
+                continue;
+            }
+            i = content_pos;
+            at_line_start = false;
+            if i >= bytes.len() {
                 break;
             }
         }
+
+        if bytes[i] == b'\n' {
+            i += 1;
+            at_line_start = true;
+            continue;
+        }
+        if bytes[i] == b'\\' && i + 1 < bytes.len() && matches!(bytes[i + 1], b'\\' | b'`') {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'`' {
+            if let Some(end) = find_inline_code_end(input, i) {
+                ranges.push((i, end));
+                i = end;
+                continue;
+            }
+            let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+            i += ticks;
+            continue;
+        }
+        i += 1;
     }
-    s
+
+    if let Some((_, fence_start)) = fence {
+        ranges.push((fence_start, bytes.len()));
+    }
+    ranges
+}
+
+fn is_offset_in_ranges(ranges: &[(usize, usize)], pos: usize) -> bool {
+    let idx = ranges.partition_point(|&(start, _)| start <= pos);
+    idx > 0 && pos < ranges[idx - 1].1
+}
+
+fn find_html_tag_end(s: &str, start: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.get(start) != Some(&b'<') {
+        return None;
+    }
+    let limit = (start + MAX_HTML_TAG_LEN).min(bytes.len());
+    let mut i = start + 1;
+    let mut quote: Option<u8> = None;
+    let mut last_non_ws: u8 = 0;
+    while i < limit {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                quote = None;
+                last_non_ws = b;
+            }
+        } else {
+            match b {
+                b'>' => return Some(i),
+                b'<' => return None,
+                b'"' | b'\'' if last_non_ws == b'=' => {
+                    quote = Some(b);
+                }
+                _ => {
+                    if !b.is_ascii_whitespace() {
+                        last_non_ws = b;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn is_html_tag_inner(inner: &str) -> bool {
+    let bytes = inner.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    if bytes[0] == b'/' {
+        let rest = &bytes[1..];
+        if !rest.first().is_some_and(u8::is_ascii_alphabetic) {
+            return false;
+        }
+        let name_len = rest
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'-')
+            .count();
+        return rest[name_len..].iter().all(u8::is_ascii_whitespace);
+    }
+    if !bytes[0].is_ascii_alphabetic() {
+        return false;
+    }
+    let name_len = bytes
+        .iter()
+        .take_while(|b| b.is_ascii_alphanumeric() || **b == b'-')
+        .count();
+    let rest = &bytes[name_len..];
+    if rest.is_empty() {
+        return true;
+    }
+    if rest[0] == b'/' {
+        return rest[1..].iter().all(u8::is_ascii_whitespace);
+    }
+    if !rest[0].is_ascii_whitespace() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < rest.len() {
+        while i < rest.len() && rest[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= rest.len() {
+            return true;
+        }
+        if rest[i] == b'/' {
+            return rest[i + 1..].iter().all(u8::is_ascii_whitespace);
+        }
+        if !(rest[i].is_ascii_alphabetic() || rest[i] == b'_' || rest[i] == b':') {
+            return false;
+        }
+        while i < rest.len()
+            && !rest[i].is_ascii_whitespace()
+            && !matches!(rest[i], b'=' | b'/')
+        {
+            if matches!(
+                rest[i],
+                b'&' | b'|' | b'(' | b')' | b';' | b'+' | b'*' | b',' | b'<'
+            ) {
+                return false;
+            }
+            i += 1;
+        }
+        while i < rest.len() && rest[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < rest.len() && rest[i] == b'=' {
+            i += 1;
+            while i < rest.len() && rest[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= rest.len() {
+                return false;
+            }
+            if rest[i] == b'"' || rest[i] == b'\'' {
+                let q = rest[i];
+                i += 1;
+                while i < rest.len() && rest[i] != q {
+                    i += 1;
+                }
+                if i >= rest.len() {
+                    return false;
+                }
+                i += 1;
+            } else {
+                while i < rest.len() && !rest[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn is_self_closing_tag(inner: &str) -> bool {
+    !inner.starts_with('/') && inner.trim_end().ends_with('/')
+}
+
+fn collapse_tag_to_single_line(inner: &str) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut quote: Option<char> = None;
+    let mut prev_ws = false;
+    for ch in inner.trim().chars() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+                out.push(ch);
+            } else if ch == '\n' || ch == '\r' {
+                out.push(' ');
+            } else {
+                out.push(ch);
+            }
+            prev_ws = false;
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            out.push(ch);
+            prev_ws = false;
+        } else if ch.is_whitespace() {
+            if !prev_ws {
+                out.push(' ');
+                prev_ws = true;
+            }
+        } else {
+            out.push(ch);
+            prev_ws = false;
+        }
+    }
+    out
+}
+
+fn try_match_ignored_block(lower: &str, original: &str, start: usize) -> Option<usize> {
+    let rest_lower = &lower[start..];
+    let tag = if rest_lower.starts_with("<style") {
+        "style"
+    } else if rest_lower.starts_with("<script") {
+        "script"
+    } else {
+        return None;
+    };
+    let after_name = start + 1 + tag.len();
+    let next_b = lower.as_bytes().get(after_name).copied();
+    if !matches!(next_b, Some(b'>' | b' ' | b'\t' | b'\n' | b'/')) {
+        return None;
+    }
+    let open_gt = find_html_tag_end(original, start)?;
+    let inner = &original[start + 1..open_gt];
+    if !is_html_tag_inner(inner) {
+        return None;
+    }
+    if is_self_closing_tag(inner) {
+        return Some(open_gt + 1);
+    }
+    let close_pat = format!("</{tag}");
+    let mut search = open_gt + 1;
+    while let Some(rel) = lower[search..].find(&close_pat) {
+        let close_start = search + rel;
+        let after_close = close_start + close_pat.len();
+        let tail = &lower.as_bytes()[after_close..];
+        let ws_len = tail.iter().take_while(|b| b.is_ascii_whitespace()).count();
+        if tail.get(ws_len) == Some(&b'>') {
+            return Some(after_close + ws_len + 1);
+        }
+        search = after_close;
+    }
+    None
+}
+
+fn strip_comments_and_ignored_blocks(input: &str) -> String {
+    let s = input.replace("\r\n", "\n").replace('\r', "\n");
+    let lower = s.to_ascii_lowercase();
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    let mut at_line_start = true;
+    let mut fence: Option<FenceState> = None;
+
+    while i < bytes.len() {
+        if at_line_start {
+            let (content_pos, qdepth) = parse_line_prefix(&s, i);
+            if let Some(f) = fence {
+                if qdepth < f.quote_depth {
+                    fence = None;
+                } else {
+                    let line_end = s[content_pos..]
+                        .find('\n')
+                        .map_or(bytes.len(), |r| content_pos + r + 1);
+                    if is_closing_fence(&s, content_pos, f) {
+                        fence = None;
+                    }
+                    out.push_str(&s[i..line_end]);
+                    i = line_end;
+                    at_line_start = true;
+                    continue;
+                }
+            }
+            if let Some((new_fence, _)) = try_open_fence(&s, content_pos, qdepth) {
+                let line_end = s[content_pos..]
+                    .find('\n')
+                    .map_or(bytes.len(), |r| content_pos + r + 1);
+                fence = Some(new_fence);
+                out.push_str(&s[i..line_end]);
+                i = line_end;
+                at_line_start = true;
+                continue;
+            }
+            out.push_str(&s[i..content_pos]);
+            i = content_pos;
+            at_line_start = false;
+            if i >= bytes.len() {
+                break;
+            }
+        }
+
+        if bytes[i] == b'\n' {
+            out.push('\n');
+            i += 1;
+            at_line_start = true;
+            continue;
+        }
+
+        if bytes[i] == b'\\'
+            && i + 1 < bytes.len()
+            && matches!(bytes[i + 1], b'\\' | b'`' | b'<')
+        {
+            out.push_str(&s[i..i + 2]);
+            i += 2;
+            continue;
+        }
+
+        if bytes[i] == b'`' {
+            if let Some(end) = find_inline_code_end(&s, i) {
+                out.push_str(&s[i..end]);
+                i = end;
+                continue;
+            }
+            let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+            out.push_str(&s[i..i + ticks]);
+            i += ticks;
+            continue;
+        }
+
+        if s[i..].starts_with("<!--") {
+            if let Some(rel_end) = s[i + 4..].find("-->") {
+                i = i + 4 + rel_end + 3;
+                if out.is_empty() || out.ends_with('\n') {
+                    at_line_start = true;
+                }
+                continue;
+            }
+            out.push_str("<!--");
+            i += 4;
+            continue;
+        }
+
+        if bytes[i] == b'<'
+            && let Some(skip_end) = try_match_ignored_block(&lower, &s, i)
+        {
+            i = skip_end;
+            if out.is_empty() || out.ends_with('\n') {
+                at_line_start = true;
+            }
+            continue;
+        }
+
+        let Some(ch) = s[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
 }
 
 fn parse_blocks(input: &str, details_counter: &mut usize) -> Vec<MdBlock> {
@@ -243,11 +842,14 @@ fn parse_blocks(input: &str, details_counter: &mut usize) -> Vec<MdBlock> {
 
 fn find_html_block(lower: &str, original: &str, tag: &str) -> Option<(usize, usize)> {
     let open_pat = format!("<{tag}");
-    let close_pat = format!("</{tag}>");
+    let close_pat = format!("</{tag}");
     let mut search_from = 0usize;
+    let mut code_ranges: Option<Vec<(usize, usize)>> = None;
+
     while let Some(rel) = lower[search_from..].find(&open_pat) {
         let pos = search_from + rel;
-        if original[..pos].matches("```").count() % 2 == 1 {
+        let ranges = code_ranges.get_or_insert_with(|| compute_code_ranges(original));
+        if is_offset_in_ranges(ranges, pos) {
             search_from = pos + open_pat.len();
             continue;
         }
@@ -256,37 +858,77 @@ fn find_html_block(lower: &str, original: &str, tag: &str) -> Option<(usize, usi
             search_from = pos + open_pat.len();
             continue;
         }
-        let mut depth = 0usize;
-        let mut scan = pos;
+        let Some(open_gt) = find_html_tag_end(original, pos) else {
+            search_from = pos + open_pat.len();
+            continue;
+        };
+        let open_inner = &original[pos + 1..open_gt];
+        if !is_html_tag_inner(open_inner) {
+            search_from = pos + open_pat.len();
+            continue;
+        }
+        if is_self_closing_tag(open_inner) {
+            search_from = open_gt + 1;
+            continue;
+        }
+        if !lower[open_gt + 1..].contains(&close_pat) {
+            return None;
+        }
+
+        let skip_inner_code = tag != "pre";
+        let mut depth = 1usize;
+        let mut scan = open_gt + 1;
         while scan < lower.len() {
             let next_open = lower[scan..].find(&open_pat).map(|i| scan + i);
             let next_close = lower[scan..].find(&close_pat).map(|i| scan + i);
             match (next_open, next_close) {
                 (Some(o), Some(c)) if o < c => {
-                    let b = lower.as_bytes().get(o + open_pat.len()).copied();
-                    if matches!(b, Some(b'>' | b' ' | b'\t' | b'\n' | b'/')) {
-                        depth += 1;
+                    if skip_inner_code && is_offset_in_ranges(ranges, o) {
+                        scan = o + open_pat.len();
+                        continue;
                     }
-                    scan = o + open_pat.len();
+                    let b = lower.as_bytes().get(o + open_pat.len()).copied();
+                    if matches!(b, Some(b'>' | b' ' | b'\t' | b'\n' | b'/'))
+                        && let Some(nested_gt) = find_html_tag_end(original, o)
+                        && is_html_tag_inner(&original[o + 1..nested_gt])
+                    {
+                        if !is_self_closing_tag(&original[o + 1..nested_gt]) {
+                            depth += 1;
+                        }
+                        scan = nested_gt + 1;
+                    } else {
+                        scan = o + open_pat.len();
+                    }
                 }
                 (_, Some(c)) => {
-                    depth = depth.saturating_sub(1);
-                    let end = c + close_pat.len();
-                    if depth == 0 {
-                        return Some((pos, end));
+                    if skip_inner_code && is_offset_in_ranges(ranges, c) {
+                        scan = c + close_pat.len();
+                        continue;
                     }
-                    scan = end;
+                    let after_close = c + close_pat.len();
+                    let tail = &lower.as_bytes()[after_close..];
+                    let ws_len = tail.iter().take_while(|b| b.is_ascii_whitespace()).count();
+                    if tail.get(ws_len) == Some(&b'>') {
+                        depth = depth.saturating_sub(1);
+                        let end = after_close + ws_len + 1;
+                        if depth == 0 {
+                            return Some((pos, end));
+                        }
+                        scan = end;
+                    } else {
+                        scan = after_close;
+                    }
                 }
                 _ => break,
             }
         }
-        return None;
+        search_from = open_gt + 1;
     }
     None
 }
 
 fn strip_outer_tag(chunk: &str) -> &str {
-    let Some(open_end) = chunk.find('>') else {
+    let Some(open_end) = find_html_tag_end(chunk, 0).or_else(|| chunk.find('>')) else {
         return chunk;
     };
     let Some(close_start) = chunk.rfind("</") else {
@@ -310,7 +952,7 @@ fn parse_html_details(chunk: &str, details_counter: &mut usize) -> Option<MdBloc
         let rest = format!("{}\n{}", &inner[..s_start], &inner[s_end..]);
         (sum_clean, rest)
     } else {
-        ("Details".to_string(), inner.to_string())
+        (String::new(), inner.to_string())
     };
     let id = *details_counter;
     *details_counter += 1;
@@ -329,31 +971,162 @@ fn parse_html_details(chunk: &str, details_counter: &mut usize) -> Option<MdBloc
     })
 }
 
+fn find_next_html_tag(
+    lower: &str,
+    original: &str,
+    from: usize,
+    tags: &[&str],
+) -> Option<(usize, usize, bool)> {
+    let mut best: Option<(usize, usize, bool)> = None;
+    for &tag in tags {
+        let open_pat = format!("<{tag}");
+        let mut search = from;
+        while let Some(rel) = lower[search..].find(&open_pat) {
+            let pos = search + rel;
+            if best.is_some_and(|(b_pos, _, _)| pos >= b_pos) {
+                break;
+            }
+            let after = lower.as_bytes().get(pos + open_pat.len()).copied();
+            if matches!(after, Some(b'>' | b' ' | b'\t' | b'\n' | b'/'))
+                && let Some(gt) = find_html_tag_end(original, pos)
+                && is_html_tag_inner(&original[pos + 1..gt])
+            {
+                let self_closing = is_self_closing_tag(&original[pos + 1..gt]);
+                best = Some((pos, gt + 1, self_closing));
+                break;
+            }
+            search = pos + open_pat.len();
+        }
+    }
+    best
+}
+
+fn find_next_closing_tag(lower: &str, from: usize, tags: &[&str]) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize)> = None;
+    for &tag in tags {
+        let close_pat = format!("</{tag}");
+        let mut search = from;
+        while let Some(rel) = lower[search..].find(&close_pat) {
+            let pos = search + rel;
+            if best.is_some_and(|(b_pos, _)| pos >= b_pos) {
+                break;
+            }
+            let after = pos + close_pat.len();
+            let tail = &lower.as_bytes()[after..];
+            let ws = tail.iter().take_while(|b| b.is_ascii_whitespace()).count();
+            if tail.get(ws) == Some(&b'>') {
+                best = Some((pos, after + ws + 1));
+                break;
+            }
+            search = after;
+        }
+    }
+    best
+}
+
+fn find_table_elem_end(
+    lower: &str,
+    original: &str,
+    from: usize,
+    implicit_open_stops: &[&str],
+    close_stops: &[&str],
+) -> (usize, usize) {
+    let mut scan = from;
+    let mut nested_table_depth = 0usize;
+    while scan < lower.len() {
+        let next_tbl_open = find_next_html_tag(lower, original, scan, &["table"]);
+        let next_tbl_close = find_next_closing_tag(lower, scan, &["table"]);
+        if nested_table_depth > 0 {
+            match (next_tbl_open, next_tbl_close) {
+                (Some((to, to_end, sc)), Some((tc, _))) if to < tc => {
+                    if !sc {
+                        nested_table_depth += 1;
+                    }
+                    scan = to_end;
+                }
+                (_, Some((_, tc_end))) => {
+                    nested_table_depth -= 1;
+                    scan = tc_end;
+                }
+                _ => return (lower.len(), lower.len()),
+            }
+            continue;
+        }
+
+        let next_open_stop = find_next_html_tag(lower, original, scan, implicit_open_stops);
+        let next_close_stop = find_next_closing_tag(lower, scan, close_stops);
+
+        let tbl_pos = next_tbl_open.map_or(usize::MAX, |(p, _, _)| p);
+        let open_pos = next_open_stop.map_or(usize::MAX, |(p, _, _)| p);
+        let close_pos = next_close_stop.map_or(usize::MAX, |(p, _)| p);
+
+        if let Some((_, to_end, sc)) = next_tbl_open
+            && tbl_pos < open_pos
+            && tbl_pos < close_pos
+        {
+            if !sc {
+                nested_table_depth += 1;
+            }
+            scan = to_end;
+        } else if let Some((cp, c_end)) = next_close_stop
+            && close_pos <= open_pos
+        {
+            return (cp, c_end);
+        } else if open_pos < usize::MAX {
+            return (open_pos, open_pos);
+        } else {
+            return (lower.len(), lower.len());
+        }
+    }
+    (lower.len(), lower.len())
+}
+
 fn parse_html_table(chunk: &str) -> Option<MdBlock> {
+    let table_inner = strip_outer_tag(chunk);
+    let lower = table_inner.to_ascii_lowercase();
     let mut headers: Vec<Vec<InlineSpan>> = Vec::new();
     let mut rows: Vec<Vec<Vec<InlineSpan>>> = Vec::new();
-    let mut rest = chunk;
+    let mut cursor = 0usize;
 
-    loop {
-        let lower = rest.to_ascii_lowercase();
-        let Some((tr_start, tr_end)) = find_html_block(&lower, rest, "tr") else {
-            break;
-        };
-        let tr_inner = strip_outer_tag(&rest[tr_start..tr_end]);
-        let mut cells = Vec::new();
-        let mut cell_rest = tr_inner;
-        loop {
-            let clower = cell_rest.to_ascii_lowercase();
-            let th = find_html_block(&clower, cell_rest, "th");
-            let td = find_html_block(&clower, cell_rest, "td");
-            let next = [th, td].into_iter().flatten().min_by_key(|(s, _)| *s);
-            let Some((cs, ce)) = next else {
-                break;
-            };
-            let cell_inner = strip_outer_tag(&cell_rest[cs..ce]).trim();
-            cells.push(parse_inline_spans(cell_inner));
-            cell_rest = &cell_rest[ce..];
+    while let Some((_, tr_open_end, tr_self_closing)) =
+        find_next_html_tag(&lower, table_inner, cursor, &["tr"])
+    {
+        if tr_self_closing {
+            cursor = tr_open_end;
+            continue;
         }
+        let (tr_content_end, next_cursor) = find_table_elem_end(
+            &lower,
+            table_inner,
+            tr_open_end,
+            &["tr"],
+            &["tr", "thead", "tbody", "tfoot", "table"],
+        );
+        let tr_inner = &table_inner[tr_open_end..tr_content_end];
+        let tr_lower = &lower[tr_open_end..tr_content_end];
+        let mut cells = Vec::new();
+        let mut cell_cursor = 0usize;
+
+        while let Some((_, c_open_end, c_self_closing)) =
+            find_next_html_tag(tr_lower, tr_inner, cell_cursor, &["th", "td"])
+        {
+            if c_self_closing {
+                cells.push(Vec::new());
+                cell_cursor = c_open_end;
+                continue;
+            }
+            let (c_content_end, next_cell_cursor) = find_table_elem_end(
+                tr_lower,
+                tr_inner,
+                c_open_end,
+                &["th", "td"],
+                &["th", "td"],
+            );
+            let cell_inner = tr_inner[c_open_end..c_content_end].trim();
+            cells.push(parse_inline_spans(cell_inner));
+            cell_cursor = next_cell_cursor;
+        }
+
         if !cells.is_empty() {
             if headers.is_empty() {
                 headers = cells;
@@ -361,7 +1134,7 @@ fn parse_html_table(chunk: &str) -> Option<MdBlock> {
                 rows.push(cells);
             }
         }
-        rest = &rest[tr_end..];
+        cursor = next_cursor;
     }
 
     if headers.is_empty() && rows.is_empty() {
@@ -370,117 +1143,476 @@ fn parse_html_table(chunk: &str) -> Option<MdBlock> {
     Some(MdBlock::Table { headers, rows })
 }
 
+fn push_bq_newline(out: &mut String, blockquote_depth: usize) {
+    out.push('\n');
+    for _ in 0..blockquote_depth {
+        out.push_str("> ");
+    }
+}
+
+fn is_at_fresh_line(out: &str, blockquote_depth: usize) -> bool {
+    if out.is_empty() {
+        return true;
+    }
+    if blockquote_depth == 0 {
+        return out.ends_with('\n');
+    }
+    let suffix = "> ".repeat(blockquote_depth);
+    out == suffix || out.ends_with(&format!("\n{suffix}"))
+}
+
+fn ensure_fresh_line(out: &mut String, blockquote_depth: usize) {
+    if !is_at_fresh_line(out, blockquote_depth) {
+        push_bq_newline(out, blockquote_depth);
+    }
+}
+
+fn push_sentinel(out: &mut String, sentinel: &str, blockquote_depth: usize) {
+    ensure_fresh_line(out, blockquote_depth);
+    out.push_str(sentinel);
+    push_bq_newline(out, blockquote_depth);
+}
+
+fn try_collapse_html_linked_images(
+    input: &str,
+    after_open_a: usize,
+    collapsed_open_a: &str,
+) -> Option<(String, usize)> {
+    let mut pos = after_open_a;
+    let mut imgs: Vec<String> = Vec::new();
+
+    while pos < input.len() {
+        let rest = &input[pos..];
+        let trimmed = skip_media_separators(rest);
+        pos = input.len() - trimmed.len();
+        if pos >= input.len() {
+            return None;
+        }
+        if input.as_bytes()[pos] != b'<' {
+            return None;
+        }
+        let gt = find_html_tag_end(input, pos)?;
+        let inner = &input[pos + 1..gt];
+        if !is_html_tag_inner(inner) {
+            return None;
+        }
+        let lower = inner.to_ascii_lowercase();
+        let is_closing = lower.starts_with('/');
+        let tag_name = lower
+            .trim_start_matches('/')
+            .split(|ch: char| ch.is_whitespace() || ch == '/')
+            .next()
+            .unwrap_or("");
+
+        if is_closing && tag_name == "a" {
+            if imgs.is_empty() {
+                return None;
+            }
+            let mut out = String::new();
+            for (idx, img) in imgs.iter().enumerate() {
+                if idx > 0 {
+                    out.push(' ');
+                }
+                out.push('<');
+                out.push_str(collapsed_open_a);
+                out.push_str("><");
+                out.push_str(img);
+                out.push_str("></a>");
+            }
+            return Some((out, gt + 1));
+        }
+        if !is_closing && tag_name == "img" {
+            imgs.push(collapse_tag_to_single_line(inner));
+            pos = gt + 1;
+            continue;
+        }
+        if is_closing && tag_name == "img" {
+            pos = gt + 1;
+            continue;
+        }
+        return None;
+    }
+
+    None
+}
+
 fn normalize_inline_block_html(input: &str) -> String {
+    let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len() + 64);
-    let mut chars = input.chars().peekable();
-    let mut in_fence = false;
+    let mut i = 0usize;
     let mut at_line_start = true;
+    let mut fence: Option<FenceState> = None;
+    let mut blockquote_depth = 0usize;
+    let mut align_stack: Vec<(&'static str, bool)> = Vec::new();
+    let mut list_stack: Vec<bool> = Vec::new();
+    let mut in_heading = false;
+    let mut in_li = false;
+    let mut suppress_leading_ws = false;
 
-    while let Some(c) = chars.next() {
-        if at_line_start && c == '`' {
-            let mut ticks = String::from("`");
-            while chars.peek() == Some(&'`') {
-                ticks.push(chars.next().unwrap());
-            }
-            if ticks.len() >= 3 {
-                in_fence = !in_fence;
-            }
-            out.push_str(&ticks);
-            at_line_start = false;
+    while i < bytes.len() {
+        if fence.is_none() && suppress_leading_ws && bytes[i].is_ascii_whitespace() {
+            i += 1;
             continue;
         }
 
-        if c == '\n' {
-            out.push('\n');
-            at_line_start = true;
-            continue;
-        }
-        if !c.is_whitespace() {
-            at_line_start = false;
-        }
-
-        if !in_fence && c == '<' {
-            let mut raw_tag = String::new();
-            let mut closed = false;
-            let mut cloned = chars.clone();
-            for ch in cloned.by_ref() {
-                if ch == '>' {
-                    closed = true;
-                    break;
+        if at_line_start {
+            let (content_pos, qdepth) = parse_line_prefix(input, i);
+            if let Some(f) = fence {
+                if qdepth < f.quote_depth {
+                    fence = None;
+                } else {
+                    let line_end = input[content_pos..]
+                        .find('\n')
+                        .map_or(bytes.len(), |r| content_pos + r);
+                    if is_closing_fence(input, content_pos, f) {
+                        fence = None;
+                    }
+                    out.push_str(&input[i..line_end]);
+                    if line_end < bytes.len() {
+                        push_bq_newline(&mut out, blockquote_depth);
+                        i = line_end + 1;
+                    } else {
+                        i = line_end;
+                    }
+                    at_line_start = true;
+                    continue;
                 }
-                if ch == '<' || raw_tag.len() > 600 {
-                    break;
-                }
-                raw_tag.push(ch);
             }
-            let trimmed = raw_tag.trim();
-            let looks_like_tag = closed
-                && !trimmed.is_empty()
-                && trimmed
-                    .chars()
-                    .next()
-                    .is_some_and(|first| first.is_ascii_alphabetic() || first == '/');
-
-            if looks_like_tag {
-                for ch in chars.by_ref() {
-                    if ch == '>' {
-                        break;
-                    }
+            if let Some((new_fence, _)) = try_open_fence(input, content_pos, qdepth) {
+                let line_end = input[content_pos..]
+                    .find('\n')
+                    .map_or(bytes.len(), |r| content_pos + r);
+                fence = Some(new_fence);
+                suppress_leading_ws = false;
+                out.push_str(&input[i..line_end]);
+                if line_end < bytes.len() {
+                    push_bq_newline(&mut out, blockquote_depth);
+                    i = line_end + 1;
+                } else {
+                    i = line_end;
                 }
-                let lower = trimmed.to_ascii_lowercase();
-                let tag_name = lower
-                    .trim_start_matches('/')
-                    .split(|ch: char| ch.is_whitespace() || ch == '/')
-                    .next()
-                    .unwrap_or("");
-                let is_closing = lower.starts_with('/');
-
-                match tag_name {
-                    "br" => out.push('\n'),
-                    "hr" => out.push_str("\n---\n"),
-                    "h1" if !is_closing => out.push_str("\n# "),
-                    "h2" if !is_closing => out.push_str("\n## "),
-                    "h3" if !is_closing => out.push_str("\n### "),
-                    "h4" | "h5" | "h6" if !is_closing => out.push_str("\n#### "),
-                    "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => out.push_str("\n\n"),
-                    "center" => {
-                        if !is_closing {
-                            out.push_str("\n<<CENTER_ON>>\n");
-                        } else {
-                            out.push_str("\n<<CENTER_OFF>>\n");
-                        }
-                    }
-                    "p" | "div" | "section" | "article" | "header" | "footer" => {
-                        if !is_closing
-                            && extract_html_attr(trimmed, "align")
-                                .is_some_and(|a| a.eq_ignore_ascii_case("center"))
-                        {
-                            out.push_str("\n<<CENTER_ON>>\n");
-                        } else if is_closing {
-                            out.push_str("\n<<BLOCK_CLOSE>>\n");
-                        } else {
-                            out.push_str("\n\n");
-                        }
-                    }
-                    "ul" | "ol" => out.push('\n'),
-                    "li" if !is_closing => out.push_str("\n- "),
-                    "li" => out.push('\n'),
-                    "blockquote" if !is_closing => out.push_str("\n> "),
-                    "blockquote" => out.push_str("\n\n"),
-                    "img" if is_closing => {}
-                    "a" | "img" | "b" | "strong" | "i" | "em" | "code" | "s" | "del" | "strike"
-                    | "kbd" | "sub" | "sup" | "mark" => {
-                        out.push('<');
-                        out.push_str(trimmed);
-                        out.push('>');
-                    }
-                    _ => {}
-                }
+                at_line_start = true;
                 continue;
             }
+            out.push_str(&input[i..content_pos]);
+            i = content_pos;
+            at_line_start = false;
+            if i >= bytes.len() {
+                break;
+            }
         }
 
-        out.push(c);
+        if bytes[i] == b'\n' {
+            if in_heading || in_li {
+                let mut j = i + 1;
+                while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'\n' {
+                    in_heading = false;
+                    in_li = false;
+                    suppress_leading_ws = false;
+                    push_bq_newline(&mut out, blockquote_depth);
+                    at_line_start = true;
+                } else {
+                    if !out.ends_with(' ') {
+                        out.push(' ');
+                    }
+                    suppress_leading_ws = true;
+                }
+            } else {
+                push_bq_newline(&mut out, blockquote_depth);
+                at_line_start = true;
+            }
+            i += 1;
+            continue;
+        }
+
+        if bytes[i] == b'\\'
+            && i + 1 < bytes.len()
+            && matches!(bytes[i + 1], b'\\' | b'`' | b'<')
+        {
+            suppress_leading_ws = false;
+            out.push_str(&input[i..i + 2]);
+            i += 2;
+            continue;
+        }
+
+        if bytes[i] == b'`' {
+            suppress_leading_ws = false;
+            if let Some(end) = find_inline_code_end(input, i) {
+                out.push_str(&input[i..end]);
+                i = end;
+                continue;
+            }
+            let ticks = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+            out.push_str(&input[i..i + ticks]);
+            i += ticks;
+            continue;
+        }
+
+        if bytes[i] == b'<'
+            && !out.ends_with("](")
+            && let Some(open_gt) = find_html_tag_end(input, i)
+            && is_html_tag_inner(&input[i + 1..open_gt])
+        {
+            let inner = &input[i + 1..open_gt];
+            let lower = inner.to_ascii_lowercase();
+            let is_closing = lower.starts_with('/');
+            let is_self_closing = is_self_closing_tag(inner);
+            let tag_name = lower
+                .trim_start_matches('/')
+                .split(|ch: char| ch.is_whitespace() || ch == '/')
+                .next()
+                .unwrap_or("");
+            let next_i = open_gt + 1;
+
+            match tag_name {
+                "br" => {
+                    if in_heading || in_li {
+                        if !suppress_leading_ws && !out.ends_with(' ') {
+                            out.push(' ');
+                        }
+                    } else {
+                        push_bq_newline(&mut out, blockquote_depth);
+                        at_line_start = true;
+                    }
+                }
+                "hr" => {
+                    in_heading = false;
+                    in_li = false;
+                    suppress_leading_ws = false;
+                    push_bq_newline(&mut out, blockquote_depth);
+                    out.push_str("---");
+                    push_bq_newline(&mut out, blockquote_depth);
+                    at_line_start = true;
+                }
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                    if !is_closing {
+                        if !is_self_closing {
+                            in_li = false;
+                            push_bq_newline(&mut out, blockquote_depth);
+                            match tag_name {
+                                "h1" => out.push_str("# "),
+                                "h2" => out.push_str("## "),
+                                "h3" => out.push_str("### "),
+                                _ => out.push_str("#### "),
+                            }
+                            in_heading = true;
+                            suppress_leading_ws = true;
+                            at_line_start = false;
+                        }
+                    } else {
+                        in_heading = false;
+                        suppress_leading_ws = false;
+                        push_bq_newline(&mut out, blockquote_depth);
+                        push_bq_newline(&mut out, blockquote_depth);
+                        at_line_start = true;
+                    }
+                }
+                "center" => {
+                    if !is_closing {
+                        if !is_self_closing {
+                            let emit_center = !in_heading && !in_li;
+                            align_stack.push(("center", emit_center));
+                            if emit_center {
+                                push_sentinel(&mut out, SENTINEL_CENTER_ON, blockquote_depth);
+                                at_line_start = true;
+                            }
+                        }
+                    } else if let Some(pos) =
+                        align_stack.iter().rposition(|&(t, _)| t == "center")
+                    {
+                        let centered_closes = align_stack
+                            .drain(pos..)
+                            .filter(|&(_, centered)| centered)
+                            .count();
+                        if centered_closes > 0 {
+                            for _ in 0..centered_closes {
+                                push_sentinel(&mut out, SENTINEL_CENTER_OFF, blockquote_depth);
+                            }
+                            at_line_start = true;
+                        } else if !in_heading && !in_li {
+                            push_bq_newline(&mut out, blockquote_depth);
+                            push_bq_newline(&mut out, blockquote_depth);
+                            at_line_start = true;
+                        }
+                    }
+                }
+                "p" | "div" | "section" | "article" | "header" | "footer" => {
+                    let canonical = match tag_name {
+                        "p" => "p",
+                        "div" => "div",
+                        "section" => "section",
+                        "article" => "article",
+                        "header" => "header",
+                        _ => "footer",
+                    };
+                    if !is_closing {
+                        if is_self_closing {
+                            if !in_heading && !in_li && !suppress_leading_ws {
+                                push_bq_newline(&mut out, blockquote_depth);
+                                push_bq_newline(&mut out, blockquote_depth);
+                                at_line_start = true;
+                            }
+                        } else {
+                            if canonical == "p"
+                                && align_stack.last().is_some_and(|&(t, _)| t == "p")
+                                && let Some((_, true)) = align_stack.pop()
+                            {
+                                push_sentinel(&mut out, SENTINEL_CENTER_OFF, blockquote_depth);
+                            }
+                            let is_centered = extract_html_attr(inner, "align")
+                                .is_some_and(|a| a.eq_ignore_ascii_case("center"));
+                            let emit_center = is_centered && !in_heading && !in_li;
+                            align_stack.push((canonical, emit_center));
+                            if emit_center {
+                                push_sentinel(&mut out, SENTINEL_CENTER_ON, blockquote_depth);
+                                at_line_start = true;
+                            } else if in_heading || in_li {
+                                if !suppress_leading_ws && !out.ends_with(' ') {
+                                    out.push(' ');
+                                }
+                            } else if !suppress_leading_ws {
+                                push_bq_newline(&mut out, blockquote_depth);
+                                push_bq_newline(&mut out, blockquote_depth);
+                                at_line_start = true;
+                            } else {
+                                at_line_start = true;
+                            }
+                        }
+                    } else {
+                        let centered_closes = if let Some(pos) =
+                            align_stack.iter().rposition(|&(t, _)| t == canonical)
+                        {
+                            align_stack
+                                .drain(pos..)
+                                .filter(|&(_, centered)| centered)
+                                .count()
+                        } else {
+                            0
+                        };
+                        if centered_closes > 0 {
+                            for _ in 0..centered_closes {
+                                push_sentinel(&mut out, SENTINEL_CENTER_OFF, blockquote_depth);
+                            }
+                            at_line_start = true;
+                        } else if in_heading || in_li {
+                            if !suppress_leading_ws && !out.ends_with(' ') {
+                                out.push(' ');
+                            }
+                        } else if !suppress_leading_ws {
+                            push_bq_newline(&mut out, blockquote_depth);
+                            push_bq_newline(&mut out, blockquote_depth);
+                            at_line_start = true;
+                        }
+                    }
+                }
+                "ul" | "ol" => {
+                    if !is_closing {
+                        if !is_self_closing {
+                            list_stack.push(tag_name == "ol");
+                            in_li = false;
+                            in_heading = false;
+                            ensure_fresh_line(&mut out, blockquote_depth);
+                            suppress_leading_ws = true;
+                            at_line_start = true;
+                        }
+                    } else {
+                        list_stack.pop();
+                        in_li = false;
+                        ensure_fresh_line(&mut out, blockquote_depth);
+                        suppress_leading_ws = !list_stack.is_empty();
+                        at_line_start = true;
+                    }
+                }
+                "li" => {
+                    if !is_closing {
+                        if !is_self_closing {
+                            in_heading = false;
+                            ensure_fresh_line(&mut out, blockquote_depth);
+                            let indent_spaces = list_stack.len().saturating_sub(1).min(4) * 2;
+                            for _ in 0..indent_spaces {
+                                out.push(' ');
+                            }
+                            if list_stack.last().copied().unwrap_or(false) {
+                                out.push_str("1. ");
+                            } else {
+                                out.push_str("- ");
+                            }
+                            in_li = true;
+                            suppress_leading_ws = true;
+                            at_line_start = false;
+                        }
+                    } else {
+                        in_li = false;
+                        ensure_fresh_line(&mut out, blockquote_depth);
+                        suppress_leading_ws = !list_stack.is_empty();
+                        at_line_start = true;
+                    }
+                }
+                "blockquote" => {
+                    if !is_closing {
+                        if !is_self_closing {
+                            in_heading = false;
+                            in_li = false;
+                            blockquote_depth += 1;
+                            push_bq_newline(&mut out, blockquote_depth);
+                            suppress_leading_ws = true;
+                            at_line_start = true;
+                        }
+                    } else {
+                        in_heading = false;
+                        in_li = false;
+                        suppress_leading_ws = false;
+                        blockquote_depth = blockquote_depth.saturating_sub(1);
+                        if blockquote_depth == 0 {
+                            out.push_str("\n\n");
+                        } else {
+                            push_bq_newline(&mut out, blockquote_depth);
+                        }
+                        at_line_start = true;
+                    }
+                }
+                "img" if is_closing => {}
+                "a" if !is_closing && !is_self_closing => {
+                    suppress_leading_ws = false;
+                    let collapsed = collapse_tag_to_single_line(inner);
+                    if let Some((linked_imgs, after_close_a)) =
+                        try_collapse_html_linked_images(input, next_i, &collapsed)
+                    {
+                        out.push_str(&linked_imgs);
+                        i = after_close_a;
+                        at_line_start = false;
+                        continue;
+                    }
+                    out.push('<');
+                    out.push_str(&collapsed);
+                    out.push('>');
+                    at_line_start = false;
+                }
+                "a" | "img" | "b" | "strong" | "i" | "em" | "code" | "s" | "del" | "strike"
+                | "kbd" | "sub" | "sup" | "mark" => {
+                    suppress_leading_ws = false;
+                    out.push('<');
+                    out.push_str(&collapse_tag_to_single_line(inner));
+                    out.push('>');
+                    at_line_start = false;
+                }
+                _ => {}
+            }
+            i = next_i;
+            continue;
+        }
+
+        let Some(ch) = input[i..].chars().next() else {
+            break;
+        };
+        if !ch.is_whitespace() {
+            suppress_leading_ws = false;
+        }
+        out.push(ch);
+        i += ch.len_utf8();
     }
 
     out
@@ -500,25 +1632,25 @@ fn parse_markdown_lines(input: &str, details_counter: &mut usize, out: &mut Vec<
             i += 1;
             continue;
         }
-        if trimmed == "<<CENTER_ON>>" {
+        if trimmed == SENTINEL_CENTER_ON {
             center_depth += 1;
             i += 1;
             continue;
         }
-        if trimmed == "<<CENTER_OFF>>" || trimmed == "<<BLOCK_CLOSE>>" {
+        if trimmed == SENTINEL_CENTER_OFF {
             center_depth = center_depth.saturating_sub(1);
             i += 1;
             continue;
         }
 
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            let fence = if trimmed.starts_with("```") { "```" } else { "~~~" };
-            let lang_str = trimmed.trim_start_matches(fence).trim();
+        if let Some((fence_state, after_fence)) = try_open_fence(trimmed, 0, 0) {
+            let lang_str = trimmed[after_fence..].trim();
             let lang = (!lang_str.is_empty()).then(|| lang_str.to_string());
             let mut code_lines = Vec::new();
             i += 1;
             while i < lines.len() {
-                if lines[i].trim().starts_with(fence) {
+                let lt = lines[i].trim_start();
+                if is_closing_fence(lt, 0, fence_state) {
                     i += 1;
                     break;
                 }
@@ -555,9 +1687,8 @@ fn parse_markdown_lines(input: &str, details_counter: &mut usize, out: &mut Vec<
             while i < lines.len() {
                 let nt = lines[i].trim();
                 if nt.is_empty()
-                    || nt == "<<CENTER_ON>>"
-                    || nt == "<<CENTER_OFF>>"
-                    || nt == "<<BLOCK_CLOSE>>"
+                    || nt == SENTINEL_CENTER_ON
+                    || nt == SENTINEL_CENTER_OFF
                 {
                     break;
                 }
@@ -609,6 +1740,9 @@ fn parse_markdown_lines(input: &str, details_counter: &mut usize, out: &mut Vec<
                 } else {
                     break;
                 }
+            }
+            while quote_lines.first().is_some_and(|l| l.trim().is_empty()) {
+                quote_lines.remove(0);
             }
             let mut callout = None;
             if let Some(first) = quote_lines.first().copied() {
@@ -679,12 +1813,10 @@ fn parse_markdown_lines(input: &str, details_counter: &mut usize, out: &mut Vec<
         while i < lines.len() {
             let nt = lines[i].trim();
             if nt.is_empty()
-                || nt == "<<CENTER_ON>>"
-                || nt == "<<CENTER_OFF>>"
-                || nt == "<<BLOCK_CLOSE>>"
+                || nt == SENTINEL_CENTER_ON
+                || nt == SENTINEL_CENTER_OFF
                 || nt.starts_with('#')
-                || nt.starts_with("```")
-                || nt.starts_with("~~~")
+                || try_open_fence(nt, 0, 0).is_some()
                 || nt.starts_with('>')
                 || is_horizontal_rule(nt)
                 || parse_list_line(lines[i]).is_some()
@@ -849,14 +1981,20 @@ fn parse_media_only_items(line: &str) -> Option<Vec<InlineMediaItem>> {
             rest = &rest[consumed..];
             continue;
         }
-        if rest.to_ascii_lowercase().starts_with("<a ")
+        let lower_rest = rest.to_ascii_lowercase();
+        if lower_rest.starts_with("<a")
+            && matches!(lower_rest.as_bytes().get(2), Some(b' ' | b'\t' | b'\n'))
             && let Some((item, consumed)) = parse_html_linked_image(rest)
         {
             items.push(item);
             rest = &rest[consumed..];
             continue;
         }
-        if rest.to_ascii_lowercase().starts_with("<img")
+        if lower_rest.starts_with("<img")
+            && matches!(
+                lower_rest.as_bytes().get(4),
+                Some(b' ' | b'\t' | b'\n' | b'>' | b'/')
+            )
             && let Some((item, consumed)) = parse_html_img(rest)
         {
             items.push(item);
@@ -928,18 +2066,28 @@ fn push_media_items(items: Vec<InlineMediaItem>, centered: bool, out: &mut Vec<M
     }
 }
 
+fn extract_md_destination(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('<')
+        && let Some(gt) = rest.find('>')
+    {
+        return rest[..gt].trim().to_string();
+    }
+    trimmed
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(['<', '>'])
+        .to_string()
+}
+
 fn parse_md_image(s: &str) -> Option<(String, String, usize)> {
     let rest = s.strip_prefix("![")?;
     let close_b = rest.find(']')?;
     let alt = rest[..close_b].to_string();
     let after_b = rest[close_b + 1..].strip_prefix('(')?;
     let close_p = find_balanced_paren(after_b)?;
-    let url = after_b[..close_p]
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .trim_matches(|c| c == '<' || c == '>')
-        .to_string();
+    let url = extract_md_destination(&after_b[..close_p]);
     let consumed = 2 + close_b + 1 + 1 + close_p + 1;
     Some((alt, url, consumed))
 }
@@ -950,11 +2098,7 @@ fn parse_md_linked_image(s: &str) -> Option<(String, String, String, usize)> {
     let after_img = &inner[img_len..];
     let after_b = after_img.strip_prefix(']')?.strip_prefix('(')?;
     let close_p = find_balanced_paren(after_b)?;
-    let href = after_b[..close_p]
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .to_string();
+    let href = extract_md_destination(&after_b[..close_p]);
     let consumed = 1 + img_len + 2 + close_p + 1;
     Some((alt, img_url, href, consumed))
 }
@@ -984,7 +2128,7 @@ fn parse_style_px(style: &str, prop: &str) -> Option<u32> {
 }
 
 fn parse_html_img(s: &str) -> Option<(InlineMediaItem, usize)> {
-    let end = s.find('>')?;
+    let end = find_html_tag_end(s, 0)?;
     let tag = &s[1..end];
     let src = extract_html_attr(tag, "src")?;
     let alt = extract_html_attr(tag, "alt")
@@ -1010,16 +2154,23 @@ fn parse_html_img(s: &str) -> Option<(InlineMediaItem, usize)> {
 }
 
 fn parse_html_linked_image(s: &str) -> Option<(InlineMediaItem, usize)> {
-    let open_end = s.find('>')?;
+    let open_end = find_html_tag_end(s, 0)?;
     let href = extract_html_attr(&s[1..open_end], "href")?;
     let lower = s.to_ascii_lowercase();
     let close_a = lower[open_end + 1..].find("</a>")?;
     let inner = s[open_end + 1..open_end + 1 + close_a].trim();
-    if !inner.to_ascii_lowercase().starts_with("<img") {
+    let inner_lower = inner.to_ascii_lowercase();
+    if !inner_lower.starts_with("<img")
+        || !matches!(
+            inner_lower.as_bytes().get(4),
+            Some(b' ' | b'\t' | b'\n' | b'>' | b'/')
+        )
+    {
         return None;
     }
     let (mut item, img_len) = parse_html_img(inner)?;
-    if !inner[img_len..].trim().is_empty() {
+    let trailing = inner[img_len..].trim();
+    if !trailing.is_empty() && !trailing.eq_ignore_ascii_case("</img>") {
         return None;
     }
     item.link = Some(href);
@@ -1236,8 +2387,11 @@ fn parse_inline_rec(input: &str, style: InlineStyle, out: &mut Vec<InlineSpan>) 
 
         if bytes[i] == b'<' {
             let lower_rest = rest.to_ascii_lowercase();
-            if (lower_rest.starts_with("<https://") || lower_rest.starts_with("<http://"))
+            if (lower_rest.starts_with("<https://")
+                || lower_rest.starts_with("<http://")
+                || lower_rest.starts_with("<mailto:"))
                 && let Some(end_gt) = rest.find('>')
+                && !rest[1..end_gt].chars().any(char::is_whitespace)
             {
                 let url = rest[1..end_gt].to_string();
                 flush_plain(out, plain_start, i, &style);
@@ -1248,8 +2402,9 @@ fn parse_inline_rec(input: &str, style: InlineStyle, out: &mut Vec<InlineSpan>) 
                 plain_start = i;
                 continue;
             }
-            if lower_rest.starts_with("<a ")
-                && let Some(open_end) = rest.find('>')
+            if lower_rest.starts_with("<a")
+                && matches!(lower_rest.as_bytes().get(2), Some(b' ' | b'\t' | b'\n'))
+                && let Some(open_end) = find_html_tag_end(rest, 0)
                 && let Some(close_rel) = lower_rest[open_end + 1..].find("</a>")
             {
                 flush_plain(out, plain_start, i, &style);
@@ -1265,6 +2420,10 @@ fn parse_inline_rec(input: &str, style: InlineStyle, out: &mut Vec<InlineSpan>) 
                 continue;
             }
             if lower_rest.starts_with("<img")
+                && matches!(
+                    lower_rest.as_bytes().get(4),
+                    Some(b' ' | b'\t' | b'\n' | b'>' | b'/')
+                )
                 && let Some((item, consumed)) = parse_html_img(rest)
             {
                 flush_plain(out, plain_start, i, &style);
@@ -1294,13 +2453,8 @@ fn parse_inline_rec(input: &str, style: InlineStyle, out: &mut Vec<InlineSpan>) 
                 plain_start = i;
                 continue;
             }
-            if let Some(gt) = rest.find('>')
-                && gt <= 80
-                && rest[1..gt]
-                    .trim()
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c == '/' || c.is_ascii_alphabetic())
+            if let Some(gt) = find_html_tag_end(rest, 0)
+                && is_html_tag_inner(&rest[1..gt])
             {
                 flush_plain(out, plain_start, i, &style);
                 i += gt + 1;
@@ -1479,12 +2633,7 @@ fn parse_md_link(s: &str) -> Option<(String, String, usize)> {
     let after = s[cb + 1..].strip_prefix('(')?;
     let cp = find_balanced_paren(after)?;
     let label = s[1..cb].to_string();
-    let url = after[..cp]
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .trim_matches(|c| c == '<' || c == '>')
-        .to_string();
+    let url = extract_md_destination(&after[..cp]);
     if url.is_empty() {
         return None;
     }
@@ -1498,10 +2647,10 @@ fn parse_paired_inline_html(s: &str) -> Option<(usize, &str, &'static str)> {
         let open_prefix = format!("<{tag}");
         if lower.starts_with(&open_prefix) {
             let next_b = lower.as_bytes().get(open_prefix.len()).copied();
-            if !matches!(next_b, Some(b'>' | b' ')) {
+            if !matches!(next_b, Some(b'>' | b' ' | b'\t' | b'\n')) {
                 continue;
             }
-            let open_end = s.find('>')?;
+            let open_end = find_html_tag_end(s, 0)?;
             let close_pat = format!("</{tag}>");
             let close_rel = lower[open_end + 1..].find(&close_pat)?;
             let inner = &s[open_end + 1..open_end + 1 + close_rel];
@@ -1513,34 +2662,95 @@ fn parse_paired_inline_html(s: &str) -> Option<(usize, &str, &'static str)> {
 }
 
 fn extract_html_attr(tag: &str, attr: &str) -> Option<String> {
-    let key = format!("{attr}=");
-    let lower = tag.to_ascii_lowercase();
-    let idx = lower.find(&key)?;
-    let after_eq = tag[idx + key.len()..].trim_start();
-    let quote = after_eq.chars().next()?;
-    if quote == '"' || quote == '\'' {
-        let content = &after_eq[1..];
-        let end = content.find(quote)?;
-        Some(decode_html_entities(&content[..end]))
-    } else {
-        let end = after_eq
-            .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
-            .unwrap_or(after_eq.len());
-        Some(decode_html_entities(&after_eq[..end]))
+    let trimmed = tag.trim_start().trim_start_matches('<');
+    let bytes = trimmed.as_bytes();
+    let name_end = bytes
+        .iter()
+        .take_while(|b| !b.is_ascii_whitespace() && !matches!(**b, b'/' | b'>'))
+        .count();
+    let tag_name = &trimmed[..name_end];
+    let mut i = name_end;
+
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] == b'>' {
+            break;
+        }
+        let attr_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && !matches!(bytes[i], b'=' | b'>' | b'/')
+        {
+            i += 1;
+        }
+        let name = &trimmed[attr_start..i];
+        if name.is_empty() {
+            let step = trimmed[i..].chars().next().map_or(1, char::len_utf8);
+            i += step;
+            continue;
+        }
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            if bytes[i] == b'"' || bytes[i] == b'\'' {
+                let quote = bytes[i];
+                i += 1;
+                let val_start = i;
+                let rel_end = trimmed[i..].find(quote as char)?;
+                let val = &trimmed[val_start..val_start + rel_end];
+                i = val_start + rel_end + 1;
+                if name.eq_ignore_ascii_case(attr) {
+                    return Some(decode_html_entities(val));
+                }
+            } else {
+                let val_start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
+                let mut val = &trimmed[val_start..i];
+                if (i == bytes.len() || bytes[i] == b'>')
+                    && (!val.contains("://") || tag_name.eq_ignore_ascii_case("img"))
+                    && !val.ends_with("://")
+                    && let Some(stripped) = val.strip_suffix('/')
+                {
+                    val = stripped;
+                }
+                if name.eq_ignore_ascii_case(attr) {
+                    return Some(decode_html_entities(val));
+                }
+            }
+        }
     }
+    None
 }
 
 fn strip_all_html_tags(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    let mut in_tag = false;
-    for ch in input.chars() {
-        if ch == '<' {
-            in_tag = true;
-        } else if ch == '>' && in_tag {
-            in_tag = false;
-        } else if !in_tag {
-            out.push(ch);
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'<'
+            && let Some(gt) = find_html_tag_end(input, i)
+            && is_html_tag_inner(&input[i + 1..gt])
+        {
+            i = gt + 1;
+            continue;
         }
+        let Some(ch) = input[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
@@ -1650,7 +2860,7 @@ where
                 3 => 13.5,
                 _ => 12.5,
             };
-            let heading = render_rich_spans(spans, size, p.text_primary, true, p, on_link);
+            let heading = render_rich_spans(spans, size, p.text_primary, true, false, p, on_link);
             if *level <= 2 {
                 column![
                     heading,
@@ -1670,7 +2880,7 @@ where
             }
         }
         MdBlock::Paragraph { spans, centered } => {
-            let el = render_rich_spans(spans, 13.0, p.text_secondary, false, p, on_link);
+            let el = render_rich_spans(spans, 13.0, p.text_secondary, false, *centered, p, on_link);
             if *centered {
                 container(el)
                     .width(Length::Fill)
@@ -1779,6 +2989,7 @@ where
                                 13.0,
                                 p.text_secondary,
                                 false,
+                                false,
                                 p,
                                 on_link,
                             ),
@@ -1794,21 +3005,24 @@ where
             col.into()
         }
         MdBlock::Table { headers, rows } => {
+            let cols = rows
+                .iter()
+                .map(Vec::len)
+                .fold(headers.len(), usize::max)
+                .max(1);
             let mut tbl = Column::new().spacing(0).width(Length::Fill);
             if !headers.is_empty() {
                 let mut hdr = Row::new().spacing(0).width(Length::Fill);
-                for cell in headers {
+                for c_idx in 0..cols {
+                    let cell_el: Element<'a, M> = if let Some(cell) = headers.get(c_idx) {
+                        render_rich_spans(cell, 12.0, p.text_primary, true, false, p, on_link)
+                    } else {
+                        Space::new().into()
+                    };
                     hdr = hdr.push(
-                        container(render_rich_spans(
-                            cell,
-                            12.0,
-                            p.text_primary,
-                            true,
-                            p,
-                            on_link,
-                        ))
-                        .width(Length::FillPortion(1))
-                        .padding([7, 10]),
+                        container(cell_el)
+                            .width(Length::FillPortion(1))
+                            .padding([7, 10]),
                     );
                 }
                 tbl = tbl.push(
@@ -1831,10 +3045,9 @@ where
                         }),
                 );
                 let mut row_el = Row::new().spacing(0).width(Length::Fill);
-                let cols = headers.len().max(r.len()).max(1);
                 for c_idx in 0..cols {
                     let cell_el: Element<'a, M> = if let Some(spans) = r.get(c_idx) {
-                        render_rich_spans(spans, 12.0, p.text_secondary, false, p, on_link)
+                        render_rich_spans(spans, 12.0, p.text_secondary, false, false, p, on_link)
                     } else {
                         Space::new().into()
                     };
@@ -2170,12 +3383,14 @@ fn render_rich_spans<'a, M>(
     base_size: f32,
     base_color: Color,
     force_bold: bool,
+    centered: bool,
     p: Palette,
     on_link: impl Fn(String) -> M + 'a,
 ) -> Element<'a, M>
 where
     M: Clone + 'a,
 {
+    let (italic_font, bold_italic_font) = resolved_italic_fonts();
     let link_color = if p.is_dark {
         Color::from_rgb(0.490, 0.690, 0.980)
     } else {
@@ -2194,11 +3409,11 @@ where
             let font = if s.code {
                 FONT_MONO
             } else if bold && s.italic {
-                FONT_SANS_BOLD_ITALIC
+                bold_italic_font
             } else if bold {
                 FONT_SANS_MEDIUM
             } else if s.italic {
-                FONT_SANS_ITALIC
+                italic_font
             } else {
                 FONT_SANS
             };
@@ -2226,11 +3441,12 @@ where
         })
         .collect();
 
-    rich_text(built)
-        .on_link_click(on_link)
-        .size(base_size)
-        .width(Length::Fill)
-        .into()
+    let rt = rich_text(built).on_link_click(on_link).size(base_size);
+    if centered {
+        rt.align_x(Horizontal::Center).width(Length::Shrink).into()
+    } else {
+        rt.width(Length::Fill).into()
+    }
 }
 
 #[cfg(test)]
@@ -2341,5 +3557,334 @@ version = "0.6.13"
         assert_eq!(fit_image_size(218, 41, 320.0, 36.0), (191.0, 36.0));
         assert_eq!(fit_image_size(120, 20, 320.0, 36.0), (120.0, 20.0));
         assert_eq!(fit_image_size(858, 484, 660.0, 340.0), (603.0, 340.0));
+    }
+
+    #[test]
+    fn strip_comments_preserves_unmatched_and_code() {
+        let unmatched_doc = r#"Uses `List<Style>` and `/reload <script>` and `<!--` safely.
+
+Unmatched prose List<Style> and /reload <script> and <!-- stay non-truncating.
+
+Trailing paragraph preserved."#;
+        let unmatched_blocks = parse_modrinth_markdown(unmatched_doc);
+        assert!(unmatched_blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Paragraph { spans, .. }
+                if spans.iter().any(|s| s.text.contains("Trailing paragraph preserved."))
+        )));
+
+        let doc = r#"<!-- real comment -->
+<style>body { color: red; }</style>
+<script type="text/javascript">alert(1)</script>
+
+```html
+<!-- keep comment -->
+<style>keep</style>
+```
+
+~~~html
+<script>keep</script>
+~~~
+
+> ```html
+> <!-- keep quoted -->
+> ```
+
+After blocks."#;
+
+        let blocks = parse_modrinth_markdown(doc);
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Paragraph { spans, .. }
+                if spans.iter().any(|s| s.text.contains("After blocks."))
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::CodeBlock { code, .. }
+                if code.contains("<!-- keep comment -->") && code.contains("<style>keep</style>")
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::CodeBlock { code, .. } if code.contains("<script>keep</script>")
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Blockquote { blocks, .. }
+                if blocks.iter().any(|inner| matches!(
+                    inner,
+                    MdBlock::CodeBlock { code, .. } if code.contains("<!-- keep quoted -->")
+                ))
+        )));
+        assert!(!blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Paragraph { spans, .. }
+                if spans.iter().any(|s| s.text.contains("real comment") || s.text.contains("alert(1)"))
+        )));
+    }
+
+    #[test]
+    fn html_blocks_handle_self_closing_omitted_closes_and_unclosed_prefix() {
+        let doc = r#"Mention `<details>` in code and unclosed <details> in prose and <details/>.
+
+<details>
+<summary>Real FAQ</summary>
+Answer text
+</details>
+
+<table>
+  <tr><td/><td>Important</td></tr>
+</table>
+
+<table>
+  <tr><th>H1<th>H2
+  <tr><td>A<td>B
+</table>"#;
+
+        let blocks = parse_modrinth_markdown(doc);
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Details { summary, blocks, .. }
+                if summary == "Real FAQ" && !blocks.is_empty()
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Table { headers, rows }
+                if rows.is_empty()
+                    && headers.len() == 2
+                    && headers[0].is_empty()
+                    && headers[1].iter().any(|s| s.text == "Important")
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Table { headers, rows }
+                if headers.len() == 2
+                    && rows.len() == 1
+                    && rows[0].len() == 2
+                    && rows[0][0].iter().any(|s| s.text == "A")
+                    && rows[0][1].iter().any(|s| s.text == "B")
+        )));
+    }
+
+    #[test]
+    fn normalize_protects_inline_code_tilde_and_blockquoted_fences() {
+        let doc = r#"Run `/tp <player> <x>`, `List<String>`, `<div>`, and `<br>`.
+
+~~~html
+<div align="center">Hello</div>
+~~~
+
+> ```html
+> <div align="center">Quoted</div>
+> ```
+
+```inline``` followed by text.
+
+<p>```rust
+<div>after_p</div>
+```
+</p>"#;
+
+        let blocks = parse_modrinth_markdown(doc);
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Paragraph { spans, .. }
+                if spans.iter().any(|s| s.code && s.text == "/tp <player> <x>")
+                    && spans.iter().any(|s| s.code && s.text == "List<String>")
+                    && spans.iter().any(|s| s.code && s.text == "<div>")
+                    && spans.iter().any(|s| s.code && s.text == "<br>")
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::CodeBlock { lang: Some(l), code }
+                if l == "html" && code == r#"<div align="center">Hello</div>"#
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Blockquote { blocks, .. }
+                if blocks.iter().any(|inner| matches!(
+                    inner,
+                    MdBlock::CodeBlock { lang: Some(l), code }
+                        if l == "html" && code == r#"<div align="center">Quoted</div>"#
+                ))
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Paragraph { spans, .. }
+                if spans.iter().any(|s| s.code && s.text == "inline")
+                    && spans.iter().any(|s| s.text.contains("followed by text."))
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::CodeBlock { lang: Some(l), code }
+                if l == "rust" && code == "<div>after_p</div>"
+        )));
+    }
+
+    #[test]
+    fn preserves_autolinks_and_angle_bracket_destinations() {
+        let doc = r#"Visit <https://example.com/a>, <http://example.org/b>, <mailto:hi@example.com>, and [Docs](<https://example.com/docs>).
+
+![Banner](<https://example.com/banner.png>)"#;
+
+        let blocks = parse_modrinth_markdown(doc);
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Paragraph { spans, .. }
+                if spans.iter().any(|s| s.link.as_deref() == Some("https://example.com/a"))
+                    && spans.iter().any(|s| s.link.as_deref() == Some("http://example.org/b"))
+                    && spans.iter().any(|s| s.link.as_deref() == Some("mailto:hi@example.com"))
+                    && spans.iter().any(|s| s.text == "Docs" && s.link.as_deref() == Some("https://example.com/docs"))
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::MediaRow { items, .. }
+                if items.len() == 1 && items[0].url == "https://example.com/banner.png"
+        )));
+    }
+
+    #[test]
+    fn html_headings_lists_blockquotes_and_nested_centering() {
+        let doc = r#"<h1>
+  Multi Line
+  Title
+</h1>
+
+<ul>
+  <li><p>First item</p></li>
+  <li>
+    Second item
+  </li>
+</ul>
+
+<blockquote>
+  <p>Quote paragraph one</p>
+  <p>Quote paragraph two</p>
+</blockquote>
+
+<div align="center">
+  <p>Centered 1</p>
+  <p>Centered 2</p>
+</div>
+<p>Left aligned</p>"#;
+
+        let blocks = parse_modrinth_markdown(doc);
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Heading { level: 1, spans }
+                if spans.iter().map(|s| s.text.as_str()).collect::<String>() == "Multi Line Title"
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::List { ordered: false, items }
+                if items.len() == 2
+                    && items[0].spans.iter().any(|s| s.text == "First item")
+                    && items[1].spans.iter().any(|s| s.text == "Second item")
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Blockquote { blocks, .. }
+                if blocks.len() == 2
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Paragraph { spans, centered: true }
+                if spans.iter().any(|s| s.text == "Centered 1")
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Paragraph { spans, centered: true }
+                if spans.iter().any(|s| s.text == "Centered 2")
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Paragraph { spans, centered: false }
+                if spans.iter().any(|s| s.text == "Left aligned")
+        )));
+    }
+
+    #[test]
+    fn multiline_html_linked_images_and_img_tags() {
+        let doc = r#"<a
+  href="https://discord.gg/a-very-long-invite-url-that-easily-exceeds-eighty-one-bytes-1234567890"
+  target="_blank"
+>
+  <img
+    src="https://img.shields.io/discord/123"
+    alt="Discord"
+  />
+</a>
+
+<img
+  src="https://cdn.example.com/pic.png?width=960&height=540"
+  alt="Preview"
+  width="400"
+  height="200"
+>"#;
+
+        let blocks = parse_modrinth_markdown(doc);
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::BadgeRow { items, .. }
+                if items.len() == 1
+                    && items[0].0 == "Discord"
+                    && items[0].1.starts_with("https://discord.gg/a-very-long-invite")
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::MediaRow { items, .. }
+                if items.len() == 1
+                    && items[0].url == "https://cdn.example.com/pic.png?width=960&height=540"
+                    && items[0].alt == "Preview"
+                    && items[0].width_attr == Some(400)
+                    && items[0].height_attr == Some(200)
+        )));
+        assert!(!blocks.iter().any(|b| matches!(b, MdBlock::Paragraph { .. })));
+    }
+
+    #[test]
+    fn extract_html_attr_and_strip_all_html_tags_edge_cases() {
+        assert_eq!(
+            extract_html_attr("a href=https://modrinth.com/mod/sodium", "href").as_deref(),
+            Some("https://modrinth.com/mod/sodium")
+        );
+        assert_eq!(
+            extract_html_attr("img src=https://example.com/a.png/", "src").as_deref(),
+            Some("https://example.com/a.png")
+        );
+        assert_eq!(
+            extract_html_attr(
+                r#"img src="https://cdn.discordapp.com/img.png?width=960&height=540" width="400""#,
+                "width"
+            )
+            .as_deref(),
+            Some("400")
+        );
+        assert_eq!(
+            extract_html_attr(r#"img data-src="https://bad" src="https://good""#, "src").as_deref(),
+            Some("https://good")
+        );
+        assert_eq!(extract_html_attr(r#"div data-align="center""#, "align"), None);
+
+        let doc = r#"<details>
+<summary>Versions < 1.21</summary>
+<pre><code>for (int i = 0; i < 10; i++)</code></pre>
+</details>
+
+Run <code>fps < 60</code> check."#;
+        let blocks = parse_modrinth_markdown(doc);
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Details { summary, blocks, .. }
+                if summary == "Versions < 1.21"
+                    && blocks.iter().any(|inner| matches!(
+                        inner,
+                        MdBlock::CodeBlock { code, .. } if code == "for (int i = 0; i < 10; i++)"
+                    ))
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            MdBlock::Paragraph { spans, .. }
+                if spans.iter().any(|s| s.code && s.text == "fps < 60")
+        )));
     }
 }

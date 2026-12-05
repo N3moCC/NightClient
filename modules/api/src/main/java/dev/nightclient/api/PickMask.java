@@ -63,8 +63,9 @@ public final class PickMask {
     if (!Float.isFinite(logicalX) || !Float.isFinite(logicalY) || logicalX < 0 || logicalY < 0
         || logicalX >= logicalWidth || logicalY >= logicalHeight)
       return false;
-    int px = (int) (logicalX * width / logicalWidth),
-        py = (int) (logicalY * height / logicalHeight), index = px + py * width;
+    int px = Math.min(width - 1, (int) ((double) logicalX * width / logicalWidth)),
+        py = Math.min(height - 1, (int) ((double) logicalY * height / logicalHeight)),
+        index = px + py * width;
     return (pixels[index >>> 6] & (1L << (index & 63))) != 0;
   }
 

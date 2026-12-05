@@ -10,8 +10,19 @@ public final class DisplayProtection {
     String replacement =
         config.replacement == null || config.replacement.isEmpty() ? "NightProtect" : config.replacement;
     StringBuilder result = null;
-    int copied = 0, length = ownNickname.length();
-    for (int i = 0; i <= text.length() - length; i++) {
+    int copied = 0, length = ownNickname.length(), limit = text.length() - length;
+    char first = ownNickname.charAt(0);
+    char firstLower = Character.toLowerCase(first);
+    char firstUpper = Character.toUpperCase(first);
+    for (int i = 0; i <= limit; i++) {
+      char c = text.charAt(i);
+      if (c == '§' && i + 1 < text.length() && formatCode(text.charAt(i + 1))) {
+        i++;
+        continue;
+      }
+      if (c != firstLower && c != firstUpper && (c < 128 || Character.toLowerCase(c) != firstLower)) {
+        continue;
+      }
       int end = matchName(text, i, ownNickname);
       if (end < 0 || wordBefore(text, i) || wordAfter(text, end)) continue;
       if (result == null) result = new StringBuilder(text.length());
@@ -20,6 +31,29 @@ public final class DisplayProtection {
       i = copied - 1;
     }
     return result == null ? text : result.append(text, copied, text.length()).toString();
+  }
+
+  public static boolean containsNickname(CharSequence text, String ownNickname) {
+    if (text == null || ownNickname == null || ownNickname.isEmpty()) return false;
+    int textLen = text.length(), nameLen = ownNickname.length();
+    if (textLen < nameLen) return false;
+    char first = ownNickname.charAt(0);
+    char firstLower = Character.toLowerCase(first);
+    char firstUpper = Character.toUpperCase(first);
+    int limit = textLen - nameLen;
+    for (int i = 0; i <= limit; i++) {
+      char c = text.charAt(i);
+      if (c == '§' && i + 1 < textLen && formatCode(text.charAt(i + 1))) {
+        i++;
+        continue;
+      }
+      if (c != firstLower && c != firstUpper && (c < 128 || Character.toLowerCase(c) != firstLower)) {
+        continue;
+      }
+      int end = matchName(text, i, ownNickname);
+      if (end >= 0 && !wordBefore(text, i) && !wordAfter(text, end)) return true;
+    }
+    return false;
   }
 
   private static boolean nameCharacter(char c) {
@@ -33,6 +67,10 @@ public final class DisplayProtection {
   }
 
   public static int findNicknameEnd(String text, int start, String name) {
+    return findNicknameEnd((CharSequence) text, start, name);
+  }
+
+  public static int findNicknameEnd(CharSequence text, int start, String name) {
     if (text == null || name == null || name.isEmpty() || start < 0 || start >= text.length()) {
       return -1;
     }
@@ -41,14 +79,24 @@ public final class DisplayProtection {
     return end;
   }
 
-  private static int matchName(String text, int start, String name) {
+  private static boolean isFormatEscapeChar(CharSequence text, int index) {
+    char c = text.charAt(index);
+    if (c == '§' && index + 1 < text.length() && formatCode(text.charAt(index + 1))) {
+      return true;
+    }
+    return index > 0 && text.charAt(index - 1) == '§' && formatCode(c);
+  }
+
+  private static int matchName(CharSequence text, int start, String name) {
+    if (isFormatEscapeChar(text, start)) return -1;
+    int textLen = text.length(), nameLen = name.length();
     int cursor = start;
-    for (int i = 0; i < name.length(); i++) {
+    for (int i = 0; i < nameLen; i++) {
       if (i > 0)
-        while (cursor + 1 < text.length() && text.charAt(cursor) == '§'
+        while (cursor + 1 < textLen && text.charAt(cursor) == '§'
             && formatCode(text.charAt(cursor + 1)))
           cursor += 2;
-      if (cursor >= text.length()
+      if (cursor >= textLen
           || Character.toLowerCase(text.charAt(cursor)) != Character.toLowerCase(name.charAt(i)))
         return -1;
       cursor++;
@@ -56,17 +104,18 @@ public final class DisplayProtection {
     return cursor;
   }
 
-  private static boolean wordBefore(String text, int cursor) {
+  private static boolean wordBefore(CharSequence text, int cursor) {
     while (cursor >= 2 && text.charAt(cursor - 2) == '§' && formatCode(text.charAt(cursor - 1)))
       cursor -= 2;
     return cursor > 0 && nameCharacter(text.charAt(cursor - 1));
   }
 
-  private static boolean wordAfter(String text, int cursor) {
-    while (cursor + 1 < text.length() && text.charAt(cursor) == '§'
+  private static boolean wordAfter(CharSequence text, int cursor) {
+    int textLen = text.length();
+    while (cursor + 1 < textLen && text.charAt(cursor) == '§'
         && formatCode(text.charAt(cursor + 1)))
       cursor += 2;
-    return cursor < text.length() && nameCharacter(text.charAt(cursor));
+    return cursor < textLen && nameCharacter(text.charAt(cursor));
   }
 
   public static String maskPasswordInput(String value, Settings.Protect config) {

@@ -16,7 +16,7 @@ import dev.nightclient.runtime.ChatCoordinateParser;
 import dev.nightclient.runtime.CombatTagDetector;
 import dev.nightclient.runtime.CombatTagTracker;
 import dev.nightclient.runtime.PendingLeaveGuard;
-import dev.nightclient.runtime.ExplosionRingLogic;
+import dev.nightclient.runtime.EnchantGlintLogic;
 import dev.nightclient.runtime.HwPvpAndEventsLogic;
 import dev.nightclient.runtime.HwPvpAndEventsLogic.HwConsumableKind;
 import dev.nightclient.runtime.ItemScrollerLogic;
@@ -75,6 +75,21 @@ public final class WorldFeatureBridge {
     private static int snapshotFlags=-1;
     private static LivingEntity attacked;
     private static long attackNanos;
+    private static LivingEntity targetEspAttacked;
+    private static long targetEspAttackNanos;
+    private static Object targetEspWorld;
+    private static int targetEspLosTick=Integer.MIN_VALUE;
+    private static int targetEspLosEntityId=Integer.MIN_VALUE;
+    private static double targetEspLosCamX=Double.NaN,targetEspLosCamY=Double.NaN,targetEspLosCamZ=Double.NaN;
+    private static boolean targetEspLosVisible=false;
+    private static int targetEspPickTick=Integer.MIN_VALUE;
+    private static Object targetEspPickLevel;
+    private static double targetEspPickEyeX=Double.NaN,targetEspPickEyeY=Double.NaN,targetEspPickEyeZ=Double.NaN;
+    private static double targetEspPickLookX=Double.NaN,targetEspPickLookY=Double.NaN,targetEspPickLookZ=Double.NaN;
+    private static double targetEspPickReach=Double.NaN;
+    private static int targetEspPickFlags=Integer.MIN_VALUE;
+    private static LivingEntity targetEspPickCached;
+    private static final double[] BOX_PROJ_SCRATCH=new double[5];
     private static final Map<Integer,LivingEntity> damageTargets=new LinkedHashMap<Integer,LivingEntity>();
     private static Object gestureScreen;
     private static ItemStack gestureItem=ItemStack.EMPTY;
@@ -99,11 +114,7 @@ public final class WorldFeatureBridge {
     private static volatile String lastLeaveBlockedReason="";
     private static long lastCtWarnChatNanos=0L;
     private static volatile int reloadGeneration=0;
-    private static final java.util.regex.Pattern MC_COLOR_PATTERN=java.util.regex.Pattern.compile("§[0-9a-fk-orxA-FK-ORX]");
-    private static final java.util.regex.Pattern AMP_COLOR_PATTERN=java.util.regex.Pattern.compile("&[0-9a-fk-orA-FK-OR]");
     private static final java.util.regex.Pattern JSON_TEXT_PATTERN=java.util.regex.Pattern.compile("\"(?:text|translate)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
-    private static final java.util.regex.Pattern REALM_LEAD_PATTERN=java.util.regex.Pattern.compile("^[\\s▍▎▏▌▋▊▉█•·»›|:–—-]+");
-    private static final java.util.regex.Pattern REALM_HASH_PATTERN=java.util.regex.Pattern.compile(".*#\\d+.*");
     private static final Map<Integer,Boolean> losCache=new HashMap<Integer,Boolean>();
     private static int losCacheTick=Integer.MIN_VALUE;
     private static double losCamX=Double.NaN,losCamY=Double.NaN,losCamZ=Double.NaN;
@@ -133,11 +144,6 @@ public final class WorldFeatureBridge {
     private static final Map<String,int[]> glintBasePixels=new HashMap<String,int[]>();
     private static final Map<String,int[]> glintBaseDims=new HashMap<String,int[]>();
     private static final Map<String,net.minecraft.client.renderer.texture.DynamicTexture> glintTextures=new HashMap<String,net.minecraft.client.renderer.texture.DynamicTexture>();
-    private static ExplosionRingLogic.TntSpec recentHeldTntSpec=null;
-    private static long recentHeldTntMs=0L;
-    private static final List<net.minecraft.core.BlockPos> cachedAnchors=new ArrayList<net.minecraft.core.BlockPos>();
-    private static int cachedAnchorTick=Integer.MIN_VALUE;
-    private static volatile List<ExplosionRingLogic.HazardBadge> latestExplosionBadges=Collections.emptyList();
     private static final ItemStack[] tooltipItemCache=new ItemStack[56];
     private static ItemStack hoveredTooltipStack=ItemStack.EMPTY;
     private static TooltipsLogic.HwItemInfo hoveredHwInfo=TooltipsLogic.HwItemInfo.NONE;
@@ -173,21 +179,20 @@ public final class WorldFeatureBridge {
     private static final Map<Integer,Integer> tntLastCountdownTick=new HashMap<Integer,Integer>();
     private static int lastHwHoloScanTick=Integer.MIN_VALUE;
     private static int lastTapeHurtTime=0;
-    private static net.minecraft.client.KeyMapping tapeCustomMapping=null;
-    private static String tapeCustomMappingKey="";
+    private static net.minecraft.client.KeyMapping tapeHeldMapping=null;
+    private static net.minecraft.client.KeyMapping tapePulseMapping=null;
     private static boolean armorHitColorActive=false;
     private static final dev.nightclient.runtime.TabAnimationLogic tabAnimator=new dev.nightclient.runtime.TabAnimationLogic();
     private static final Map<String,Long> leaveCommandWarnings=new LinkedHashMap<String,Long>(16,0.75f,true){
         @Override protected boolean removeEldestEntry(Map.Entry<String,Long> eldest){return size()>64;}
     };
     private static volatile String lastTabHeader="";
-    private static final java.util.regex.Pattern SENSITIVE_HISTORY_CMD=java.util.regex.Pattern.compile("(?i)^/(?:login|l|reg|register|changepass|changepassword|cp|auth|2fa|pin)\\b.*");
 
     private WorldFeatureBridge(){}
 
     public static final class Policy {
         static final Policy EMPTY=new Policy(null);
-        public final boolean hitColor,hitColorArmor,hitboxFill,noHurtCam,ownNametag,invisibleArmorNametag,invisibleArmorHitbox,fullBright,waterOverlay,waterFog,lavaFog,itemPhysics,grounded,hitbox,players,mobs,items,eyeLine,lowFire,hideFire,noTotem,noPumpkin,noPowderSnow,noBlockOverlay,noPortal,noNausea,noVignette,noBossBar,blockOverlay,explosionRing,enchantGlint,hwHelperEsp;
+        public final boolean hitColor,hitColorArmor,hitboxFill,noHurtCam,ownNametag,invisibleArmorNametag,invisibleArmorHitbox,fullBright,waterOverlay,waterFog,lavaFog,itemPhysics,grounded,hitbox,players,mobs,items,eyeLine,lowFire,hideFire,noTotem,noPumpkin,noPowderSnow,noBlockOverlay,noPortal,noNausea,noVignette,noBossBar,blockOverlay,enchantGlint,hwHelperEsp,targetEsp;
         public final int hurtColor,boxColor;
         public final float illumination,rotationSpeed,lineWidth,range,fireOffset;
         Policy(Settings s){
@@ -195,27 +200,26 @@ public final class WorldFeatureBridge {
             hitColorArmor=hitColor&&s.hitColor.armor;
             hitboxFill=!FeaturePolicy.isBlocked("hitColor")&&s!=null&&s.hitColor.enabled&&!"entity".equals(s.hitColor.mode);
             hurtColor=s==null?0xffff0000:(Math.round(((s.hitColor.color>>>24)&255)*s.hitColor.opacity)<<24)|(s.hitColor.color&0xffffff);
-            boolean tweaksy=!FeaturePolicy.isBlocked("tweaksy")&&s!=null&&s.tweaksy!=null&&s.tweaksy.enabled;
+            boolean nt=!FeaturePolicy.isBlocked("nametags")&&s!=null&&s.nametags!=null&&s.nametags.enabled;
             boolean nr=!FeaturePolicy.isBlocked("noRender")&&s!=null&&s.noRender!=null&&s.noRender.enabled;
             noHurtCam=nr&&s.noRender.hurtCam;
-            ownNametag=tweaksy&&!FeaturePolicy.isBlocked("tweaksy.ownNametag")&&s.tweaksy.ownNametag!=null&&s.tweaksy.ownNametag.enabled;
-            invisibleArmorNametag=tweaksy&&!FeaturePolicy.isBlocked("tweaksy.invisibleArmorNametag")&&s.tweaksy.invisibleArmorNametag!=null&&s.tweaksy.invisibleArmorNametag.enabled;
-            invisibleArmorHitbox=invisibleArmorNametag&&s.tweaksy.invisibleArmorNametag.hitbox;
-            fullBright=tweaksy&&!FeaturePolicy.isBlocked("tweaksy.fullBright")&&s.tweaksy.fullBright.enabled;illumination=s==null?1:s.tweaksy.fullBright.strength;
+            ownNametag=nt&&!FeaturePolicy.isBlocked("nametags.ownNametag")&&s.nametags.ownNametag;
+            invisibleArmorNametag=nt&&!FeaturePolicy.isBlocked("nametags.invisibleArmor")&&s.nametags.invisibleArmorNametag;
+            invisibleArmorHitbox=!FeaturePolicy.isBlocked("hitbox")&&!FeaturePolicy.isBlocked("nametags.invisibleArmor")&&s!=null&&s.hitbox!=null&&s.hitbox.invisibleArmored;
+            fullBright=!FeaturePolicy.isBlocked("fullBright")&&s!=null&&s.fullBright!=null&&s.fullBright.enabled;illumination=s==null||s.fullBright==null?1:s.fullBright.strength;
             waterOverlay=nr&&s.noRender.waterOverlay;
             waterFog=nr&&s.noRender.waterFog;
             lavaFog=nr&&s.noRender.lavaFog;
             boolean nrFire=nr&&!FeaturePolicy.isBlocked("lowFire")&&s.noRender.fire;
-            boolean lowFireMod=!FeaturePolicy.isBlocked("lowFire")&&s!=null&&s.lowFire.enabled;
-            lowFire=nrFire||lowFireMod;
-            hideFire=(nrFire&&s.noRender.hideFire)||(lowFireMod&&s.lowFire.hidden);
-            fireOffset=nrFire?s.noRender.fireOffset:(lowFireMod?s.lowFire.offsetY:0);
+            lowFire=nrFire;
+            hideFire=nrFire&&s.noRender.hideFire;
+            fireOffset=nrFire?s.noRender.fireOffset:0;
             noTotem=nr&&s.noRender.totem;noPumpkin=nr&&s.noRender.pumpkin;noPowderSnow=nr&&s.noRender.powderSnow;
             noBlockOverlay=nr&&s.noRender.blockOverlay;noPortal=nr&&s.noRender.portal;noNausea=nr&&s.noRender.nausea;
             noVignette=nr&&s.noRender.vignette;noBossBar=nr&&s.noRender.bossBar;
             blockOverlay=!FeaturePolicy.isBlocked("blockOverlay")&&s!=null&&s.blockOverlay!=null&&s.blockOverlay.enabled;
-            explosionRing=!FeaturePolicy.isBlocked("explosionRing")&&s!=null&&s.explosionRing!=null&&s.explosionRing.enabled;
-            hwHelperEsp=!FeaturePolicy.isBlocked("hwhelper.zones")&&s!=null&&s.hwhelper!=null&&s.hwhelper.enabled&&s.hwhelper.esp!=null&&s.hwhelper.esp.enabled;
+            hwHelperEsp=!FeaturePolicy.isBlocked("hwhelper.zones")&&s!=null&&s.hwhelper!=null&&s.hwhelper.enabled&&s.hwhelper.esp!=null&&s.hwhelper.esp.enabled&&(s.hwhelper.esp.stun||s.hwhelper.esp.explosiveTrap||s.hwhelper.esp.trap||s.hwhelper.esp.snowball||s.hwhelper.esp.jakeLuminaire||s.hwhelper.esp.drillHelper);
+            targetEsp=!FeaturePolicy.isBlocked("targetEsp")&&s!=null&&s.targetEsp!=null&&s.targetEsp.enabled;
             enchantGlint=!FeaturePolicy.isBlocked("enchantGlint")&&s!=null&&s.enchantGlint!=null&&s.enchantGlint.enabled;
             itemPhysics=!FeaturePolicy.isBlocked("itemPhysics")&&s!=null&&s.itemPhysics.enabled;grounded=s!=null&&s.itemPhysics.grounded;rotationSpeed=s==null?1:s.itemPhysics.rotationSpeed;
             hitbox=!FeaturePolicy.isBlocked("hitbox")&&s!=null&&s.hitbox.enabled;players=s!=null&&s.hitbox.players;mobs=s!=null&&s.hitbox.mobs;items=s!=null&&s.hitbox.items;
@@ -289,7 +293,7 @@ public final class WorldFeatureBridge {
             lmbClicks.removeIf(t->t<cutoff);
             rmbClicks.removeIf(t->t<cutoff);
 
-            if(!totemPops.isEmpty()&&(s.totemCounter==null||s.totemCounter.resetOnDeath)){
+            if(!totemPops.isEmpty()&&(s.nametags==null||s.nametags.totemResetOnDeath)){
                 for(Player other:mc.level.players()){
                     if(other!=null&&(!other.isAlive()||other.getHealth()<=0f)){
                         UUID id=other.getUUID();
@@ -309,7 +313,6 @@ public final class WorldFeatureBridge {
                 if(mc.player==null||mc.level==null){clear();world=mc.level;player=mc.player;return;}
             }
             syncEnchantGlint(mc,runtime);
-            trackHeldTntItem(mc,runtime);
             tickTntCountdownSounds(mc,runtime);
             pollPendingHwUse(mc,runtime);
             pollExplosiveThingCooldown(mc,runtime);
@@ -347,7 +350,7 @@ public final class WorldFeatureBridge {
         vitals=new VitalsView(mc.player.getFoodData().getFoodLevel(),mc.player.getFoodData().getSaturationLevel(),true,hungerVisible(mc));
         if(!( @@SCREEN@@ instanceof AbstractContainerScreen)){bulkDrag=false;bulkDropHeld=false;gestureScreen=null;gestureItem=ItemStack.EMPTY;dragged.clear();lastDragNanos=0L;hoveredTooltipStack=ItemStack.EMPTY;hoveredHwInfo=TooltipsLogic.HwItemInfo.NONE;lockedPeekStack=ItemStack.EMPTY;lastLockedPeekBoundsValid=false;lastCenteredContainerScreen=null;altFlippedPeekMode=false;altTogglePrevDown=false;}
     }
-    private static void clear(){armorHitColorActive=false;tabAnimator.reset();leaveCommandWarnings.clear();lastTabHeader="";armor=Collections.emptyList();potions=Collections.emptyList();vitals=VitalsView.EMPTY;Arrays.fill(armorStacks,null);Arrays.fill(tooltipItemCache,null);tick=Integer.MIN_VALUE;attacked=null;attackNanos=0;clearCombatState();localPlayerEntityId=Integer.MIN_VALUE;replayingPendingLeave=false;lastLeaveBlockedNanos=0L;lastLeaveBlockedReason="";lastCtWarnChatNanos=0L;bulkDrag=false;bulkDropHeld=false;gestureScreen=null;gestureItem=ItemStack.EMPTY;dragged.clear();lastDragNanos=0L;deathLatched=false;spawnLockedLevel=null;spawnLockedKey="";enchantedAppleUntil.clear();totemPops.clear();totemLastPopMs.clear();damageTargets.clear();losCache.clear();losCacheTick=Integer.MIN_VALUE;blockLerpValid=false;tntLastCountdownTick.clear();recentBrokenBlocks.clear();customTntSoundTags.clear();cachedAnchors.clear();cachedAnchorTick=Integer.MIN_VALUE;latestExplosionBadges=Collections.emptyList();lastHwHoloScanTick=Integer.MIN_VALUE;hoveredTooltipStack=ItemStack.EMPTY;hoveredHwInfo=TooltipsLogic.HwItemInfo.NONE;lockedPeekStack=ItemStack.EMPTY;lastLockedPeekBoundsValid=false;lastCenteredContainerScreen=null;releaseTapeMouseKeys(Minecraft.getInstance());WavyCapeBridge.clear();WorldMapBridge.clear();ClientRuntime runtime=ClientRuntime.get();if(runtime!=null){runtime.damageIndicators().clear();runtime.explosionLearner().clear();if(runtime.hwhelper()!=null)runtime.hwhelper().trapActionTimer().reset();}}
+    private static void clear(){armorHitColorActive=false;tabAnimator.reset();leaveCommandWarnings.clear();lastTabHeader="";armor=Collections.emptyList();potions=Collections.emptyList();vitals=VitalsView.EMPTY;Arrays.fill(armorStacks,null);Arrays.fill(tooltipItemCache,null);tick=Integer.MIN_VALUE;attacked=null;attackNanos=0;targetEspAttacked=null;targetEspAttackNanos=0L;targetEspWorld=null;targetEspLosTick=Integer.MIN_VALUE;targetEspLosEntityId=Integer.MIN_VALUE;targetEspPickTick=Integer.MIN_VALUE;targetEspPickLevel=null;targetEspPickCached=null;CustomModelBridge.clearTargetEsp();clearCombatState();localPlayerEntityId=Integer.MIN_VALUE;replayingPendingLeave=false;lastLeaveBlockedNanos=0L;lastLeaveBlockedReason="";lastCtWarnChatNanos=0L;bulkDrag=false;bulkDropHeld=false;gestureScreen=null;gestureItem=ItemStack.EMPTY;dragged.clear();lastDragNanos=0L;deathLatched=false;spawnLockedLevel=null;spawnLockedKey="";enchantedAppleUntil.clear();totemPops.clear();totemLastPopMs.clear();damageTargets.clear();losCache.clear();losCacheTick=Integer.MIN_VALUE;blockLerpValid=false;tntLastCountdownTick.clear();recentBrokenBlocks.clear();customTntSoundTags.clear();lastHwHoloScanTick=Integer.MIN_VALUE;hoveredTooltipStack=ItemStack.EMPTY;hoveredHwInfo=TooltipsLogic.HwItemInfo.NONE;lockedPeekStack=ItemStack.EMPTY;lastLockedPeekBoundsValid=false;lastCenteredContainerScreen=null;releaseTapeMouseKeys(Minecraft.getInstance());WavyCapeBridge.clear();WorldMapBridge.clear();ClientRuntime runtime=ClientRuntime.get();if(runtime!=null){runtime.damageIndicators().clear();if(runtime.hwhelper()!=null)runtime.hwhelper().trapActionTimer().reset();}}
     public static List<InventorySlot> armor(float delta){tick();return armor;}
     public static List<PotionView> potions(float delta){tick();return potions;}
     private static boolean hungerVisible(Minecraft mc){return mc.player!=null&&mc.getCameraEntity()==mc.player&&!@@FOOD_HUD_HIDDEN@@&&mc.gameMode!=null&&mc.gameMode.canHurtPlayer()&&!(mc.player.getVehicle() instanceof LivingEntity&&((LivingEntity)mc.player.getVehicle()).showVehicleHealth());}
@@ -370,9 +373,15 @@ public final class WorldFeatureBridge {
     public static void attack(Player source,Entity entity){
         Minecraft mc=Minecraft.getInstance();ClientRuntime runtime=ClientRuntime.get();
         if(source!=mc.player||runtime==null)return;
-        if(!FeaturePolicy.isBlocked("damageSplash")&&runtime.settings().damageSplash.enabled&&entity instanceof LivingEntity&&entity!=source){
+        boolean damageOn=!FeaturePolicy.isBlocked("damageSplash")&&runtime.settings().damageSplash.enabled;
+        Settings.TargetEsp teCfg=runtime.settings().targetEsp;
+        boolean targetEspOn=!FeaturePolicy.isBlocked("targetEsp")&&teCfg!=null&&teCfg.enabled;
+        boolean critical=false;
+        if((damageOn||targetEspOn)&&entity instanceof LivingEntity&&entity!=source){
+            critical=source.fallDistance>0&&!source.@@GROUND_METHOD@@()&&!source.isInWater()&&!source.onClimbable()&&!source.isPassenger()&&!source.isSprinting()&&source.getAttackStrengthScale(.5f)>.9f&&!source.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
+        }
+        if(damageOn&&entity instanceof LivingEntity&&entity!=source){
             LivingEntity living=(LivingEntity)entity;
-            boolean critical=source.fallDistance>0&&!source.@@GROUND_METHOD@@()&&!source.isInWater()&&!source.onClimbable()&&!source.isPassenger()&&!source.isSprinting()&&source.getAttackStrengthScale(.5f)>.9f&&!source.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS);
             double damageTime=ClientRuntime.nowSeconds();float health=living.getHealth()+living.getAbsorptionAmount();
             runtime.damageIndicators().sample(entity.getId(),health,entity.getX(),entity.getY()+entity.getBbHeight()*.8,entity.getZ(),damageTime);
             runtime.damageIndicators().attack(entity.getId(),health,critical,damageTime);
@@ -381,12 +390,146 @@ public final class WorldFeatureBridge {
             damageTargets.put(entity.getId(),living);
         }
         if(entity instanceof LivingEntity&&entity!=source){
+            LivingEntity living=(LivingEntity)entity;
             if(entity instanceof Player&&isRealPlayer(mc,(Player)entity)){
                 lastOutgoingPlayerAttackNanos=System.nanoTime();
                 lastOutgoingAttackedPlayerId=entity.getId();
             }
-            if(!FeaturePolicy.isBlocked("target")&&runtime.settings().target.enabled){attacked=(LivingEntity)entity;attackNanos=System.nanoTime();world=mc.level;player=mc.player;}
+            if(targetEspOn&&isEligibleTargetEsp(mc,living,teCfg)){
+                targetEspAttacked=living;
+                targetEspAttackNanos=System.nanoTime();
+                targetEspWorld=mc.level;
+                CustomModelBridge.onTargetEspAttack(living.getId(),critical,teCfg);
+            }
+            if(!FeaturePolicy.isBlocked("target")&&runtime.settings().target.enabled){attacked=living;attackNanos=System.nanoTime();world=mc.level;player=mc.player;}
         }else if(!FeaturePolicy.isBlocked("target")&&runtime.settings().target.enabled){attacked=null;attackNanos=0;}
+    }
+    private static boolean isEligibleTargetEsp(Minecraft mc,LivingEntity e,Settings.TargetEsp cfg){
+        if(e==null||e==mc.player||e.isRemoved()||!e.isAlive()||e.isSpectator())return false;
+        if(e instanceof net.minecraft.world.entity.decoration.ArmorStand)return false;
+        if(e instanceof Player){
+            if(!cfg.players)return false;
+            Player p=(Player)e;
+            if(p.isInvisible()){
+                for(EquipmentSlot slot:ARMOR){
+                    if(!p.getItemBySlot(slot).isEmpty())return true;
+                }
+                return false;
+            }
+            return true;
+        }
+        if(!cfg.mobs)return false;
+        return !e.isInvisible();
+    }
+    private static boolean hasTargetEspLineOfSight(Minecraft mc,Vec3 from,LivingEntity entity,Vec3 pos){
+        if(mc.level==null||mc.player==null||from==null||entity==null)return true;
+        int curTick=mc.player.tickCount;
+        int id=entity.getId();
+        if(curTick==targetEspLosTick&&id==targetEspLosEntityId
+            &&Math.abs(from.x-targetEspLosCamX)<0.05
+            &&Math.abs(from.y-targetEspLosCamY)<0.05
+            &&Math.abs(from.z-targetEspLosCamZ)<0.05){
+            return targetEspLosVisible;
+        }
+        double h=Math.max(0.4,entity.getBbHeight());
+        boolean visible=isClipClear(mc,from,new Vec3(pos.x,pos.y+h*0.85,pos.z))
+            ||isClipClear(mc,from,new Vec3(pos.x,pos.y+h*0.52,pos.z))
+            ||isClipClear(mc,from,new Vec3(pos.x,pos.y+h*0.18,pos.z));
+        targetEspLosTick=curTick;
+        targetEspLosEntityId=id;
+        targetEspLosCamX=from.x;
+        targetEspLosCamY=from.y;
+        targetEspLosCamZ=from.z;
+        targetEspLosVisible=visible;
+        return visible;
+    }
+    private static LivingEntity pickCrosshairTargetEsp(Minecraft mc,Settings.TargetEsp cfg,Vec3 camPos,double maxDistSq,float delta){
+        Entity pick=mc.crosshairPickEntity;
+        if(pick==null&&mc.hitResult instanceof EntityHitResult){
+            pick=((EntityHitResult)mc.hitResult).getEntity();
+        }
+        if(pick instanceof LivingEntity){
+            LivingEntity living=(LivingEntity)pick;
+            if(isEligibleTargetEsp(mc,living,cfg)){
+                Vec3 pos=living.getPosition(delta);
+                if(pos.distanceToSqr(camPos)<=maxDistSq&&hasTargetEspLineOfSight(mc,camPos,living,pos)){
+                    return living;
+                }
+            }
+        }
+        double reach=Math.max(3.5,Math.min(64.0,cfg.maxDistance));
+        Vec3 eye=mc.player.getEyePosition(delta);
+        Vec3 look=mc.player.getViewVector(delta);
+        int curTick=mc.player.tickCount;
+        int pickFlags=(cfg.players?1:0)|(cfg.mobs?2:0);
+        if(curTick==targetEspPickTick&&targetEspPickLevel==mc.level&&pickFlags==targetEspPickFlags
+            &&Math.abs(reach-targetEspPickReach)<1e-3
+            &&Math.abs(eye.x-targetEspPickEyeX)<0.03&&Math.abs(eye.y-targetEspPickEyeY)<0.03&&Math.abs(eye.z-targetEspPickEyeZ)<0.03
+            &&Math.abs(look.x-targetEspPickLookX)<0.008&&Math.abs(look.y-targetEspPickLookY)<0.008&&Math.abs(look.z-targetEspPickLookZ)<0.008){
+            LivingEntity cached=targetEspPickCached;
+            if(cached==null)return null;
+            if(isEligibleTargetEsp(mc,cached,cfg)){
+                Vec3 pos=cached.getPosition(delta);
+                if(pos.distanceToSqr(camPos)<=maxDistSq&&hasTargetEspLineOfSight(mc,camPos,cached,pos)){
+                    return cached;
+                }
+            }
+        }
+        Vec3 end=eye.add(look.x*reach,look.y*reach,look.z*reach);
+        BlockHitResult blockHit=mc.level.clip(new ClipContext(eye,end,ClipContext.Block.VISUAL,ClipContext.Fluid.NONE,mc.player));
+        if(blockHit!=null&&blockHit.getType()!=HitResult.Type.MISS){
+            end=blockHit.getLocation();
+        }
+        double rayDistSq=eye.distanceToSqr(end);
+        LivingEntity found=null;
+        if(rayDistSq>=0.04){
+            EntityHitResult hit=ProjectileUtil.getEntityHitResult(
+                mc.player,eye,end,new AABB(eye,end).inflate(0.35),
+                e->e instanceof LivingEntity&&isEligibleTargetEsp(mc,(LivingEntity)e,cfg),
+                rayDistSq);
+            if(hit!=null&&hit.getEntity() instanceof LivingEntity){
+                LivingEntity living=(LivingEntity)hit.getEntity();
+                Vec3 pos=living.getPosition(delta);
+                if(pos.distanceToSqr(camPos)<=maxDistSq&&hasTargetEspLineOfSight(mc,camPos,living,pos)){
+                    found=living;
+                }
+            }
+        }
+        targetEspPickTick=curTick;
+        targetEspPickLevel=mc.level;
+        targetEspPickEyeX=eye.x;targetEspPickEyeY=eye.y;targetEspPickEyeZ=eye.z;
+        targetEspPickLookX=look.x;targetEspPickLookY=look.y;targetEspPickLookZ=look.z;
+        targetEspPickReach=reach;
+        targetEspPickFlags=pickFlags;
+        targetEspPickCached=found;
+        return found;
+    }
+    static LivingEntity resolveTargetEspEntity(Minecraft mc,Settings.TargetEsp cfg,double camX,double camY,double camZ,float delta){
+        if(mc==null||mc.player==null||mc.level==null||cfg==null||!cfg.enabled)return null;
+        Vec3 camPos=new Vec3(camX,camY,camZ);
+        double maxDistSq=(double)cfg.maxDistance*(double)cfg.maxDistance;
+        String trigger=cfg.trigger==null?"both":cfg.trigger;
+        boolean allowAttack=!"crosshair".equals(trigger);
+        boolean allowCrosshair=!"attack".equals(trigger);
+        if(allowAttack&&targetEspAttacked!=null){
+            LivingEntity e=targetEspAttacked;
+            boolean expired=targetEspWorld!=mc.level||e.isRemoved()||!e.isAlive()
+                ||(System.nanoTime()-targetEspAttackNanos)*1e-9>cfg.holdSeconds;
+            if(expired){
+                targetEspAttacked=null;
+                targetEspAttackNanos=0L;
+                targetEspWorld=null;
+            }else if(isEligibleTargetEsp(mc,e,cfg)){
+                Vec3 pos=e.getPosition(delta);
+                if(pos.distanceToSqr(camPos)<=maxDistSq&&hasTargetEspLineOfSight(mc,camPos,e,pos)){
+                    return e;
+                }
+            }
+        }
+        if(allowCrosshair){
+            return pickCrosshairTargetEsp(mc,cfg,camPos,maxDistSq,delta);
+        }
+        return null;
     }
     public static boolean hasFullArmor(Player playerEntity){
         if(playerEntity==null)return false;
@@ -426,13 +569,13 @@ public final class WorldFeatureBridge {
     public static List<PlayerHealthView> playerHealths(float delta){
         Minecraft mc=Minecraft.getInstance();ClientRuntime runtime=ClientRuntime.get();
         if(runtime==null||mc.player==null||mc.level==null)return Collections.emptyList();
-        Settings.PlayerHealth cfg=runtime.settings().playerHealth;
-        if(FeaturePolicy.isBlocked("playerHealth")||cfg==null||!cfg.enabled)return Collections.emptyList();
+        Settings.Nametags cfg=runtime.settings().nametags;
+        if(FeaturePolicy.isBlocked("nametags")||FeaturePolicy.isBlocked("nametags.health")||cfg==null||!cfg.enabled||!cfg.showHealth)return Collections.emptyList();
         @@CAMERA_POS_SETUP@@
         double maxDistSq=(double)cfg.maxDistance*(double)cfg.maxDistance;
         long nowMs=System.nanoTime()/1000000L;
         List<PlayerHealthView> list=new ArrayList<PlayerHealthView>();
-        boolean allowInvis=!FeaturePolicy.isBlocked("playerHealth.invisibles")&&cfg.showInvisible;
+        boolean allowInvis=!FeaturePolicy.isBlocked("nametags.invisibles")&&cfg.showInvisible;
         for(Player p:mc.level.players()){
             if(p==null||p==mc.player||!p.isAlive()||p.isSpectator())continue;
             boolean invis=p.isInvisible();
@@ -449,6 +592,17 @@ public final class WorldFeatureBridge {
         return list;
     }
     public static void onEntityEvent(Entity entity,byte eventId){
+        if(entity instanceof LivingEntity){
+            ReplayBridge.onCombatEvent(eventId,(LivingEntity)entity);
+            ClientRuntime rt=ClientRuntime.get();
+            if(rt!=null&&!FeaturePolicy.isBlocked("targetEsp")&&rt.settings().targetEsp!=null&&rt.settings().targetEsp.enabled){
+                if(eventId==35){
+                    CustomModelBridge.onTargetEspTotemPop(entity.getId(),rt.settings().targetEsp);
+                }else if(eventId==3){
+                    CustomModelBridge.onTargetEspDeath(entity.getId(),rt.settings().targetEsp);
+                }
+            }
+        }
         if(!(entity instanceof Player))return;
         UUID uuid=entity.getUUID();
         if(eventId==35){
@@ -457,7 +611,7 @@ public final class WorldFeatureBridge {
             totemLastPopMs.put(uuid,System.nanoTime()/1000000L);
         }else if(eventId==3){
             ClientRuntime runtime=ClientRuntime.get();
-            if(runtime==null||runtime.settings().totemCounter==null||runtime.settings().totemCounter.resetOnDeath){
+            if(runtime==null||runtime.settings().nametags==null||runtime.settings().nametags.totemResetOnDeath){
                 totemPops.remove(uuid);
                 totemLastPopMs.remove(uuid);
             }
@@ -466,21 +620,21 @@ public final class WorldFeatureBridge {
     public static List<TotemCounterView> totemCounters(float delta){
         Minecraft mc=Minecraft.getInstance();ClientRuntime runtime=ClientRuntime.get();
         if(runtime==null||mc.player==null||mc.level==null)return Collections.emptyList();
-        Settings.TotemCounter cfg=runtime.settings().totemCounter;
-        if(FeaturePolicy.isBlocked("totemCounter")||cfg==null||!cfg.enabled)return Collections.emptyList();
-        if(!cfg.showZero&&totemPops.isEmpty())return Collections.emptyList();
+        Settings.Nametags cfg=runtime.settings().nametags;
+        if(FeaturePolicy.isBlocked("nametags")||FeaturePolicy.isBlocked("nametags.totems")||cfg==null||!cfg.enabled||!cfg.showTotems)return Collections.emptyList();
+        if(!cfg.totemShowZero&&totemPops.isEmpty())return Collections.emptyList();
         @@CAMERA_POS_SETUP@@
         double maxDistSq=(double)cfg.maxDistance*(double)cfg.maxDistance;
         long nowMs=System.nanoTime()/1000000L;
         List<TotemCounterView> list=new ArrayList<TotemCounterView>();
-        boolean allowInvis=!FeaturePolicy.isBlocked("totemCounter.invisibles")&&cfg.showInvisible;
+        boolean allowInvis=!FeaturePolicy.isBlocked("nametags.invisibles")&&cfg.showInvisible;
         for(Player p:mc.level.players()){
             if(p==null||p==mc.player||!p.isAlive()||p.isSpectator())continue;
             boolean invis=p.isInvisible();
             if(invis&&!allowInvis)continue;
             Integer count=totemPops.get(p.getUUID());
             int pops=count==null?0:count.intValue();
-            if(pops<=0&&!cfg.showZero)continue;
+            if(pops<=0&&!cfg.totemShowZero)continue;
             if(distanceSquared(p,mc.player)>maxDistSq)continue;
             Vec3 pos=p.getPosition(delta);
             if(!hasPlayerLineOfSight(mc,camPos,p,pos))continue;
@@ -493,16 +647,16 @@ public final class WorldFeatureBridge {
     public static List<PlayerPingView> playerPings(float delta){
         Minecraft mc=Minecraft.getInstance();ClientRuntime runtime=ClientRuntime.get();
         if(runtime==null||mc.player==null||mc.level==null||mc.getConnection()==null)return Collections.emptyList();
-        Settings.PlayerPing cfg=runtime.settings().playerPing;
+        Settings.Nametags cfg=runtime.settings().nametags;
         if(!dev.nightclient.runtime.TabPingLogic.isWorldActive(cfg))return Collections.emptyList();
         @@CAMERA_POS_SETUP@@
         double maxDistSq=(double)cfg.maxDistance*(double)cfg.maxDistance;
         List<PlayerPingView> list=new ArrayList<PlayerPingView>();
-        boolean allowInvis=!FeaturePolicy.isBlocked("playerPing.invisibles")&&cfg.showInvisible;
+        boolean allowInvis=!FeaturePolicy.isBlocked("nametags.invisibles")&&cfg.showInvisible;
         for(Player p:mc.level.players()){
             if(p==null||!p.isAlive()||p.isSpectator())continue;
             boolean self=p==mc.player;
-            if(self&&(!cfg.showSelf||mc.options.getCameraType().isFirstPerson()))continue;
+            if(self&&(!cfg.pingShowSelf||mc.options.getCameraType().isFirstPerson()))continue;
             boolean invis=p.isInvisible();
             if(invis&&!self&&!allowInvis)continue;
             if(!self&&distanceSquared(p,mc.player)>maxDistSq)continue;
@@ -516,12 +670,12 @@ public final class WorldFeatureBridge {
     }
     public static boolean isTabPingActive(){
         ClientRuntime runtime=ClientRuntime.get();
-        return runtime!=null&&dev.nightclient.runtime.TabPingLogic.isTabActive(runtime.settings().playerPing);
+        return runtime!=null&&dev.nightclient.runtime.TabPingLogic.isTabActive(runtime.settings().nametags);
     }
     public static int tabPingReserveWidth(int original){
         ClientRuntime runtime=ClientRuntime.get();
         if(runtime==null)return original;
-        Settings.PlayerPing cfg=runtime.settings().playerPing;
+        Settings.Nametags cfg=runtime.settings().nametags;
         if(!dev.nightclient.runtime.TabPingLogic.isTabActive(cfg))return original;
         Minecraft mc=Minecraft.getInstance();
         if(mc.font==null||mc.getConnection()==null)return original;
@@ -542,35 +696,39 @@ public final class WorldFeatureBridge {
         if(graphics==null||info==null)return false;
         ClientRuntime runtime=ClientRuntime.get();
         if(runtime==null)return false;
-        Settings.PlayerPing cfg=runtime.settings().playerPing;
+        Settings.Nametags cfg=runtime.settings().nametags;
         if(!dev.nightclient.runtime.TabPingLogic.isTabActive(cfg))return false;
         int ping=info.getLatency();
         if(ping<0)return false;
         Minecraft mc=Minecraft.getInstance();
         if(mc.font==null)return false;
         String label=dev.nightclient.runtime.TabPingLogic.formatLabel(ping);
-        int color=dev.nightclient.runtime.TabPingLogic.colorFor(ping,cfg.colored);
+        int color=dev.nightclient.runtime.TabPingLogic.colorFor(ping,cfg.pingColored);
         int textW=mc.font.width(label);
-        int drawX=dev.nightclient.runtime.TabPingLogic.computeTextX(x,slotWidth,textW,cfg.tabKeepBars);
+        int drawX=dev.nightclient.runtime.TabPingLogic.computeTextX(x,slotWidth,textW,cfg.pingTabKeepBars);
         @@TAB_PING_DRAW_TEXT@@
-        return !cfg.tabKeepBars;
+        return !cfg.pingTabKeepBars;
     }
     public static TargetView localPlayer(float delta){
         Minecraft mc=Minecraft.getInstance();if(mc.player==null)return null;
         String skin=@@LOCAL_PLAYER_SKIN@@;
         return new TargetView(mc.player.getId(),mc.player.getUUID().toString(),FeatureBridge.ownNickname(),mc.player.getHealth(),mc.player.getMaxHealth(),mc.player.getAbsorptionAmount(),0,true,skin,Collections.<InventorySlot>emptyList());
     }
+    private static final EquipmentSlot[] TARGET_SLOTS={EquipmentSlot.MAINHAND,EquipmentSlot.OFFHAND,EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET};
     public static TargetView target(float delta){
         Minecraft mc=Minecraft.getInstance();ClientRuntime runtime=ClientRuntime.get();
         boolean zako=runtime!=null&&"zakohp".equals(runtime.settings().target.style);
         if(FeaturePolicy.isBlocked("target")||runtime==null||!runtime.settings().target.enabled||mc.player==null||world!=mc.level||attacked==null||(!(zako&&attacked instanceof Player)&&(@@ENTITY_REMOVED@@||!attacked.isAlive()))||(System.nanoTime()-attackNanos)*1e-9>(zako?10:runtime.settings().target.displaySeconds)){attacked=null;return null;}
-        List<InventorySlot> gear=new ArrayList<InventorySlot>();
-        EquipmentSlot[] slots={EquipmentSlot.MAINHAND,EquipmentSlot.OFFHAND,EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET};
-        for(int i=0;i<slots.length;i++){ItemStack stack=attacked.getItemBySlot(slots[i]);gear.add(new InventorySlot(200+i,itemId(stack),stack.getHoverName().getString(),stack.getCount(),stack.getDamageValue(),stack.getMaxDamage(),stack.isEnchanted()));}
+        if(zako&&(runtime.settings().skin==null||!runtime.settings().skin.enabled)){
+            return new TargetView(attacked.getId(),"","",attacked.getHealth(),attacked.getMaxHealth(),attacked.getAbsorptionAmount(),0f,attacked instanceof Player,"",Collections.<InventorySlot>emptyList());
+        }
+        List<InventorySlot> gear=new ArrayList<InventorySlot>(TARGET_SLOTS.length);
+        for(int i=0;i<TARGET_SLOTS.length;i++){ItemStack stack=attacked.getItemBySlot(TARGET_SLOTS[i]);gear.add(new InventorySlot(200+i,itemId(stack),stack.getHoverName().getString(),stack.getCount(),stack.getDamageValue(),stack.getMaxDamage(),stack.isEnchanted()));}
         String skin=attacked instanceof net.minecraft.client.player.AbstractClientPlayer?@@TARGET_SKIN@@:"";
         String targetName=formattedText(attacked.getDisplayName());
         if(targetName.isEmpty())targetName=attacked.getDisplayName().getString();
-        return new TargetView(attacked.getId(),attacked.getUUID().toString(),targetName,attacked.getHealth(),attacked.getMaxHealth(),attacked.getAbsorptionAmount(),(float)Math.sqrt(distanceSquared(attacked,mc.player)),attacked instanceof Player,skin,gear);
+        float distance=Math.round((float)Math.sqrt(distanceSquared(attacked,mc.player))*10f)/10f;
+        return new TargetView(attacked.getId(),attacked.getUUID().toString(),targetName,attacked.getHealth(),attacked.getMaxHealth(),attacked.getAbsorptionAmount(),distance,attacked instanceof Player,skin,gear);
     }
     public static String fixCommand(String command,Runnable replayAction){
         if(!replayingPendingLeave)clearChatDraft();
@@ -581,21 +739,66 @@ public final class WorldFeatureBridge {
             runtime.recordOutgoingChat(command);
         }
         if(runtime==null||command==null||!(command.startsWith("/")||command.startsWith(".")))return command;
-        boolean wasTape=runtime.settings().tapeMouse!=null&&runtime.settings().tapeMouse.enabled;
+        Settings.TapeMouse tapeCfg=runtime.settings().tapeMouse;
+        boolean wasTape=tapeCfg!=null&&tapeCfg.enabled;
+        String prevTapeAct=wasTape?tapeCfg.action:null;
+        String prevTapeCustom=wasTape?tapeCfg.customKey:null;
+        int prevTapeDelay=wasTape?tapeCfg.delayTicks:0;
         String result=runtime.fixCommand(command);
-        if(wasTape&&(runtime.settings().tapeMouse==null||!runtime.settings().tapeMouse.enabled)){
+        if(result!=null&&!result.isEmpty()&&!result.equals(command)){
+            runtime.recordOutgoingChat(result);
+        }
+        Settings.TapeMouse afterTape=runtime.settings().tapeMouse;
+        if(wasTape&&(afterTape==null||!afterTape.enabled
+            ||!java.util.Objects.equals(prevTapeAct,afterTape.action)
+            ||!java.util.Objects.equals(prevTapeCustom,afterTape.customKey)
+            ||(prevTapeDelay<=0)!=(afterTape.delayTicks<=0))){
             releaseTapeMouseKeys(Minecraft.getInstance());
         }
         return result;
+    }
+    private static boolean isSensitiveHistoryCommand(String trimmed,Settings.Protect protect){
+        if(trimmed==null||trimmed.isEmpty()||trimmed.charAt(0)!='/')return false;
+        if(matchesSensitiveHistoryCommand(trimmed,protect))return true;
+        String normalized=dev.nightclient.config.CommandLayoutFix.fix(trimmed);
+        return normalized!=null&&!normalized.equals(trimmed)&&matchesSensitiveHistoryCommand(normalized,protect);
+    }
+    private static boolean matchesSensitiveHistoryCommand(String trimmed,Settings.Protect protect){
+        int end=1;
+        while(end<trimmed.length()&&!Character.isWhitespace(trimmed.charAt(end)))end++;
+        if(end<=1)return false;
+        String head=trimmed.substring(1,end);
+        int colon=head.lastIndexOf(':');
+        String name=colon>=0?head.substring(colon+1):head;
+        if(name.isEmpty())return false;
+        String lower=name.toLowerCase(Locale.ROOT);
+        if("login".equals(lower)||"l".equals(lower)||"reg".equals(lower)||"register".equals(lower)
+            ||"changepass".equals(lower)||"changepassword".equals(lower)||"cp".equals(lower)
+            ||"auth".equals(lower)||"2fa".equals(lower)||"pin".equals(lower)){
+            return true;
+        }
+        if(protect!=null&&protect.aliases!=null){
+            for(String alias:protect.aliases){
+                if(alias==null||alias.isEmpty())continue;
+                String a=alias.trim();
+                if(a.startsWith("/"))a=a.substring(1);
+                if(a.isEmpty())continue;
+                int aColon=a.lastIndexOf(':');
+                String aName=aColon>=0?a.substring(aColon+1):a;
+                if(head.equalsIgnoreCase(a)||name.equalsIgnoreCase(a)||(!aName.isEmpty()&&name.equalsIgnoreCase(aName)))return true;
+            }
+        }
+        String masked=dev.nightclient.config.DisplayProtection.maskPasswordInput(trimmed,protect);
+        return masked!=null&&!masked.equals(trimmed);
     }
     public static void addRecentChat(String text){
         if(text==null)return;
         String trimmed=text.trim();
         if(trimmed.isEmpty())return;
-        if(SENSITIVE_HISTORY_CMD.matcher(trimmed).matches()){
-            ClientRuntime runtime=ClientRuntime.get();
-            if(runtime!=null&&!FeaturePolicy.isBlocked("protect")&&runtime.settings().protect!=null&&runtime.settings().protect.enabled&&runtime.settings().protect.maskPasswords)return;
-        }
+        ClientRuntime runtime=ClientRuntime.get();
+        if(runtime!=null&&!FeaturePolicy.isBlocked("protect")&&runtime.settings().protect!=null
+            &&runtime.settings().protect.enabled&&runtime.settings().protect.maskPasswords
+            &&isSensitiveHistoryCommand(trimmed,runtime.settings().protect))return;
         Minecraft mc=Minecraft.getInstance();
         if(mc==null||mc.gui==null)return;
         try{@@CHAT_COMPONENT@@.addRecentChat(trimmed);}catch(Throwable ignored){}
@@ -603,7 +806,7 @@ public final class WorldFeatureBridge {
     public static void onTabHeader(net.minecraft.network.chat.Component header){
         if(header==null){lastTabHeader="";return;}
         String raw=header.getString();
-        lastTabHeader=raw==null?"":MC_COLOR_PATTERN.matcher(raw).replaceAll("").trim();
+        lastTabHeader=dev.nightclient.api.FormattedText.stripFormatting(raw).trim();
     }
     public static boolean isInLobby(){
         String header=lastTabHeader;
@@ -765,6 +968,47 @@ public final class WorldFeatureBridge {
     }
     private static double distanceSquared(Entity a,Entity b){double dx=a.getX()-b.getX(),dy=a.getY()-b.getY(),dz=a.getZ()-b.getZ();return dx*dx+dy*dy+dz*dz;}
     private static int boxFill(Entity entity,Policy p){return p.hitboxFill&&entity instanceof LivingEntity&&((LivingEntity)entity).hurtTime>0?p.hurtColor:0;}
+    static boolean isBoxVisible(dev.nightclient.renderer.WorldRibbon.View view,AABB box,Vec3 eye,Vec3 end,float width){
+        double minX=box.minX,minY=box.minY,minZ=box.minZ;
+        double maxX=box.maxX,maxY=box.maxY,maxZ=box.maxZ;
+        if(eye!=null&&end!=null){
+            if(eye.x<minX)minX=eye.x;else if(eye.x>maxX)maxX=eye.x;
+            if(eye.y<minY)minY=eye.y;else if(eye.y>maxY)maxY=eye.y;
+            if(eye.z<minZ)minZ=eye.z;else if(eye.z>maxZ)maxZ=eye.z;
+            if(end.x<minX)minX=end.x;else if(end.x>maxX)maxX=end.x;
+            if(end.y<minY)minY=end.y;else if(end.y>maxY)maxY=end.y;
+            if(end.z<minZ)minZ=end.z;else if(end.z>maxZ)maxZ=end.z;
+        }
+        double cx=(minX+maxX)*0.5,cy=(minY+maxY)*0.5,cz=(minZ+maxZ)*0.5;
+        double hx=(maxX-minX)*0.5,hy=(maxY-minY)*0.5,hz=(maxZ-minZ)*0.5;
+        double radius=Math.sqrt(hx*hx+hy*hy+hz*hz);
+        double[] proj=BOX_PROJ_SCRATCH;
+        view.project(cx,cy,cz,proj);
+        double fwd=proj[2];
+        if(fwd+radius<=0.06)return false;
+        Minecraft mc=Minecraft.getInstance();
+        if(mc==null||mc.getWindow()==null)return true;
+        int sw=mc.getWindow().getWidth(),sh=mc.getWindow().getHeight();
+        if(sw<=0||sh<=0)return true;
+        double margin=Math.max(24.0,width*2.0+16.0);
+        if(fwd>0.06&&proj[0]>=-margin&&proj[0]<=sw+margin&&proj[1]>=-margin&&proj[1]<=sh+margin)return true;
+        if(fwd-radius<=0.06)return true;
+        boolean allLeft=true,allRight=true,allTop=true,allBottom=true;
+        for(int c=0;c<8;c++){
+            double px=(c&1)==0?minX:maxX;
+            double py=(c&2)==0?minY:maxY;
+            double pz=(c&4)==0?minZ:maxZ;
+            view.project(px,py,pz,proj);
+            if(proj[2]<=0.06)return true;
+            double sx=proj[0],sy=proj[1];
+            if(sx>=-margin)allLeft=false;
+            if(sx<=sw+margin)allRight=false;
+            if(sy>=-margin)allTop=false;
+            if(sy<=sh+margin)allBottom=false;
+            if(!allLeft&&!allRight&&!allTop&&!allBottom)return true;
+        }
+        return !(allLeft||allRight||allTop||allBottom);
+    }
     static void drawBox(dev.nightclient.renderer.WorldRibbon.Quads out,dev.nightclient.renderer.WorldRibbon.View view,AABB b,boolean stroke,int color,int fill,float width){
         double minX=b.minX,minY=b.minY,minZ=b.minZ,maxX=b.maxX,maxY=b.maxY,maxZ=b.maxZ;
         if(view!=null){
@@ -884,7 +1128,7 @@ public final class WorldFeatureBridge {
             Object linesObj=sb.get("lines");
             if(!(linesObj instanceof List))return "";
             List<?> lines=(List<?>)linesObj;
-            String hashCandidate="";
+            List<String> rawLines=new ArrayList<String>(lines.size());
             for(int i=0;i<lines.size();i++){
                 Object entry=lines.get(i);
                 String raw=null;
@@ -894,25 +1138,9 @@ public final class WorldFeatureBridge {
                 }else if(entry instanceof String){
                     raw=(String)entry;
                 }
-                if(raw==null||raw.isEmpty())continue;
-                String clean=REALM_LEAD_PATTERN.matcher(stripMcColors(raw)).replaceFirst("").trim();
-                if(clean.length()<2||clean.length()>40)continue;
-                String lower=clean.toLowerCase(Locale.ROOT);
-                if(lower.contains(".ru")||lower.contains(".net")||lower.contains(".com")||lower.contains(".gg")||lower.contains("http"))continue;
-                for(String prefix:new String[]{"режим:","анархия:","сервер:","лобби:","мир:","mode:","realm:","server:","lobby:"}){
-                    int idx=lower.indexOf(prefix);
-                    if(idx>=0){
-                        String val=clean.substring(idx+prefix.length()).trim();
-                        if(val.length()>=2&&val.length()<=28)return val;
-                    }
-                }
-                if(hashCandidate.isEmpty()&&clean.indexOf('#')>=0&&REALM_HASH_PATTERN.matcher(clean).matches()
-                    &&!lower.contains("онлайн")&&!lower.contains("online")&&!lower.contains("пинг")&&!lower.contains("ping")
-                    &&!lower.contains("монет")&&!lower.contains("баланс")&&!lower.contains("$")&&!lower.contains("%")){
-                    hashCandidate=clean.length()>28?clean.substring(0,28).trim():clean;
-                }
+                if(raw!=null&&!raw.isEmpty())rawLines.add(raw);
             }
-            return hashCandidate;
+            return dev.nightclient.renderer.map.WorldIdentityEngine.extractRealmLabel(rawLines);
         }catch(Throwable ignored){
             return "";
         }
@@ -1014,10 +1242,7 @@ public final class WorldFeatureBridge {
             ||normalized.contains(key.toLowerCase(Locale.ROOT)+"={type:"+marker+"}");
     }
     private static String stripMcColors(String text){
-        if(text==null||text.isEmpty())return "";
-        String s=text.indexOf('\u00a7')>=0?MC_COLOR_PATTERN.matcher(text).replaceAll(""):text;
-        if(s.indexOf('&')>=0)s=AMP_COLOR_PATTERN.matcher(s).replaceAll("");
-        return s.trim();
+        return dev.nightclient.api.FormattedText.stripFormattingAndAmpersand(text).trim();
     }
     private static String itemStackIconId(ItemStack stack){
         if(stack==null||stack.isEmpty())return "";
@@ -1278,7 +1503,10 @@ public final class WorldFeatureBridge {
                 if(ticksToPlayer>0&&ticksToPlayer<=8&&toPlayer.subtract(velocity.scale(ticksToPlayer)).lengthSqr()<=2.25)return true;
             }else if(e instanceof net.minecraft.world.entity.item.PrimedTnt&&distanceSquared(e,mc.player)<=56.25){
                 net.minecraft.world.entity.item.PrimedTnt tnt=(net.minecraft.world.entity.item.PrimedTnt)e;
-                if(@@TNT_FUSE_GET@@<=30&&tnt.getOwner() instanceof Player&&isRealPlayer(mc,(Player)tnt.getOwner()))return true;
+                if(@@TNT_FUSE_GET@@<=30){
+                    Entity owner=tnt.getOwner();
+                    if(owner==null||(owner instanceof Player&&isRealPlayer(mc,(Player)owner)))return true;
+                }
             }
         }
         return false;
@@ -1482,13 +1710,14 @@ public final class WorldFeatureBridge {
             }
             return true;
         }
-        if(!replayingPendingLeave&&cfg.isExtended()&&cfg.dangerGuard&&hasNearbyLeaveThreat(mc,cfg)){
+        if(!replayingPendingLeave&&cfg.isExtended()&&cfg.dangerGuard&&(pendingLeaveGuard.isActive()||hasNearbyLeaveThreat(mc,cfg))){
             if(!pendingLeaveGuard.isActive()){
                 pendingDisconnectScreen=@@SCREEN@@;
                 pendingLeaveGuard.begin("disconnect",replayAction,System.nanoTime(),localPingMs(mc),captureLeaveSnapshot(mc,cfg,false));
             }
             return true;
         }
+        if(!replayingPendingLeave&&pendingLeaveGuard.isActive()&&(!cfg.isExtended()||!cfg.dangerGuard))cancelPendingSafeLeave();
         return false;
     }
     private static Settings.SafeCtLeave safeCtSettings(Minecraft mc,ClientRuntime runtime){
@@ -1527,12 +1756,13 @@ public final class WorldFeatureBridge {
             notifyCtBlocked("window",status.remainingSeconds);
             return true;
         }
-        if(!replayingPendingLeave&&cfg.dangerGuard&&hasNearbyLeaveThreat(mc,cfg)){
+        if(!replayingPendingLeave&&cfg.dangerGuard&&(pendingLeaveGuard.isActive()||hasNearbyLeaveThreat(mc,cfg))){
             if(!pendingLeaveGuard.isActive()){
                 pendingLeaveGuard.begin("window",mc::stop,System.nanoTime(),localPingMs(mc),captureLeaveSnapshot(mc,cfg,false));
             }
             return true;
         }
+        if(!replayingPendingLeave&&pendingLeaveGuard.isActive()&&!cfg.dangerGuard)cancelPendingSafeLeave();
         return false;
     }
     private static boolean shouldBlockCommand(String command,Runnable replayAction){
@@ -1549,17 +1779,18 @@ public final class WorldFeatureBridge {
         if(!leaveCommand&&!(CombatTagDetector.isHolyWorldTransferCommand(input)&&isHolyWorldServer()))return false;
         if(isShiftBypassHeld(cfg)){cancelPendingSafeLeave();return false;}
         CombatTagDetector.CombatStatus status=combatStatus();
-        if(status.active||(!extended&&cfg.blockCommandsOutsideCombat)){
+        if(status.active||cfg.blockCommandsOutsideCombat){
             cancelPendingSafeLeave();
             showBlockedLeaveCommand(runtime,input,status,extended);
             return true;
         }
-        if(extended&&!replayingPendingLeave&&cfg.dangerGuard&&hasNearbyLeaveThreat(mc,cfg)){
+        if(extended&&!replayingPendingLeave&&cfg.dangerGuard&&(pendingLeaveGuard.isActive()||hasNearbyLeaveThreat(mc,cfg))){
             if(!pendingLeaveGuard.isActive()){
                 pendingLeaveGuard.begin("command",replayAction,System.nanoTime(),localPingMs(mc),captureLeaveSnapshot(mc,cfg,false));
             }
             return true;
         }
+        if(!replayingPendingLeave&&pendingLeaveGuard.isActive()&&(!extended||!cfg.dangerGuard))cancelPendingSafeLeave();
         return false;
     }
     private static void showBlockedLeaveCommand(ClientRuntime runtime,String command,CombatTagDetector.CombatStatus status,boolean extended){
@@ -1663,10 +1894,9 @@ public final class WorldFeatureBridge {
         if(stack.getItem()!=net.minecraft.world.item.Items.SPAWNER)return;
         ClientRuntime runtime=ClientRuntime.get();
         if(runtime==null)return;
-        Settings.Tooltips tt=runtime.settings().tooltips;
         Settings.HwHelper hw=runtime.settings().hwhelper;
-        boolean hwTooltipsActive=tt!=null&&tt.hwTooltips&&((!FeaturePolicy.isBlocked("tooltips")&&tt.enabled)||(!FeaturePolicy.isBlocked("hwhelper")&&hw!=null&&hw.enabled));
-        if(!hwTooltipsActive||!tt.hwSpawnerHighlight)return;
+        boolean hwTooltipsActive=!FeaturePolicy.isBlocked("hwhelper")&&!FeaturePolicy.isBlocked("hwhelper.tooltips")&&hw!=null&&hw.enabled&&hw.tooltips!=null&&hw.tooltips.enabled;
+        if(!hwTooltipsActive||!hw.tooltips.spawnerHighlight)return;
         net.minecraft.nbt.CompoundTag spTag=extractGoldenSpawnerTag(stack);
         if(spTag==null)return;
         String swordJson=readBukkitKey(spTag,"gs_sword_item");
@@ -1867,35 +2097,43 @@ public final class WorldFeatureBridge {
     }
     public static void formatTooltipLines(ItemStack stack,List<net.minecraft.network.chat.Component> lines){
         if(lines==null||lines.isEmpty())return;
+        Minecraft mc=Minecraft.getInstance();
+        if(mc==null||!mc.isSameThread())return;
         ClientRuntime runtime=ClientRuntime.get();
         if(runtime==null)return;
-        try{formatTooltipLinesMutable(stack,lines,runtime);}catch(UnsupportedOperationException ignored){}
+        try{formatTooltipLinesMutable(mc,stack,lines,runtime);}catch(UnsupportedOperationException ignored){}
     }
-    private static void formatTooltipLinesMutable(ItemStack stack,List<net.minecraft.network.chat.Component> lines,ClientRuntime runtime){
-        Minecraft mc=Minecraft.getInstance();
-        boolean inContainer=@@SCREEN@@ instanceof AbstractContainerScreen;
-        String screenTitle=inContainer?((AbstractContainerScreen<?>)@@SCREEN@@).getTitle().getString():null;
-        if(inContainer&&!FeaturePolicy.isBlocked("hwhelper.aucprice")&&runtime.hwhelper()!=null){
-            if(screenTitle==null||(!screenTitle.contains("Покупка")&&!screenTitle.contains("Биржа"))){
-                for(int i=0;i<lines.size();i++){
-                    net.minecraft.network.chat.Component line=lines.get(i);
-                    if(line==null)continue;
-                    String raw=line.getString();
-                    String formatted=runtime.hwhelper().formatTooltipPrice(raw);
-                    if(formatted!=null&&!formatted.equals(raw)){
-                        lines.set(i,line.copy().append(net.minecraft.network.chat.Component.nullToEmpty(formatted.substring(raw.length()))));
-                    }
-                }
+    private static void applyHwTooltipPrices(List<net.minecraft.network.chat.Component> lines,int limit,ClientRuntime runtime,boolean inContainer,String screenTitle){
+        if(!inContainer||FeaturePolicy.isBlocked("hwhelper.aucprice")||runtime.hwhelper()==null)return;
+        if(screenTitle!=null&&(screenTitle.contains("Покупка")||screenTitle.contains("Биржа")))return;
+        int n=Math.min(limit,lines.size());
+        for(int i=0;i<n;i++){
+            net.minecraft.network.chat.Component line=lines.get(i);
+            if(line==null)continue;
+            String raw=line.getString();
+            String formatted=runtime.hwhelper().formatTooltipPrice(raw);
+            if(formatted!=null&&!formatted.equals(raw)){
+                lines.set(i,line.copy().append(net.minecraft.network.chat.Component.nullToEmpty(formatted.substring(raw.length()))));
             }
         }
+    }
+    private static void formatTooltipLinesMutable(Minecraft mc,ItemStack stack,List<net.minecraft.network.chat.Component> lines,ClientRuntime runtime){
+        net.minecraft.client.gui.screens.Screen screen=mc.gui!=null?@@SCREEN@@:null;
+        boolean inContainer=screen instanceof AbstractContainerScreen;
+        net.minecraft.network.chat.Component titleComp=inContainer?((AbstractContainerScreen<?>)screen).getTitle():null;
+        String screenTitle=titleComp!=null?titleComp.getString():null;
         Settings.Tooltips tt=runtime.settings().tooltips;
         Settings.HwHelper hwCfg=runtime.settings().hwhelper;
+        Settings.HwTooltips hwTt=hwCfg==null?null:hwCfg.tooltips;
         boolean tooltipsEnabled=!FeaturePolicy.isBlocked("tooltips")&&tt!=null&&tt.enabled;
-        boolean hwTooltipsActive=tt!=null&&tt.hwTooltips&&(tooltipsEnabled||(!FeaturePolicy.isBlocked("hwhelper")&&hwCfg!=null&&hwCfg.enabled));
-        if((!tooltipsEnabled&&!hwTooltipsActive)||stack==null||stack.isEmpty())return;
+        boolean hwTooltipsActive=!FeaturePolicy.isBlocked("hwhelper")&&!FeaturePolicy.isBlocked("hwhelper.tooltips")&&hwCfg!=null&&hwCfg.enabled&&hwTt!=null&&hwTt.enabled;
+        if((!tooltipsEnabled&&!hwTooltipsActive)||stack==null||stack.isEmpty()){
+            applyHwTooltipPrices(lines,lines.size(),runtime,inContainer,screenTitle);
+            return;
+        }
         String lang=dev.nightclient.i18n.I18n.language(runtime.settings().language);
         String id=itemId(stack);
-        if(hwTooltipsActive&&tt.hwKnockbackHighlight&&TooltipsLogic.isSwordId(id)){
+        if(hwTooltipsActive&&hwTt.knockbackHighlight&&TooltipsLogic.isSwordId(id)){
             String warnPrefix=dev.nightclient.i18n.I18n.text(lang,"tooltips.knockback.warn");
             for(int i=1;i<lines.size();i++){
                 net.minecraft.network.chat.Component line=lines.get(i);
@@ -1908,7 +2146,7 @@ public final class WorldFeatureBridge {
         boolean isContainer=TooltipsLogic.isShulkerId(id)||TooltipsLogic.isBundleId(id);
         int shulkerTotalItems=0;
         boolean hasContainerItems=false;
-        if(isContainer&&((tooltipsEnabled&&tt.shulkerPeek)||(hwTooltipsActive&&tt.hwAuctionPrice))){
+        if(isContainer&&((tooltipsEnabled&&tt.shulkerPeek)||(hwTooltipsActive&&hwTt.auctionPrice))){
             List<ItemStack> contents=new ArrayList<ItemStack>();
             boolean[] isBundle=new boolean[1];
             float[] fullness=new float[1];
@@ -1938,6 +2176,8 @@ public final class WorldFeatureBridge {
             rawLines.add(s);
             if(!hasExchangeMarker&&s.toLowerCase(Locale.ROOT).contains("за 1 коин"))hasExchangeMarker=true;
         }
+        int originalLineCount=lines.size();
+        applyHwTooltipPrices(lines,originalLineCount,runtime,inContainer,screenTitle);
         if(hwTooltipsActive){
             String meta=itemMetadata(stack);
             TooltipsLogic.HwItemInfo info=TooltipsLogic.classifyItem(id,stack.getHoverName().getString(),rawLines,meta);
@@ -1945,14 +2185,14 @@ public final class WorldFeatureBridge {
                 String radLine=dev.nightclient.i18n.I18n.format(lang,"tooltips.line.raid_radius",Collections.<String,Object>singletonMap("radius",Integer.valueOf(Math.round(info.raidRadius))));
                 lines.add(net.minecraft.network.chat.Component.nullToEmpty(radLine));
             }
-            if(tt.hwAuctionPrice&&inContainer){
+            if(hwTt.auctionPrice&&inContainer){
                 TooltipsLogic.AuctionPriceInfo priceInfo=TooltipsLogic.parseAuctionPrice(rawLines,stack.getCount(),shulkerTotalItems);
                 if(priceInfo!=null){
                     String priceLine=TooltipsLogic.formatAuctionPriceLine(priceInfo,lang);
                     if(!priceLine.isEmpty())lines.add(net.minecraft.network.chat.Component.nullToEmpty(priceLine));
                 }
             }
-            if(tt.hwCoinExchange&&inContainer&&runtime.hwhelper()!=null&&(hasExchangeMarker||(screenTitle!=null&&screenTitle.contains("Биржа")))){
+            if(hwTt.coinExchange&&inContainer&&runtime.hwhelper()!=null&&(hasExchangeMarker||(screenTitle!=null&&screenTitle.contains("Биржа")))){
                 TooltipsLogic.ExchangeOrderInfo exInfo=TooltipsLogic.parseExchangeOrder(rawLines,runtime.hwhelper().rate());
                 if(exInfo!=null){
                     if(exInfo.rateLineIndex>=0&&exInfo.rateLineIndex<lines.size()){
@@ -1965,7 +2205,7 @@ public final class WorldFeatureBridge {
                     if(!payoutLine.isEmpty())lines.add(net.minecraft.network.chat.Component.nullToEmpty(payoutLine));
                 }
             }
-            if(tt.hwGoldenSpawners&&stack.getItem()==net.minecraft.world.item.Items.SPAWNER){
+            if(hwTt.goldenSpawners&&stack.getItem()==net.minecraft.world.item.Items.SPAWNER){
                 net.minecraft.nbt.CompoundTag spTag=extractGoldenSpawnerTag(stack);
                 if(spTag!=null){
                     String mobType=readBukkitKey(spTag,"gs_mob_type");
@@ -1978,7 +2218,7 @@ public final class WorldFeatureBridge {
                     for(int si=0;si<spLines.size();si++)lines.add(net.minecraft.network.chat.Component.nullToEmpty(spLines.get(si)));
                 }
             }
-            if(tt.hwSpecialCompass&&stack.getItem()==net.minecraft.world.item.Items.COMPASS){
+            if(hwTt.specialCompass&&stack.getItem()==net.minecraft.world.item.Items.COMPASS){
                 net.minecraft.nbt.CompoundTag root=extractStackNbt(stack);
                 net.minecraft.nbt.CompoundTag pbv=extractBukkitValues(stack);
                 net.minecraft.nbt.CompoundTag radar=null;
@@ -2089,9 +2329,11 @@ public final class WorldFeatureBridge {
         String lang=runtime.settings().language;
         int accent=0;
         String badge="";
+        Settings.HwHelper hwCfg=runtime.settings().hwhelper;
+        boolean hwTtActive=!FeaturePolicy.isBlocked("hwhelper")&&!FeaturePolicy.isBlocked("hwhelper.tooltips")&&hwCfg!=null&&hwCfg.enabled&&hwCfg.tooltips!=null&&hwCfg.tooltips.enabled;
         boolean freshContainerHover=(@@SCREEN@@ instanceof AbstractContainerScreen)&&(System.nanoTime()-hoveredTooltipNanos)<120_000_000L;
-        if(hw&&tt.hwTooltips&&freshContainerHover&&hoveredHwInfo!=null&&hoveredHwInfo!=TooltipsLogic.HwItemInfo.NONE){
-            if(tt.hwRarityBorder&&hoveredHwInfo.hasAccent())accent=hoveredHwInfo.accentColor;
+        if(hw&&hwTtActive&&freshContainerHover&&hoveredHwInfo!=null&&hoveredHwInfo!=TooltipsLogic.HwItemInfo.NONE){
+            if(hwCfg.tooltips.rarityBorder&&hoveredHwInfo.hasAccent())accent=hoveredHwInfo.accentColor;
             if(tt.showItemHeader)badge=hoveredHwInfo.badge(lang);
         }
         @@FLUSH_GUI@@
@@ -2228,10 +2470,8 @@ public final class WorldFeatureBridge {
         if(!FeaturePolicy.isBlocked("betterChat")&&runtime!=null&&runtime.settings().betterChat!=null&&runtime.settings().betterChat.enabled&&runtime.settings().betterChat.keepHistory&&clearSentMsgHistory){
             return true;
         }
-        if(!clearSentMsgHistory){
-            chatDedup.clear();
-            chatSlideOffset=0f;chatBoxH=0f;chatBoxW=0f;chatBoxAlpha=0f;chatCardActive=false;chatLastOriginValid=false;
-        }
+        chatDedup.clear();
+        chatSlideOffset=0f;chatBoxH=0f;chatBoxW=0f;chatBoxAlpha=0f;chatCardActive=false;chatLastOriginValid=false;
         return false;
     }
     public static int betterChatHistoryLimit(int original){
@@ -2339,8 +2579,45 @@ public final class WorldFeatureBridge {
                     for(int i=0;i<limit;i++){
                         String existing=BetterChatLogic.normalizeMessage(extractMessageText(all.get(i)));
                         if(existing.equals(norm)){
+                            int prevScroll=access.nightclient$scrollPosition();
+                            List<?> prevTrimmed=access.nightclient$visibleLines();
+                            int prevTrimmedSize=prevTrimmed!=null?prevTrimmed.size():0;
+                            int removedBelow=-1;
+                            int fallbackBelow=0;
+                            if(prevScroll>0&&prevTrimmed!=null&&!prevTrimmed.isEmpty()){
+                                int pos=0,seen=0;
+                                while(pos<prevTrimmedSize&&seen<14){
+                                    int start=pos;
+                                    pos++;
+                                    while(pos<prevTrimmedSize&&!isLineEndOfEntry(prevTrimmed.get(pos)))pos++;
+                                    int below=Math.max(0,Math.min(pos,prevScroll)-start);
+                                    if(seen==i)fallbackBelow=below;
+                                    StringBuilder joined=new StringBuilder();
+                                    for(int k=pos-1;k>=start;k--){
+                                        String part=extractMessageText(prevTrimmed.get(k));
+                                        if(part!=null&&!part.isEmpty()){
+                                            if(joined.length()>0&&joined.charAt(joined.length()-1)!=' '&&part.charAt(0)!=' ')joined.append(' ');
+                                            joined.append(part);
+                                        }
+                                    }
+                                    if(BetterChatLogic.normalizeMessage(joined.toString()).equals(norm)){
+                                        removedBelow=below;
+                                        break;
+                                    }
+                                    seen++;
+                                }
+                            }
+                            if(removedBelow<0)removedBelow=fallbackBelow;
                             all.remove(i);
                             access.nightclient$rescaleChat();
+                            if(prevScroll>0&&chatObj instanceof net.minecraft.client.gui.components.ChatComponent){
+                                List<?> afterTrimmed=access.nightclient$visibleLines();
+                                int afterTrimmedSize=afterTrimmed!=null?afterTrimmed.size():0;
+                                if(afterTrimmedSize>=prevTrimmedSize)removedBelow=0;
+                                else removedBelow=Math.min(removedBelow,prevTrimmedSize-afterTrimmedSize);
+                                int restoreScroll=Math.max(1,prevScroll-removedBelow);
+                                ((net.minecraft.client.gui.components.ChatComponent)chatObj).scrollChat(restoreScroll);
+                            }
                             stackCount=match.count;
                             break;
                         }
@@ -2383,6 +2660,10 @@ public final class WorldFeatureBridge {
         }
         Settings.BetterChat cfg=runtime.settings().betterChat;
         Minecraft mc=Minecraft.getInstance();
+        if(mc==null||mc.options==null||(mc.options.chatVisibility()!=null&&mc.options.chatVisibility().get()==net.minecraft.world.entity.player.ChatVisiblity.HIDDEN)){
+            chatCardActive=false;chatSlideOffset=0f;chatBoxH=0f;chatBoxW=0f;chatBoxAlpha=0f;chatTransformActive=false;chatClipActive=false;
+            return false;
+        }
         int screenW=mc.getWindow().getGuiScaledWidth();
         int screenH=mc.getWindow().getGuiScaledHeight();
         long now=System.nanoTime();
@@ -2654,7 +2935,7 @@ public final class WorldFeatureBridge {
             glintLastIntensity=-1f;
         }
         int themeAccent=runtime.settings().theme!=null?runtime.settings().theme.accent:0xff7c5cff;
-        int targetColor=ExplosionRingLogic.resolveGlintColor(cfg,themeAccent,ClientRuntime.nowSeconds());
+        int targetColor=EnchantGlintLogic.resolveGlintColor(cfg,themeAccent,ClientRuntime.nowSeconds());
         float intensity=Math.max(0f,Math.min(1.5f,cfg.intensity));
         boolean needsCheck=false;
         for(String p:paths){
@@ -2748,31 +3029,6 @@ public final class WorldFeatureBridge {
     private static @@COSMETICS_IDENTIFIER@@ parseWorldId(String id){
         return @@COSMETICS_IDENTIFIER_PARSE@@;
     }
-    private static void trackHeldTntItem(Minecraft mc,ClientRuntime runtime){
-        if(mc==null||mc.player==null||runtime==null)return;
-        Settings.ExplosionRing cfg=runtime.settings().explosionRing;
-        if(FeaturePolicy.isBlocked("explosionRing")||cfg==null||!cfg.enabled)return;
-        runtime.explosionLearner().syncScope(currentWorldId());
-        ItemStack main=mc.player.getMainHandItem();
-        ItemStack off=mc.player.getOffhandItem();
-        ItemStack tntStack=isTntStack(main)?main:isTntStack(off)?off:ItemStack.EMPTY;
-        if(!tntStack.isEmpty()){
-            String name=tntStack.getHoverName().getString();
-            String lore=readLore(tntStack);
-            ExplosionRingLogic.TntSpec spec=ExplosionRingLogic.inferFromText(name,lore);
-            if(spec.custom){
-                recentHeldTntSpec=spec;
-                recentHeldTntMs=System.currentTimeMillis();
-            }
-        }
-    }
-    private static boolean isTntStack(ItemStack stack){
-        if(stack==null||stack.isEmpty())return false;
-        String id=itemId(stack);
-        if(id.contains("tnt"))return true;
-        String name=ExplosionRingLogic.stripColors(stack.getHoverName().getString()).toLowerCase(Locale.ROOT);
-        return name.contains("c4")||name.contains("с4")||name.contains("взрывная волна")||name.contains("динамит");
-    }
     private static void notifyExplosiveThingExplosion(ClientRuntime runtime,double ex,double ey,double ez,long nowMs){
         if(runtime==null||runtime.hwhelper()==null)return;
         HwPvpAndEventsLogic.ExplosiveThingCooldownTracker tracker=runtime.hwhelper().explosiveThingCooldown();
@@ -2785,46 +3041,11 @@ public final class WorldFeatureBridge {
         if(packet==null)return;
         ClientRuntime runtime=ClientRuntime.get();
         if(runtime==null)return;
-        boolean learnExp=runtime.settings().explosionRing!=null&&runtime.settings().explosionRing.autoLearnRadius;
         boolean trackHwExp=runtime.hwhelper()!=null&&runtime.hwhelper().explosiveThingCooldown().hasPending();
-        if(!learnExp&&!trackHwExp)return;
+        if(!trackHwExp)return;
         try{
             @@EXPLODE_PACKET_BODY@@
         }catch(Throwable ignored){}
-    }
-    public static List<ExplosionRingLogic.HazardBadge> explosionBadges(float delta){
-        return latestExplosionBadges;
-    }
-    private static int playerBlastEpf(Player player){
-        if(player==null)return 0;
-        int epf=0;
-        try{
-            for(int i=0;i<ARMOR.length;i++){
-                ItemStack stack=player.getItemBySlot(ARMOR[i]);
-                if(stack==null||stack.isEmpty())continue;
-                @@ARMOR_EPF_LOOP@@
-            }
-        }catch(Throwable ignored){}
-        return Math.min(20,epf);
-    }
-    private static final class HologramSample {
-        final double x,y,z;
-        final String text;
-        HologramSample(double x,double y,double z,String text){this.x=x;this.y=y;this.z=z;this.text=text;}
-    }
-    private static String nearbyTntHologramText(List<HologramSample> holograms,Entity tnt){
-        if(holograms==null||holograms.isEmpty()||tnt==null)return "";
-        double tx=tnt.getX(),ty=tnt.getY(),tz=tnt.getZ();
-        StringBuilder sb=null;
-        for(int i=0;i<holograms.size();i++){
-            HologramSample h=holograms.get(i);
-            double dx=h.x-tx,dy=h.y-ty,dz=h.z-tz;
-            if(dx*dx+dz*dz>6.25||dy<-1.0||dy>3.5)continue;
-            if(sb==null)sb=new StringBuilder();
-            else sb.append(' ');
-            sb.append(h.text);
-        }
-        return sb==null?"":sb.toString();
     }
     private static void drawCornerBox(dev.nightclient.renderer.WorldRibbon.Quads out,dev.nightclient.renderer.WorldRibbon.View view,AABB b,int color,int fill,float width){
         if((fill>>>24)!=0)drawBox(out,view,b,false,0,fill,width);
@@ -2882,39 +3103,9 @@ public final class WorldFeatureBridge {
             px=nx;pz=nz;
         }
     }
-    private static void drawMultiHeightBlastRings(Minecraft mc,dev.nightclient.renderer.WorldRibbon.Quads out,dev.nightclient.renderer.WorldRibbon.View view,double cx,double cy,double cz,double radius,float lethalR,float fuseR,boolean showFill,float fillOpacity,boolean showLethal,boolean showFuse,float lineWidth,int color){
-        double baseY=cy+0.04;
-        double bandH=Math.max(2.2,Math.min(3.4,radius*0.35));
-        double topY=baseY+bandH;
-        int rgb=color&0xffffff;
-        int segs=Math.max(28,Math.min(64,dev.nightclient.renderer.WorldRibbon.groundRingSegments(view,cx,baseY,cz,radius)));
-        float thinW=Math.max(1.0f,Math.min(2.2f,lineWidth*0.85f));
-        int strokeCol=(0xe4<<24)|rgb;
-        int topCol=(0x96<<24)|rgb;
-        if(showFill&&fillOpacity>0.005f){
-            int wallA=Math.max(6,Math.min(180,Math.round(fillOpacity*0.75f*255f)));
-            drawEspCylinderWall(out,cx,baseY,topY,cz,radius,(wallA<<24)|rgb,segs);
-        }
-        drawEspCircleLine(out,view,cx,baseY,cz,radius,thinW,strokeCol,segs);
-        drawEspCircleLine(out,view,cx,topY,cz,radius,Math.max(0.85f,thinW*0.72f),topCol,segs);
-        if(showLethal&&lethalR>0.4f&&lethalR<radius-0.3f){
-            int lRgb=ExplosionRingLogic.COLOR_LETHAL&0xffffff;
-            int lSegs=Math.max(24,Math.min(56,dev.nightclient.renderer.WorldRibbon.groundRingSegments(view,cx,baseY+0.015,cz,lethalR)));
-            double lTopY=baseY+bandH*0.65;
-            if(showFill&&fillOpacity>0.005f){
-                int lWallA=Math.max(4,Math.min(140,Math.round(fillOpacity*0.50f*255f)));
-                drawEspCylinderWall(out,cx,baseY,lTopY,cz,lethalR,(lWallA<<24)|lRgb,lSegs);
-            }
-            drawEspCircleLine(out,view,cx,baseY+0.015,cz,lethalR,Math.max(0.9f,thinW*0.85f),(0xdc<<24)|lRgb,lSegs);
-        }
-        if(showFuse&&fuseR>0.15f){
-            int fSegs=Math.max(20,Math.min(56,dev.nightclient.renderer.WorldRibbon.groundRingSegments(view,cx,baseY+0.025,cz,fuseR)));
-            drawEspCircleLine(out,view,cx,baseY+0.025,cz,fuseR,Math.max(0.95f,thinW*0.85f),(0xee<<24)|0xffffff,fSegs);
-        }
-    }
     static boolean hasWorldOverlays(){
         Policy current=policy;
-        return current.blockOverlay||current.explosionRing||current.hwHelperEsp;
+        return current.blockOverlay||current.hwHelperEsp||CustomModelBridge.hasActiveTargetEspRibbons();
     }
     static dev.nightclient.renderer.WorldRibbon.View worldRibbonView(Minecraft mc){
         @@WORLD_RIBBON_VIEW@@
@@ -2925,7 +3116,7 @@ public final class WorldFeatureBridge {
         if(mc==null||mc.level==null||mc.player==null||runtime==null)return;
         emitBlockOverlay(mc,runtime,out,view);
         emitHwHelperEsp(mc,runtime,out,view,delta);
-        emitExplosionRings(mc,runtime,out,view,delta);
+        CustomModelBridge.emitTargetEspRibbons(out,view);
     }
     private static boolean isHwPreviewTarget(Minecraft mc,Player other){
         if(other==null||other==mc.player||!other.isAlive()||other.isSpectator())return false;
@@ -3184,136 +3375,6 @@ public final class WorldFeatureBridge {
             }
         }
     }
-    private static void emitExplosionRings(Minecraft mc,ClientRuntime runtime,dev.nightclient.renderer.WorldRibbon.Quads out,dev.nightclient.renderer.WorldRibbon.View view,float delta){
-        Settings.ExplosionRing cfg=runtime.settings().explosionRing;
-        if(FeaturePolicy.isBlocked("explosionRing")||cfg==null||!cfg.enabled){latestExplosionBadges=Collections.emptyList();return;}
-        ExplosionRingLogic.ServerExplosionLearner learner=runtime.explosionLearner();
-        learner.syncScope(currentWorldId());
-        double maxDistSq=(double)cfg.maxDistance*(double)cfg.maxDistance;
-        float playerHp=Math.max(0.5f,mc.player.getHealth()+mc.player.getAbsorptionAmount());
-        float armorVal=mc.player.getArmorValue();
-        float toughness=0f;
-        try{toughness=(float)mc.player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR_TOUGHNESS);}catch(Throwable ignored){}
-        int epf=playerBlastEpf(mc.player);
-        MobEffectInstance resistInst=mc.player.getEffect(@@RESISTANCE_EFFECT@@);
-        int resistAmp=resistInst==null?-1:resistInst.getAmplifier();
-        long nowMs=System.currentTimeMillis();
-        List<ExplosionRingLogic.HazardBadge> badges=new ArrayList<ExplosionRingLogic.HazardBadge>();
-        List<net.minecraft.world.entity.item.PrimedTnt> tnts=null;
-        List<HologramSample> holograms=null;
-        int ringCount=0;
-        for(Entity entity:mc.level.entitiesForRendering()){
-            if(entity==null||!entity.isAlive())continue;
-            double dSq=distanceSquared(entity,mc.player);
-            if(dSq>maxDistSq){
-                if(cfg.showTnt&&dSq<=maxDistSq+64.0){
-                    Entity e=entity;
-                    @@HOLOGRAM_TEXT_EXPR@@
-                    if(s!=null&&!s.isEmpty()){
-                        if(holograms==null)holograms=new ArrayList<HologramSample>();
-                        holograms.add(new HologramSample(e.getX(),e.getY(),e.getZ(),s));
-                    }
-                }
-                continue;
-            }
-            if(cfg.showTnt&&entity instanceof net.minecraft.world.entity.item.PrimedTnt){
-                if(tnts==null)tnts=new ArrayList<net.minecraft.world.entity.item.PrimedTnt>();
-                if(tnts.size()<32)tnts.add((net.minecraft.world.entity.item.PrimedTnt)entity);
-            }else if(cfg.showCrystals&&ringCount<32&&entity instanceof net.minecraft.world.entity.boss.enderdragon.EndCrystal){
-                Vec3 pos=entity.getPosition(delta);
-                float radius=ExplosionRingLogic.VANILLA_CRYSTAL_POWER*2.0f;
-                float power=ExplosionRingLogic.VANILLA_CRYSTAL_POWER;
-                double dist=Math.sqrt(dSq);
-                float dmg=ExplosionRingLogic.estimateBlastDamage(dist,power,1.0f,armorVal,toughness,epf,resistAmp,cfg.damageMultiplier);
-                float lethalR=ExplosionRingLogic.computeLethalRadius(power,playerHp,armorVal,toughness,epf,resistAmp,cfg.damageMultiplier);
-                int color=ExplosionRingLogic.threatColor(dist,radius,lethalR,dmg,playerHp);
-                drawMultiHeightBlastRings(mc,out,view,pos.x,pos.y,pos.z,radius,lethalR,-1f,cfg.showFill,cfg.fillOpacity*0.85f,cfg.showLethalRing,false,cfg.lineWidth,color);
-                if(dist<=radius+2.0){
-                    badges.add(new ExplosionRingLogic.HazardBadge(pos.x,pos.y+2.1,pos.z,"Crystal",-1f,radius,dmg,dmg>=playerHp*0.92f,false,color));
-                }
-                ringCount++;
-            }else if(cfg.showTnt){
-                Entity e=entity;
-                @@HOLOGRAM_TEXT_EXPR@@
-                if(s!=null&&!s.isEmpty()){
-                    if(holograms==null)holograms=new ArrayList<HologramSample>();
-                    holograms.add(new HologramSample(e.getX(),e.getY(),e.getZ(),s));
-                }
-            }
-        }
-        if(tnts!=null){
-            for(int ti=0;ti<tnts.size()&&ringCount<32;ti++){
-                net.minecraft.world.entity.item.PrimedTnt tnt=tnts.get(ti);
-                double dSq=distanceSquared(tnt,mc.player);
-                Vec3 pos=tnt.getPosition(delta);
-                int fuse=FeatureBridge.tntRemainingTicks(tnt);
-                int maxFuse=Math.max(80,FeatureBridge.tntInitialTicks(tnt));
-                float fuseSeconds=FeatureBridge.tntSeconds(fuse,delta);
-                String customName=tnt.getCustomName()!=null?tnt.getCustomName().getString():"";
-                String holo=nearbyTntHologramText(holograms,tnt);
-                ExplosionRingLogic.TntSpec spec=ExplosionRingLogic.inferFromText(customName,holo);
-                if(!spec.custom&&recentHeldTntSpec!=null&&(nowMs-recentHeldTntMs)<=6000L&&dSq<=49.0){
-                    spec=recentHeldTntSpec;
-                }
-                learner.trackTnt(tnt.getId(),pos.x,pos.y,pos.z,spec.signature,nowMs);
-                float radius=learner.resolveRadius(spec.signature,spec.radius,cfg.customTntRadius,cfg.autoLearnRadius);
-                float power=radius*0.5f;
-                float totalMult=cfg.damageMultiplier*spec.damageMultiplier;
-                double dist=Math.sqrt(dSq);
-                float dmg=ExplosionRingLogic.estimateBlastDamage(dist,power,1.0f,armorVal,toughness,epf,resistAmp,totalMult);
-                float lethalR=ExplosionRingLogic.computeLethalRadius(power,playerHp,armorVal,toughness,epf,resistAmp,totalMult);
-                int color=ExplosionRingLogic.threatColor(dist,radius,lethalR,dmg,playerHp);
-                float fuseR=-1f;
-                if(cfg.showFuseRing&&maxFuse>0){
-                    float progress=Math.max(0.03f,Math.min(1.0f,fuseSeconds*20f/maxFuse));
-                    fuseR=(float)(radius*progress);
-                }
-                drawMultiHeightBlastRings(mc,out,view,pos.x,pos.y,pos.z,radius,lethalR,fuseR,cfg.showFill,cfg.fillOpacity,cfg.showLethalRing,cfg.showFuseRing&&maxFuse>0,cfg.lineWidth,color);
-                badges.add(new ExplosionRingLogic.HazardBadge(pos.x,pos.y+1.25,pos.z,spec.label,fuseSeconds,radius,dmg,dmg>=playerHp*0.92f,learner.hasLearned(spec.signature),color));
-                ringCount++;
-            }
-        }
-        if(cfg.showAnchors&&!currentDimension().contains("the_nether")){
-            if(Math.abs(mc.player.tickCount-cachedAnchorTick)>=5){
-                cachedAnchorTick=mc.player.tickCount;
-                cachedAnchors.clear();
-                int px=(int)Math.floor(mc.player.getX()),py=(int)Math.floor(mc.player.getY()),pz=(int)Math.floor(mc.player.getZ());
-                int scanR=Math.min(14,(int)cfg.maxDistance);
-                net.minecraft.core.BlockPos.MutableBlockPos mp=new net.minecraft.core.BlockPos.MutableBlockPos();
-                for(int dx=-scanR;dx<=scanR&&cachedAnchors.size()<12;dx++){
-                    for(int dy=-5;dy<=5&&cachedAnchors.size()<12;dy++){
-                        for(int dz=-scanR;dz<=scanR&&cachedAnchors.size()<12;dz++){
-                            mp.set(px+dx,py+dy,pz+dz);
-                            net.minecraft.world.level.block.state.BlockState bs=mc.level.getBlockState(mp);
-                            if(bs.getBlock() instanceof net.minecraft.world.level.block.RespawnAnchorBlock
-                                &&bs.getValue(net.minecraft.world.level.block.RespawnAnchorBlock.CHARGE)>0){
-                                cachedAnchors.add(mp.immutable());
-                            }
-                        }
-                    }
-                }
-            }
-            for(int i=0;i<cachedAnchors.size()&&ringCount<32;i++){
-                net.minecraft.core.BlockPos ap=cachedAnchors.get(i);
-                double ax=ap.getX()+0.5,ay=ap.getY()+0.06,az=ap.getZ()+0.5;
-                double ddx=ax-mc.player.getX(),ddy=ay-mc.player.getY(),ddz=az-mc.player.getZ();
-                double dSq=ddx*ddx+ddy*ddy+ddz*ddz;
-                if(dSq>maxDistSq)continue;
-                float radius=ExplosionRingLogic.VANILLA_ANCHOR_POWER*2.0f;
-                float power=ExplosionRingLogic.VANILLA_ANCHOR_POWER;
-                double dist=Math.sqrt(dSq);
-                float dmg=ExplosionRingLogic.estimateBlastDamage(dist,power,1.0f,armorVal,toughness,epf,resistAmp,cfg.damageMultiplier);
-                float lethalR=ExplosionRingLogic.computeLethalRadius(power,playerHp,armorVal,toughness,epf,resistAmp,cfg.damageMultiplier);
-                int color=ExplosionRingLogic.threatColor(dist,radius,lethalR,dmg,playerHp);
-                drawMultiHeightBlastRings(mc,out,view,ax,ap.getY(),az,radius,lethalR,-1f,cfg.showFill,cfg.fillOpacity*0.85f,cfg.showLethalRing,false,cfg.lineWidth,color);
-                if(dist<=radius+2.0){
-                    badges.add(new ExplosionRingLogic.HazardBadge(ax,ap.getY()+1.35,az,"Anchor",-1f,radius,dmg,dmg>=playerHp*0.92f,false,color));
-                }
-                ringCount++;
-            }
-        }
-        latestExplosionBadges=badges.isEmpty()?Collections.<ExplosionRingLogic.HazardBadge>emptyList():Collections.unmodifiableList(badges);
-    }
     public static void onBeforeDestroyBlock(net.minecraft.core.BlockPos pos){
         if(pos==null)return;
         Minecraft mc=Minecraft.getInstance();
@@ -3425,12 +3486,19 @@ public final class WorldFeatureBridge {
                     int bx=(int)Math.floor(sound.getX()),by=(int)Math.floor(sound.getY()),bz=(int)Math.floor(sound.getZ());
                     net.minecraft.core.BlockPos bp=new net.minecraft.core.BlockPos(bx,by,bz);
                     Long bpKey=Long.valueOf(bp.asLong());
-                    BrokenBlockEntry broken=recentBrokenBlocks.get(bpKey);
-                    long nowNanos=System.nanoTime();
-                    if(broken!=null&&broken.expiresNanos>=nowNanos&&broken.path!=null&&!broken.path.isEmpty()){
-                        blockPath=broken.path;
-                    }else{
-                        if(broken!=null)recentBrokenBlocks.remove(bpKey);
+                    boolean isBreakSound=normPath.endsWith(".break")||normPath.endsWith(".shatter");
+                    if(isBreakSound){
+                        BrokenBlockEntry broken=recentBrokenBlocks.get(bpKey);
+                        long nowNanos=System.nanoTime();
+                        if(broken!=null&&broken.expiresNanos>=nowNanos&&broken.path!=null&&!broken.path.isEmpty()){
+                            blockPath=broken.path;
+                        }else if(broken!=null){
+                            recentBrokenBlocks.remove(bpKey);
+                        }
+                    }else if(normPath.endsWith(".place")){
+                        recentBrokenBlocks.remove(bpKey);
+                    }
+                    if(blockPath.isEmpty()){
                         net.minecraft.world.level.block.state.BlockState st=mc.level.getBlockState(bp);
                         if(st==null||st.isAir()){
                             st=mc.level.getBlockState(new net.minecraft.core.BlockPos(bx,(int)Math.floor(sound.getY()-0.35),bz));
@@ -3473,10 +3541,79 @@ public final class WorldFeatureBridge {
         Settings.TapeMouse tm=runtime.settings().tapeMouse;
         return tm.enabled&&tm.workInBackground;
     }
+    public static boolean shouldKeepTapeAttackActive(){
+        ClientRuntime runtime=ClientRuntime.get();
+        if(FeaturePolicy.isBlocked("tapeMouse")||runtime==null||runtime.settings().tapeMouse==null)return false;
+        Settings.TapeMouse tm=runtime.settings().tapeMouse;
+        Minecraft mc=Minecraft.getInstance();
+        boolean holdingAttack="attack".equals(tm.action)||(mc!=null&&mc.options!=null&&tapeHeldMapping==mc.options.keyAttack);
+        return tm.enabled&&tm.workInBackground&&tm.delayTicks<=0&&holdingAttack&&runtime.tapeMouseLogic().isHolding();
+    }
+    private static void setTapeKeyDown(net.minecraft.client.KeyMapping km,boolean down){
+        if(km==null)return;
+        if(down){
+            if(km instanceof net.minecraft.client.ToggleKeyMapping){
+                if(!km.isDown())km.setDown(true);
+            }else{
+                km.setDown(true);
+            }
+        }else{
+            km.setDown(false);
+            if(km instanceof net.minecraft.client.ToggleKeyMapping&&km.isDown()){
+                km.setDown(true);
+            }
+        }
+    }
+    private static void holdTapeKey(Minecraft mc,net.minecraft.client.KeyMapping target){
+        if(tapeHeldMapping!=null&&tapeHeldMapping!=target){
+            boolean wasAttack=mc!=null&&mc.options!=null&&tapeHeldMapping==mc.options.keyAttack;
+            setTapeKeyDown(tapeHeldMapping,false);
+            tapeHeldMapping=null;
+            if(wasAttack&&mc.gameMode!=null&&mc.gameMode.isDestroying()){
+                mc.gameMode.stopDestroyBlock();
+            }
+        }
+        if(target!=null){
+            tapeHeldMapping=target;
+            setTapeKeyDown(target,true);
+        }
+    }
+    private static void pulseTapeKey(net.minecraft.client.KeyMapping km){
+        if(km==null)return;
+        if(tapePulseMapping!=null&&tapePulseMapping!=km){
+            setTapeKeyDown(tapePulseMapping,false);
+        }
+        tapePulseMapping=km;
+        setTapeKeyDown(km,true);
+    }
+    private static boolean isHoldPolledTapeKey(Minecraft mc,net.minecraft.client.KeyMapping km){
+        if(mc==null||mc.options==null||km==null)return false;
+        return km==mc.options.keyUp
+            ||km==mc.options.keyDown
+            ||km==mc.options.keyLeft
+            ||km==mc.options.keyRight
+            ||km==mc.options.keyJump
+            ||km==mc.options.keyShift
+            ||km==mc.options.keySprint
+            ||km==mc.options.keyPlayerList;
+    }
+    private static void clickBoundTapeKey(net.minecraft.client.KeyMapping km){
+        if(km==null||km.isUnbound())return;
+        try{
+            com.mojang.blaze3d.platform.InputConstants.Key key=com.mojang.blaze3d.platform.InputConstants.getKey(km.saveString());
+            if(key!=null&&!com.mojang.blaze3d.platform.InputConstants.UNKNOWN.equals(key)){
+                net.minecraft.client.KeyMapping.click(key);
+            }
+        }catch(Throwable ignored){}
+    }
     private static void tickTapeMouse(Minecraft mc,ClientRuntime runtime){
+        if(tapePulseMapping!=null){
+            setTapeKeyDown(tapePulseMapping,false);
+            tapePulseMapping=null;
+        }
         Settings.TapeMouse cfg=runtime.settings().tapeMouse;
         boolean inWorld=mc!=null&&mc.player!=null&&mc.level!=null;
-        boolean screenOpen=inWorld&&@@SCREEN@@!=null;
+        boolean screenOpen=inWorld&&mc.gui!=null&&@@SCREEN@@!=null;
         boolean tookDamage=inWorld&&mc.player.hurtTime>lastTapeHurtTime&&mc.player.hurtTime>=8;
         lastTapeHurtTime=inWorld?mc.player.hurtTime:0;
         boolean wasEnabled=cfg!=null&&cfg.enabled;
@@ -3485,69 +3622,91 @@ public final class WorldFeatureBridge {
             runtime.changed();
             sendChatMessage(dev.nightclient.i18n.I18n.text(runtime.settings().language,"tapeMouse.msg.damage_stop"));
         }
-        if(step.releaseHold)releaseTapeMouseKeys(mc);
+        if(step.releaseHold||(!step.holdDown&&tapeHeldMapping!=null))releaseTapeMouseKeys(mc);
         if(!inWorld||cfg==null||(!step.holdDown&&!step.triggerClick))return;
         String act=cfg.action;
         if("attack".equals(act)){
-            if(mc instanceof dev.nightclient.platform.mixin.MinecraftTapeAccessor){
-                dev.nightclient.platform.mixin.MinecraftTapeAccessor acc=(dev.nightclient.platform.mixin.MinecraftTapeAccessor)mc;
-                if(step.triggerClick){
+            if(step.holdDown){
+                holdTapeKey(mc,mc.options!=null?mc.options.keyAttack:null);
+                if(screenOpen&&mc instanceof dev.nightclient.platform.mixin.MinecraftTapeAccessor){
+                    ((dev.nightclient.platform.mixin.MinecraftTapeAccessor)mc).nightclient$continueAttack(true);
+                }
+            }else if(step.triggerClick){
+                if(mc instanceof dev.nightclient.platform.mixin.MinecraftTapeAccessor){
+                    dev.nightclient.platform.mixin.MinecraftTapeAccessor acc=(dev.nightclient.platform.mixin.MinecraftTapeAccessor)mc;
                     acc.nightclient$setMissTime(0);
                     acc.nightclient$startAttack();
-                }else if(step.holdDown){
-                    mc.options.keyAttack.setDown(true);
-                    acc.nightclient$continueAttack(true);
                 }
             }
         }else if("use".equals(act)){
-            if(mc instanceof dev.nightclient.platform.mixin.MinecraftTapeAccessor){
-                dev.nightclient.platform.mixin.MinecraftTapeAccessor acc=(dev.nightclient.platform.mixin.MinecraftTapeAccessor)mc;
-                if(step.triggerClick){
+            if(step.holdDown){
+                holdTapeKey(mc,mc.options!=null?mc.options.keyUse:null);
+            }else if(step.triggerClick){
+                if(mc instanceof dev.nightclient.platform.mixin.MinecraftTapeAccessor){
+                    dev.nightclient.platform.mixin.MinecraftTapeAccessor acc=(dev.nightclient.platform.mixin.MinecraftTapeAccessor)mc;
                     acc.nightclient$setRightClickDelay(0);
                     acc.nightclient$startUseItem();
-                }else if(step.holdDown){
-                    mc.options.keyUse.setDown(true);
                 }
             }
         }else{
             net.minecraft.client.KeyMapping km=resolveTapeKeyMapping(mc,cfg);
-            if(km!=null){
-                if(step.holdDown){
-                    tapeCustomMapping=km;
-                    km.setDown(true);
-                }else if(step.triggerClick){
-                    try{
-                        net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey(km.saveString()));
-                    }catch(Throwable ignored){}
+            if(step.holdDown){
+                holdTapeKey(mc,km);
+                if(screenOpen&&mc.options!=null&&km==mc.options.keyAttack&&mc instanceof dev.nightclient.platform.mixin.MinecraftTapeAccessor){
+                    ((dev.nightclient.platform.mixin.MinecraftTapeAccessor)mc).nightclient$continueAttack(true);
+                }
+            }else if(step.triggerClick&&km!=null){
+                if(mc.options!=null&&km==mc.options.keyAttack&&mc instanceof dev.nightclient.platform.mixin.MinecraftTapeAccessor){
+                    dev.nightclient.platform.mixin.MinecraftTapeAccessor acc=(dev.nightclient.platform.mixin.MinecraftTapeAccessor)mc;
+                    acc.nightclient$setMissTime(0);
+                    acc.nightclient$startAttack();
+                }else if(mc.options!=null&&km==mc.options.keyUse&&mc instanceof dev.nightclient.platform.mixin.MinecraftTapeAccessor){
+                    dev.nightclient.platform.mixin.MinecraftTapeAccessor acc=(dev.nightclient.platform.mixin.MinecraftTapeAccessor)mc;
+                    acc.nightclient$setRightClickDelay(0);
+                    acc.nightclient$startUseItem();
+                }else if(isHoldPolledTapeKey(mc,km)){
+                    pulseTapeKey(km);
+                }else if("drop".equals(act)){
+                    clickBoundTapeKey(km);
+                }else{
+                    clickBoundTapeKey(km);
+                    pulseTapeKey(km);
                 }
             }
         }
     }
     private static net.minecraft.client.KeyMapping resolveTapeKeyMapping(Minecraft mc,Settings.TapeMouse cfg){
         if(mc==null||mc.options==null||cfg==null)return null;
+        if("attack".equals(cfg.action))return mc.options.keyAttack;
+        if("use".equals(cfg.action))return mc.options.keyUse;
         if("forward".equals(cfg.action))return mc.options.keyUp;
         if("jump".equals(cfg.action))return mc.options.keyJump;
         if("sneak".equals(cfg.action))return mc.options.keyShift;
         if("sprint".equals(cfg.action))return mc.options.keySprint;
         if("drop".equals(cfg.action))return mc.options.keyDrop;
-        String custom=cfg.customKey==null?"":cfg.customKey;
+        String custom=cfg.customKey==null?"":cfg.customKey.trim();
+        if(custom.isEmpty()||custom.equalsIgnoreCase(com.mojang.blaze3d.platform.InputConstants.UNKNOWN.getName())){
+            return null;
+        }
         for(net.minecraft.client.KeyMapping km:mc.options.keyMappings){
-            if(km!=null&&(custom.equalsIgnoreCase(km.saveString())||custom.equalsIgnoreCase(km.getName())))return km;
+            if(km==null)continue;
+            if(custom.equalsIgnoreCase(km.getName()))return km;
+            if(!km.isUnbound()&&custom.equalsIgnoreCase(km.saveString()))return km;
         }
         return null;
     }
     private static void releaseTapeMouseKeys(Minecraft mc){
-        if(mc==null||mc.options==null)return;
-        mc.options.keyAttack.setDown(false);
-        mc.options.keyUse.setDown(false);
-        mc.options.keyUp.setDown(false);
-        mc.options.keyJump.setDown(false);
-        mc.options.keyShift.setDown(false);
-        mc.options.keySprint.setDown(false);
-        mc.options.keyDrop.setDown(false);
-        if(tapeCustomMapping!=null){
-            tapeCustomMapping.setDown(false);
-            tapeCustomMapping=null;
+        if(tapePulseMapping!=null){
+            setTapeKeyDown(tapePulseMapping,false);
+            tapePulseMapping=null;
+        }
+        if(tapeHeldMapping!=null){
+            boolean wasAttack=mc!=null&&mc.options!=null&&tapeHeldMapping==mc.options.keyAttack;
+            setTapeKeyDown(tapeHeldMapping,false);
+            tapeHeldMapping=null;
+            if(wasAttack&&mc.gameMode!=null&&mc.gameMode.isDestroying()){
+                mc.gameMode.stopDestroyBlock();
+            }
         }
     }
     private static ItemStack hwPendingStackSnapshot=ItemStack.EMPTY;

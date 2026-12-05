@@ -11,7 +11,7 @@ public final class MotionBlurEngine {
   private static final double TELEPORT_DIST_SQ = 256.0;
   private static final double MAX_VALID_DT_SEC = 0.25;
   private static final double MIN_VALID_DT_SEC = 1.0e-5;
-  private static final float MAX_SHUTTER_SCALE = 3.2f;
+  private static final float MAX_SHUTTER_SCALE = 12.0f;
   private static final float TARGET_FRAME_SEC = 1.0f / 60.0f;
 
   private final float[] curViewProj = new float[16];

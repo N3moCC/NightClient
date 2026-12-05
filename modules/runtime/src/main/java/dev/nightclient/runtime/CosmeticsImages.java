@@ -50,8 +50,9 @@ public final class CosmeticsImages {
     if (w < 64 || h < 32) throw new IOException("Skin too small: " + w + "x" + h);
 
     if (w == h * 2) {
-      if (w > MAX_DIMENSION) {
-        raw = scale(raw, MAX_DIMENSION, MAX_DIMENSION / 2, true);
+      int targetW = Math.min(MAX_DIMENSION, ((w + 63) / 64) * 64);
+      if (targetW != w) {
+        raw = scale(raw, targetW, targetW / 2, true);
         w = raw.getWidth();
         h = raw.getHeight();
       }
@@ -200,16 +201,28 @@ public final class CosmeticsImages {
   }
 
   static int[] upgradeLegacySkin(int[] src, int w, int h) {
+    if (w <= 0) return new int[0];
     int[] out = new int[w * w];
-    int s = w / 64;
-    if (s <= 0) return out;
-    copyRegion(src, w, out, w, 0, 0, 0, 0, 64 * s, 16 * s);
-    copyRegion(src, w, out, w, 0, 16 * s, 0, 16 * s, 16 * s, 16 * s);
-    copyRegion(src, w, out, w, 16 * s, 16 * s, 16 * s, 16 * s, 24 * s, 16 * s);
-    copyRegion(src, w, out, w, 40 * s, 16 * s, 40 * s, 16 * s, 16 * s, 16 * s);
-    mirrorRegion(out, w, 40 * s, 16 * s, 32 * s, 48 * s, 16 * s, 16 * s);
-    mirrorRegion(out, w, 0, 16 * s, 16 * s, 48 * s, 16 * s, 16 * s);
+    if (src == null || w < 64 || h < 32 || src.length < w * h) return out;
+    int topH = Math.min(h, (16 * w) / 64);
+    int midH = Math.min(h - topH, (32 * w) / 64 - topH);
+    int midW = (56 * w) / 64;
+    copyRegion(src, w, out, w, 0, 0, 0, 0, w, topH);
+    if (midH > 0) {
+      copyRegion(src, w, out, w, 0, topH, 0, topH, midW, midH);
+    }
+    mirrorLegacyLimb(out, w, 40, 16, 32, 48);
+    mirrorLegacyLimb(out, w, 0, 16, 16, 48);
     return out;
+  }
+
+  private static void mirrorLegacyLimb(int[] buf, int w, int su, int sv, int du, int dv) {
+    mirrorUvFace(buf, w, su + 4, sv, du + 4, dv, 4, 4);
+    mirrorUvFace(buf, w, su + 8, sv, du + 8, dv, 4, 4);
+    mirrorUvFace(buf, w, su, sv + 4, du + 8, dv + 4, 4, 12);
+    mirrorUvFace(buf, w, su + 4, sv + 4, du + 4, dv + 4, 4, 12);
+    mirrorUvFace(buf, w, su + 8, sv + 4, du, dv + 4, 4, 12);
+    mirrorUvFace(buf, w, su + 12, sv + 4, du + 12, dv + 4, 4, 12);
   }
 
   public static boolean detectSlim(int[] pixels, int w, int h) {
@@ -289,11 +302,28 @@ public final class CosmeticsImages {
     }
   }
 
-  private static void mirrorRegion(int[] buf, int stride, int sx, int sy, int dx, int dy, int rw,
-      int rh) {
-    for (int y = 0; y < rh; y++) {
-      for (int x = 0; x < rw; x++) {
-        buf[(dy + y) * stride + dx + x] = buf[(sy + y) * stride + sx + (rw - 1 - x)];
+  private static void mirrorUvFace(
+      int[] buf, int stride, int su, int sv, int du, int dv, int uw, int vh) {
+    int sx0 = (su * stride) / 64;
+    int sx1 = ((su + uw) * stride) / 64;
+    int sy0 = (sv * stride) / 64;
+    int sy1 = ((sv + vh) * stride) / 64;
+    int dx0 = (du * stride) / 64;
+    int dx1 = ((du + uw) * stride) / 64;
+    int dy0 = (dv * stride) / 64;
+    int dy1 = ((dv + vh) * stride) / 64;
+    int srcW = sx1 - sx0;
+    int srcH = sy1 - sy0;
+    int dstW = dx1 - dx0;
+    int dstH = dy1 - dy0;
+    if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return;
+    for (int y = 0; y < dstH; y++) {
+      int sy = sy0 + (y * srcH) / dstH;
+      int dstRow = (dy0 + y) * stride + dx0;
+      int srcRow = sy * stride;
+      for (int x = 0; x < dstW; x++) {
+        int sx = sx1 - 1 - (x * srcW) / dstW;
+        buf[dstRow + x] = buf[srcRow + sx];
       }
     }
   }

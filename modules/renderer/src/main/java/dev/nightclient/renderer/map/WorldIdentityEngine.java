@@ -18,6 +18,29 @@ public final class WorldIdentityEngine {
     LOCKED
   }
 
+  static final class IdentitySnapshot {
+    final State state;
+    final long sessionId;
+    final String serverKey;
+    final String subWorldDir;
+    final String dimension;
+    final String worldId;
+
+    IdentitySnapshot(State state, long sessionId, String serverKey, String subWorldDir,
+        String dimension, String worldId) {
+      this.state = state;
+      this.sessionId = sessionId;
+      this.serverKey = serverKey;
+      this.subWorldDir = subWorldDir;
+      this.dimension = dimension;
+      this.worldId = worldId;
+    }
+
+    boolean isLocked() {
+      return state == State.LOCKED;
+    }
+  }
+
   public static final int PROVISIONAL_SETTLE_TICKS = 28;
   public static final int MIN_FINGERPRINT_CHUNKS = 3;
   public static final float TERRAIN_MATCH_THRESHOLD = 0.80f;
@@ -94,11 +117,27 @@ public final class WorldIdentityEngine {
     return worldLabel;
   }
 
+  synchronized IdentitySnapshot snapshot() {
+    return new IdentitySnapshot(state, sessionId, serverKey, subWorldDir, dimension, worldId);
+  }
+
   public synchronized List<DiskRegionStore.SubWorldRecord> knownSubWorlds() {
     if (serverIndex == null || serverIndex.worlds == null || serverIndex.worlds.isEmpty())
       return Collections.emptyList();
+    Map<String, DiskRegionStore.SubWorldRecord> byWorldId =
+        new LinkedHashMap<String, DiskRegionStore.SubWorldRecord>();
+    for (DiskRegionStore.SubWorldRecord rec : serverIndex.worlds.values()) {
+      if (rec == null || rec.worldId == null || rec.worldId.isEmpty()) continue;
+      String normId = Waypoint.normalizeWorld(rec.worldId);
+      if (normId.isEmpty()) continue;
+      DiskRegionStore.SubWorldRecord prev = byWorldId.get(normId);
+      if (prev == null || rec.lastSeenMs > prev.lastSeenMs) {
+        byWorldId.put(normId, rec);
+      }
+    }
+    if (byWorldId.isEmpty()) return Collections.emptyList();
     List<DiskRegionStore.SubWorldRecord> list =
-        new ArrayList<DiskRegionStore.SubWorldRecord>(serverIndex.worlds.values());
+        new ArrayList<DiskRegionStore.SubWorldRecord>(byWorldId.values());
     Collections.sort(list, (a, b) -> Long.compare(b.lastSeenMs, a.lastSeenMs));
     return list;
   }
@@ -224,7 +263,7 @@ public final class WorldIdentityEngine {
     if (state == State.NONE || singleplayer || !packetLevelId.isEmpty()) return false;
     if (rawRealm == null) return false;
     String cleaned = rawRealm.trim();
-    if (cleaned.length() < 2) return false;
+    if (cleaned.isEmpty()) return false;
     String slug = sanitizeSlug(cleaned);
     if (slug.isEmpty()) return false;
     if (slug.equals(realmSlug) && state == State.LOCKED) return false;
@@ -270,7 +309,7 @@ public final class WorldIdentityEngine {
     if (serverIndex != null && serverIndex.worlds != null) {
       for (DiskRegionStore.SubWorldRecord rec : serverIndex.worlds.values()) {
         if (rec == null || rec.worldId == null || rec.worldId.isEmpty()) continue;
-        if (!dimension.equalsIgnoreCase(rec.dimension)) continue;
+        if (!dimension.equalsIgnoreCase(normalizeDimension(rec.dimension))) continue;
         boolean sameSeed = seedHex.equalsIgnoreCase(rec.seedHex == null ? "" : rec.seedHex);
         if (!samples.isEmpty() && rec.terrainSamples != null && !rec.terrainSamples.isEmpty()) {
           float similarity = terrainSimilarity(samples, rec.terrainSamples);
@@ -293,7 +332,7 @@ public final class WorldIdentityEngine {
           ? serverHost
           : bestMatch.label;
       state = State.LOCKED;
-      recordActiveSubWorld(samples);
+      recordActiveSubWorld(samples, true);
       return;
     }
 
@@ -323,48 +362,161 @@ public final class WorldIdentityEngine {
     if (state == State.NONE) return false;
     String norm = Waypoint.normalizeWorld(targetWorldId);
     if (norm.isEmpty()) return false;
-    DiskRegionStore.SubWorldRecord existing =
-        serverIndex != null && serverIndex.worlds != null ? serverIndex.worlds.get(norm) : null;
+    String trimmedCustom = customLabel == null ? "" : customLabel.trim();
+    DiskRegionStore.SubWorldRecord existingDim = findRecordForDimension(norm, dimension);
+    DiskRegionStore.SubWorldRecord existingAny =
+        existingDim != null ? existingDim : findAnyRecordForWorld(norm);
     worldId = norm;
-    if (existing != null && existing.dirName != null && !existing.dirName.isEmpty()) {
-      subWorldDir = existing.dirName;
-      worldLabel = (customLabel != null && !customLabel.trim().isEmpty())
-          ? customLabel.trim()
-          : existing.label;
+    if (existingAny != null && existingAny.dirName != null && !existingAny.dirName.isEmpty()) {
+      subWorldDir = existingAny.dirName;
+      worldLabel = !trimmedCustom.isEmpty()
+          ? trimmedCustom
+          : ((existingAny.label != null && !existingAny.label.isEmpty()) ? existingAny.label
+                                                                         : serverHost);
     } else {
       subWorldDir = DiskRegionStore.sanitizeDirSegment(norm);
-      worldLabel = (customLabel != null && !customLabel.trim().isEmpty())
-          ? customLabel.trim()
-          : serverHost;
+      worldLabel = !trimmedCustom.isEmpty() ? trimmedCustom : serverHost;
     }
     state = State.LOCKED;
-    recordActiveSubWorld(null);
+    if (existingAny != null) {
+      long now = System.currentTimeMillis();
+      if (existingDim != null) {
+        existingDim.lastSeenMs = now;
+      } else {
+        existingAny.lastSeenMs = now;
+      }
+      if (!trimmedCustom.isEmpty() && serverIndex != null && serverIndex.worlds != null) {
+        for (DiskRegionStore.SubWorldRecord rec : serverIndex.worlds.values()) {
+          if (rec != null && rec.worldId != null
+              && norm.equals(Waypoint.normalizeWorld(rec.worldId))) {
+            rec.label = trimmedCustom;
+          }
+        }
+      }
+      if (store != null && store.isAvailable()) {
+        store.saveServerIndex(serverKey, serverIndex);
+      }
+    } else {
+      recordActiveSubWorld(null);
+    }
     return true;
   }
 
   public synchronized void enrichTerrainSamples(List<String> samples) {
     if (state != State.LOCKED || samples == null || samples.isEmpty()) return;
-    DiskRegionStore.SubWorldRecord rec = serverIndex.worlds.get(worldId);
+    DiskRegionStore.SubWorldRecord rec = findRecordForDimension(worldId, dimension);
     if (rec != null && rec.terrainSamples != null && rec.terrainSamples.size() >= 32) return;
-    recordActiveSubWorld(samples);
+    recordActiveSubWorld(samples, true);
+  }
+
+  synchronized void enrichTerrainSamplesIfMatches(long expectedSessionId,
+      String expectedServerKey, String expectedSubWorldDir, String expectedWorldId,
+      String expectedDimension, List<String> samples) {
+    if (state != State.LOCKED || samples == null || samples.isEmpty()) return;
+    if (sessionId != expectedSessionId) return;
+    if (expectedServerKey == null || !expectedServerKey.equals(serverKey)) return;
+    if (expectedSubWorldDir == null || !expectedSubWorldDir.equals(subWorldDir)) return;
+    if (expectedWorldId == null || !expectedWorldId.equals(worldId)) return;
+    if (expectedDimension == null || !expectedDimension.equals(dimension)) return;
+    DiskRegionStore.SubWorldRecord rec = findRecordForDimension(worldId, dimension);
+    if (rec != null && rec.terrainSamples != null && rec.terrainSamples.size() >= 32) return;
+    recordActiveSubWorld(samples, true);
+  }
+
+  private static String recordKey(String targetWorldId, String targetDim) {
+    return targetWorldId + "|" + normalizeDimension(targetDim);
+  }
+
+  private DiskRegionStore.SubWorldRecord findRecordForDimension(
+      String targetWorldId, String targetDim) {
+    if (serverIndex == null || serverIndex.worlds == null || targetWorldId == null
+        || targetWorldId.isEmpty()) {
+      return null;
+    }
+    String normDim = normalizeDimension(targetDim);
+    DiskRegionStore.SubWorldRecord rec = serverIndex.worlds.get(recordKey(targetWorldId, normDim));
+    if (rec != null) return rec;
+    DiskRegionStore.SubWorldRecord legacy = serverIndex.worlds.get(targetWorldId);
+    if (legacy != null && normDim.equalsIgnoreCase(normalizeDimension(legacy.dimension))) {
+      return legacy;
+    }
+    for (DiskRegionStore.SubWorldRecord candidate : serverIndex.worlds.values()) {
+      if (candidate == null || candidate.worldId == null) continue;
+      if (targetWorldId.equals(Waypoint.normalizeWorld(candidate.worldId))
+          && normDim.equalsIgnoreCase(normalizeDimension(candidate.dimension))) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  private DiskRegionStore.SubWorldRecord findAnyRecordForWorld(String targetWorldId) {
+    if (serverIndex == null || serverIndex.worlds == null || targetWorldId == null
+        || targetWorldId.isEmpty()) {
+      return null;
+    }
+    DiskRegionStore.SubWorldRecord best = null;
+    for (DiskRegionStore.SubWorldRecord candidate : serverIndex.worlds.values()) {
+      if (candidate == null || candidate.worldId == null) continue;
+      if (!targetWorldId.equals(Waypoint.normalizeWorld(candidate.worldId))) continue;
+      if (best == null) {
+        best = candidate;
+      } else {
+        boolean bestHasDir = best.dirName != null && !best.dirName.isEmpty();
+        boolean candHasDir = candidate.dirName != null && !candidate.dirName.isEmpty();
+        if ((candHasDir && !bestHasDir)
+            || (candHasDir == bestHasDir && candidate.lastSeenMs > best.lastSeenMs)) {
+          best = candidate;
+        }
+      }
+    }
+    return best;
   }
 
   private void recordActiveSubWorld(List<String> samples) {
+    recordActiveSubWorld(samples, false);
+  }
+
+  private void recordActiveSubWorld(List<String> samples, boolean preserveMetadata) {
     if (worldId.isEmpty() || serverKey.isEmpty()) return;
     if (serverIndex == null) serverIndex = new DiskRegionStore.ServerWorldIndex();
     if (serverIndex.worlds == null)
       serverIndex.worlds = new LinkedHashMap<String, DiskRegionStore.SubWorldRecord>();
-    DiskRegionStore.SubWorldRecord rec = serverIndex.worlds.get(worldId);
+    String normDim = normalizeDimension(dimension);
+    String key = recordKey(worldId, normDim);
+    DiskRegionStore.SubWorldRecord rec = serverIndex.worlds.get(key);
+    boolean isNew = false;
+    if (rec == null) {
+      DiskRegionStore.SubWorldRecord legacy = serverIndex.worlds.get(worldId);
+      if (legacy != null && normDim.equalsIgnoreCase(normalizeDimension(legacy.dimension))) {
+        serverIndex.worlds.remove(worldId);
+        rec = legacy;
+        serverIndex.worlds.put(key, rec);
+      }
+    }
     if (rec == null) {
       rec = new DiskRegionStore.SubWorldRecord();
       rec.worldId = worldId;
-      serverIndex.worlds.put(worldId, rec);
+      rec.dimension = normDim;
+      serverIndex.worlds.put(key, rec);
+      isNew = true;
     }
-    rec.dirName = subWorldDir;
-    rec.label = worldLabel;
-    rec.seedHex = seedHex;
-    rec.spawnKey = spawnKey;
-    rec.dimension = dimension;
+    rec.worldId = worldId;
+    if (isNew || !preserveMetadata || rec.dirName == null || rec.dirName.isEmpty()) {
+      rec.dirName = subWorldDir;
+    }
+    if (isNew || !preserveMetadata || rec.label == null || rec.label.isEmpty()) {
+      rec.label = worldLabel;
+    }
+    if (isNew || (!preserveMetadata && !seedHex.isEmpty())
+        || rec.seedHex == null || rec.seedHex.isEmpty()) {
+      rec.seedHex = seedHex;
+    }
+    if (isNew || (!preserveMetadata && !spawnKey.isEmpty())
+        || rec.spawnKey == null || rec.spawnKey.isEmpty()) {
+      rec.spawnKey = spawnKey;
+    }
+    rec.dimension = normDim;
     rec.lastSeenMs = System.currentTimeMillis();
     if (samples != null && !samples.isEmpty()) {
       if (rec.terrainSamples == null) rec.terrainSamples = new ArrayList<String>();
@@ -423,7 +575,7 @@ public final class WorldIdentityEngine {
       }
       for (int p = 0; p < REALM_PREFIXES.length; p++) {
         String prefix = REALM_PREFIXES[p];
-        int idx = lower.indexOf(prefix);
+        int idx = indexOfIgnoreCase(clean, prefix);
         if (idx >= 0) {
           String val = clean.substring(idx + prefix.length()).trim();
           if (val.length() >= 1 && val.length() <= 30) return val;
@@ -443,6 +595,17 @@ public final class WorldIdentityEngine {
     }
     if (!hashCandidate.isEmpty()) return hashCandidate;
     return modeCandidate;
+  }
+
+  private static int indexOfIgnoreCase(String text, String needle) {
+    int needleLen = needle.length();
+    int limit = text.length() - needleLen;
+    for (int i = 0; i <= limit; i++) {
+      if (text.regionMatches(true, i, needle, 0, needleLen)) {
+        return i;
+      }
+    }
+    return -1;
   }
 
   public static float terrainSimilarity(List<String> a, List<String> b) {
@@ -497,17 +660,7 @@ public final class WorldIdentityEngine {
   }
 
   public static String stripMcFormatting(String raw) {
-    if (raw == null || raw.isEmpty()) return "";
-    StringBuilder out = new StringBuilder(raw.length());
-    for (int i = 0; i < raw.length(); i++) {
-      char c = raw.charAt(i);
-      if (c == '§' && i + 1 < raw.length()) {
-        i++;
-        continue;
-      }
-      out.append(c);
-    }
-    return out.toString();
+    return dev.nightclient.api.FormattedText.stripFormatting(raw);
   }
 
   public static String normalizeHost(String ip) {
@@ -552,7 +705,10 @@ public final class WorldIdentityEngine {
       }
     }
     String base = slug.toString();
-    if (base.length() > 36) base = base.substring(0, 36);
+    if (base.length() > 36) {
+      base = base.substring(0, 36);
+      lossless = false;
+    }
     if (lossless && !base.isEmpty()) return base;
     int hash = 0x811c9dc5;
     for (int i = 0; i < trimmed.length(); i++) {

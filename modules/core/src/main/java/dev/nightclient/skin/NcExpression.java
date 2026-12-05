@@ -159,6 +159,7 @@ public final class NcExpression {
     private Entry last, resultEntry;
     private Entry[] buckets, ring;
     private int size, nextEviction;
+    private boolean evaluating;
 
     private static final class Entry {
       final Object[] inputs;
@@ -194,12 +195,14 @@ public final class NcExpression {
     public Object evaluate(Function<String, Object> resolver) {
       if (resolver == null)
         throw new IllegalArgumentException("NC expression requires a resolver");
+      if (evaluating) return evaluateDirect(resolver, null);
       return evaluate(resolver, null);
     }
 
     public Object evaluateIndexed(java.util.function.IntFunction<Object> resolver) {
       if (resolver == null)
         throw new IllegalArgumentException("NC expression requires an indexed resolver");
+      if (evaluating) return evaluateDirect(null, resolver);
       java.util.function.IntFunction<Object> previous = activeIndexedInputs;
       activeIndexedInputs = resolver;
       try {
@@ -209,73 +212,93 @@ public final class NcExpression {
       }
     }
 
+    private Object evaluateDirect(
+        Function<String, Object> resolver, java.util.function.IntFunction<Object> indexed) {
+      final Object[] captured = new Object[inputs.length];
+      for (int index = 0; index < captured.length; index++) {
+        captured[index] = indexed == null ? resolver.apply(expression.scalarPaths[index])
+                                          : indexed.apply(index);
+      }
+      return expression.evaluate(new Function<String, Object>() {
+        public Object apply(String path) {
+          Integer index = expression.scalarIndexes.get(path);
+          return index == null ? null : captured[index];
+        }
+      });
+    }
+
     private Object evaluate(
         Function<String, Object> resolver, java.util.function.IntFunction<Object> indexed) {
-      boolean same = last != null;
-      for (int index = 0; index < inputs.length; index++) {
-        Object next =
-            indexed == null ? resolver.apply(expression.scalarPaths[index]) : indexed.apply(index);
-        if (!memoScalar(next)) {
-          resultEntry = null;
-          return expression.evaluate(resolver);
-        }
-        if (same && !sameScalar(last.inputs[index], next)) same = false;
-        inputs[index] = next;
-      }
-      if (same) {
-        resultEntry = last;
-        return last.value;
-      }
-      int hash = 1;
-      for (Object input : inputs)
-        hash =
-            31 * hash + (input == null ? 0 : 31 * input.getClass().hashCode() + input.hashCode());
-      if (buckets != null) {
-        for (Entry entry = buckets[hash & (BUCKETS - 1)]; entry != null; entry = entry.next)
-          if (entry.hash == hash && sameInputs(entry.inputs)) {
-            last = resultEntry = entry;
-            return entry.value;
+      evaluating = true;
+      try {
+        boolean same = last != null;
+        for (int index = 0; index < inputs.length; index++) {
+          Object next = indexed == null ? resolver.apply(expression.scalarPaths[index])
+                                        : indexed.apply(index);
+          if (!memoScalar(next)) {
+            resultEntry = null;
+            return expression.evaluate(resolver);
           }
-      }
-      Object next = expression.evaluate(capturedInputs);
-      Entry entry;
-      if (size == 0) {
-        entry = new Entry(inputs, next, hash);
-        size = 1;
-      } else {
-        if (buckets == null) {
-          buckets = new Entry[BUCKETS];
-          ring = new Entry[CAPACITY];
-          ring[0] = last;
-          buckets[last.hash & (BUCKETS - 1)] = last;
+          if (same && !sameScalar(last.inputs[index], next)) same = false;
+          inputs[index] = next;
         }
-        if (size < CAPACITY) {
+        if (same) {
+          resultEntry = last;
+          return last.value;
+        }
+        int hash = 1;
+        for (Object input : inputs)
+          hash = 31 * hash
+              + (input == null ? 0 : 31 * input.getClass().hashCode() + input.hashCode());
+        if (buckets != null) {
+          for (Entry entry = buckets[hash & (BUCKETS - 1)]; entry != null; entry = entry.next)
+            if (entry.hash == hash && sameInputs(entry.inputs)) {
+              last = resultEntry = entry;
+              return entry.value;
+            }
+        }
+        Object next = expression.evaluate(capturedInputs);
+        Entry entry;
+        if (size == 0) {
           entry = new Entry(inputs, next, hash);
-          ring[size++] = entry;
+          size = 1;
         } else {
-          entry = ring[nextEviction];
-          int bucket = entry.hash & (BUCKETS - 1);
-          Entry previous = null, current = buckets[bucket];
-          while (current != entry) {
-            previous = current;
-            current = current.next;
+          if (buckets == null) {
+            buckets = new Entry[BUCKETS];
+            ring = new Entry[CAPACITY];
+            ring[0] = last;
+            buckets[last.hash & (BUCKETS - 1)] = last;
           }
-          if (previous == null)
-            buckets[bucket] = entry.next;
-          else
-            previous.next = entry.next;
-          System.arraycopy(inputs, 0, entry.inputs, 0, inputs.length);
-          entry.value = next;
-          entry.text = null;
-          entry.hash = hash;
-          nextEviction = (nextEviction + 1) & (CAPACITY - 1);
+          if (size < CAPACITY) {
+            entry = new Entry(inputs, next, hash);
+            ring[size++] = entry;
+          } else {
+            entry = ring[nextEviction];
+            int bucket = entry.hash & (BUCKETS - 1);
+            Entry previous = null, current = buckets[bucket];
+            while (current != entry) {
+              previous = current;
+              current = current.next;
+            }
+            if (previous == null)
+              buckets[bucket] = entry.next;
+            else
+              previous.next = entry.next;
+            System.arraycopy(inputs, 0, entry.inputs, 0, inputs.length);
+            entry.value = next;
+            entry.text = null;
+            entry.hash = hash;
+            nextEviction = (nextEviction + 1) & (CAPACITY - 1);
+          }
+          int bucket = hash & (BUCKETS - 1);
+          entry.next = buckets[bucket];
+          buckets[bucket] = entry;
         }
-        int bucket = hash & (BUCKETS - 1);
-        entry.next = buckets[bucket];
-        buckets[bucket] = entry;
+        last = resultEntry = entry;
+        return entry.value;
+      } finally {
+        evaluating = false;
       }
-      last = resultEntry = entry;
-      return entry.value;
     }
 
     private boolean sameInputs(Object[] other) {
@@ -285,18 +308,28 @@ public final class NcExpression {
     }
 
     public String text(Function<String, Object> resolver) {
-      return resultText(evaluate(resolver));
+      if (resolver == null)
+        throw new IllegalArgumentException("NC expression requires a resolver");
+      if (evaluating) return formatText(evaluateDirect(resolver, null));
+      return resultText(evaluate(resolver, null));
     }
 
     public String textIndexed(java.util.function.IntFunction<Object> resolver) {
+      if (resolver == null)
+        throw new IllegalArgumentException("NC expression requires an indexed resolver");
+      if (evaluating) return formatText(evaluateDirect(null, resolver));
       return resultText(evaluateIndexed(resolver));
     }
 
     private String resultText(Object result) {
       Entry entry = resultEntry;
-      if (entry == null) return result == null ? "" : String.valueOf(result);
-      if (entry.text == null) entry.text = result == null ? "" : String.valueOf(result);
+      if (entry == null) return formatText(result);
+      if (entry.text == null) entry.text = formatText(result);
       return entry.text;
+    }
+
+    private static String formatText(Object result) {
+      return result == null ? "" : String.valueOf(result);
     }
 
     private static boolean memoScalar(Object value) {
@@ -328,6 +361,7 @@ public final class NcExpression {
     private final Entry[] entries = new Entry[CAPACITY];
     private int size, nextEvict;
     private Entry last, resultEntry;
+    private boolean evaluating;
 
     private static final class Entry {
       int[] indices;
@@ -372,8 +406,10 @@ public final class NcExpression {
     public Object evaluateIndexed(java.util.function.IntFunction<Object> resolver) {
       if (resolver == null)
         throw new IllegalArgumentException("NC expression requires an indexed resolver");
+      if (evaluating) return evaluateDirect(resolver);
       java.util.function.IntFunction<Object> previous = activeResolver;
       activeResolver = resolver;
+      evaluating = true;
       try {
         if (++gen == 0) {
           java.util.Arrays.fill(readGen, 0);
@@ -430,8 +466,26 @@ public final class NcExpression {
         last = resultEntry = slot;
         return value;
       } finally {
+        evaluating = false;
         activeResolver = previous;
       }
+    }
+
+    private Object evaluateDirect(final java.util.function.IntFunction<Object> resolver) {
+      final boolean[] seen = new boolean[readValues.length];
+      final Object[] values = new Object[readValues.length];
+      return expression.evaluate(new Function<String, Object>() {
+        public Object apply(String path) {
+          Integer slot = expression.allIndexes.get(path);
+          if (slot == null) return null;
+          int idx = slot.intValue();
+          if (!seen[idx]) {
+            values[idx] = resolver.apply(idx);
+            seen[idx] = true;
+          }
+          return values[idx];
+        }
+      });
     }
 
     private boolean matches(Entry entry, java.util.function.IntFunction<Object> resolver) {
@@ -452,10 +506,13 @@ public final class NcExpression {
     }
 
     public String textIndexed(java.util.function.IntFunction<Object> resolver) {
+      if (resolver == null)
+        throw new IllegalArgumentException("NC expression requires an indexed resolver");
+      if (evaluating) return ScalarMemo.formatText(evaluateDirect(resolver));
       Object result = evaluateIndexed(resolver);
       Entry entry = resultEntry;
-      if (entry == null) return result == null ? "" : String.valueOf(result);
-      if (entry.text == null) entry.text = result == null ? "" : String.valueOf(result);
+      if (entry == null) return ScalarMemo.formatText(result);
+      if (entry.text == null) entry.text = ScalarMemo.formatText(result);
       return entry.text;
     }
   }
@@ -695,7 +752,7 @@ public final class NcExpression {
     }
 
     private static int color(Object value) {
-      if (value instanceof Number) return ((Number) value).intValue();
+      if (value instanceof Number) return (int) ((Number) value).longValue();
       try {
         return ThemePatch.color(string(value));
       } catch (java.io.IOException invalid) {

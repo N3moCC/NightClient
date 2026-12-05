@@ -8,6 +8,8 @@ import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.DepthTestFunction;
+import com.mojang.blaze3d.platform.LogicOp;
+import com.mojang.blaze3d.platform.PolygonMode;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.GpuTextureView;
@@ -18,21 +20,24 @@ import dev.nightclient.platform.mixin.OptGlBufferAccessor;
 import dev.nightclient.platform.mixin.OptRenderSetupAccessor;
 import dev.nightclient.platform.mixin.OptRenderTypeStateAccessor;
 import dev.nightclient.platform.opt.NightNative;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.ShaderDefines;
+import net.minecraft.client.renderer.rendertype.LayeringTransform;
 import net.minecraft.client.renderer.rendertype.OutputTarget;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.TextureTransform;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.resources.Identifier;
 import org.joml.Matrix4fc;
 import org.joml.Vector3fc;
 import org.lwjgl.opengl.GL;
@@ -48,6 +53,12 @@ public final class NativeGpuBridge {
   private static final int TEXT_INSTANCE_BYTES = 96;
   private static final int MAX_INDIRECT_COMMANDS = 8192;
   private static final int FRAME_PARAMS_BYTES = 144;
+  private static final int MAX_RT_CACHE_ENTRIES = 512;
+  private static final Identifier CORE_ENTITY_SHADER =
+      Identifier.withDefaultNamespace("core/entity");
+
+  private static Field renderSetupLayeringField;
+  private static boolean renderSetupLayeringResolved;
 
   private static long entityBufAddr;
   private static long textBufAddr;
@@ -69,23 +80,20 @@ public final class NativeGpuBridge {
   private static long irisCheckedFrame = -1L;
 
   private static long meshGen = 1L;
+  private static int lastReloadGen = Integer.MIN_VALUE;
 
   public static final class EntityRtMeta {
-    final RenderType rt;
     final int flags;
-    final boolean eligible;
     GlTextureView sampler0View;
-    EntityRtMeta(RenderType rt, int flags, boolean eligible, GlTextureView sampler0View) {
-      this.rt = rt;
+    EntityRtMeta(int flags, GlTextureView sampler0View) {
       this.flags = flags;
-      this.eligible = eligible;
       this.sampler0View = sampler0View;
     }
 
-    int glTexId() {
+    int glTexId(RenderType rt) {
       GlTextureView tv = this.sampler0View;
       if (tv == null || tv.isClosed()) {
-        tv = resolveSampler0View(this.rt);
+        tv = resolveSampler0View(rt);
         this.sampler0View = tv;
       }
       return tv != null ? tv.texture().glId() : 0;
@@ -93,34 +101,30 @@ public final class NativeGpuBridge {
   }
 
   private static final class TextRtMeta {
-    final RenderType rt;
     final int flags;
     final boolean hasTex;
-    final boolean eligible;
     GlTextureView sampler0View;
-    TextRtMeta(RenderType rt, int flags, boolean hasTex, boolean eligible, GlTextureView sampler0View) {
-      this.rt = rt;
+    TextRtMeta(int flags, boolean hasTex, GlTextureView sampler0View) {
       this.flags = flags;
       this.hasTex = hasTex;
-      this.eligible = eligible;
       this.sampler0View = sampler0View;
     }
 
-    int glTexId() {
+    int glTexId(RenderType rt) {
       if (!this.hasTex) return 0;
       GlTextureView tv = this.sampler0View;
       if (tv == null || tv.isClosed()) {
-        tv = resolveSampler0View(this.rt);
+        tv = resolveSampler0View(rt);
         this.sampler0View = tv;
       }
       return tv != null ? tv.texture().glId() : 0;
     }
   }
 
-  private static final IdentityHashMap<RenderType, EntityRtMeta> ENTITY_RT_CACHE =
-      new IdentityHashMap<RenderType, EntityRtMeta>(64);
-  private static final IdentityHashMap<RenderType, TextRtMeta> TEXT_RT_CACHE =
-      new IdentityHashMap<RenderType, TextRtMeta>(32);
+  private static final WeakHashMap<RenderType, EntityRtMeta> ENTITY_RT_CACHE =
+      new WeakHashMap<RenderType, EntityRtMeta>(64);
+  private static final WeakHashMap<RenderType, TextRtMeta> TEXT_RT_CACHE =
+      new WeakHashMap<RenderType, TextRtMeta>(32);
 
   private static int curGlTexId;
   private static int curFlags;
@@ -255,8 +259,9 @@ public final class NativeGpuBridge {
       }
       if (NightNative.isGpuInstancerReady()) {
         allocateStagingBuffers();
+        return entityBufAddr != 0L && textBufAddr != 0L && paramsBufAddr != 0L;
       }
-      return NightNative.isGpuInstancerReady();
+      return false;
     } catch (Throwable t) {
       System.err.println("[NightClient] NativeGpuBridge GL init failed: " + t);
       return false;
@@ -303,16 +308,30 @@ public final class NativeGpuBridge {
     return false;
   }
 
+  private static boolean isOffscreenOrScissoredPass() {
+    return RenderSystem.outputColorTextureOverride != null
+        || RenderSystem.outputDepthTextureOverride != null
+        || RenderSystem.getScissorStateForRenderTypeDraws().enabled();
+  }
+
   public static boolean isEntityInstancingActive() {
     return tryReserveNativeFrame();
   }
 
   public static boolean isTextInstancingActive() {
-    return tryReserveNativeFrame();
+    return false;
   }
 
   private static boolean tryReserveNativeFrame() {
     if (!OptimizationBridge.opt165NativeGpuInstancing) return false;
+    if (isOffscreenOrScissoredPass()) return false;
+    int reloadGen = WorldFeatureBridge.reloadGeneration();
+    if (reloadGen != lastReloadGen) {
+      if (lastReloadGen != Integer.MIN_VALUE) {
+        resetResourceCaches();
+      }
+      lastReloadGen = reloadGen;
+    }
     if (nativeFrameReserved) return true;
     long frame = OptimizationBridge.frameIndex;
     if (lastUnavailableFrame == frame || isIrisShaderActive()) return false;
@@ -328,15 +347,45 @@ public final class NativeGpuBridge {
     return false;
   }
 
+  private static LayeringTransform readLayeringTransform(RenderSetup setup) {
+    if (!renderSetupLayeringResolved) {
+      renderSetupLayeringResolved = true;
+      for (Field f : RenderSetup.class.getDeclaredFields()) {
+        if (f.getType() == LayeringTransform.class) {
+          try {
+            f.setAccessible(true);
+            renderSetupLayeringField = f;
+          } catch (Throwable ignored) {
+            renderSetupLayeringField = null;
+          }
+          break;
+        }
+      }
+    }
+    Field f = renderSetupLayeringField;
+    if (f == null) return null;
+    try {
+      return (LayeringTransform) f.get(setup);
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
   public static EntityRtMeta resolveEntityRt(RenderType rt) {
     if (rt == null) return null;
     EntityRtMeta cached = ENTITY_RT_CACHE.get(rt);
     if (cached != null) {
-      return cached.eligible ? cached : null;
+      return cached;
     }
     EntityRtMeta computed = inspectEntityRt(rt);
+    if (computed == null) {
+      return null;
+    }
+    if (ENTITY_RT_CACHE.size() >= MAX_RT_CACHE_ENTRIES) {
+      ENTITY_RT_CACHE.clear();
+    }
     ENTITY_RT_CACHE.put(rt, computed);
-    return computed.eligible ? computed : null;
+    return computed;
   }
 
   private static EntityRtMeta inspectEntityRt(RenderType rt) {
@@ -344,28 +393,37 @@ public final class NativeGpuBridge {
       if (rt.mode() != VertexFormat.Mode.QUADS
           || rt.format() != DefaultVertexFormat.NEW_ENTITY
           || rt.isOutline()) {
-        return new EntityRtMeta(rt, 0, false, null);
+        return null;
       }
       RenderPipeline pipe = rt.pipeline();
       if (pipe == null
           || !pipe.isWriteColor()
-          || !pipe.isWriteDepth()) {
-        return new EntityRtMeta(rt, 0, false, null);
+          || !pipe.isWriteAlpha()
+          || !pipe.isWriteDepth()
+          || pipe.getDepthTestFunction() != DepthTestFunction.LEQUAL_DEPTH_TEST
+          || pipe.getPolygonMode() != PolygonMode.FILL
+          || pipe.getColorLogic() != LogicOp.NONE
+          || pipe.getDepthBiasScaleFactor() != 0.0f
+          || pipe.getDepthBiasConstant() != 0.0f
+          || !CORE_ENTITY_SHADER.equals(pipe.getVertexShader())
+          || !CORE_ENTITY_SHADER.equals(pipe.getFragmentShader())) {
+        return null;
       }
       boolean isBlended = false;
       if (pipe.getBlendFunction().isPresent()) {
         BlendFunction bf = pipe.getBlendFunction().get();
         if (!BlendFunction.TRANSLUCENT.equals(bf)) {
-          return new EntityRtMeta(rt, 0, false, null);
+          return null;
         }
         isBlended = true;
       }
       RenderSetup setup = ((OptRenderTypeStateAccessor) (Object) rt).nightclient$state();
-      if (setup == null) return new EntityRtMeta(rt, 0, false, null);
+      if (setup == null) return null;
       OptRenderSetupAccessor sa = (OptRenderSetupAccessor) (Object) setup;
       if (sa.nightclient$textureTransform() != TextureTransform.DEFAULT_TEXTURING
-          || sa.nightclient$outputTarget() != OutputTarget.MAIN_TARGET) {
-        return new EntityRtMeta(rt, 0, false, null);
+          || sa.nightclient$outputTarget() != OutputTarget.MAIN_TARGET
+          || readLayeringTransform(setup) != LayeringTransform.NO_LAYERING) {
+        return null;
       }
 
       int flags = 0;
@@ -376,40 +434,42 @@ public final class NativeGpuBridge {
 
       ShaderDefines defines = pipe.getShaderDefines();
       if (defines != null) {
-        if (defines.flags().contains("APPLY_TEXTURE_MATRIX")) {
-          return new EntityRtMeta(rt, 0, false, null);
-        }
-        if (defines.flags().contains("NO_CARDINAL_LIGHTING")) {
-          flags |= NightNative.ENT_FLAG_NO_CARDINAL_LIGHT;
-        }
-        if (defines.flags().contains("PER_FACE_LIGHTING")) {
-          flags |= NightNative.ENT_FLAG_PER_FACE_LIGHT;
-        }
-        if (defines.flags().contains("EMISSIVE")) {
-          flags |= NightNative.ENT_FLAG_EMISSIVE;
-        }
-        if (defines.flags().contains("NO_OVERLAY")) {
-          flags |= NightNative.ENT_FLAG_NO_OVERLAY;
-        }
-        String alpha = defines.values().get("ALPHA_CUTOUT");
-        if (alpha != null) {
-          if ("0.1".equals(alpha) || "0.1F".equalsIgnoreCase(alpha)) {
-            flags |= NightNative.ENT_FLAG_CUTOUT_01;
-          } else if ("0.5".equals(alpha) || "0.5F".equalsIgnoreCase(alpha)) {
-            flags |= NightNative.ENT_FLAG_CUTOUT_05;
+        for (String flag : defines.flags()) {
+          if ("NO_CARDINAL_LIGHTING".equals(flag)) {
+            flags |= NightNative.ENT_FLAG_NO_CARDINAL_LIGHT;
+          } else if ("PER_FACE_LIGHTING".equals(flag)) {
+            flags |= NightNative.ENT_FLAG_PER_FACE_LIGHT;
+          } else if ("EMISSIVE".equals(flag)) {
+            flags |= NightNative.ENT_FLAG_EMISSIVE;
+          } else if ("NO_OVERLAY".equals(flag)) {
+            flags |= NightNative.ENT_FLAG_NO_OVERLAY;
           } else {
-            return new EntityRtMeta(rt, 0, false, null);
+            return null;
+          }
+        }
+        for (Map.Entry<String, String> entry : defines.values().entrySet()) {
+          if ("ALPHA_CUTOUT".equals(entry.getKey())) {
+            String alpha = entry.getValue();
+            if ("0.1".equals(alpha) || "0.1F".equalsIgnoreCase(alpha)) {
+              flags |= NightNative.ENT_FLAG_CUTOUT_01;
+            } else if ("0.5".equals(alpha) || "0.5F".equalsIgnoreCase(alpha)) {
+              flags |= NightNative.ENT_FLAG_CUTOUT_05;
+            } else {
+              return null;
+            }
+          } else {
+            return null;
           }
         }
       }
 
       GlTextureView tv = resolveSampler0View(rt);
       if (tv == null) {
-        return new EntityRtMeta(rt, 0, false, null);
+        return null;
       }
-      return new EntityRtMeta(rt, flags, true, tv);
+      return new EntityRtMeta(flags, tv);
     } catch (Throwable ignored) {
-      return new EntityRtMeta(rt, 0, false, null);
+      return null;
     }
   }
 
@@ -434,7 +494,7 @@ public final class NativeGpuBridge {
       EntityRtMeta meta,
       MultiBufferSource.BufferSource fallbackSource,
       RenderType rt) {
-    curGlTexId = meta.glTexId();
+    curGlTexId = meta.glTexId(rt);
     curFlags = meta.flags;
     curU0 = 0.0f;
     curV0 = 0.0f;
@@ -568,26 +628,30 @@ public final class NativeGpuBridge {
   private static TextRtMeta resolveTextRt(RenderType rt, boolean hasUv) {
     if (rt == null) return null;
     TextRtMeta cached = TEXT_RT_CACHE.get(rt);
-    if (cached != null) return cached.eligible ? cached : null;
+    if (cached != null) return cached;
     TextRtMeta computed = inspectTextRt(rt, hasUv);
+    if (computed == null) return null;
+    if (TEXT_RT_CACHE.size() >= MAX_RT_CACHE_ENTRIES) {
+      TEXT_RT_CACHE.clear();
+    }
     TEXT_RT_CACHE.put(rt, computed);
-    return computed.eligible ? computed : null;
+    return computed;
   }
 
   private static TextRtMeta inspectTextRt(RenderType rt, boolean hasUv) {
     try {
       if (rt.mode() != VertexFormat.Mode.QUADS || rt.isOutline()) {
-        return new TextRtMeta(rt, 0, hasUv, false, null);
+        return null;
       }
       RenderPipeline pipe = rt.pipeline();
-      if (pipe == null) return new TextRtMeta(rt, 0, hasUv, false, null);
+      if (pipe == null) return null;
       RenderSetup setup = ((OptRenderTypeStateAccessor) (Object) rt).nightclient$state();
-      if (setup == null) return new TextRtMeta(rt, 0, hasUv, false, null);
+      if (setup == null) return null;
       OptRenderSetupAccessor sa = (OptRenderSetupAccessor) (Object) setup;
       if (sa.nightclient$textureTransform() != TextureTransform.DEFAULT_TEXTURING
           || sa.nightclient$outputTarget() != OutputTarget.MAIN_TARGET
           || !sa.nightclient$useLightmap()) {
-        return new TextRtMeta(rt, 0, hasUv, false, null);
+        return null;
       }
 
       int flags = 0;
@@ -607,7 +671,7 @@ public final class NativeGpuBridge {
       VertexFormat fmt = rt.format();
       if (fmt != DefaultVertexFormat.POSITION_COLOR_LIGHTMAP
           && fmt != DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP) {
-        return new TextRtMeta(rt, 0, hasUv, false, null);
+        return null;
       }
 
       GlTextureView tv = resolveSampler0View(rt);
@@ -615,49 +679,19 @@ public final class NativeGpuBridge {
         if (fmt == DefaultVertexFormat.POSITION_COLOR_LIGHTMAP
             || (rtName != null && rtName.contains("background"))) {
           flags |= NightNative.TXT_FLAG_NO_TEX;
-          return new TextRtMeta(rt, flags, false, true, null);
+          return new TextRtMeta(flags, false, null);
         }
-        return new TextRtMeta(rt, 0, hasUv, false, null);
+        return null;
       }
-      return new TextRtMeta(rt, flags, true, true, tv);
+      return new TextRtMeta(flags, true, tv);
     } catch (Throwable ignored) {
-      return new TextRtMeta(rt, 0, hasUv, false, null);
+      return null;
     }
   }
 
   public static boolean trySubmitTextBucket(
       TextQuadCache.Bucket b, Matrix4fc pose, int lightCoords) {
-    if (!isTextInstancingActive() || b == null || b.quadCount <= 0) return false;
-    int idx = textCount;
-    if (idx >= MAX_TEXT_INSTANCES || idx + entityCount >= MAX_INDIRECT_COMMANDS) return false;
-
-    TextRtMeta meta = resolveTextRt(b.renderType, b.hasUv);
-    if (meta == null) return false;
-
-    int glTexId = meta.glTexId();
-    if (meta.hasTex && glTexId <= 0) return false;
-
-    long gen = meshGeneration();
-    int meshId = b.nativeMeshId;
-    if (meshId <= 0 || b.nativeMeshGen != gen) {
-      meshId = registerTextBucket(b.xyzuv, b.abgrs, b.quadCount);
-      b.nativeMeshId = meshId;
-      b.nativeMeshGen = gen;
-    }
-    if (meshId <= 0) return false;
-
-    long p = textBufAddr + (long) idx * TEXT_INSTANCE_BYTES;
-    pose.getToAddress(p);
-    MemoryUtil.memPutInt(p + 64L, meshId);
-    MemoryUtil.memPutInt(p + 68L, glTexId);
-    MemoryUtil.memPutInt(p + 72L, lightCoords);
-    MemoryUtil.memPutInt(p + 76L, meta.flags);
-    MemoryUtil.memPutInt(p + 80L, 0);
-    MemoryUtil.memPutInt(p + 84L, 0);
-    MemoryUtil.memPutInt(p + 88L, 0);
-    MemoryUtil.memPutInt(p + 92L, 0);
-    textCount = idx + 1;
-    return true;
+    return false;
   }
 
   private static int registerTextBucket(float[] xyzuv, int[] abgrs, int quadCount) {
@@ -680,6 +714,7 @@ public final class NativeGpuBridge {
   }
 
   private static boolean prepareFrameParams() {
+    if (paramsBufAddr == 0L || isOffscreenOrScissoredPass()) return false;
     GpuDevice rawDev = RenderSystem.tryGetDevice();
     if (!(rawDev instanceof GlDevice)) return false;
     GlDevice device = (GlDevice) rawDev;
@@ -687,12 +722,8 @@ public final class NativeGpuBridge {
     Minecraft mc = Minecraft.getInstance();
     RenderTarget target = mc.getMainRenderTarget();
     if (target == null) return false;
-    GpuTextureView colorView = RenderSystem.outputColorTextureOverride != null
-        ? RenderSystem.outputColorTextureOverride : target.getColorTextureView();
-    GpuTextureView depthView = target.useDepth
-        ? (RenderSystem.outputDepthTextureOverride != null
-            ? RenderSystem.outputDepthTextureOverride : target.getDepthTextureView())
-        : null;
+    GpuTextureView colorView = target.getColorTextureView();
+    GpuTextureView depthView = target.useDepth ? target.getDepthTextureView() : null;
     if (!(colorView instanceof GlTextureView) || colorView.isClosed()) return false;
     int fboId = ((GlTextureView) colorView).getFbo(
         device.directStateAccess(),
@@ -760,7 +791,8 @@ public final class NativeGpuBridge {
     textCount = 0;
     boolean reserved = nativeFrameReserved;
     nativeFrameReserved = false;
-    if (!reserved || (ec == 0 && tc == 0)) return;
+    if (!reserved || (ec == 0 && tc == 0) || paramsBufAddr == 0L
+        || (ec > 0 && entityBufAddr == 0L) || (tc > 0 && textBufAddr == 0L)) return;
     try {
       NightNative.flushFrame(paramsBufAddr, entityBufAddr, ec, textBufAddr, tc);
       if (++flushCounter == 120

@@ -299,14 +299,19 @@ public final class FeatureHudRenderer {
     Settings.Crosshair h = settings.crosshair;
     if (h == null) return;
     float estRadius;
-    if (!h.targetShapeEnabled || "expand".equals(h.targetShape) || "custom".equals(h.targetShape)) {
-      CrosshairPattern pat =
-          (h.targetShapeEnabled && "custom".equals(h.targetShape) && h.targetPattern != null)
-              ? h.targetPattern
-              : h.pattern;
-      int sz = pat == null ? 15 : pat.size;
+    if (!h.targetShapeEnabled || "expand".equals(h.targetShape)) {
       float sMul = h.targetShapeEnabled ? h.targetScale : 1f;
-      estRadius = Math.max(8f, sz * h.pixelScale * sMul * 0.5f);
+      if ("shape".equals(h.mode)) {
+        estRadius = Math.max(
+            8f, (h.size + h.gap + h.thickness + h.outline) * h.pixelScale * sMul);
+      } else {
+        int sz = h.pattern == null ? 15 : h.pattern.size;
+        estRadius = Math.max(8f, sz * h.pixelScale * sMul * 0.5f);
+      }
+    } else if ("custom".equals(h.targetShape)) {
+      CrosshairPattern pat = h.targetPattern != null ? h.targetPattern : h.pattern;
+      int sz = pat == null ? 15 : pat.size;
+      estRadius = Math.max(8f, sz * h.pixelScale * h.targetScale * 0.5f);
     } else {
       estRadius = Math.max(
           8f, (h.targetSize + h.targetGap + h.targetThickness + h.targetOutline) * h.pixelScale
@@ -403,9 +408,9 @@ public final class FeatureHudRenderer {
       float cx, float cy, float fitScale, float ease, float colorBlend) {
     float effOpacity = h.opacity * ease;
     if (effOpacity <= 0.001f) return;
-    int normalRgb = "custom".equals(h.colorMode)
-        ? h.color
-        : ("shape".equals(h.mode) && h.inheritColor ? t.accent : 0xffffffff);
+    int normalRgb = "shape".equals(h.mode)
+        ? (h.inheritColor ? t.accent : h.color)
+        : ("custom".equals(h.colorMode) ? h.color : 0xffffffff);
     int rgb = colorBlend <= 0f ? normalRgb
         : (colorBlend >= 1f ? h.targetColor : Colors.mix(normalRgb, h.targetColor, colorBlend));
     int color = Colors.alpha(rgb, effOpacity);
@@ -529,7 +534,8 @@ public final class FeatureHudRenderer {
 
     float originX = (float) Math.floor(cx - pattern.size * scale / 2f);
     float originY = (float) Math.floor(cy - pattern.size * scale / 2f);
-    boolean inverse = "vanilla".equals(h.colorMode) && colorBlend <= 0.001f && alphaMul >= 0.999f;
+    boolean vanilla = "vanilla".equals(h.colorMode);
+    boolean inverse = vanilla && colorBlend <= 0.001f && alphaMul >= 0.999f;
 
     if (inverse && scaleMul == 1f && pattern.isVanilla()
         && canvas.vanillaCrosshair(originX, originY, 15 * scale, effOpacity))
@@ -538,14 +544,14 @@ public final class FeatureHudRenderer {
       int column = 0;
       while (column < pattern.size) {
         int pixel = pattern.pixel(column, row),
-            color = pixelColor(pixel, h, inverse, colorBlend, effOpacity);
+            color = pixelColor(pixel, h, vanilla, colorBlend, effOpacity);
         if ((color >>> 24) == 0) {
           column++;
           continue;
         }
         int first = column++;
         while (column < pattern.size
-            && pixelColor(pattern.pixel(column, row), h, inverse, colorBlend, effOpacity) == color)
+            && pixelColor(pattern.pixel(column, row), h, vanilla, colorBlend, effOpacity) == color)
           column++;
         float x = originX + first * scale, y = originY + row * scale, w = (column - first) * scale;
         if (inverse)
@@ -556,13 +562,13 @@ public final class FeatureHudRenderer {
     }
   }
 
-  private static int pixelColor(int pixel, Settings.Crosshair settings, boolean inverse,
+  private static int pixelColor(int pixel, Settings.Crosshair settings, boolean vanilla,
       float colorBlend, float effOpacity) {
     if ((pixel >>> 24) == 0) return 0;
     float pxCoverage = (pixel >>> 24) / 255f;
     float pxAlpha = pxCoverage * effOpacity;
     if (colorBlend >= 0.999f) return Colors.alpha(settings.targetColor, pxAlpha);
-    if (inverse) {
+    if (vanilla) {
       int base = colorBlend > 0.001f ? Colors.mix(0xffffffff, settings.targetColor, colorBlend) : 0xffffffff;
       return Colors.alpha(base, pxAlpha);
     }

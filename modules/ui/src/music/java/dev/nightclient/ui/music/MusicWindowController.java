@@ -16,6 +16,8 @@ public final class MusicWindowController {
   private static final float CORNER_HIT = 12f;
   private static final float MIN_W = 260f;
   private static final float MIN_H = 140f;
+  private static final float MAX_W = 920f;
+  private static final float MAX_H = 760f;
 
   private static final int RESIZE_NONE = 0;
   private static final int RESIZE_LEFT = 1 << 0;
@@ -34,6 +36,7 @@ public final class MusicWindowController {
   private float startX, startY, startW, startH;
   private float winX, winY, winW, winH;
   private int lastViewportW, lastViewportH;
+  private boolean lastCollapsed;
   private boolean boundsReady;
   private float[] collapseBtnBounds;
   private float[] dockBtnBounds;
@@ -59,14 +62,18 @@ public final class MusicWindowController {
     return dragging || resizeMask != RESIZE_NONE;
   }
 
+  public void resetInteraction() {
+    dragging = false;
+    resizeMask = RESIZE_NONE;
+  }
+
   public void open(boolean open) {
+    resetInteraction();
     if (settings == null || settings.music == null) return;
     if (open && (!BuildCapabilities.MUSIC_PLAYER || FeaturePolicy.isBlocked("musicPlayer"))) return;
     if (settings.music.popoutOpen != open) {
       settings.music.popoutOpen = open;
       if (!open) {
-        dragging = false;
-        resizeMask = RESIZE_NONE;
         playerView.blurText();
       }
       actions.changed();
@@ -95,12 +102,19 @@ public final class MusicWindowController {
       boolean standalone,
       Runnable onDock) {
     if (!isVisible() || canvas == null || viewportW <= 0 || viewportH <= 0) {
+      resetInteraction();
       boundsReady = false;
       return;
     }
 
+    boolean collapsed = settings.music.popoutCollapsed;
+    if (boundsReady
+        && (viewportW != lastViewportW || viewportH != lastViewportH || collapsed != lastCollapsed)) {
+      resetInteraction();
+    }
     lastViewportW = viewportW;
     lastViewportH = viewportH;
+    lastCollapsed = collapsed;
     resolveWindowBounds(viewportW, viewportH);
 
     Theme theme = settings.theme;
@@ -108,7 +122,6 @@ public final class MusicWindowController {
     MusicSnapshot snap = actions.musicSnapshot();
     boolean ambient = settings.music.ambientGlow;
     int accent = MusicUiStyle.effectiveAccent(theme, snap.dominantColor, ambient);
-    boolean collapsed = settings.music.popoutCollapsed;
     float radius = MusicUiStyle.radiusOuter(theme);
     int hoverMask = isInteracting() ? resizeMask : hitTestResize(mouseX, mouseY);
     int border = hoverMask != RESIZE_NONE
@@ -116,6 +129,7 @@ public final class MusicWindowController {
         : MusicUiStyle.strongBorderColor(theme);
     float borderW = hoverMask != RESIZE_NONE ? 1.1f : 0.65f;
 
+    float menuOpacity = settings.menu != null ? settings.menu.opacity : 1.0f;
     MusicUiStyle.paintGlassSurface(
         canvas,
         theme,
@@ -124,11 +138,27 @@ public final class MusicWindowController {
         winW,
         winH,
         radius,
-        settings.menu != null ? settings.menu.opacity : 1.0f,
+        MusicUiStyle.menuBaseColor(theme),
+        menuOpacity,
         borderW,
         border,
         accent,
         ambient && snap.hasTrack());
+    if (theme != null && theme.effects != null && theme.effects.grain
+        && theme.effects.grainAmount > 0f) {
+      float effOp = MusicUiStyle.surfaceOpacity(theme, menuOpacity);
+      if (effOp > 0.01f) {
+        canvas.texture(
+            "nightclient:textures/ui/grain.png",
+            winX,
+            winY,
+            winW,
+            winH,
+            radius,
+            128f * theme.effects.grainScale,
+            Colors.alpha(theme.text, theme.effects.grainAmount * effOp));
+      }
+    }
 
     renderTitleBar(canvas, theme, lang, snap, accent, mouseX, mouseY, time, standalone, collapsed, onDock);
 
@@ -152,6 +182,8 @@ public final class MusicWindowController {
           : Colors.alpha(MusicUiStyle.textPrimary(theme), 0.24f);
       canvas.line(gx + 1f, gy + 7f, gx + 7f, gy + 1f, 0.9f, gripCol);
       canvas.line(gx + 4.5f, gy + 7f, gx + 7f, gy + 4.5f, 0.9f, gripCol);
+    } else {
+      playerView.blurText();
     }
   }
 
@@ -224,7 +256,11 @@ public final class MusicWindowController {
   }
 
   public boolean mouseClicked(float x, float y, int button, boolean standalone, Runnable onDock, Runnable onClose) {
-    if (!isVisible() || !boundsReady) return false;
+    if (!isVisible() || !boundsReady) {
+      resetInteraction();
+      return false;
+    }
+    resetInteraction();
     if (!containsPoint(x, y)) {
       playerView.blurText();
       return false;
@@ -243,6 +279,7 @@ public final class MusicWindowController {
     }
     if (MusicUiStyle.contains(collapseBtnBounds, x, y)) {
       settings.music.popoutCollapsed = !settings.music.popoutCollapsed;
+      playerView.blurText();
       actions.changed();
       return true;
     }
@@ -263,7 +300,7 @@ public final class MusicWindowController {
       startX = winX;
       startY = winY;
       startW = winW;
-      startH = settings.music.popoutHeight;
+      startH = winH;
       playerView.blurText();
       return true;
     }
@@ -283,7 +320,10 @@ public final class MusicWindowController {
   }
 
   public boolean mouseDragged(float x, float y, int button) {
-    if (!isVisible()) return false;
+    if (!isVisible() || !boundsReady) {
+      resetInteraction();
+      return false;
+    }
     if (button != 0) return false;
     if (dragging) {
       float maxX = Math.max(8f, lastViewportW - winW - 8f);
@@ -296,8 +336,8 @@ public final class MusicWindowController {
     if (resizeMask != RESIZE_NONE) {
       float dx = x - startMouseX;
       float dy = y - startMouseY;
-      float maxW = Math.max(MIN_W, lastViewportW * 0.92f);
-      float maxH = Math.max(MIN_H, lastViewportH * 0.90f);
+      float maxW = maxWindowWidth(lastViewportW);
+      float maxH = maxWindowHeight(lastViewportH);
       float nx = startX;
       float ny = startY;
       float nw = startW;
@@ -324,10 +364,14 @@ public final class MusicWindowController {
       winX = nx;
       winY = ny;
       winW = nw;
-      settings.music.popoutWidth = nw;
+      if ((resizeMask & (RESIZE_LEFT | RESIZE_RIGHT)) != 0) {
+        settings.music.popoutWidth = nw;
+      }
       if (!settings.music.popoutCollapsed) {
         winH = nh;
-        settings.music.popoutHeight = nh;
+        if ((resizeMask & (RESIZE_TOP | RESIZE_BOTTOM)) != 0) {
+          settings.music.popoutHeight = nh;
+        }
       }
       commitNormalizedPosition();
       return true;
@@ -336,10 +380,12 @@ public final class MusicWindowController {
   }
 
   public boolean mouseReleased(float x, float y, int button) {
-    if (!isVisible()) return false;
+    if (!isVisible()) {
+      resetInteraction();
+      return false;
+    }
     if (dragging || resizeMask != RESIZE_NONE) {
-      dragging = false;
-      resizeMask = RESIZE_NONE;
+      resetInteraction();
       actions.changed();
       return true;
     }
@@ -366,12 +412,12 @@ public final class MusicWindowController {
 
   private void resolveWindowBounds(int vw, int vh) {
     if (!dragging && resizeMask == RESIZE_NONE) {
-      float maxW = Math.max(MIN_W, vw - 16f);
-      float maxH = Math.max(MIN_H, vh - 16f);
-      winW = clamp(settings.music.popoutWidth, MIN_W, Math.min(920f, maxW));
+      float maxW = maxWindowWidth(vw);
+      float maxH = maxWindowHeight(vh);
+      winW = clamp(settings.music.popoutWidth, MIN_W, maxW);
       winH = settings.music.popoutCollapsed
           ? TITLE_BAR_H
-          : clamp(settings.music.popoutHeight, MIN_H, Math.min(760f, maxH));
+          : clamp(settings.music.popoutHeight, MIN_H, maxH);
       float availX = Math.max(0f, vw - winW - 16f);
       float availY = Math.max(0f, vh - winH - 16f);
       winX = 8f + clamp(settings.music.popoutX, 0f, 1f) * availX;
@@ -381,10 +427,22 @@ public final class MusicWindowController {
   }
 
   private void commitNormalizedPosition() {
-    float availX = Math.max(1f, lastViewportW - winW - 16f);
-    float availY = Math.max(1f, lastViewportH - winH - 16f);
-    settings.music.popoutX = clamp((winX - 8f) / availX, 0f, 1f);
-    settings.music.popoutY = clamp((winY - 8f) / availY, 0f, 1f);
+    float availX = lastViewportW - winW - 16f;
+    float availY = lastViewportH - winH - 16f;
+    if (availX > 1e-4f) {
+      settings.music.popoutX = clamp((winX - 8f) / availX, 0f, 1f);
+    }
+    if (availY > 1e-4f) {
+      settings.music.popoutY = clamp((winY - 8f) / availY, 0f, 1f);
+    }
+  }
+
+  private static float maxWindowWidth(int viewportW) {
+    return Math.min(MAX_W, Math.max(MIN_W, viewportW - 16f));
+  }
+
+  private static float maxWindowHeight(int viewportH) {
+    return Math.min(MAX_H, Math.max(MIN_H, viewportH - 16f));
   }
 
   private int hitTestResize(float px, float py) {

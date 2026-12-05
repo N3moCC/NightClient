@@ -27,7 +27,7 @@ public abstract class OptNativeCompressionDecoderMixin {
       out |= (b & 0x7F) << shift;
       if ((b & 0x80) == 0) return out;
       shift += 7;
-      if (shift > 35) return -1;
+      if (shift >= 35) return -1;
     }
     return -1;
   }

@@ -4,7 +4,6 @@ public final class AtmospherePresets {
   private AtmospherePresets() {}
 
   public static final int MODE_DAWN = -1;
-  public static final int KIND_SNOW = 1;
   public static final int KIND_SAKURA = 3;
   public static final int KIND_AUTUMN = 4;
 
@@ -28,7 +27,7 @@ public final class AtmospherePresets {
     public final float[] lightGain;
     public final float relight;
     public final float occlusion;
-    public final float snowCover;
+    public final float groundCover;
     public final float bokehThreshold;
 
     MoodPreset(
@@ -51,7 +50,7 @@ public final class AtmospherePresets {
         float[] lightGain,
         float relight,
         float occlusion,
-        float snowCover,
+        float groundCover,
         float bokehThreshold) {
       this.kind = kind;
       this.skyTop = skyTop;
@@ -72,34 +71,10 @@ public final class AtmospherePresets {
       this.lightGain = lightGain;
       this.relight = relight;
       this.occlusion = occlusion;
-      this.snowCover = snowCover;
+      this.groundCover = groundCover;
       this.bokehThreshold = bokehThreshold;
     }
   }
-
-  public static final MoodPreset SNOW =
-      new MoodPreset(
-          KIND_SNOW,
-          new float[] {0.60f, 0.67f, 0.78f},
-          new float[] {0.86f, 0.88f, 0.93f},
-          new float[] {0.00f, 0.00f, 0.00f},
-          new float[] {0.84f, 0.88f, 0.94f},
-          new float[] {0.92f, 0.95f, 1.00f},
-          new float[] {0.78f, 0.88f, 1.00f},
-          new float[] {0.98f, 0.99f, 1.01f},
-          new float[] {1.00f, 1.00f, 0.88f, 0.00f},
-          0.00f,
-          0.90f,
-          0.00f,
-          new float[] {1.00f, 1.00f, 1.00f},
-          0.00f,
-          0.55f,
-          false,
-          new float[] {0.10f, 0.13f, 0.18f},
-          0.18f,
-          0.22f,
-          1.00f,
-          0.62f);
 
   public static final MoodPreset SAKURA =
       new MoodPreset(
@@ -150,7 +125,6 @@ public final class AtmospherePresets {
           0.62f);
 
   public static MoodPreset presetForMode(String mode) {
-    if ("snow".equals(mode)) return SNOW;
     if ("sakura".equals(mode) || "japan".equals(mode)) return SAKURA;
     if ("autumn".equals(mode)) return AUTUMN;
     return null;

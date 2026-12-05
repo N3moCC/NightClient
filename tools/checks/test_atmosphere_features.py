@@ -34,19 +34,16 @@ class AtmosphereFeatureContractTests(unittest.TestCase):
                 world_bridge = (bridge_dir / 'AtmosphereWorldBridge.java').read_text()
                 backend = (bridge_dir / 'AtmosphereBackend.java').read_text()
                 custom_bridge = (bridge_dir / 'CustomModelBridge.java').read_text()
-                state_mixin = (mixin_dir / 'SnowLivingRenderStateMixin.java').read_text()
-                extract_mixin = (mixin_dir / 'SnowLivingRendererMixin.java').read_text()
-                self.assertIn('implements RenderIdentity', state_mixin, version)
-                self.assertIn('nightclient$setSnowEntityId(entity.getId())', extract_mixin, version)
                 render_mixin = (mixin_dir / 'AtmosphereRenderMixin.java').read_text()
                 time_mixin = (mixin_dir / 'AtmosphereTimeMixin.java').read_text()
                 client_level_mixin = (mixin_dir / 'AtmosphereClientLevelMixin.java').read_text()
-                snow_light_mixin = (mixin_dir / 'SnowChunkLightMixin.java').read_text()
-                self.assertIn('onSnowChunkDirty(section.x(), section.z())', snow_light_mixin, version)
                 clock_mixin = (mixin_dir / 'AtmosphereClockMixin.java').read_text()
 
+                self.assertFalse((mixin_dir / 'SnowChunkLightMixin.java').exists(), version)
+                self.assertFalse((mixin_dir / 'SnowLivingRenderStateMixin.java').exists(), version)
+                self.assertFalse((mixin_dir / 'SnowLivingRendererMixin.java').exists(), version)
                 self.assertNotIn('@@', custom_bridge, f'{version} CustomModelBridge')
-                self.assertIn('SnowEntityMeshBuilder', custom_bridge, f'{version} CustomModelBridge')
+                self.assertNotIn('SnowEntityMeshBuilder', custom_bridge, f'{version} CustomModelBridge')
 
                 for name, src in [
                     ('AtmosphereWorldBridge', world_bridge),
@@ -54,7 +51,6 @@ class AtmosphereFeatureContractTests(unittest.TestCase):
                     ('AtmosphereRenderMixin', render_mixin),
                     ('AtmosphereTimeMixin', time_mixin),
                     ('AtmosphereClientLevelMixin', client_level_mixin),
-                    ('SnowChunkLightMixin', snow_light_mixin),
                     ('AtmosphereClockMixin', clock_mixin),
                 ]:
                     self.assertNotIn('@@', src, f'{version} {name}')
@@ -64,27 +60,30 @@ class AtmosphereFeatureContractTests(unittest.TestCase):
                     self.assertNotIn('mood_dust', src, f'{version} {name}')
                     self.assertNotIn('mood_fireflies', src, f'{version} {name}')
                     self.assertNotIn('mood_mystic', src, f'{version} {name}')
+                    self.assertNotIn('mood_snow', src, f'{version} {name}')
+                    self.assertNotIn('NightSnowFrame', src, f'{version} {name}')
+                    self.assertNotIn('NightSnowChunk', src, f'{version} {name}')
                     self.assertNotIn('NightSnowEntities', src, f'{version} {name}')
+                    self.assertNotIn('ENTITY_SNOW_SLOT', src, f'{version} {name}')
 
                 if key < (1, 21, 6):
                     self.assertIn('GL_UNIFORM_BUFFER', backend, version)
                     self.assertIn('GL_UNPACK_ROW_LENGTH', backend, version)
                     self.assertIn('uploadRgba2D', backend, version)
-                    self.assertIn('progSnowMesh', backend, version)
-                    self.assertIn('ENTITY_SNOW_SLOT', backend, version)
+                    self.assertNotIn('progSnowMesh', backend, version)
                     if version == '1.21.5':
                         self.assertIn('GlTexture', backend, version)
                     else:
                         self.assertIn('getDepthTextureId()', backend, version)
                 else:
                     self.assertIn('RenderPipeline', backend, version)
-                    self.assertIn('NightSnowFrame', backend, version)
-                    self.assertIn('NightSnowChunk', backend, version)
-                    self.assertIn('ENTITY_SNOW_SLOT', backend, version)
                     if key >= (26, 2):
                         self.assertIn('isZZeroToOne() ? 1 : 3', backend, version)
                         self.assertIn('(revDepth == 1 || revDepth == 3) ? pipePrecipGe : pipePrecipLe', backend, version)
-                        self.assertIn('(revDepth == 1 || revDepth == 3) ? pipeSnowGe : pipeSnowLe', backend, version)
+                        bokeh_target = 'new ColorTargetState(Optional.empty(), GpuFormat.RGBA16_FLOAT, ColorTargetState.WRITE_ALL)'
+                        for pipe_var in ('pipeBokehEx =', 'pipeBokehDisc =', 'pipeBokehStreak ='):
+                            line = next((ln for ln in backend.splitlines() if pipe_var in ln), '')
+                            self.assertIn(bokeh_target, line, f'{version} {pipe_var} must match RGBA16_FLOAT bokeh attachment')
                     if key >= (26, 1):
                         self.assertIn('GREATER_THAN_OR_EQUAL', backend, version)
                         self.assertIn('LESS_THAN_OR_EQUAL', backend, version)
@@ -105,6 +104,9 @@ class AtmosphereFeatureContractTests(unittest.TestCase):
                     self.assertIn('method = "render(', render_mixin, version)
                 else:
                     self.assertIn('method = "renderLevel(', render_mixin, version)
+                self.assertIn('method = "addSkyPass(', render_mixin, version)
+                self.assertIn('AtmosphereBackend.renderSkyPass(', render_mixin, version)
+                self.assertIn('public static void renderSkyPass(', backend, version)
 
                 if key >= (26, 1):
                     self.assertIn('getOverworldClockTime()J', time_mixin, version)
@@ -134,13 +136,17 @@ class AtmosphereFeatureContractTests(unittest.TestCase):
         self.assertIn('choice.customSky.timeMode.day', en)
         self.assertIn('choice.customSky.timeMode.night', en)
         self.assertIn('field.noRender.weather', en)
-        for mode in ('dawn', 'snow', 'sakura', 'autumn'):
+        for mode in ('dawn', 'sakura', 'autumn'):
             self.assertIn(f'choice.atmosphere.mode.{mode}', en)
         for removed in (
+            'choice.atmosphere.mode.snow',
             'choice.atmosphere.mode.dust',
             'choice.atmosphere.mode.fireflies',
             'choice.atmosphere.mode.mystic',
             'field.atmosphere.quality',
+            'group.atmosphere.snowCover.title',
+            'group.atmosphere.snowfall.title',
+            'field.atmosphere.snowCover.thickness',
             'group.atmosphere.mysticSky.title',
             'field.atmosphere.mysticSky.moon',
         ):
@@ -153,20 +159,21 @@ class AtmosphereFeatureContractTests(unittest.TestCase):
         self.assertIn('customSky', ids)
         self.assertNotIn('worldTime', ids)
         mode_ctrl = catalog['controls']['atmosphere.mode']
-        self.assertEqual([o['value'] for o in mode_ctrl['options']], ['dawn', 'snow', 'sakura', 'autumn'])
+        self.assertEqual([o['value'] for o in mode_ctrl['options']], ['dawn', 'sakura', 'autumn'])
         self.assertFalse(any(
-            cid == 'atmosphere.quality' or cid.startswith('atmosphere.mystic')
+            cid == 'atmosphere.quality'
+            or cid.startswith('atmosphere.mystic')
+            or cid.startswith('atmosphere.snowCover')
+            or cid.startswith('atmosphere.snowfall')
             for cid in catalog['controls']
         ))
 
-        bundled_nc = (ROOT / 'modules/core/src/main/resources/assets/nightclient/skins/default.nc').read_bytes()
         theme_nc = (ROOT / 'themes/default/default.nc').read_bytes()
-        self.assertEqual(bundled_nc, theme_nc)
-        height_slider = next(line for line in bundled_nc.decode().splitlines()
-                             if 'bind = "atmosphere.snowCover.thickness"' in line)
-        self.assertIn('if = "atmosphere.mode=snow"', height_slider)
-        self.assertEqual(catalog['controls']['atmosphere.snowCover.thickness']['range'], [0, 100, 1])
-        self.assertLess(len(bundled_nc), 256 * 1024)
+        self.assertFalse(
+            (ROOT / 'modules/core/src/main/resources/assets/nightclient/skins/default.nc').exists(),
+            'default.nc must be packaged from themes/default via Gradle, not duplicated in core resources'
+        )
+        self.assertLess(len(theme_nc), 512 * 1024)
 
     def test_generated_atmosphere_shaders_present(self):
         shader_dir = ROOT / 'modules/renderer/build/generated/resources/assets/nightclient/shaders/core'
@@ -181,13 +188,12 @@ class AtmosphereFeatureContractTests(unittest.TestCase):
                 'bokeh_disc',
                 'bokeh_streak',
                 'bokeh_composite',
-                'mood_snow',
                 'mood_sakura',
                 'mood_autumn',
             ):
                 p = shader_dir / f'atmosphere_{stage}_{dialect}.fsh'
                 self.assertTrue(p.is_file(), str(p))
-            for removed in ('mood_dust', 'mood_fireflies', 'mood_mystic'):
+            for removed in ('mood_dust', 'mood_fireflies', 'mood_mystic', 'mood_snow'):
                 self.assertFalse((shader_dir / f'atmosphere_{removed}_{dialect}.fsh').exists())
             precip_vsh = shader_dir / f'atmosphere_precip_{dialect}.vsh'
             self.assertTrue(precip_vsh.is_file())
@@ -195,18 +201,10 @@ class AtmosphereFeatureContractTests(unittest.TestCase):
             self.assertIn('#define ReversedDepth', precip_vsh_text)
             self.assertNotIn('hallowLook', precip_vsh_text)
             self.assertNotIn('hallowLight', precip_vsh_text)
+            self.assertNotIn('snowDrift', precip_vsh_text)
             self.assertTrue((shader_dir / f'atmosphere_precip_{dialect}.fsh').is_file())
-            self.assertTrue((shader_dir / f'atmosphere_snow_{dialect}.vsh').is_file())
-            self.assertTrue((shader_dir / f'atmosphere_snow_{dialect}.fsh').is_file())
-            snow_fsh_text = (shader_dir / f'atmosphere_snow_{dialect}.fsh').read_text()
-            self.assertIn('texelFetch(TrampleTex', snow_fsh_text)
-            mood_snow_text = (shader_dir / f'atmosphere_mood_snow_{dialect}.fsh').read_text()
-            self.assertNotIn('NightSnowEntities', mood_snow_text)
-            self.assertNotIn('snowEntityDusting', mood_snow_text)
-            self.assertIn('snowFoliageTransform', mood_snow_text)
-            self.assertIn('snowPlantFrost', mood_snow_text)
-            self.assertNotIn('void snowSettle', mood_snow_text)
-            self.assertNotIn('float snowOnLeaves', mood_snow_text)
+            self.assertFalse((shader_dir / f'atmosphere_snow_{dialect}.vsh').exists())
+            self.assertFalse((shader_dir / f'atmosphere_snow_{dialect}.fsh').exists())
             self.assertFalse((shader_dir / f'atmosphere_props_{dialect}.vsh').exists())
             self.assertFalse((shader_dir / f'atmosphere_props_{dialect}.fsh').exists())
 

@@ -8,6 +8,7 @@ import dev.nightclient.api.PotionView;
 import dev.nightclient.api.TargetView;
 import dev.nightclient.api.TntView;
 import dev.nightclient.api.VitalsView;
+import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.Settings;
 import dev.nightclient.skin.SkinDocument;
 import dev.nightclient.ui.UiActions;
@@ -31,11 +32,19 @@ final class HudFrameCache {
 
   private static final Pattern DYNAMIC = Pattern.compile(
       "(?<![A-Za-z0-9_.$])(?:time|ui|local|pointer|mouse|boxWidth|boxHeight|caret|random|"
-      + "selectedModule|selectedHud|page|filteredModules|renderModules|playerModules|"
-      + "noModules|categoryModules|skinStatus|canUndo|profiles|markersEmpty|"
-      + "profilePending|waypointPending|waypointStandalone|currentWorldId|currentWorldLabel|"
-      + "waypointInWorld|previewAuto|previewZoomLabel|previewBackPage|"
-      + "previewHasCape|selectedLabel|selectedMetadata)(?![A-Za-z0-9_])");
+      + "selectedModule|selectedHud|page|filteredModules|filteredHudModules|renderModules|"
+      + "playerModules|noModules|categoryModules|skinStatus|canUndo|profiles|profilesEmpty|"
+      + "markersEmpty|savedWaypoints|profilePending|waypointPending|waypointStandalone|"
+      + "currentWorldId|currentWorldLabel|waypointInWorld|previewAuto|previewZoomLabel|"
+      + "previewBackPage|previewHasCape|selectedLabel|selectedMetadata|"
+      + "hwEvents|hwEventsEmpty|hwEventsLoading|hwEventsSummary|musicSidebarMiniVisible|"
+      + "savedAccounts|accountStandalone|accountActiveName|accountActiveSkin|accountIsLauncher|"
+      + "accountLauncherName|accountLauncherSkin|accountSelectedIsLauncher|"
+      + "accountSelectedActive|accountSelectedName|accountSelectedSkin|accountSelectedMeta|"
+      + "accountCanReconnect|accountServerLabel|accountError|accountsCount|accountsEmpty|"
+      + "accountsSearchEmpty|cosmeticsSkinSummary|cosmeticsCapeSummary|"
+      + "cosmeticsWeaponSummary|cosmeticsArmorSummary|cosmeticsSpheresSummary|"
+      + "cosmeticsLoading|cosmeticsError|cosmeticsCapesEmpty|officialCapes)(?![A-Za-z0-9_])");
   private static final Pattern RANDOM = Pattern.compile("Math\\s*\\.\\s*random|\\brandom\\s*\\(");
   private static final Pattern SELF_METHODS =
       Pattern.compile("Math\\s*\\.\\s*random|\\brandom\\s*\\(");
@@ -54,14 +63,33 @@ final class HudFrameCache {
     final boolean crosshair;
     final Object metricsKey;
     final long signature;
+    final float iconPixelDensity;
+    final boolean supportsIconAtlas;
     final byte[] ops;
     final int[] ints;
     final float[] floats;
     final Object[] objects;
+    final float[][] decorBoxes;
 
     DisplayList(int width, int height, int frames, int commands, float hudExitDuration,
         long themeGeneration, boolean crosshair, Object metricsKey, long signature, byte[] ops,
         int[] ints, float[] floats, Object[] objects) {
+      this(width, height, frames, commands, hudExitDuration, themeGeneration, crosshair, metricsKey,
+          signature, 1.0f, false, ops, ints, floats, objects, null);
+    }
+
+    DisplayList(int width, int height, int frames, int commands, float hudExitDuration,
+        long themeGeneration, boolean crosshair, Object metricsKey, long signature,
+        float iconPixelDensity, boolean supportsIconAtlas, byte[] ops, int[] ints, float[] floats,
+        Object[] objects) {
+      this(width, height, frames, commands, hudExitDuration, themeGeneration, crosshair, metricsKey,
+          signature, iconPixelDensity, supportsIconAtlas, ops, ints, floats, objects, null);
+    }
+
+    DisplayList(int width, int height, int frames, int commands, float hudExitDuration,
+        long themeGeneration, boolean crosshair, Object metricsKey, long signature,
+        float iconPixelDensity, boolean supportsIconAtlas, byte[] ops, int[] ints, float[] floats,
+        Object[] objects, float[][] decorBoxes) {
       this.width = width;
       this.height = height;
       this.frames = frames;
@@ -71,19 +99,42 @@ final class HudFrameCache {
       this.crosshair = crosshair;
       this.metricsKey = metricsKey;
       this.signature = signature;
+      this.iconPixelDensity = normalizeIconDensity(iconPixelDensity);
+      this.supportsIconAtlas = supportsIconAtlas;
       this.ops = ops;
       this.ints = ints;
       this.floats = floats;
       this.objects = objects;
+      this.decorBoxes = decorBoxes;
     }
+  }
+
+  private static float normalizeIconDensity(float density) {
+    return density == 0f ? 0f : density;
   }
 
   boolean matches(long signature, int width, int height, boolean crosshair, Object metricsKey,
       long themeGeneration) {
+    return matches(signature, width, height, crosshair, metricsKey, themeGeneration, 1.0f, false);
+  }
+
+  boolean matches(long signature, int width, int height, boolean crosshair, Object metricsKey,
+      long themeGeneration, Canvas canvas) {
+    boolean supportsIconAtlas = canvas != null && canvas.supportsIconAtlas();
+    float iconPixelDensity = canvas == null ? 1.0f : canvas.iconPixelDensity();
+    return matches(signature, width, height, crosshair, metricsKey, themeGeneration,
+        iconPixelDensity, supportsIconAtlas);
+  }
+
+  boolean matches(long signature, int width, int height, boolean crosshair, Object metricsKey,
+      long themeGeneration, float iconPixelDensity, boolean supportsIconAtlas) {
     DisplayList list = cached;
     return list != null && list.signature == signature && list.width == width
         && list.height == height && list.crosshair == crosshair && list.metricsKey == metricsKey
-        && list.themeGeneration == themeGeneration;
+        && list.themeGeneration == themeGeneration
+        && list.supportsIconAtlas == supportsIconAtlas
+        && Float.floatToIntBits(list.iconPixelDensity)
+            == Float.floatToIntBits(normalizeIconDensity(iconPixelDensity));
   }
 
   DisplayList cached() {
@@ -103,6 +154,9 @@ final class HudFrameCache {
     recorder.reset();
     recorder.target = target;
     recorder.allowEntityHead = allowEntityHead;
+    recorder.supportsIconAtlas = target != null && target.supportsIconAtlas();
+    recorder.iconPixelDensity =
+        target == null ? 1.0f : normalizeIconDensity(target.iconPixelDensity());
     return recorder;
   }
 
@@ -364,13 +418,21 @@ final class HudFrameCache {
 
     boolean scan(
         SkinDocument.Node node, int depth, IdentityHashMap<SkinDocument.Node, Boolean> visiting) {
-      if (node == null || depth > 24 || visiting.put(node, Boolean.TRUE) != null) return true;
+      if (node == null) return true;
+      if (depth > 24) return false;
+      if (visiting.put(node, Boolean.TRUE) != null) return true;
       try {
         String tag = node.tag == null ? "" : node.tag;
         if ("player-preview".equals(tag) || "cape-preview".equals(tag)
             || "account-face".equals(tag)
             || "viewmodel-gizmo".equals(tag) || "viewmodel".equals(tag)
-            || "pixel-grid".equals(tag) || "input".equals(tag) || "text-input".equals(tag))
+            || "pixel-grid".equals(tag) || "nametag-layout".equals(tag)
+            || "input".equals(tag) || "text-input".equals(tag))
+          return false;
+        String id = node.attributes.get("id");
+        String visual = node.attributes.get("visual");
+        if ((id != null && id.contains("{{")) || (node.id != null && node.id.contains("{{"))
+            || (visual != null && visual.contains("{{")))
           return false;
         if (!safe(node.text) || !safe(node.attributes)) return false;
         if (!safe(node.inlineStyles)) return false;
@@ -433,7 +495,8 @@ final class HudFrameCache {
     private float[] floats = new float[512];
     private Object[] objects = new Object[128];
     private int opCount, intCount, floatCount, objectCount;
-    private boolean dynamic, overflow, allowEntityHead = true;
+    private boolean dynamic, overflow, allowEntityHead = true, supportsIconAtlas;
+    private float iconPixelDensity = 1.0f;
 
     Recorder(HudFrameCache owner) {
       this.owner = owner;
@@ -445,6 +508,8 @@ final class HudFrameCache {
       opCount = intCount = floatCount = objectCount = 0;
       dynamic = overflow = false;
       allowEntityHead = true;
+      supportsIconAtlas = false;
+      iconPixelDensity = 1.0f;
     }
 
     boolean dynamic() {
@@ -459,8 +524,19 @@ final class HudFrameCache {
       return opCount;
     }
 
+    void discard() {
+      reset();
+    }
+
     DisplayList finish(int width, int height, int frames, int commands, boolean crosshair,
         Object metricsKey, long signature, long themeGeneration, float hudExitDuration) {
+      return finish(width, height, frames, commands, crosshair, metricsKey, signature,
+          themeGeneration, hudExitDuration, null);
+    }
+
+    DisplayList finish(int width, int height, int frames, int commands, boolean crosshair,
+        Object metricsKey, long signature, long themeGeneration, float hudExitDuration,
+        float[][] decorBoxes) {
       if (dynamic || overflow || commandLimit(commands)) {
         reset();
         return null;
@@ -473,9 +549,9 @@ final class HudFrameCache {
       System.arraycopy(ints, 0, copiedInts, 0, intCount);
       System.arraycopy(floats, 0, copiedFloats, 0, floatCount);
       System.arraycopy(objects, 0, copiedObjects, 0, objectCount);
-      DisplayList list =
-          new DisplayList(width, height, frames, commands, hudExitDuration, themeGeneration,
-              crosshair, metricsKey, signature, copiedOps, copiedInts, copiedFloats, copiedObjects);
+      DisplayList list = new DisplayList(width, height, frames, commands, hudExitDuration,
+          themeGeneration, crosshair, metricsKey, signature, iconPixelDensity, supportsIconAtlas,
+          copiedOps, copiedInts, copiedFloats, copiedObjects, decorBoxes);
       reset();
       return list;
     }
@@ -845,11 +921,11 @@ final class HudFrameCache {
     }
 
     public boolean supportsIconAtlas() {
-      return target != null && target.supportsIconAtlas();
+      return target != null && supportsIconAtlas;
     }
 
     public float iconPixelDensity() {
-      return target == null ? 1.0f : target.iconPixelDensity();
+      return target == null ? 1.0f : iconPixelDensity;
     }
 
     public void iconQuad(String cacheKey, long revision, int[] pixels, int texWidth, int texHeight,
@@ -1079,6 +1155,65 @@ final class HudFrameCache {
     return hasher.unsupported ? 0L : (hasher.hash == 0L ? 1L : hasher.hash);
   }
 
+  static long gameplaySignature(Settings settings, UiActions actions, List<Cooldown> cooldowns,
+      List<InventorySlot> inventory, List<TntView> tnts, int width, int height, boolean crosshair,
+      boolean entrance, long interaction) {
+    Hasher hasher = REUSABLE_HASHER.get();
+    hasher.reset();
+    long rev = actions.settingsRevision();
+    if (rev >= 0L)
+      hasher.mix(rev);
+    else
+      hasher.value(settings, 0);
+    if (settings.hud.enabled && !FeaturePolicy.isBlocked("hud")) {
+      hasher.cooldownListGameplay(cooldowns, settings.hud);
+    }
+    if (settings.inventory.enabled && !FeaturePolicy.isBlocked("inventory")) {
+      hasher.inventorySlotList(inventory);
+    }
+    if (settings.tnt.enabled && !FeaturePolicy.isBlocked("tnt")) {
+      hasher.tntViewListGameplay(tnts, settings.tnt);
+    }
+    if (settings.armor.enabled && !FeaturePolicy.isBlocked("armor")) {
+      hasher.inventorySlotList(actions.armor());
+      hasher.mix(actions.leftMainArm() ? 1 : 2);
+    }
+    if (settings.potions.enabled && !FeaturePolicy.isBlocked("potions")) {
+      hasher.potionViewListGameplay(actions.potions());
+    }
+    if (settings.target.enabled && !FeaturePolicy.isBlocked("target")) {
+      hasher.targetViewGameplay(actions.target(), settings.target);
+    }
+    boolean fpsActive = settings.fps.enabled && !FeaturePolicy.isBlocked("fps");
+    boolean pingActive = settings.ping.enabled && !FeaturePolicy.isBlocked("ping");
+    if (pingActive || fpsActive) {
+      hasher.mix(actions.ping());
+      hasher.networkInfoGameplay(actions.networkInfo());
+    }
+    if (fpsActive) {
+      hasher.mix(actions.fps());
+    }
+    if (settings.keystrokes.enabled && !FeaturePolicy.isBlocked("keystrokes")) {
+      hasher.map(actions.keystrokes(), 0);
+    }
+    if (settings.coordinates.enabled && !FeaturePolicy.isBlocked("coordinates")) {
+      hasher.coordinatesGameplay(actions.coordinates());
+    }
+    if (settings.scoreboard.enabled && !FeaturePolicy.isBlocked("scoreboard")) {
+      hasher.map(actions.scoreboard(), 0);
+    }
+    if (crosshair && settings.crosshair.enabled && !FeaturePolicy.isBlocked("crosshair")
+        && (settings.crosshair.targetHighlight || settings.crosshair.targetShapeEnabled)) {
+      hasher.mix(actions.crosshairTargetHit() ? 1 : 2);
+    }
+    hasher.mix(width);
+    hasher.mix(height);
+    hasher.mix(crosshair ? 1 : 2);
+    hasher.mix(entrance ? 1 : 2);
+    hasher.mix(interaction);
+    return hasher.unsupported ? 0L : (hasher.hash == 0L ? 1L : hasher.hash);
+  }
+
   static long menuSignature(Settings settings, UiActions actions, Map<String, Object> ui,
       Map<String, Map<String, Object>> localStates, Map<String, Float> scroll,
       Map<String, Object> hostContext, List<String> profileCache, int width, int height,
@@ -1281,6 +1416,181 @@ final class HudFrameCache {
         for (int i = 0; i < n; i++) cooldown(list.get(i));
       } else {
         for (Cooldown item : list) cooldown(item);
+      }
+    }
+
+    private static long cooldownSecondsBucket(float seconds) {
+      if (!Float.isFinite(seconds) || seconds <= 0f) return -1L;
+      if (seconds >= 60f) {
+        long total = (long) Math.ceil(seconds);
+        return total > Long.MAX_VALUE - 20000L ? Long.MAX_VALUE : 20000L + total;
+      }
+      if (seconds >= 10f) return 10000L + (long) Math.ceil(seconds);
+      return Math.round(seconds * 10.0);
+    }
+
+    void cooldownListGameplay(List<Cooldown> list, Settings.Hud cfg) {
+      if (list == null) {
+        mix(NULL_SENTINEL);
+        return;
+      }
+      mix(LIST_TAG);
+      int n = list.size();
+      mix(n);
+      boolean exactRemaining = cfg.progress || (n > 1 && !"name".equals(cfg.sort));
+      for (int i = 0; i < n; i++) {
+        Cooldown c = list.get(i);
+        if (c == null) {
+          mix(NULL_SENTINEL);
+          continue;
+        }
+        mix(COOLDOWN_TAG);
+        string(c.key);
+        string(c.name);
+        string(c.itemId);
+        mix(exactRemaining ? Float.floatToIntBits(c.remainingSeconds)
+                           : cooldownSecondsBucket(c.remainingSeconds));
+        if (cfg.progress) mix(Float.floatToIntBits(c.remainingFraction));
+        if ("duration".equals(cfg.sort)) mix(Float.floatToIntBits(c.durationSeconds));
+      }
+    }
+
+    void tntViewListGameplay(List<TntView> list, Settings.Tnt cfg) {
+      if (list == null) {
+        mix(NULL_SENTINEL);
+        return;
+      }
+      mix(LIST_TAG);
+      int n = list.size();
+      mix(n);
+      int inRange = 0;
+      for (int i = 0; i < n; i++) {
+        TntView t = list.get(i);
+        if (t != null && Float.isFinite(t.seconds) && t.seconds > 0f
+            && Float.isFinite(t.distance) && t.distance <= cfg.range) {
+          if (++inRange > 1) break;
+        }
+      }
+      boolean exactDistance = inRange > 1;
+      for (int i = 0; i < n; i++) {
+        TntView t = list.get(i);
+        if (t == null) {
+          mix(NULL_SENTINEL);
+          continue;
+        }
+        if (!Float.isFinite(t.seconds) || t.seconds <= 0f
+            || !Float.isFinite(t.distance) || !(t.distance <= cfg.range)) {
+          mix(0L);
+          continue;
+        }
+        mix(TNT_VIEW_TAG);
+        mix(t.id);
+        mix(Float.floatToIntBits(t.seconds));
+        if (exactDistance)
+          mix(Float.floatToIntBits(t.distance));
+        else if (cfg.showDistance)
+          mix(Math.round(t.distance));
+      }
+    }
+
+    void potionViewListGameplay(List<PotionView> list) {
+      if (list == null) {
+        mix(NULL_SENTINEL);
+        return;
+      }
+      mix(LIST_TAG);
+      int n = list.size();
+      mix(n);
+      for (int i = 0; i < n; i++) {
+        PotionView p = list.get(i);
+        if (p == null) {
+          mix(NULL_SENTINEL);
+          continue;
+        }
+        mix(POTION_VIEW_TAG);
+        string(p.id);
+        string(p.name);
+        mix(p.amplifier);
+        mix(p.color);
+        long sec = (!Float.isFinite(p.durationSeconds) || p.durationSeconds < 0f)
+            ? -1L
+            : (long) Math.floor(p.durationSeconds);
+        mix(sec);
+        mix(p.durationSeconds >= 0f && p.durationSeconds <= 10f ? 1 : 2);
+        mix(p.beneficial ? 1 : 2);
+      }
+    }
+
+    void targetViewGameplay(TargetView t, Settings.Target cfg) {
+      if (t == null) {
+        mix(NULL_SENTINEL);
+        return;
+      }
+      if ("zakohp".equals(cfg.style)) {
+        if (!t.player) {
+          mix(NULL_SENTINEL);
+          return;
+        }
+        mix(TARGET_VIEW_TAG);
+        mix(Math.round(t.health));
+        mix(t.health < 6f ? 1 : t.health < 10f ? 2 : t.health < 12f ? 3 : 4);
+        return;
+      }
+      mix(TARGET_VIEW_TAG);
+      mix(t.entityId);
+      string(t.uuid);
+      string(t.name);
+      mix(Float.floatToIntBits(t.health));
+      mix(Float.floatToIntBits(t.maxHealth));
+      if (cfg.absorption) mix(Float.floatToIntBits(t.absorption));
+      if (cfg.distance) mix(Float.floatToIntBits(t.distance));
+      mix(t.player ? 1 : 2);
+      string(t.headTexture);
+      inventorySlotList(t.equipment);
+    }
+
+    void networkInfoGameplay(Map<String, Object> network) {
+      if (network == null || network.isEmpty()) {
+        mix(NULL_SENTINEL);
+        return;
+      }
+      mix(MAP_TAG);
+      value(network.get("ping"), 0);
+      value(network.get("available"), 0);
+      value(network.get("connected"), 0);
+    }
+
+    void coordinatesGameplay(Map<String, Object> raw) {
+      if (raw == null || raw.isEmpty()) {
+        mix(NULL_SENTINEL);
+        return;
+      }
+      mix(MAP_TAG);
+      Object rx = raw.get("x"), ry = raw.get("y"), rz = raw.get("z");
+      if (rx != null && ry != null && rz != null) {
+        mixCoordInt(rx);
+        mixCoordInt(ry);
+        mixCoordInt(rz);
+      } else {
+        value(raw.get("xyz"), 0);
+      }
+    }
+
+    private void mixCoordInt(Object v) {
+      if (v instanceof Integer || v instanceof Long) {
+        mix(((Number) v).longValue());
+        return;
+      }
+      if (v instanceof Number) {
+        double d = ((Number) v).doubleValue();
+        mix(Double.isFinite(d) ? (long) Math.floor(d) : NULL_SENTINEL);
+        return;
+      }
+      try {
+        double d = Double.parseDouble(String.valueOf(v).trim());
+        mix(Double.isFinite(d) ? (long) Math.floor(d) : NULL_SENTINEL);
+      } catch (NumberFormatException ignored) {
+        string(String.valueOf(v));
       }
     }
 

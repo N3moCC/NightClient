@@ -259,10 +259,13 @@ public final class CustomAudioPlayer {
       }
       byte[] bytes = pcm.toByteArray();
       return fromLittleEndian16(bytes, sampleRate, channels);
+    } catch (RuntimeException err) {
+      throw new IOException("Failed to decode MP3 audio: " + err.getMessage(), err);
     }
   }
 
   static int skipId3v2Header(byte[] raw) {
+    if (raw == null) return 0;
     int offset = 0;
     while (offset + 10 <= raw.length && raw[offset] == 'I' && raw[offset + 1] == 'D'
         && raw[offset + 2] == '3') {
@@ -271,9 +274,10 @@ public final class CustomAudioPlayer {
           | ((raw[offset + 7] & 0x7F) << 14)
           | ((raw[offset + 8] & 0x7F) << 7)
           | (raw[offset + 9] & 0x7F);
-      int next = offset + 10 + tagSize + ((flags & 0x10) != 0 ? 10 : 0);
-      if (next <= offset || next >= raw.length) break;
-      offset = next;
+      long next = (long) offset + 10L + (long) tagSize + ((flags & 0x10) != 0 ? 10L : 0L);
+      if (next <= offset) break;
+      if (next >= raw.length) return raw.length;
+      offset = (int) next;
     }
     return offset;
   }

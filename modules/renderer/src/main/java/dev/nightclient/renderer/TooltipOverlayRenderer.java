@@ -64,7 +64,7 @@ public final class TooltipOverlayRenderer {
     float radius = Math.max(4f, Math.min(8f, theme.radius * 0.65f));
 
     int accent = (accentArgb >>> 24) != 0 ? accentArgb : theme.accent;
-    int bgTop = hwStyle ? Colors.mix(0xee0c0e16, Colors.alpha(accent, 0.14f), 0.25f)
+    int bgTop = hwStyle ? Colors.mix(0xee0c0e16, (accent & 0x00ffffff) | 0xee000000, 0.14f)
                         : Colors.alpha(theme.background, 0.90f);
     int bgBot = hwStyle ? 0xf208090f : Colors.alpha(theme.surface, 0.92f);
 
@@ -139,8 +139,19 @@ public final class TooltipOverlayRenderer {
         ? (Math.round(peek.bundleFullness * 100f) + "%")
         : I18n.text(lang, peek.compact ? "tooltips.peek.compact" : "tooltips.peek.full");
     String countLabel = peek.bundle ? "" : (peek.usedSlots + "/" + peek.maxSlots);
+    String hint;
+    if (peek.locked) {
+      hint = I18n.text(lang, "tooltips.peek.hint_locked");
+    } else if (peek.bundle) {
+      hint = I18n.text(lang, "tooltips.peek.hint_bundle");
+    } else {
+      hint = I18n.text(lang, "tooltips.peek.hint_shulker");
+    }
+    float hintFont = 5.8f;
+    float hintMinW = (float) Math.ceil(canvas.textWidth(hint, hintFont, false)) + pad * 2f;
+    float maxHintCardW = screenW > 16 ? Math.max(118f, screenW - 8f) : hintMinW;
     float titleMinW = 118f;
-    float cardW = Math.max(titleMinW, gridW + pad * 2f);
+    float cardW = Math.max(titleMinW, Math.max(gridW + pad * 2f, Math.min(hintMinW, maxHintCardW)));
     float cardH = pad + headerH + 4f + gridH + 4f + footerH + 3f;
 
     float gapFromTooltip = 7f;
@@ -172,7 +183,7 @@ public final class TooltipOverlayRenderer {
 
     int accent = (peek.accentColor >>> 24) != 0 ? peek.accentColor : theme.accent;
     float radius = 7.5f;
-    int bgTop = Colors.mix(0xf00d1018, Colors.alpha(accent, 0.20f), 0.24f);
+    int bgTop = Colors.mix(0xf00d1018, (accent & 0x00ffffff) | 0xf0000000, 0.20f);
     int bgBot = 0xf4080a10;
 
     canvas.roundedRect(cx - 1.5f, cy + 2f, cardW + 3f, cardH + 2f, radius + 1.5f, 0x4a000000);
@@ -247,6 +258,7 @@ public final class TooltipOverlayRenderer {
         canvas.roundedRect(sx, sy, slotSize, slotSize, 3.2f, 0x28ffffff);
         canvas.strokeRoundedRect(sx, sy, slotSize, slotSize, 3.2f, 0.5f, 0x1effffff);
       }
+      // Pass 1: all slot hover highlights and enchanted tints (stays in the rounded batch)
       for (int i = 0; i < entryCount; i++) {
         SlotEntry entry = peek.entries.get(i);
         if (entry == null || entry.slot == null || entry.slot.empty()) continue;
@@ -268,36 +280,57 @@ public final class TooltipOverlayRenderer {
           canvas.roundedRect(sx + 0.5f, sy + 0.5f, slotSize - 1f, slotSize - 1f, 2.8f,
               Colors.alpha(accent, 0.14f));
         }
+      }
+      // Pass 2: all item models together
+      for (int i = 0; i < entryCount; i++) {
+        SlotEntry entry = peek.entries.get(i);
+        if (entry == null || entry.slot == null || entry.slot.empty()) continue;
+        int cell = (!peek.compact && !peek.bundle) ? entry.gridSlot : i;
+        if (cell < 0 || cell >= cols * rows) continue;
+        int col = cell % cols;
+        int row = cell / cols;
+        float sx = gridStartX + col * (slotSize + gap);
+        float sy = gridStartY + row * (slotSize + gap);
         canvas.inventoryItem(entry.slot, sx + 1.5f, sy + 1.5f, 15f, 1f);
-
-        if (entry.slot.maxDamage > 0 && entry.slot.damage > 0) {
-          float frac = Math.max(0f, Math.min(1f, 1f - entry.slot.damage / (float) entry.slot.maxDamage));
-          int dColor = frac >= 0.6f ? 0xff4ade80 : frac >= 0.25f ? 0xfffbbf24 : 0xfff87171;
-          canvas.rect(sx + 2.5f, sy + slotSize - 2.6f, slotSize - 5f, 1.5f, 0xc8000000);
-          canvas.rect(sx + 2.5f, sy + slotSize - 2.6f, (slotSize - 5f) * frac, 1.5f, dColor);
-        }
-
-        if (!entry.countText.isEmpty()) {
-          float cf = 6.2f;
-          float tw = canvas.textWidth(entry.countText, cf, true);
-          float tx = sx + slotSize - tw - 1.2f;
-          float ty = sy + slotSize - 7.4f;
-          canvas.text(entry.countText, tx + 0.6f, ty + 0.6f, cf, 0xd0000000, true);
-          canvas.text(entry.countText, tx, ty, cf, 0xffffffff, true);
-        }
+      }
+      // Pass 3: all durability bars in one solid-rect batch
+      for (int i = 0; i < entryCount; i++) {
+        SlotEntry entry = peek.entries.get(i);
+        if (entry == null || entry.slot == null || entry.slot.empty()) continue;
+        if (entry.slot.maxDamage <= 0 || entry.slot.damage <= 0) continue;
+        int cell = (!peek.compact && !peek.bundle) ? entry.gridSlot : i;
+        if (cell < 0 || cell >= cols * rows) continue;
+        int col = cell % cols;
+        int row = cell / cols;
+        float sx = gridStartX + col * (slotSize + gap);
+        float sy = gridStartY + row * (slotSize + gap);
+        float frac = Math.max(0f, Math.min(1f, 1f - entry.slot.damage / (float) entry.slot.maxDamage));
+        int dColor = frac >= 0.6f ? 0xff4ade80 : frac >= 0.25f ? 0xfffbbf24 : 0xfff87171;
+        canvas.rect(sx + 2.5f, sy + slotSize - 2.6f, slotSize - 5f, 1.5f, 0xc8000000);
+        canvas.rect(sx + 2.5f, sy + slotSize - 2.6f, (slotSize - 5f) * frac, 1.5f, dColor);
+      }
+      // Pass 4: all stack count labels in one font batch
+      for (int i = 0; i < entryCount; i++) {
+        SlotEntry entry = peek.entries.get(i);
+        if (entry == null || entry.slot == null || entry.slot.empty() || entry.countText.isEmpty()) continue;
+        int cell = (!peek.compact && !peek.bundle) ? entry.gridSlot : i;
+        if (cell < 0 || cell >= cols * rows) continue;
+        int col = cell % cols;
+        int row = cell / cols;
+        float sx = gridStartX + col * (slotSize + gap);
+        float sy = gridStartY + row * (slotSize + gap);
+        float cf = 6.2f;
+        float tw = canvas.textWidth(entry.countText, cf, true);
+        float tx = sx + slotSize - tw - 1.2f;
+        float ty = sy + slotSize - 7.4f;
+        canvas.text(entry.countText, tx + 0.6f, ty + 0.6f, cf, 0xd0000000, true);
+        canvas.text(entry.countText, tx, ty, cf, 0xffffffff, true);
       }
     }
 
     float fy = gridStartY + gridH + 4f;
-    String hint;
-    if (peek.locked) {
-      hint = I18n.text(lang, "tooltips.peek.hint_locked");
-    } else if (peek.bundle) {
-      hint = I18n.text(lang, "tooltips.peek.hint_bundle");
-    } else {
-      hint = I18n.text(lang, "tooltips.peek.hint_shulker");
-    }
-    canvas.text(hint, hx, fy + 1f, 5.8f, 0xff7f889c, false);
+    String fittedHint = truncate(canvas, hint, hintFont, false, Math.max(16f, cardW - pad * 2f));
+    canvas.text(fittedHint, hx, fy + 1f, hintFont, 0xff7f889c, false);
     return hoveredCacheSlot;
   }
 
@@ -308,9 +341,9 @@ public final class TooltipOverlayRenderer {
     String ellipsis = "…";
     float ellW = canvas.textWidth(ellipsis, size, bold);
     int end = text.length();
-    while (end > 1 && canvas.textWidth(text.substring(0, end), size, bold) + ellW > maxWidth) {
-      end--;
+    while (end > 0 && canvas.textWidth(text.substring(0, end), size, bold) + ellW > maxWidth) {
+      end = text.offsetByCodePoints(end, -1);
     }
-    return text.substring(0, Math.max(1, end)) + ellipsis;
+    return text.substring(0, end) + ellipsis;
   }
 }

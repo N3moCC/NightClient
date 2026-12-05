@@ -134,7 +134,6 @@ class MenuAndHudUpgradeTest {
   void offscreenViewmodelHandsCanBeSelectedAndResetFromHudEditorInspector() {
     Settings s = new Settings();
     s.noRender.enabled = false;
-    s.lowFire.enabled = false;
     s.menu.animationSpeed = 1000000f;
     s.viewmodel.enabled = true;
     s.viewmodel.main.x = 2.0f;
@@ -171,10 +170,9 @@ class MenuAndHudUpgradeTest {
   }
 
   @Test
-  void moduleKeybindsLiveInsideModuleCardsAndNoRenderSyncsLowFire() {
+  void moduleKeybindsLiveInsideModuleCardsAndNoRenderOwnsFireOverlay() {
     Settings s = new Settings();
     s.noRender.enabled = false;
-    s.lowFire.enabled = false;
     s.menu.animationSpeed = 1000000f;
     OffscreenActions actions = new OffscreenActions();
     MenuController menu = new MenuController(s, actions);
@@ -188,7 +186,7 @@ class MenuAndHudUpgradeTest {
     assertNotNull(menu.elementBounds("card.noRender"));
     click(menu, "module-toggle.noRender", 0);
     assertTrue(s.noRender.enabled);
-    assertTrue(s.lowFire.enabled, "Enabling No Render with fire=true syncs lowFire");
+    assertTrue(s.noRender.fire, "No Render owns fire overlay directly");
 
     click(menu, "nav-world", 0);
     menu.render(sink, 1100, 760, 0, 0, 0.3f);

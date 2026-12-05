@@ -32,6 +32,41 @@ public final class MinimapRenderer {
           return new float[2];
         }
       };
+  private static final ThreadLocal<float[]> SCRATCH_POLY_6 =
+      new ThreadLocal<float[]>() {
+        @Override
+        protected float[] initialValue() {
+          return new float[6];
+        }
+      };
+  private static final ThreadLocal<float[]> SCRATCH_POLY_8 =
+      new ThreadLocal<float[]>() {
+        @Override
+        protected float[] initialValue() {
+          return new float[8];
+        }
+      };
+  private static final ThreadLocal<float[]> SCRATCH_POLY_16 =
+      new ThreadLocal<float[]>() {
+        @Override
+        protected float[] initialValue() {
+          return new float[16];
+        }
+      };
+  private static final ThreadLocal<float[]> SCRATCH_CONE_OUTER =
+      new ThreadLocal<float[]>() {
+        @Override
+        protected float[] initialValue() {
+          return new float[36];
+        }
+      };
+  private static final ThreadLocal<float[]> SCRATCH_CONE_INNER =
+      new ThreadLocal<float[]>() {
+        @Override
+        protected float[] initialValue() {
+          return new float[36];
+        }
+      };
   private static volatile CoordCache coordCache;
 
   static {
@@ -598,6 +633,7 @@ public final class MinimapRenderer {
       float alpha) {
     float halfPx = innerSize * 0.5f;
     float[] pt = SCRATCH_PT.get();
+    String normWorld = (worldId != null && !worldId.isEmpty()) ? Waypoint.normalizeWorld(worldId) : "";
     for (int i = 0; i < points.size(); i++) {
       Waypoint wp = points.get(i);
       if (wp == null || !wp.visible) continue;
@@ -605,7 +641,7 @@ public final class MinimapRenderer {
           && !dimension.equalsIgnoreCase(wp.dimension)) {
         continue;
       }
-      if (worldId != null && !worldId.isEmpty() && !wp.matchesWorld(worldId)) continue;
+      if (!normWorld.isEmpty() && !wp.matchesNormalizedWorld(normWorld)) continue;
 
       float dx = (float) ((wp.x - playerX) / halfBlocks);
       float dz = (float) ((wp.z - playerZ) / halfBlocks);
@@ -761,16 +797,19 @@ public final class MinimapRenderer {
     float blx = cx - cos * bSide, bly = cy - sin * bSide;
     float brx = cx + cos * bSide, bry = cy + sin * bSide;
     int dark = Colors.alpha(0xEC06080E, alpha);
-    canvas.fillPolygon(cx, cy, new float[] {bTipX, bTipY, brx, bry, bTailX, bTailY, blx, bly}, dark);
+    float[] q = SCRATCH_POLY_8.get();
+    q[0] = bTipX; q[1] = bTipY; q[2] = brx; q[3] = bry; q[4] = bTailX; q[5] = bTailY; q[6] = blx; q[7] = bly;
+    canvas.fillPolygon(cx, cy, q, dark);
 
-    canvas.fillPolygon(cx, cy, new float[] {tipX, tipY, rx, ry, tailX, tailY, lx, ly},
-        Colors.alpha(fillArgb, alpha));
-    canvas.fillPolygon((tipX + rx + cx) / 3f, (tipY + ry + cy) / 3f,
-        new float[] {tipX, tipY, rx, ry, cx, cy},
+    q[0] = tipX; q[1] = tipY; q[2] = rx; q[3] = ry; q[4] = tailX; q[5] = tailY; q[6] = lx; q[7] = ly;
+    canvas.fillPolygon(cx, cy, q, Colors.alpha(fillArgb, alpha));
+    float[] t = SCRATCH_POLY_6.get();
+    t[0] = tipX; t[1] = tipY; t[2] = rx; t[3] = ry; t[4] = cx; t[5] = cy;
+    canvas.fillPolygon((tipX + rx + cx) / 3f, (tipY + ry + cy) / 3f, t,
         Colors.alpha(Colors.mix(fillArgb, accentArgb, 0.35f), alpha));
     int tailCol = Colors.alpha(Colors.mix(0xFF1E293B, accentArgb, 0.45f), alpha);
-    canvas.fillPolygon((tailX + rx + lx) / 3f, (tailY + ry + ly) / 3f,
-        new float[] {tailX, tailY, lx, ly, rx, ry}, tailCol);
+    t[0] = tailX; t[1] = tailY; t[2] = lx; t[3] = ly; t[4] = rx; t[5] = ry;
+    canvas.fillPolygon((tailX + rx + lx) / 3f, (tailY + ry + ly) / 3f, t, tailCol);
     canvas.circle(cx, cy, size * 0.30f, Colors.alpha(0xFF0A0D14, alpha));
     canvas.circle(cx, cy, size * 0.18f, Colors.alpha(0xFFFFFFFF, alpha));
   }
@@ -792,10 +831,13 @@ public final class MinimapRenderer {
     float btx = cx + sin * (tipD + 1.1f), bty = cy - cos * (tipD + 1.1f);
     float blx = lx - cos * 0.9f, bly = ly - sin * 0.9f;
     float brx = rx + cos * 0.9f, bry = ry + sin * 0.9f;
-    canvas.fillPolygon((btx + blx + brx) / 3f, (bty + bly + bry) / 3f,
-        new float[] {btx, bty, brx, bry, blx, bly}, Colors.alpha(0xE807090F, alpha));
-    canvas.fillPolygon((tx + lx + rx) / 3f, (ty + ly + ry) / 3f,
-        new float[] {tx, ty, rx, ry, lx, ly}, Colors.alpha(fillArgb, alpha));
+    float[] t = SCRATCH_POLY_6.get();
+    t[0] = btx; t[1] = bty; t[2] = brx; t[3] = bry; t[4] = blx; t[5] = bly;
+    canvas.fillPolygon((btx + blx + brx) / 3f, (bty + bly + bry) / 3f, t,
+        Colors.alpha(0xE807090F, alpha));
+    t[0] = tx; t[1] = ty; t[2] = rx; t[3] = ry; t[4] = lx; t[5] = ly;
+    canvas.fillPolygon((tx + lx + rx) / 3f, (ty + ly + ry) / 3f, t,
+        Colors.alpha(fillArgb, alpha));
 
     float pad = Math.max(0.9f, size * 0.22f);
     float rad = Math.max(1.8f, head * 0.28f);
@@ -817,8 +859,8 @@ public final class MinimapRenderer {
     int steps = 16;
     int coneCol = Colors.alpha(Colors.mix(fillArgb, accentArgb, 0.35f), alpha * 0.28f);
     int innerCone = Colors.alpha(fillArgb, alpha * 0.18f);
-    float[] outerPts = new float[(steps + 2) * 2];
-    float[] innerPts = new float[(steps + 2) * 2];
+    float[] outerPts = SCRATCH_CONE_OUTER.get();
+    float[] innerPts = SCRATCH_CONE_INNER.get();
     outerPts[0] = cx;
     outerPts[1] = cy;
     innerPts[0] = cx;
@@ -850,12 +892,14 @@ public final class MinimapRenderer {
     float rightY = cy + (wingW * sin + wingBack * cos) * size;
     float notchX = cx - sin * (size * notchBack);
     float notchY = cy + cos * (size * notchBack);
-    canvas.fillPolygon(
-        notchX, notchY, new float[] {tipX, tipY, rightX, rightY, notchX, notchY, leftX, leftY},
-        leftCol);
+    float[] q = SCRATCH_POLY_8.get();
+    q[0] = tipX; q[1] = tipY; q[2] = rightX; q[3] = rightY; q[4] = notchX; q[5] = notchY; q[6] = leftX; q[7] = leftY;
+    canvas.fillPolygon(notchX, notchY, q, leftCol);
     if (rightCol != leftCol) {
       float rx = (tipX + rightX + notchX) / 3f, ry = (tipY + rightY + notchY) / 3f;
-      canvas.fillPolygon(rx, ry, new float[] {tipX, tipY, rightX, rightY, notchX, notchY}, rightCol);
+      float[] t = SCRATCH_POLY_6.get();
+      t[0] = tipX; t[1] = tipY; t[2] = rightX; t[3] = rightY; t[4] = notchX; t[5] = notchY;
+      canvas.fillPolygon(rx, ry, t, rightCol);
     }
   }
 
@@ -866,16 +910,15 @@ public final class MinimapRenderer {
 
   static void drawStarGlyph(Canvas canvas, float cx, float cy, float outerR, int argb) {
     float innerR = outerR * 0.36f;
-    float[] pts = {
-        cx, cy - outerR,
-        cx + innerR, cy - innerR,
-        cx + outerR, cy,
-        cx + innerR, cy + innerR,
-        cx, cy + outerR,
-        cx - innerR, cy + innerR,
-        cx - outerR, cy,
-        cx - innerR, cy - innerR
-    };
+    float[] pts = SCRATCH_POLY_16.get();
+    pts[0] = cx; pts[1] = cy - outerR;
+    pts[2] = cx + innerR; pts[3] = cy - innerR;
+    pts[4] = cx + outerR; pts[5] = cy;
+    pts[6] = cx + innerR; pts[7] = cy + innerR;
+    pts[8] = cx; pts[9] = cy + outerR;
+    pts[10] = cx - innerR; pts[11] = cy + innerR;
+    pts[12] = cx - outerR; pts[13] = cy;
+    pts[14] = cx - innerR; pts[15] = cy - innerR;
     canvas.fillPolygon(cx, cy, pts, argb);
   }
 

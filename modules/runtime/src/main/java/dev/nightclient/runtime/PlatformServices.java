@@ -53,6 +53,8 @@ public interface PlatformServices {
 
   default void clipboard(String value) {}
 
+  default void openMenu() {}
+
   default void closeMenu() {}
 
   default List<Cooldown> cooldowns(float partialTick) {
@@ -231,10 +233,6 @@ public interface PlatformServices {
     return Collections.emptyList();
   }
 
-  default List<ExplosionRingLogic.HazardBadge> explosionBadges(float partialTick) {
-    return Collections.emptyList();
-  }
-
   default CombatTagDetector.CombatStatus combatStatus() {
     return CombatTagDetector.CombatStatus.NONE;
   }
@@ -383,4 +381,14 @@ public interface PlatformServices {
   }
 
   default void closeNativeAudioDecoder(long handle) {}
+
+  default boolean replaySaveNow(String tag) {
+    return false;
+  }
+
+  default void replayOpenFolder() {}
+
+  default ReplayStatusView replayStatus() {
+    return ReplayStatusView.IDLE;
+  }
 }

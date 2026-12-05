@@ -13,7 +13,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,6 +26,21 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class MusicPlayerManager {
+  private static final String PLAY_THREAD_PREFIX = "NightClient-MusicPlay-";
+  private static final int MAX_FAILED_ARTWORK_ENTRIES = 256;
+  private static final long ARTWORK_RETRY_BASE_NS = 30_000_000_000L;
+  private static final long ARTWORK_RETRY_MAX_NS = 600_000_000_000L;
+
+  private static final class ArtworkFailure {
+    final int attempts;
+    final long retryAfterNs;
+
+    ArtworkFailure(int attempts, long retryAfterNs) {
+      this.attempts = attempts;
+      this.retryAfterNs = retryAfterNs;
+    }
+  }
+
   private final Settings settings;
   private final MusicLibraryStore store;
   private final SoundCloudClient client;
@@ -31,13 +49,19 @@ public final class MusicPlayerManager {
   private final Runnable onSettingsChanged;
   private final ExecutorService networkExecutor;
   private final ExecutorService artworkExecutor;
+  private final ExecutorService saveExecutor;
+  private final boolean ownsSaveExecutor;
   private final Random random = new Random();
 
   private final Object lock = new Object();
+  private final Object saveLock = new Object();
   private final AtomicInteger searchSeq = new AtomicInteger(0);
   private final Set<String> pendingArtwork =
       Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+  private final ConcurrentHashMap<String, ArtworkFailure> failedArtwork =
+      new ConcurrentHashMap<String, ArtworkFailure>();
 
+  private volatile boolean shutdown;
   private MusicSnapshot.Status status = MusicSnapshot.Status.IDLE;
   private MusicTrack currentTrack;
   private long trackChangedAtMs;
@@ -49,10 +73,23 @@ public final class MusicPlayerManager {
   private List<MusicPlaylist> searchPlaylists = Collections.emptyList();
   private final List<MusicTrack> queue = new ArrayList<MusicTrack>();
   private int queueIndex = -1;
+  private int removedQueuePos = -1;
   private final List<MusicTrack> favorites = new ArrayList<MusicTrack>();
   private final List<MusicTrack> recent = new ArrayList<MusicTrack>();
   private final List<MusicPlaylist> playlists = new ArrayList<MusicPlaylist>();
-  private volatile boolean radioFetching;
+  private long libraryRevision;
+  private long lastSavedRevision;
+  private long playbackEpoch;
+  private long playbackIntentSeq;
+  private long activeRadioEpoch = -1L;
+  private boolean activeSessionActive;
+  private boolean currentAttemptStarted;
+  private Thread activePlayThread;
+  private int minAllowedEngineGen;
+  private int lastSeenPlayGen;
+  private boolean lastDpiBypass;
+  private String lastDpiStrategy = "auto";
+  private boolean lastDohEnabled = true;
 
   public MusicPlayerManager(
       Path configDir,
@@ -80,6 +117,8 @@ public final class MusicPlayerManager {
     this.spectrum = new SpectrumAnalyzer();
     this.networkExecutor = networkExecutor != null ? networkExecutor : daemonPool("NightClient-MusicNet");
     this.artworkExecutor = artworkExecutor != null ? artworkExecutor : daemonPool("NightClient-MusicArt");
+    this.ownsSaveExecutor = networkExecutor == null;
+    this.saveExecutor = this.ownsSaveExecutor ? daemonPool("NightClient-MusicSave") : networkExecutor;
 
     MusicLibraryStore.LibraryData loaded = store.load();
     synchronized (lock) {
@@ -92,11 +131,14 @@ public final class MusicPlayerManager {
       @Override
       public void onPlaybackStarted(long trackId, long durationMs) {
         synchronized (lock) {
-          if (currentTrack != null && currentTrack.id == trackId) {
-            if (durationMs > 0L) currentTrack.durationMs = durationMs;
-            status = engine.isPaused() ? MusicSnapshot.Status.PAUSED : MusicSnapshot.Status.PLAYING;
-            errorKey = "";
-          }
+          if (!isActiveEngineCallbackLocked(trackId, false) || currentAttemptStarted) return;
+          int cbGen = parseEngineGeneration(Thread.currentThread());
+          if (cbGen > lastSeenPlayGen) lastSeenPlayGen = cbGen;
+          currentAttemptStarted = true;
+          activePlayThread = Thread.currentThread();
+          if (durationMs > 0L) currentTrack.durationMs = durationMs;
+          status = engine.isPaused() ? MusicSnapshot.Status.PAUSED : MusicSnapshot.Status.PLAYING;
+          errorKey = "";
         }
       }
 
@@ -108,14 +150,19 @@ public final class MusicPlayerManager {
       @Override
       public void onPlaybackError(long trackId, String key) {
         synchronized (lock) {
-          if (currentTrack != null && currentTrack.id == trackId) {
-            status = MusicSnapshot.Status.ERROR;
-            errorKey = key == null ? "music.err.network" : key;
-          }
+          if (!isActiveEngineCallbackLocked(trackId, false)) return;
+          int cbGen = parseEngineGeneration(Thread.currentThread());
+          if (cbGen > lastSeenPlayGen) lastSeenPlayGen = cbGen;
+          activeSessionActive = false;
+          currentAttemptStarted = false;
+          activePlayThread = null;
+          status = MusicSnapshot.Status.ERROR;
+          errorKey = key == null ? "music.err.network" : key;
         }
       }
     });
     syncVolumeFromSettings();
+    syncNetworkFromSettings();
   }
 
   public boolean isAvailable() {
@@ -128,11 +175,32 @@ public final class MusicPlayerManager {
       return;
     }
     syncVolumeFromSettings();
+    syncNetworkFromSettings();
   }
 
   private void syncVolumeFromSettings() {
     if (settings != null && settings.music != null) {
       engine.setVolume(settings.music.volume);
+    }
+  }
+
+  private void syncNetworkFromSettings() {
+    if (settings == null || settings.music == null) return;
+    boolean bypass = settings.music.dpiBypass;
+    String strat = settings.music.dpiStrategy == null ? "auto" : settings.music.dpiStrategy;
+    boolean doh = settings.music.dohEnabled;
+    boolean changed;
+    synchronized (lock) {
+      changed = bypass != lastDpiBypass
+          || !strat.equals(lastDpiStrategy)
+          || doh != lastDohEnabled;
+      lastDpiBypass = bypass;
+      lastDpiStrategy = strat;
+      lastDohEnabled = doh;
+    }
+    client.configureNetwork(bypass, strat, doh);
+    if (changed) {
+      failedArtwork.clear();
     }
   }
 
@@ -223,9 +291,12 @@ public final class MusicPlayerManager {
 
   public void search(final String rawQuery) {
     if (!isAvailable()) return;
+    syncNetworkFromSettings();
     final String q = rawQuery == null ? "" : rawQuery.trim();
-    final int seq = searchSeq.incrementAndGet();
+    final int seq;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
+      seq = searchSeq.incrementAndGet();
       searchQuery = q;
       searchErrorKey = "";
       if (q.isEmpty()) {
@@ -236,70 +307,125 @@ public final class MusicPlayerManager {
       }
       searching = true;
     }
-    networkExecutor.execute(new Runnable() {
-      @Override
-      public void run() {
-        try {
-          boolean isDirectUrl = SoundCloudClient.isSoundCloudUrl(q);
-          if (isDirectUrl && q.toLowerCase(java.util.Locale.ROOT).contains("/sets/")) {
-            String normalized = q.startsWith("http://") || q.startsWith("https://") ? q : "https://" + q;
-            MusicPlaylist resolvedPl = client.resolvePlaylistUrl(normalized);
-            if (searchSeq.get() != seq) return;
-            List<MusicTrack> found = resolvedPl != null ? resolvedPl.tracks : Collections.<MusicTrack>emptyList();
-            List<MusicPlaylist> plList = resolvedPl != null
-                ? Collections.singletonList(resolvedPl)
-                : Collections.<MusicPlaylist>emptyList();
+    final boolean isDirectUrl = SoundCloudClient.isSoundCloudUrl(q);
+    final boolean isSetUrl = isDirectUrl && q.toLowerCase(Locale.ROOT).contains("/sets/");
+    try {
+      networkExecutor.execute(new Runnable() {
+        @Override
+        public void run() {
+          try {
+            if (searchSeq.get() != seq || shutdown || !isAvailable()) return;
+            if (isSetUrl) {
+              String normalized = SoundCloudClient.normalizeSoundCloudUrl(q);
+              MusicPlaylist resolvedPl = client.resolvePlaylistUrl(normalized);
+              List<MusicTrack> found = resolvedPl != null && resolvedPl.tracks != null
+                  ? resolvedPl.tracks
+                  : Collections.<MusicTrack>emptyList();
+              List<MusicPlaylist> plList = resolvedPl != null
+                  ? Collections.singletonList(resolvedPl)
+                  : Collections.<MusicPlaylist>emptyList();
+              String playArtwork = null;
+              synchronized (lock) {
+                if (searchSeq.get() != seq) return;
+                if (shutdown || !isAvailable()) {
+                  searching = false;
+                  return;
+                }
+                searching = false;
+                searchResults = found;
+                searchPlaylists = plList;
+                searchErrorKey = found.isEmpty() ? "music.no_results" : "";
+                if (!found.isEmpty()) {
+                  playArtwork = playFromListLocked(found, 0);
+                }
+              }
+              if (playArtwork != null) {
+                afterTrackStarted(playArtwork);
+              }
+              if (resolvedPl != null) queueArtworkFetch(resolvedPl.effectiveArtworkUrl());
+              for (int i = 0; i < Math.min(8, found.size()); i++) {
+                queueArtworkFetch(found.get(i).artworkUrl);
+              }
+              return;
+            }
+            List<MusicTrack> rawFound = client.searchOrResolve(q, 24);
+            List<MusicTrack> found = rawFound == null ? Collections.<MusicTrack>emptyList() : rawFound;
+            String playArtwork = null;
             synchronized (lock) {
+              if (searchSeq.get() != seq) return;
+              if (shutdown || !isAvailable()) {
+                searching = false;
+                return;
+              }
               searching = false;
               searchResults = found;
-              searchPlaylists = plList;
               searchErrorKey = found.isEmpty() ? "music.no_results" : "";
+              if (isDirectUrl && !found.isEmpty()) {
+                playArtwork = playFromListLocked(found, 0);
+              }
             }
-            if (resolvedPl != null) queueArtworkFetch(resolvedPl.effectiveArtworkUrl());
+            if (playArtwork != null) {
+              afterTrackStarted(playArtwork);
+            }
             for (int i = 0; i < Math.min(8, found.size()); i++) {
               queueArtworkFetch(found.get(i).artworkUrl);
             }
-            if (!found.isEmpty()) {
-              playFromList(found, 0);
+          } catch (SoundCloudClient.DrmProtectedException drm) {
+            synchronized (lock) {
+              if (searchSeq.get() != seq) return;
+              searching = false;
+              if (shutdown || !isAvailable()) return;
+              searchResults = Collections.emptyList();
+              if (isSetUrl) searchPlaylists = Collections.emptyList();
+              searchErrorKey = "music.err.drm";
             }
-            return;
+          } catch (IOException | RuntimeException net) {
+            synchronized (lock) {
+              if (searchSeq.get() != seq) return;
+              searching = false;
+              if (shutdown || !isAvailable()) return;
+              searchResults = Collections.emptyList();
+              if (isSetUrl) searchPlaylists = Collections.emptyList();
+              searchErrorKey = "music.err.network";
+            }
+          } finally {
+            synchronized (lock) {
+              if (searchSeq.get() == seq && searching) {
+                searching = false;
+                if (!shutdown && isAvailable()) {
+                  searchResults = Collections.emptyList();
+                  if (isSetUrl) searchPlaylists = Collections.emptyList();
+                  if (searchErrorKey.isEmpty()) {
+                    searchErrorKey = "music.err.network";
+                  }
+                }
+              }
+            }
           }
-          List<MusicTrack> found = client.searchOrResolve(q, 24);
-          if (searchSeq.get() != seq) return;
-          synchronized (lock) {
-            searching = false;
-            searchResults = found;
-            searchErrorKey = found.isEmpty() ? "music.no_results" : "";
-          }
-          for (int i = 0; i < Math.min(8, found.size()); i++) {
-            queueArtworkFetch(found.get(i).artworkUrl);
-          }
-          if (isDirectUrl && !found.isEmpty()) {
-            playFromList(found, 0);
-          }
-        } catch (SoundCloudClient.DrmProtectedException drm) {
-          if (searchSeq.get() != seq) return;
-          synchronized (lock) {
-            searching = false;
+        }
+      });
+    } catch (RuntimeException rejected) {
+      synchronized (lock) {
+        if (searchSeq.get() == seq) {
+          searching = false;
+          if (!shutdown && isAvailable()) {
             searchResults = Collections.emptyList();
-            searchErrorKey = "music.err.drm";
-          }
-        } catch (IOException net) {
-          if (searchSeq.get() != seq) return;
-          synchronized (lock) {
-            searching = false;
+            if (isSetUrl) searchPlaylists = Collections.emptyList();
             searchErrorKey = "music.err.network";
           }
         }
       }
-    });
+    }
   }
 
   public void searchPlaylists(final String rawQuery) {
     if (!isAvailable()) return;
+    syncNetworkFromSettings();
     final String q = rawQuery == null ? "" : rawQuery.trim();
-    final int seq = searchSeq.incrementAndGet();
+    final int seq;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
+      seq = searchSeq.incrementAndGet();
       searchQuery = q;
       searchErrorKey = "";
       if (q.isEmpty()) {
@@ -309,73 +435,125 @@ public final class MusicPlayerManager {
       }
       searching = true;
     }
-    networkExecutor.execute(new Runnable() {
-      @Override
-      public void run() {
-        try {
-          List<MusicPlaylist> found = client.searchPlaylists(q, 16);
-          if (searchSeq.get() != seq) return;
-          synchronized (lock) {
-            searching = false;
-            searchPlaylists = found;
-            searchErrorKey = found.isEmpty() ? "music.no_results" : "";
+    try {
+      networkExecutor.execute(new Runnable() {
+        @Override
+        public void run() {
+          try {
+            if (searchSeq.get() != seq || shutdown || !isAvailable()) return;
+            List<MusicPlaylist> rawFound = client.searchPlaylists(q, 16);
+            List<MusicPlaylist> found = rawFound == null ? Collections.<MusicPlaylist>emptyList() : rawFound;
+            synchronized (lock) {
+              if (searchSeq.get() != seq) return;
+              if (shutdown || !isAvailable()) {
+                searching = false;
+                return;
+              }
+              searching = false;
+              searchPlaylists = found;
+              searchErrorKey = found.isEmpty() ? "music.no_results" : "";
+            }
+            for (int i = 0; i < Math.min(8, found.size()); i++) {
+              queueArtworkFetch(found.get(i).effectiveArtworkUrl());
+            }
+          } catch (IOException | RuntimeException net) {
+            synchronized (lock) {
+              if (searchSeq.get() != seq) return;
+              searching = false;
+              if (shutdown || !isAvailable()) return;
+              searchPlaylists = Collections.emptyList();
+              searchErrorKey = "music.err.network";
+            }
+          } finally {
+            synchronized (lock) {
+              if (searchSeq.get() == seq && searching) {
+                searching = false;
+                if (!shutdown && isAvailable()) {
+                  searchPlaylists = Collections.emptyList();
+                  if (searchErrorKey.isEmpty()) {
+                    searchErrorKey = "music.err.network";
+                  }
+                }
+              }
+            }
           }
-          for (int i = 0; i < Math.min(8, found.size()); i++) {
-            queueArtworkFetch(found.get(i).effectiveArtworkUrl());
-          }
-        } catch (IOException net) {
-          if (searchSeq.get() != seq) return;
-          synchronized (lock) {
-            searching = false;
+        }
+      });
+    } catch (RuntimeException rejected) {
+      synchronized (lock) {
+        if (searchSeq.get() == seq) {
+          searching = false;
+          if (!shutdown && isAvailable()) {
+            searchPlaylists = Collections.emptyList();
             searchErrorKey = "music.err.network";
           }
         }
       }
-    });
+    }
   }
 
   public void playFromList(List<MusicTrack> list, int index) {
     if (!isAvailable() || list == null || list.isEmpty()) return;
-    int safeIdx = Math.max(0, Math.min(list.size() - 1, index));
-    MusicTrack chosen;
+    String startedArtwork = null;
     synchronized (lock) {
-      queue.clear();
-      for (int i = 0; i < list.size(); i++) {
-        MusicTrack item = list.get(i);
-        if (item != null && item.id > 0L) queue.add(item.copy());
-      }
-      if (queue.isEmpty()) return;
-      queueIndex = Math.min(safeIdx, queue.size() - 1);
-      chosen = queue.get(queueIndex).copy();
-      startTrackLocked(chosen);
+      if (shutdown || !isAvailable()) return;
+      startedArtwork = playFromListLocked(list, index);
     }
-    startPlayback(chosen);
+    if (startedArtwork != null) {
+      afterTrackStarted(startedArtwork);
+    }
+  }
+
+  private String playFromListLocked(List<MusicTrack> list, int index) {
+    if (list == null || list.isEmpty()) return null;
+    int safeIdx = Math.max(0, Math.min(list.size() - 1, index));
+    List<MusicTrack> valid = new ArrayList<MusicTrack>(list.size());
+    for (int i = 0; i < list.size(); i++) {
+      MusicTrack item = list.get(i);
+      if (item != null && item.id > 0L) valid.add(item.copy());
+    }
+    if (valid.isEmpty()) return null;
+    queue.clear();
+    queue.addAll(valid);
+    queueIndex = Math.min(safeIdx, queue.size() - 1);
+    removedQueuePos = -1;
+    playbackIntentSeq++;
+    return startTrackAndPlaybackLocked(queue.get(queueIndex).copy());
   }
 
   public void playQueueIndex(int index) {
     if (!isAvailable()) return;
-    MusicTrack chosen;
+    String startedArtwork = null;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
       if (index < 0 || index >= queue.size()) return;
       queueIndex = index;
-      chosen = queue.get(queueIndex).copy();
-      startTrackLocked(chosen);
+      removedQueuePos = -1;
+      playbackIntentSeq++;
+      startedArtwork = startTrackAndPlaybackLocked(queue.get(queueIndex).copy());
     }
-    startPlayback(chosen);
+    if (startedArtwork != null) {
+      afterTrackStarted(startedArtwork);
+    }
   }
 
   public void addToQueue(MusicTrack track) {
     if (!isAvailable() || track == null || track.id <= 0L) return;
+    String startedArtwork = null;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
       if (queue.size() < 200) {
         queue.add(track.copy());
       }
-      if (currentTrack == null) {
+      if (currentTrack == null && !queue.isEmpty()) {
         queueIndex = queue.size() - 1;
-        MusicTrack chosen = queue.get(queueIndex).copy();
-        startTrackLocked(chosen);
-        startPlayback(chosen);
+        removedQueuePos = -1;
+        playbackIntentSeq++;
+        startedArtwork = startTrackAndPlaybackLocked(queue.get(queueIndex).copy());
       }
+    }
+    if (startedArtwork != null) {
+      afterTrackStarted(startedArtwork);
     }
   }
 
@@ -384,13 +562,19 @@ public final class MusicPlayerManager {
     synchronized (lock) {
       if (index < 0 || index >= queue.size()) return;
       queue.remove(index);
-      if (index < queueIndex) {
-        queueIndex--;
-      } else if (index == queueIndex) {
-        if (queue.isEmpty()) {
+      if (queueIndex >= 0) {
+        if (index < queueIndex) {
+          queueIndex--;
+        } else if (index == queueIndex) {
           queueIndex = -1;
-        } else {
-          queueIndex = Math.min(queueIndex, queue.size() - 1);
+          removedQueuePos = index;
+        }
+      } else if (removedQueuePos >= 0) {
+        if (index < removedQueuePos) {
+          removedQueuePos--;
+        }
+        if (removedQueuePos > queue.size()) {
+          removedQueuePos = queue.size();
         }
       }
     }
@@ -398,6 +582,7 @@ public final class MusicPlayerManager {
 
   public void clearQueue() {
     synchronized (lock) {
+      removedQueuePos = -1;
       if (currentTrack != null) {
         MusicTrack cur = currentTrack.copy();
         queue.clear();
@@ -412,103 +597,137 @@ public final class MusicPlayerManager {
 
   public void togglePlayPause() {
     if (!isAvailable()) return;
-    MusicTrack toStart = null;
+    String startedArtwork = null;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
+      MusicTrack toStart;
       if (currentTrack == null) {
         if (!queue.isEmpty()) {
           queueIndex = Math.max(0, Math.min(queueIndex, queue.size() - 1));
+          removedQueuePos = -1;
           toStart = queue.get(queueIndex).copy();
-          startTrackLocked(toStart);
         } else if (!favorites.isEmpty()) {
-          queue.addAll(favorites);
+          for (int i = 0; i < favorites.size(); i++) {
+            queue.add(favorites.get(i).copy());
+          }
           queueIndex = 0;
+          removedQueuePos = -1;
           toStart = queue.get(0).copy();
-          startTrackLocked(toStart);
         } else if (!recent.isEmpty()) {
-          queue.addAll(recent);
+          for (int i = 0; i < recent.size(); i++) {
+            queue.add(recent.get(i).copy());
+          }
           queueIndex = 0;
+          removedQueuePos = -1;
           toStart = queue.get(0).copy();
-          startTrackLocked(toStart);
         } else {
           return;
         }
-      } else if (status == MusicSnapshot.Status.ERROR || status == MusicSnapshot.Status.IDLE) {
+      } else if (!activeSessionActive
+          || status == MusicSnapshot.Status.ERROR
+          || status == MusicSnapshot.Status.IDLE) {
         toStart = currentTrack.copy();
-        startTrackLocked(toStart);
       } else {
         boolean nextPause = status == MusicSnapshot.Status.PLAYING || !engine.isPaused();
         engine.setPaused(nextPause);
         status = nextPause ? MusicSnapshot.Status.PAUSED : MusicSnapshot.Status.PLAYING;
         return;
       }
+      playbackIntentSeq++;
+      startedArtwork = startTrackAndPlaybackLocked(toStart);
     }
-    if (toStart != null) startPlayback(toStart);
+    if (startedArtwork != null) {
+      afterTrackStarted(startedArtwork);
+    }
   }
 
   public void nextTrack() {
     if (!isAvailable()) return;
-    MusicTrack chosen = null;
+    String startedArtwork = null;
     long radioSeedId = 0L;
+    long radioEpoch = -1L;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
       if (queue.isEmpty()) return;
       boolean shuffle = settings != null && settings.music != null && settings.music.shuffle;
       String repeat = settings != null && settings.music != null ? settings.music.repeatMode : "off";
+      int nextSequentialIdx = removedQueuePos >= 0 ? removedQueuePos : queueIndex + 1;
+      MusicTrack chosen = null;
       if (shuffle && queue.size() > 1) {
         int nextIdx = queueIndex;
         for (int tries = 0; tries < 6 && nextIdx == queueIndex; tries++) {
           nextIdx = random.nextInt(queue.size());
         }
         queueIndex = nextIdx;
+        removedQueuePos = -1;
         chosen = queue.get(queueIndex).copy();
-      } else if (queueIndex + 1 < queue.size()) {
-        queueIndex++;
+      } else if (nextSequentialIdx >= 0 && nextSequentialIdx < queue.size()) {
+        queueIndex = nextSequentialIdx;
+        removedQueuePos = -1;
         chosen = queue.get(queueIndex).copy();
       } else if ("all".equals(repeat)) {
         queueIndex = 0;
+        removedQueuePos = -1;
         chosen = queue.get(0).copy();
       } else if (settings != null && settings.music != null && settings.music.autoRadio
           && currentTrack != null) {
-        radioSeedId = currentTrack.id;
+        playbackIntentSeq++;
+        if (activeRadioEpoch != playbackEpoch) {
+          activeRadioEpoch = playbackEpoch;
+          radioSeedId = currentTrack.id;
+          radioEpoch = playbackEpoch;
+        }
       } else {
         return;
       }
-      if (chosen != null) startTrackLocked(chosen);
+      if (chosen != null) {
+        playbackIntentSeq++;
+        startedArtwork = startTrackAndPlaybackLocked(chosen);
+      }
     }
-    if (chosen != null) {
-      startPlayback(chosen);
+    if (startedArtwork != null) {
+      afterTrackStarted(startedArtwork);
     } else if (radioSeedId > 0L) {
-      fetchAndPlayRadio(radioSeedId);
+      fetchAndPlayRadio(radioSeedId, radioEpoch);
     }
   }
 
   public void prevTrack() {
     if (!isAvailable()) return;
-    if (engine.positionMs() > 3500L) {
-      seek(0f);
-      return;
-    }
-    MusicTrack chosen;
+    String startedArtwork = null;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
+      if (currentTrack != null
+          && activeSessionActive
+          && (status == MusicSnapshot.Status.PLAYING || status == MusicSnapshot.Status.PAUSED)
+          && engine.positionMs() > 3500L) {
+        engine.seekFraction(0f);
+        return;
+      }
       if (queue.isEmpty()) return;
-      if (queueIndex > 0) {
-        queueIndex--;
+      int prevIdx = removedQueuePos >= 0 ? removedQueuePos - 1 : queueIndex - 1;
+      if (prevIdx >= 0 && prevIdx < queue.size()) {
+        queueIndex = prevIdx;
       } else if (settings != null && settings.music != null && "all".equals(settings.music.repeatMode)) {
         queueIndex = queue.size() - 1;
       } else {
         queueIndex = 0;
       }
-      chosen = queue.get(queueIndex).copy();
-      startTrackLocked(chosen);
+      removedQueuePos = -1;
+      playbackIntentSeq++;
+      startedArtwork = startTrackAndPlaybackLocked(queue.get(queueIndex).copy());
     }
-    startPlayback(chosen);
+    if (startedArtwork != null) {
+      afterTrackStarted(startedArtwork);
+    }
   }
 
   public void seek(float fraction) {
     if (!isAvailable()) return;
     synchronized (lock) {
-      if (currentTrack == null) return;
+      if (shutdown || !isAvailable() || currentTrack == null || !activeSessionActive) return;
+      engine.seekFraction(fraction);
     }
-    engine.seekFraction(fraction);
   }
 
   public void setVolume(float vol) {
@@ -522,9 +741,8 @@ public final class MusicPlayerManager {
 
   public void toggleFavorite(MusicTrack track) {
     if (!isAvailable() || track == null || track.id <= 0L) return;
-    List<MusicTrack> favSnap;
-    List<MusicTrack> recSnap;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
       int existing = -1;
       for (int i = 0; i < favorites.size(); i++) {
         if (favorites.get(i).id == track.id) {
@@ -542,33 +760,25 @@ public final class MusicPlayerManager {
           favorites.remove(favorites.size() - 1);
         }
       }
-      favSnap = new ArrayList<MusicTrack>(favorites);
-      recSnap = new ArrayList<MusicTrack>(recent);
+      libraryRevision++;
     }
-    saveLibraryAsync(favSnap, recSnap, snapshotPlaylists());
+    persistLatestLibrary();
   }
 
   public void clearRecent() {
     if (!isAvailable()) return;
-    List<MusicTrack> favSnap;
-    List<MusicTrack> recSnap;
-    List<MusicPlaylist> plSnap;
     synchronized (lock) {
-      if (recent.isEmpty()) return;
+      if (shutdown || !isAvailable() || recent.isEmpty()) return;
       recent.clear();
-      favSnap = new ArrayList<MusicTrack>(favorites);
-      recSnap = new ArrayList<MusicTrack>(recent);
-      plSnap = copyPlaylistsLocked();
+      libraryRevision++;
     }
-    store.save(favSnap, recSnap, plSnap);
+    persistLatestLibrary();
   }
 
   public void removeRecent(long trackId) {
     if (!isAvailable() || trackId <= 0L) return;
-    List<MusicTrack> favSnap;
-    List<MusicTrack> recSnap;
-    List<MusicPlaylist> plSnap;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
       boolean removed = false;
       for (int i = 0; i < recent.size(); i++) {
         if (recent.get(i).id == trackId) {
@@ -578,11 +788,9 @@ public final class MusicPlayerManager {
         }
       }
       if (!removed) return;
-      favSnap = new ArrayList<MusicTrack>(favorites);
-      recSnap = new ArrayList<MusicTrack>(recent);
-      plSnap = copyPlaylistsLocked();
+      libraryRevision++;
     }
-    store.save(favSnap, recSnap, plSnap);
+    persistLatestLibrary();
   }
 
   public MusicPlaylist createPlaylist(String rawName) {
@@ -590,21 +798,19 @@ public final class MusicPlayerManager {
     String name = rawName == null ? "" : rawName.replaceAll("[\\p{Cntrl}]", "").trim();
     if (name.isEmpty()) return null;
     if (name.length() > 80) name = name.substring(0, 80);
-    MusicPlaylist created;
-    List<MusicTrack> favSnap;
-    List<MusicTrack> recSnap;
-    List<MusicPlaylist> plSnap;
+    MusicPlaylist createdCopy;
     synchronized (lock) {
-      if (playlists.size() >= MusicLibraryStore.MAX_PLAYLISTS) return null;
-      created = new MusicPlaylist(null, name, "", "", "");
+      if (shutdown || !isAvailable() || playlists.size() >= MusicLibraryStore.MAX_PLAYLISTS) {
+        return null;
+      }
+      MusicPlaylist created = new MusicPlaylist(null, name, "", "", "");
       created.normalize();
       playlists.add(0, created);
-      favSnap = new ArrayList<MusicTrack>(favorites);
-      recSnap = new ArrayList<MusicTrack>(recent);
-      plSnap = copyPlaylistsLocked();
+      libraryRevision++;
+      createdCopy = created.copy();
     }
-    store.save(favSnap, recSnap, plSnap);
-    return created.copy();
+    persistLatestLibrary();
+    return createdCopy;
   }
 
   public void renamePlaylist(String playlistId, String rawName) {
@@ -612,26 +818,20 @@ public final class MusicPlayerManager {
     String name = rawName == null ? "" : rawName.replaceAll("[\\p{Cntrl}]", "").trim();
     if (name.isEmpty()) return;
     if (name.length() > 80) name = name.substring(0, 80);
-    List<MusicTrack> favSnap;
-    List<MusicTrack> recSnap;
-    List<MusicPlaylist> plSnap;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
       MusicPlaylist target = findPlaylistLocked(playlistId);
       if (target == null) return;
       target.name = name;
-      favSnap = new ArrayList<MusicTrack>(favorites);
-      recSnap = new ArrayList<MusicTrack>(recent);
-      plSnap = copyPlaylistsLocked();
+      libraryRevision++;
     }
-    store.save(favSnap, recSnap, plSnap);
+    persistLatestLibrary();
   }
 
   public void deletePlaylist(String playlistId) {
     if (!isAvailable() || playlistId == null || playlistId.isEmpty()) return;
-    List<MusicTrack> favSnap;
-    List<MusicTrack> recSnap;
-    List<MusicPlaylist> plSnap;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
       boolean removed = false;
       for (int i = 0; i < playlists.size(); i++) {
         if (playlistId.equals(playlists.get(i).id)) {
@@ -641,21 +841,17 @@ public final class MusicPlayerManager {
         }
       }
       if (!removed) return;
-      favSnap = new ArrayList<MusicTrack>(favorites);
-      recSnap = new ArrayList<MusicTrack>(recent);
-      plSnap = copyPlaylistsLocked();
+      libraryRevision++;
     }
-    store.save(favSnap, recSnap, plSnap);
+    persistLatestLibrary();
   }
 
   public void addTrackToPlaylist(String playlistId, MusicTrack track) {
     if (!isAvailable() || playlistId == null || playlistId.isEmpty() || track == null || track.id <= 0L) {
       return;
     }
-    List<MusicTrack> favSnap;
-    List<MusicTrack> recSnap;
-    List<MusicPlaylist> plSnap;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
       MusicPlaylist target = findPlaylistLocked(playlistId);
       if (target == null) return;
       for (int i = 0; i < target.tracks.size(); i++) {
@@ -669,19 +865,15 @@ public final class MusicPlayerManager {
       if (target.artworkUrl.isEmpty() && !copy.artworkUrl.isEmpty()) {
         target.artworkUrl = copy.artworkUrl;
       }
-      favSnap = new ArrayList<MusicTrack>(favorites);
-      recSnap = new ArrayList<MusicTrack>(recent);
-      plSnap = copyPlaylistsLocked();
+      libraryRevision++;
     }
-    store.save(favSnap, recSnap, plSnap);
+    persistLatestLibrary();
   }
 
   public void removeTrackFromPlaylist(String playlistId, long trackId) {
     if (!isAvailable() || playlistId == null || playlistId.isEmpty() || trackId <= 0L) return;
-    List<MusicTrack> favSnap;
-    List<MusicTrack> recSnap;
-    List<MusicPlaylist> plSnap;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
       MusicPlaylist target = findPlaylistLocked(playlistId);
       if (target == null) return;
       boolean removed = false;
@@ -694,22 +886,23 @@ public final class MusicPlayerManager {
       }
       if (!removed) return;
       target.trackCount = target.tracks.size();
-      favSnap = new ArrayList<MusicTrack>(favorites);
-      recSnap = new ArrayList<MusicTrack>(recent);
-      plSnap = copyPlaylistsLocked();
+      libraryRevision++;
     }
-    store.save(favSnap, recSnap, plSnap);
+    persistLatestLibrary();
   }
 
   public void playPlaylist(String playlistId, int startIndex) {
     if (!isAvailable() || playlistId == null || playlistId.isEmpty()) return;
-    List<MusicTrack> list;
+    String startedArtwork = null;
     synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
       MusicPlaylist target = findPlaylistLocked(playlistId);
       if (target == null || target.tracks.isEmpty()) return;
-      list = new ArrayList<MusicTrack>(target.tracks);
+      startedArtwork = playFromListLocked(target.tracks, Math.max(0, startIndex));
     }
-    playFromList(list, Math.max(0, startIndex));
+    if (startedArtwork != null) {
+      afterTrackStarted(startedArtwork);
+    }
   }
 
   public MusicPlaylist saveQueueAsPlaylist(String rawName) {
@@ -717,13 +910,13 @@ public final class MusicPlayerManager {
     String name = rawName == null ? "" : rawName.replaceAll("[\\p{Cntrl}]", "").trim();
     if (name.isEmpty()) return null;
     if (name.length() > 80) name = name.substring(0, 80);
-    MusicPlaylist created;
-    List<MusicTrack> favSnap;
-    List<MusicTrack> recSnap;
-    List<MusicPlaylist> plSnap;
+    MusicPlaylist createdCopy;
     synchronized (lock) {
-      if (queue.isEmpty() || playlists.size() >= MusicLibraryStore.MAX_PLAYLISTS) return null;
-      created = new MusicPlaylist(null, name, "", "", "");
+      if (shutdown || !isAvailable() || queue.isEmpty()
+          || playlists.size() >= MusicLibraryStore.MAX_PLAYLISTS) {
+        return null;
+      }
+      MusicPlaylist created = new MusicPlaylist(null, name, "", "", "");
       for (int i = 0; i < queue.size() && created.tracks.size() < MusicLibraryStore.MAX_PLAYLIST_TRACKS; i++) {
         created.tracks.add(queue.get(i).copy());
       }
@@ -731,12 +924,11 @@ public final class MusicPlayerManager {
       created.artworkUrl = created.effectiveArtworkUrl();
       created.normalize();
       playlists.add(0, created);
-      favSnap = new ArrayList<MusicTrack>(favorites);
-      recSnap = new ArrayList<MusicTrack>(recent);
-      plSnap = copyPlaylistsLocked();
+      libraryRevision++;
+      createdCopy = created.copy();
     }
-    store.save(favSnap, recSnap, plSnap);
-    return created.copy();
+    persistLatestLibrary();
+    return createdCopy;
   }
 
   public void playSoundCloudPlaylist(final MusicPlaylist scPlaylist) {
@@ -747,77 +939,102 @@ public final class MusicPlayerManager {
       playFromList(scPlaylist.tracks, 0);
       return;
     }
-    networkExecutor.execute(new Runnable() {
-      @Override
-      public void run() {
-        try {
-          List<MusicTrack> tracks = client.resolvePlaylistTracks(scPlaylist);
-          if (!tracks.isEmpty()) {
-            playFromList(tracks, 0);
+    final MusicPlaylist playlistCopy = scPlaylist.copy();
+    final long reqSeq;
+    synchronized (lock) {
+      if (shutdown || !isAvailable()) return;
+      reqSeq = ++playbackIntentSeq;
+    }
+    try {
+      networkExecutor.execute(new Runnable() {
+        @Override
+        public void run() {
+          synchronized (lock) {
+            if (shutdown || !isAvailable() || playbackIntentSeq != reqSeq) return;
           }
-        } catch (IOException ignored) {
-          if (scPlaylist.tracks != null && !scPlaylist.tracks.isEmpty()) {
-            playFromList(scPlaylist.tracks, 0);
+          List<MusicTrack> tracks;
+          try {
+            tracks = client.resolvePlaylistTracks(playlistCopy);
+          } catch (IOException | RuntimeException ignored) {
+            tracks = playlistCopy.tracks;
+          }
+          if (tracks == null || tracks.isEmpty()) return;
+          String startedArtwork;
+          synchronized (lock) {
+            if (shutdown || !isAvailable() || playbackIntentSeq != reqSeq) return;
+            startedArtwork = playFromListLocked(tracks, 0);
+          }
+          if (startedArtwork != null) {
+            afterTrackStarted(startedArtwork);
           }
         }
-      }
-    });
+      });
+    } catch (RuntimeException ignored) {
+    }
   }
 
   public void saveSoundCloudPlaylist(final MusicPlaylist scPlaylist) {
     if (!isAvailable() || scPlaylist == null) return;
-    networkExecutor.execute(new Runnable() {
-      @Override
-      public void run() {
-        List<MusicTrack> resolvedTracks;
-        try {
-          resolvedTracks = client.resolvePlaylistTracks(scPlaylist);
-        } catch (IOException ignored) {
-          resolvedTracks = scPlaylist.tracks == null
-              ? Collections.<MusicTrack>emptyList()
-              : scPlaylist.tracks;
-        }
-        if (resolvedTracks.isEmpty()) return;
-        List<MusicTrack> favSnap;
-        List<MusicTrack> recSnap;
-        List<MusicPlaylist> plSnap;
-        synchronized (lock) {
-          MusicPlaylist existing = null;
-          if (!scPlaylist.sourceUrl.isEmpty()) {
-            for (int i = 0; i < playlists.size(); i++) {
-              if (scPlaylist.sourceUrl.equals(playlists.get(i).sourceUrl)) {
-                existing = playlists.get(i);
-                break;
+    final MusicPlaylist playlistCopy = scPlaylist.copy();
+    try {
+      networkExecutor.execute(new Runnable() {
+        @Override
+        public void run() {
+          if (shutdown || !isAvailable()) return;
+          List<MusicTrack> resolvedTracks;
+          try {
+            resolvedTracks = client.resolvePlaylistTracks(playlistCopy);
+          } catch (IOException | RuntimeException ignored) {
+            resolvedTracks = playlistCopy.tracks == null
+                ? Collections.<MusicTrack>emptyList()
+                : playlistCopy.tracks;
+          }
+          if (resolvedTracks == null || resolvedTracks.isEmpty()) return;
+          boolean changed = false;
+          synchronized (lock) {
+            if (shutdown || !isAvailable()) return;
+            MusicPlaylist existing = null;
+            if (playlistCopy.sourceUrl != null && !playlistCopy.sourceUrl.isEmpty()) {
+              for (int i = 0; i < playlists.size(); i++) {
+                if (playlistCopy.sourceUrl.equals(playlists.get(i).sourceUrl)) {
+                  existing = playlists.get(i);
+                  break;
+                }
               }
             }
-          }
-          if (existing != null) {
-            existing.name = scPlaylist.name;
-            existing.author = scPlaylist.author;
-            existing.artworkUrl = scPlaylist.effectiveArtworkUrl();
-            existing.tracks.clear();
-            for (int i = 0; i < resolvedTracks.size() && existing.tracks.size() < MusicLibraryStore.MAX_PLAYLIST_TRACKS; i++) {
-              existing.tracks.add(resolvedTracks.get(i).copy());
+            if (existing != null) {
+              existing.name = playlistCopy.name;
+              existing.author = playlistCopy.author;
+              existing.artworkUrl = playlistCopy.effectiveArtworkUrl();
+              existing.tracks.clear();
+              for (int i = 0; i < resolvedTracks.size() && existing.tracks.size() < MusicLibraryStore.MAX_PLAYLIST_TRACKS; i++) {
+                existing.tracks.add(resolvedTracks.get(i).copy());
+              }
+              existing.trackCount = existing.tracks.size();
+              existing.normalize();
+              changed = true;
+            } else if (playlists.size() < MusicLibraryStore.MAX_PLAYLISTS) {
+              MusicPlaylist copy = new MusicPlaylist(
+                  null, playlistCopy.name, playlistCopy.author, playlistCopy.sourceUrl, playlistCopy.effectiveArtworkUrl());
+              for (int i = 0; i < resolvedTracks.size() && copy.tracks.size() < MusicLibraryStore.MAX_PLAYLIST_TRACKS; i++) {
+                copy.tracks.add(resolvedTracks.get(i).copy());
+              }
+              copy.trackCount = copy.tracks.size();
+              copy.normalize();
+              playlists.add(0, copy);
+              changed = true;
             }
-            existing.trackCount = existing.tracks.size();
-            existing.normalize();
-          } else if (playlists.size() < MusicLibraryStore.MAX_PLAYLISTS) {
-            MusicPlaylist copy = new MusicPlaylist(
-                null, scPlaylist.name, scPlaylist.author, scPlaylist.sourceUrl, scPlaylist.effectiveArtworkUrl());
-            for (int i = 0; i < resolvedTracks.size() && copy.tracks.size() < MusicLibraryStore.MAX_PLAYLIST_TRACKS; i++) {
-              copy.tracks.add(resolvedTracks.get(i).copy());
+            if (changed) {
+              libraryRevision++;
             }
-            copy.trackCount = copy.tracks.size();
-            copy.normalize();
-            playlists.add(0, copy);
           }
-          favSnap = new ArrayList<MusicTrack>(favorites);
-          recSnap = new ArrayList<MusicTrack>(recent);
-          plSnap = copyPlaylistsLocked();
+          if (changed) {
+            persistLatestLibrary();
+          }
         }
-        store.save(favSnap, recSnap, plSnap);
-      }
-    });
+      });
+    } catch (RuntimeException ignored) {
+    }
   }
 
   private MusicPlaylist findPlaylistLocked(String id) {
@@ -833,17 +1050,41 @@ public final class MusicPlayerManager {
     return out;
   }
 
-  private List<MusicPlaylist> snapshotPlaylists() {
-    synchronized (lock) {
-      return copyPlaylistsLocked();
+  private static List<MusicTrack> copyTracksLocked(List<MusicTrack> source) {
+    List<MusicTrack> out = new ArrayList<MusicTrack>(source.size());
+    for (int i = 0; i < source.size(); i++) out.add(source.get(i).copy());
+    return out;
+  }
+
+  private void persistLatestLibrary() {
+    synchronized (saveLock) {
+      List<MusicTrack> favSnap;
+      List<MusicTrack> recSnap;
+      List<MusicPlaylist> plSnap;
+      long rev;
+      synchronized (lock) {
+        rev = libraryRevision;
+        if (rev <= lastSavedRevision) return;
+        favSnap = copyTracksLocked(favorites);
+        recSnap = copyTracksLocked(recent);
+        plSnap = copyPlaylistsLocked();
+      }
+      store.save(favSnap, recSnap, plSnap);
+      lastSavedRevision = rev;
     }
   }
 
-  private void saveLibraryAsync(
-      final List<MusicTrack> favSnap,
-      final List<MusicTrack> recSnap,
-      final List<MusicPlaylist> plSnap) {
-    store.save(favSnap, recSnap, plSnap);
+  private void scheduleLibrarySave() {
+    if (shutdown) return;
+    try {
+      saveExecutor.execute(new Runnable() {
+        @Override
+        public void run() {
+          persistLatestLibrary();
+        }
+      });
+    } catch (RuntimeException ignored) {
+    }
   }
 
   public void cycleRepeatMode() {
@@ -868,113 +1109,236 @@ public final class MusicPlayerManager {
   }
 
   public void stop() {
-    engine.stop();
     synchronized (lock) {
+      boolean wasStopped = !activeSessionActive
+          && status == MusicSnapshot.Status.IDLE
+          && errorKey.isEmpty()
+          && activeRadioEpoch < 0L
+          && engine.positionMs() == 0L;
+      playbackEpoch++;
+      playbackIntentSeq++;
+      activeRadioEpoch = -1L;
+      activeSessionActive = false;
+      currentAttemptStarted = false;
+      activePlayThread = null;
       status = MusicSnapshot.Status.IDLE;
       errorKey = "";
+      if (!wasStopped) {
+        minAllowedEngineGen = Math.max(minAllowedEngineGen + 1, lastSeenPlayGen + 1);
+        engine.stop();
+      }
     }
   }
 
   public void shutdown() {
-    engine.shutdown();
+    synchronized (lock) {
+      shutdown = true;
+      playbackEpoch++;
+      playbackIntentSeq++;
+      activeRadioEpoch = -1L;
+      activeSessionActive = false;
+      currentAttemptStarted = false;
+      activePlayThread = null;
+      status = MusicSnapshot.Status.IDLE;
+      errorKey = "";
+      searching = false;
+      searchSeq.incrementAndGet();
+      engine.shutdown();
+    }
     networkExecutor.shutdownNow();
     artworkExecutor.shutdownNow();
+    if (ownsSaveExecutor) {
+      saveExecutor.shutdown();
+    }
   }
 
-  private void startTrackLocked(MusicTrack track) {
+  private boolean isActiveEngineCallbackLocked(long trackId, boolean requireStarted) {
+    if (shutdown || !isAvailable() || !activeSessionActive) return false;
+    if (currentTrack == null || currentTrack.id != trackId) return false;
+    if (status == MusicSnapshot.Status.IDLE || status == MusicSnapshot.Status.ERROR) return false;
+    if (requireStarted && !currentAttemptStarted) return false;
+    Thread caller = Thread.currentThread();
+    if (activePlayThread != null && caller != activePlayThread) return false;
+    int cbGen = parseEngineGeneration(caller);
+    if (cbGen > 0 && cbGen < minAllowedEngineGen) return false;
+    return true;
+  }
+
+  private static int parseEngineGeneration(Thread thread) {
+    if (thread == null) return -1;
+    String name = thread.getName();
+    if (name == null || !name.startsWith(PLAY_THREAD_PREFIX)) return -1;
+    try {
+      int parsed = Integer.parseInt(name.substring(PLAY_THREAD_PREFIX.length()));
+      return parsed > 0 ? parsed : -1;
+    } catch (NumberFormatException ignored) {
+      return -1;
+    }
+  }
+
+  private String startTrackAndPlaybackLocked(MusicTrack track) {
     currentTrack = track.copy();
     status = MusicSnapshot.Status.LOADING;
     errorKey = "";
     trackChangedAtMs = System.currentTimeMillis();
+    playbackEpoch++;
+    activeRadioEpoch = -1L;
+    activeSessionActive = true;
+    currentAttemptStarted = false;
+    activePlayThread = null;
     recordRecentLocked(track);
+    syncVolumeFromSettings();
+    syncNetworkFromSettings();
+    if (!shutdown) {
+      minAllowedEngineGen = Math.max(minAllowedEngineGen + 1, lastSeenPlayGen + 1);
+      engine.play(currentTrack.copy());
+    }
+    return currentTrack.artworkUrl == null ? "" : currentTrack.artworkUrl;
   }
 
-  private void startPlayback(MusicTrack track) {
-    syncVolumeFromSettings();
-    queueArtworkFetch(track.artworkUrl);
-    engine.play(track);
+  private void afterTrackStarted(String artworkUrl) {
+    if (artworkUrl != null && !artworkUrl.isEmpty()) {
+      queueArtworkFetch(artworkUrl);
+    }
+    scheduleLibrarySave();
   }
 
   private void handleTrackEnded(long endedId) {
-    MusicTrack replay = null;
+    String startedArtwork = null;
     long radioSeed = 0L;
+    long radioEpoch = -1L;
     synchronized (lock) {
-      if (currentTrack == null || currentTrack.id != endedId) return;
+      if (!isActiveEngineCallbackLocked(endedId, true)) return;
+      int cbGen = parseEngineGeneration(Thread.currentThread());
+      if (cbGen > lastSeenPlayGen) lastSeenPlayGen = cbGen;
+      activeSessionActive = false;
+      currentAttemptStarted = false;
+      activePlayThread = null;
+
       String repeat = settings != null && settings.music != null ? settings.music.repeatMode : "off";
+      MusicTrack replay = null;
       if ("one".equals(repeat)) {
         replay = currentTrack.copy();
-        startTrackLocked(replay);
       } else {
         boolean shuffle = settings != null && settings.music != null && settings.music.shuffle;
+        int nextSequentialIdx = removedQueuePos >= 0 ? removedQueuePos : queueIndex + 1;
         if (shuffle && queue.size() > 1) {
           int nextIdx = queueIndex;
           for (int i = 0; i < 6 && nextIdx == queueIndex; i++) {
             nextIdx = random.nextInt(queue.size());
           }
           queueIndex = nextIdx;
+          removedQueuePos = -1;
           replay = queue.get(queueIndex).copy();
-          startTrackLocked(replay);
-        } else if (queueIndex + 1 < queue.size()) {
-          queueIndex++;
+        } else if (nextSequentialIdx >= 0 && nextSequentialIdx < queue.size()) {
+          queueIndex = nextSequentialIdx;
+          removedQueuePos = -1;
           replay = queue.get(queueIndex).copy();
-          startTrackLocked(replay);
         } else if ("all".equals(repeat) && !queue.isEmpty()) {
           queueIndex = 0;
+          removedQueuePos = -1;
           replay = queue.get(0).copy();
-          startTrackLocked(replay);
         } else if (settings != null && settings.music != null && settings.music.autoRadio) {
-          radioSeed = endedId;
+          status = MusicSnapshot.Status.LOADING;
+          if (activeRadioEpoch != playbackEpoch) {
+            activeRadioEpoch = playbackEpoch;
+            radioSeed = endedId;
+            radioEpoch = playbackEpoch;
+          }
         } else {
           status = MusicSnapshot.Status.IDLE;
         }
       }
+      if (replay != null) {
+        startedArtwork = startTrackAndPlaybackLocked(replay);
+      }
     }
-    if (replay != null) {
-      startPlayback(replay);
+    if (startedArtwork != null) {
+      afterTrackStarted(startedArtwork);
     } else if (radioSeed > 0L) {
-      fetchAndPlayRadio(radioSeed);
+      fetchAndPlayRadio(radioSeed, radioEpoch);
     }
   }
 
-  private void fetchAndPlayRadio(final long seedTrackId) {
-    if (radioFetching) return;
-    radioFetching = true;
-    networkExecutor.execute(new Runnable() {
-      @Override
-      public void run() {
-        try {
-          List<MusicTrack> related = client.fetchRelated(seedTrackId, 10);
-          MusicTrack nextToPlay = null;
-          synchronized (lock) {
-            Set<Long> seen = new HashSet<Long>();
-            for (int i = 0; i < queue.size(); i++) seen.add(queue.get(i).id);
-            int addedStart = queue.size();
-            for (int i = 0; i < related.size(); i++) {
-              MusicTrack candidate = related.get(i);
-              if (candidate != null && candidate.id > 0L && seen.add(candidate.id)) {
-                queue.add(candidate.copy());
+  private void fetchAndPlayRadio(final long seedTrackId, final long reqEpoch) {
+    try {
+      networkExecutor.execute(new Runnable() {
+        @Override
+        public void run() {
+          String startedArtwork = null;
+          try {
+            synchronized (lock) {
+              if (shutdown || !isAvailable() || playbackEpoch != reqEpoch || activeRadioEpoch != reqEpoch) {
+                return;
               }
             }
-            if (addedStart < queue.size()) {
-              queueIndex = addedStart;
-              nextToPlay = queue.get(queueIndex).copy();
-              startTrackLocked(nextToPlay);
-            } else {
-              status = MusicSnapshot.Status.IDLE;
+            List<MusicTrack> related = client.fetchRelated(seedTrackId, 10);
+            synchronized (lock) {
+              if (shutdown || !isAvailable() || playbackEpoch != reqEpoch || activeRadioEpoch != reqEpoch) {
+                return;
+              }
+              activeRadioEpoch = -1L;
+              if (settings != null && settings.music != null && !settings.music.autoRadio) {
+                if (!activeSessionActive && status != MusicSnapshot.Status.ERROR) {
+                  status = MusicSnapshot.Status.IDLE;
+                }
+                return;
+              }
+              Set<Long> seen = new HashSet<Long>();
+              for (int i = 0; i < queue.size(); i++) seen.add(queue.get(i).id);
+              if (currentTrack != null) seen.add(currentTrack.id);
+              int addedStart = queue.size();
+              if (related != null) {
+                for (int i = 0; i < related.size(); i++) {
+                  MusicTrack candidate = related.get(i);
+                  if (candidate != null && candidate.id > 0L && seen.add(candidate.id)) {
+                    queue.add(candidate.copy());
+                  }
+                }
+              }
+              if (addedStart < queue.size()) {
+                queueIndex = addedStart;
+                removedQueuePos = -1;
+                MusicTrack nextToPlay = queue.get(queueIndex).copy();
+                startedArtwork = startTrackAndPlaybackLocked(nextToPlay);
+              } else if (!activeSessionActive && status != MusicSnapshot.Status.ERROR) {
+                status = MusicSnapshot.Status.IDLE;
+              }
+            }
+            if (startedArtwork != null) {
+              afterTrackStarted(startedArtwork);
+            }
+          } catch (IOException | RuntimeException ignored) {
+            synchronized (lock) {
+              if (playbackEpoch == reqEpoch && !activeSessionActive
+                  && status != MusicSnapshot.Status.ERROR) {
+                status = MusicSnapshot.Status.IDLE;
+              }
+            }
+          } finally {
+            synchronized (lock) {
+              if (activeRadioEpoch == reqEpoch) {
+                activeRadioEpoch = -1L;
+              }
+              if (playbackEpoch == reqEpoch && !activeSessionActive
+                  && status == MusicSnapshot.Status.LOADING) {
+                status = MusicSnapshot.Status.IDLE;
+              }
             }
           }
-          if (nextToPlay != null) {
-            startPlayback(nextToPlay);
-          }
-        } catch (IOException ignored) {
-          synchronized (lock) {
-            status = MusicSnapshot.Status.IDLE;
-          }
-        } finally {
-          radioFetching = false;
+        }
+      });
+    } catch (RuntimeException rejected) {
+      synchronized (lock) {
+        if (activeRadioEpoch == reqEpoch) {
+          activeRadioEpoch = -1L;
+        }
+        if (playbackEpoch == reqEpoch && !activeSessionActive
+            && status == MusicSnapshot.Status.LOADING) {
+          status = MusicSnapshot.Status.IDLE;
         }
       }
-    });
+    }
   }
 
   private void recordRecentLocked(MusicTrack track) {
@@ -991,31 +1355,62 @@ public final class MusicPlayerManager {
     while (recent.size() > MusicLibraryStore.MAX_RECENT) {
       recent.remove(recent.size() - 1);
     }
-    final List<MusicTrack> favSnap = new ArrayList<MusicTrack>(favorites);
-    final List<MusicTrack> recSnap = new ArrayList<MusicTrack>(recent);
-    final List<MusicPlaylist> plSnap = copyPlaylistsLocked();
-    networkExecutor.execute(new Runnable() {
-      @Override
-      public void run() {
-        store.save(favSnap, recSnap, plSnap);
-      }
-    });
+    libraryRevision++;
   }
 
   private void queueArtworkFetch(final String artworkUrl) {
-    if (artworkUrl == null || artworkUrl.isEmpty()) return;
+    if (shutdown || artworkUrl == null || artworkUrl.isEmpty()) return;
     if (client.getCachedArtwork(artworkUrl) != null) return;
+    ArtworkFailure failure = failedArtwork.get(artworkUrl);
+    if (failure != null && (failure.retryAfterNs - System.nanoTime()) > 0L) return;
     if (!pendingArtwork.add(artworkUrl)) return;
-    artworkExecutor.execute(new Runnable() {
-      @Override
-      public void run() {
-        try {
-          client.fetchArtwork(artworkUrl);
-        } finally {
-          pendingArtwork.remove(artworkUrl);
+    try {
+      artworkExecutor.execute(new Runnable() {
+        @Override
+        public void run() {
+          MusicSnapshot.Artwork fetched = null;
+          try {
+            if (!shutdown) {
+              fetched = client.fetchArtwork(artworkUrl);
+            }
+          } catch (RuntimeException ignored) {
+            fetched = null;
+          } finally {
+            if (fetched != null) {
+              failedArtwork.remove(artworkUrl);
+            } else if (!shutdown) {
+              recordArtworkFailure(artworkUrl);
+            }
+            pendingArtwork.remove(artworkUrl);
+          }
+        }
+      });
+    } catch (RuntimeException rejected) {
+      pendingArtwork.remove(artworkUrl);
+    }
+  }
+
+  private void recordArtworkFailure(String artworkUrl) {
+    long now = System.nanoTime();
+    ArtworkFailure prev = failedArtwork.get(artworkUrl);
+    int attempts = prev == null ? 1 : Math.min(10, prev.attempts + 1);
+    long delayNs = Math.min(ARTWORK_RETRY_MAX_NS, ARTWORK_RETRY_BASE_NS << Math.min(5, attempts - 1));
+    if (prev == null && failedArtwork.size() >= MAX_FAILED_ARTWORK_ENTRIES) {
+      Iterator<Map.Entry<String, ArtworkFailure>> it = failedArtwork.entrySet().iterator();
+      while (it.hasNext()) {
+        if (it.next().getValue().retryAfterNs - now <= 0L) {
+          it.remove();
         }
       }
-    });
+      if (failedArtwork.size() >= MAX_FAILED_ARTWORK_ENTRIES) {
+        Iterator<String> keyIt = failedArtwork.keySet().iterator();
+        while (failedArtwork.size() >= MAX_FAILED_ARTWORK_ENTRIES && keyIt.hasNext()) {
+          keyIt.next();
+          keyIt.remove();
+        }
+      }
+    }
+    failedArtwork.put(artworkUrl, new ArtworkFailure(attempts, now + delayNs));
   }
 
   private static ExecutorService daemonPool(final String name) {

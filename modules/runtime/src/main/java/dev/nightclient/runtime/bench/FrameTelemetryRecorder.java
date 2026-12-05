@@ -29,6 +29,9 @@ public final class FrameTelemetryRecorder {
   private int count;
   private int warmupFramesRemaining;
   private boolean recording;
+  private boolean measurementStarted;
+  private boolean hasEndWallNanos;
+  private boolean hasLastFrameEnd;
   private String scenarioId = "manual";
   private String modeLabel = "default";
 
@@ -82,13 +85,24 @@ public final class FrameTelemetryRecorder {
   }
 
   public void start(String scenarioId, String modeLabel, int warmupFrames, Path jfrPath) {
+    stopJfr(false);
     this.scenarioId = scenarioId == null ? "manual" : scenarioId;
     this.modeLabel = modeLabel == null ? "default" : modeLabel;
     this.warmupFramesRemaining = Math.max(0, warmupFrames);
     this.count = 0;
     this.recording = true;
+    this.measurementStarted = false;
+    this.hasEndWallNanos = false;
+    this.hasLastFrameEnd = false;
     this.renderThreadId = Thread.currentThread().getId();
+    this.startWallNanos = 0L;
+    this.endWallNanos = 0L;
+    this.startGcCount = 0L;
+    this.startGcTimeMs = 0L;
+    this.startAllocBytes = 0L;
+    this.peakHeapBytes = 0L;
     this.lastFrameEndNanos = 0L;
+    this.currentRenderStartNanos = 0L;
     this.currentRenderAccumNanos = 0L;
     this.currentTickAccumNanos = 0L;
     this.currentDrawCalls = 0;
@@ -97,13 +111,14 @@ public final class FrameTelemetryRecorder {
     this.currentCulledBlockEntities = 0;
     this.currentCulledParticles = 0;
     this.jfrOutputPath = jfrPath;
-    this.jfrRecording = null;
     if (this.warmupFramesRemaining == 0) {
       beginMeasurementWindow();
     }
+    this.currentFrameStartNanos = System.nanoTime();
   }
 
   private void beginMeasurementWindow() {
+    this.measurementStarted = true;
     this.startWallNanos = System.nanoTime();
     this.startGcCount = totalGcCount();
     this.startGcTimeMs = totalGcTimeMs();
@@ -178,13 +193,15 @@ public final class FrameTelemetryRecorder {
     if (warmupFramesRemaining > 0) {
       warmupFramesRemaining--;
       lastFrameEndNanos = now;
+      hasLastFrameEnd = true;
       if (warmupFramesRemaining == 0) {
         beginMeasurementWindow();
       }
       return;
     }
-    long delta = lastFrameEndNanos > 0L ? (now - lastFrameEndNanos) : (now - currentFrameStartNanos);
+    long delta = hasLastFrameEnd ? (now - lastFrameEndNanos) : (now - currentFrameStartNanos);
     lastFrameEndNanos = now;
+    hasLastFrameEnd = true;
     if (delta <= 0L) delta = 1L;
     if (count < capacity) {
       int idx = count++;
@@ -209,14 +226,23 @@ public final class FrameTelemetryRecorder {
       return computeSummary();
     }
     recording = false;
-    endWallNanos = System.nanoTime();
-    stopJfr();
+    if (measurementStarted) {
+      endWallNanos = System.nanoTime();
+      hasEndWallNanos = true;
+    }
+    stopJfr(true);
     return computeSummary();
   }
 
   public Summary computeSummary() {
+    if (!measurementStarted) {
+      return new Summary(
+          scenarioId, modeLabel, 0, 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          0L, 0L, 0.0, 0.0, 0, new long[0]);
+    }
     int n = count;
-    long wallNanos = Math.max(1L, (endWallNanos > startWallNanos ? endWallNanos : System.nanoTime()) - startWallNanos);
+    long endNanos = hasEndWallNanos ? endWallNanos : System.nanoTime();
+    long wallNanos = Math.max(1L, endNanos - startWallNanos);
     double elapsedSec = wallNanos / 1e9;
     long gcCount = Math.max(0L, totalGcCount() - startGcCount);
     long gcTimeMs = Math.max(0L, totalGcTimeMs() - startGcTimeMs);
@@ -354,17 +380,20 @@ public final class FrameTelemetryRecorder {
   }
 
   private void startJfr() {
+    stopJfr(false);
+    Object rec = null;
     try {
       Class<?> recClass = Class.forName("jdk.jfr.Recording");
-      Object rec = recClass.getConstructor().newInstance();
+      rec = recClass.getConstructor().newInstance();
       enableJfrEvent(recClass, rec, "jdk.ExecutionSample", 10L);
       enableJfrEvent(recClass, rec, "jdk.ObjectAllocationInNewTLAB", -1L);
       enableJfrEvent(recClass, rec, "jdk.ObjectAllocationOutsideTLAB", -1L);
       enableJfrEvent(recClass, rec, "jdk.GarbageCollection", -1L);
-      enableJfrEvent(recClass, rec, "jdk.JavaMonitorEnter", 5L);
+      enableJfrThresholdEvent(recClass, rec, "jdk.JavaMonitorEnter", 5L);
       recClass.getMethod("start").invoke(rec);
       jfrRecording = rec;
     } catch (Throwable ignored) {
+      closeJfrQuietly(rec);
       jfrRecording = null;
     }
   }
@@ -382,19 +411,42 @@ public final class FrameTelemetryRecorder {
     }
   }
 
-  private void stopJfr() {
-    if (jfrRecording == null) return;
+  private static void enableJfrThresholdEvent(
+      Class<?> recClass, Object rec, String name, long thresholdMs) {
     try {
-      Class<?> recClass = jfrRecording.getClass();
-      recClass.getMethod("stop").invoke(jfrRecording);
-      if (jfrOutputPath != null) {
-        if (jfrOutputPath.getParent() != null) Files.createDirectories(jfrOutputPath.getParent());
-        recClass.getMethod("dump", Path.class).invoke(jfrRecording, jfrOutputPath);
+      Object settings = recClass.getMethod("enable", String.class).invoke(rec, name);
+      if (thresholdMs > 0L && settings != null) {
+        settings
+            .getClass()
+            .getMethod("withThreshold", java.time.Duration.class)
+            .invoke(settings, java.time.Duration.ofMillis(thresholdMs));
       }
-      recClass.getMethod("close").invoke(jfrRecording);
+    } catch (Throwable ignored) {
+    }
+  }
+
+  private void stopJfr(boolean dump) {
+    Object rec = jfrRecording;
+    if (rec == null) return;
+    jfrRecording = null;
+    try {
+      Class<?> recClass = rec.getClass();
+      recClass.getMethod("stop").invoke(rec);
+      if (dump && jfrOutputPath != null) {
+        if (jfrOutputPath.getParent() != null) Files.createDirectories(jfrOutputPath.getParent());
+        recClass.getMethod("dump", Path.class).invoke(rec, jfrOutputPath);
+      }
     } catch (Throwable ignored) {
     } finally {
-      jfrRecording = null;
+      closeJfrQuietly(rec);
+    }
+  }
+
+  private static void closeJfrQuietly(Object rec) {
+    if (rec == null) return;
+    try {
+      rec.getClass().getMethod("close").invoke(rec);
+    } catch (Throwable ignored) {
     }
   }
 

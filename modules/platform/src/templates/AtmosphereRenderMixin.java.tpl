@@ -6,7 +6,9 @@ import dev.nightclient.platform.CustomModelBackend;
 import dev.nightclient.platform.CustomModelBridge;
 import dev.nightclient.platform.WorldOverlayRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -14,13 +16,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(LevelRenderer.class)
 public abstract class AtmosphereRenderMixin {
+  @Shadow @Final private net.minecraft.client.renderer.LevelTargetBundle targets;
+@@ATMO_SKY_PASS_SHADOWS@@
+
   @Inject(method = "@@ATMO_RENDER_DESC@@", at = @At("HEAD"))
   private void nightclient$captureWorldMatrices(@@ATMO_RENDER_ARGS@@CallbackInfo ci) {
     @@ATMO_CAPTURE_CALL@@
   }
 
+@@ATMO_SKY_PASS_INJECT@@
+
   @Inject(method = "@@ATMO_RENDER_DESC@@", at = @At("RETURN"))
   private void nightclient$renderAtmosphere(@@ATMO_RENDER_ARGS@@CallbackInfo ci) {
+    CustomModelBridge.submitTargetEsp();
     CustomModelBackend.flushWorld();
     AtmosphereBackend.renderLevel();
     @@ATMO_OVERLAY_CALL@@

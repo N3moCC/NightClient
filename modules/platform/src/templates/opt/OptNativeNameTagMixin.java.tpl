@@ -26,7 +26,7 @@ public abstract class OptNativeNameTagMixin {
       MultiBufferSource.BufferSource bufferSource,
       Font font,
       CallbackInfo ci) {
-    if (!OptimizationBridge.opt144TextDisplayCache && !OptimizationBridge.opt165NativeGpuInstancing) {
+    if (!OptimizationBridge.opt144TextDisplayCache) {
       return;
     }
     if (font == null) return;

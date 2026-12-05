@@ -16,7 +16,7 @@ class ExtendedSettingsTest {
       s.tweaksy.commandFix.enabled = s.itemScroller.enabled = s.hitColor.enabled =
           s.hitbox.enabled = true;
       s.noRender.enabled = s.noRender.waterOverlay = s.noRender.waterFog = s.noRender.lavaFog =
-          s.itemPhysics.enabled = s.tweaksy.fullBright.enabled = s.viewmodel.enabled = true;
+          s.itemPhysics.enabled = s.fullBright.enabled = s.viewmodel.enabled = true;
       s.aspectRatio.enabled = s.swing.enabled = s.freelook.enabled = true;
       s.viewmodel.main.rotateY = 45;
       s.viewmodel.off.scaleZ = 2;
@@ -30,7 +30,7 @@ class ExtendedSettingsTest {
           && decoded.hitColor.enabled && decoded.hitbox.enabled);
       assertTrue(decoded.noRender.enabled && decoded.noRender.waterOverlay
           && decoded.noRender.waterFog && decoded.noRender.lavaFog
-          && decoded.itemPhysics.enabled && decoded.tweaksy.fullBright.enabled
+          && decoded.itemPhysics.enabled && decoded.fullBright.enabled
           && decoded.viewmodel.enabled);
       assertTrue(decoded.aspectRatio.enabled && decoded.swing.enabled && decoded.freelook.enabled);
       assertEquals(45, decoded.viewmodel.main.rotateY);
@@ -49,7 +49,7 @@ class ExtendedSettingsTest {
     s.viewmodel.main.scaleX = Float.NaN;
     s.viewmodel.off.rotateZ = Float.POSITIVE_INFINITY;
     s.hitbox.lineWidth = 100;
-    s.tweaksy.fullBright.strength = -10;
+    s.fullBright.strength = -10;
     s.theme.motion = null;
     s.validate();
     assertNotNull(s.armor);
@@ -59,7 +59,7 @@ class ExtendedSettingsTest {
     assertEquals(1, s.viewmodel.main.scaleX);
     assertEquals(0, s.viewmodel.off.rotateZ);
     assertEquals(8, s.hitbox.lineWidth);
-    assertEquals(0, s.tweaksy.fullBright.strength);
+    assertEquals(0, s.fullBright.strength);
     assertNotNull(s.theme.motion);
   }
   @Test
@@ -107,10 +107,11 @@ class ExtendedSettingsTest {
     assertTrue(s.tweaksy.mainLeftFix.enabled);
     assertTrue(s.tweaksy.commandFix.enabled);
     assertTrue(s.tweaksy.cursorFix.enabled);
-    assertTrue(s.tweaksy.fullBright.enabled);
-    assertTrue(s.tweaksy.ownNametag.enabled);
-    assertTrue(s.tweaksy.invisibleArmorNametag.enabled);
-    assertTrue(s.tweaksy.invisibleArmorNametag.hitbox);
+    assertTrue(s.fullBright.enabled);
+    assertTrue(s.nametags.enabled);
+    assertTrue(s.nametags.ownNametag);
+    assertTrue(s.nametags.invisibleArmorNametag);
+    assertTrue(s.hitbox.invisibleArmored);
     assertTrue(s.noRender.enabled);
     assertTrue(s.noRender.hurtCam);
     assertTrue(s.noRender.portal);
@@ -137,8 +138,8 @@ class ExtendedSettingsTest {
       assertFalse(legacy.noRender.waterOverlay);
       assertFalse(legacy.noRender.waterFog);
       assertTrue(legacy.noRender.lavaFog);
-      assertTrue(legacy.tweaksy.fullBright.enabled);
-      assertEquals(0.4f, legacy.tweaksy.fullBright.strength);
+      assertTrue(legacy.fullBright.enabled);
+      assertEquals(0.4f, legacy.fullBright.strength);
       assertEquals("sakura", legacy.atmosphere.mode);
       assertEquals(62f, legacy.atmosphere.sakuraSky.clouds);
       for (String removed : new String[] {
@@ -184,21 +185,20 @@ class ExtendedSettingsTest {
     }
   }
   @Test
-  void lowFireSurvivesProfilesAndBoundsInvalidOffsets() {
+  void lowFireMigratesToNoRenderAndBoundsInvalidOffsets() {
     try (ConfigStore store = new ConfigStore(directory)) {
-      Settings s = new Settings();
-      s.lowFire.enabled = true;
-      s.lowFire.hidden = true;
-      s.lowFire.offsetY = .72f;
-      Settings decoded = store.decode(store.encode(s));
-      assertTrue(decoded.lowFire.enabled && decoded.lowFire.hidden);
-      assertEquals(.72f, decoded.lowFire.offsetY);
-      decoded.lowFire.offsetY = Float.NaN;
+      Settings migrated = store.decode("{\"lowFire\":{\"enabled\":true,\"hidden\":true,\"offsetY\":0.72}}");
+      assertTrue(migrated.noRender.enabled && migrated.noRender.fire && migrated.noRender.hideFire);
+      assertEquals(.72f, migrated.noRender.fireOffset, 0.001f);
+      Settings decoded = store.decode(store.encode(migrated));
+      assertTrue(decoded.noRender.fire && decoded.noRender.hideFire);
+      assertEquals(.72f, decoded.noRender.fireOffset, 0.001f);
+      decoded.noRender.fireOffset = Float.NaN;
       decoded.validate();
-      assertEquals(.45f, decoded.lowFire.offsetY);
-      decoded.lowFire.offsetY = 100;
+      assertEquals(.45f, decoded.noRender.fireOffset, 0.001f);
+      decoded.noRender.fireOffset = 100;
       decoded.validate();
-      assertEquals(1.5f, decoded.lowFire.offsetY);
+      assertEquals(1.5f, decoded.noRender.fireOffset, 0.001f);
     }
   }
   @Test

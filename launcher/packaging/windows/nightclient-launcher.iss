@@ -1,5 +1,5 @@
 #define MyAppName "NightClient Launcher"
-#define MyAppVersion "1.5.0"
+#define MyAppVersion "1.6.4"
 #define MyAppPublisher "NemoCC"
 #define MyAppExeName "nightclient-launcher.exe"
 
@@ -8,7 +8,7 @@ AppId={{8E3D9A6B-4C5E-4F92-9A21-7C3F6B4E1A90}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={localappdata}\Programs\NightClientLauncher
+DefaultDirName={autopf}\NightClientLauncher
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog

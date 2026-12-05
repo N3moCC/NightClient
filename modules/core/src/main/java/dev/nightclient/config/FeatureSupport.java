@@ -31,6 +31,9 @@ public final class FeatureSupport {
     if ("discordRpc.showMusic".equals(bindPath)) {
       return BuildCapabilities.MUSIC_PLAYER;
     }
+    if ("replay".equals(bindPath) || bindPath.startsWith("replay.")) {
+      return BuildCapabilities.INSTANT_REPLAY;
+    }
     Set<String> set = unsupportedControls;
     return set.isEmpty() || !set.contains(bindPath);
   }

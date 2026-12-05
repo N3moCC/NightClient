@@ -51,7 +51,7 @@ class RuntimeLifecycleTest {
       s.tweaksy.commandFix.enabled = s.itemScroller.enabled = s.hitColor.enabled =
           s.hitbox.enabled = true;
       s.noRender.enabled = s.noRender.waterOverlay = s.noRender.waterFog = s.noRender.lavaFog =
-          s.itemPhysics.enabled = s.tweaksy.fullBright.enabled = s.viewmodel.enabled = true;
+          s.itemPhysics.enabled = s.fullBright.enabled = s.viewmodel.enabled = true;
       s.aspectRatio.enabled = s.swing.enabled = s.freelook.enabled = true;
       s.viewmodel.off.rotateY = 123;
       s.target.style = "zakohp";
@@ -144,8 +144,7 @@ class RuntimeLifecycleTest {
       runtime.settings().armor.enabled = false;
       runtime.settings().food.enabled = false;
       runtime.settings().minimap.enabled = false;
-      runtime.settings().playerHealth.enabled = false;
-      runtime.settings().playerPing.enabled = false;
+      runtime.settings().nametags.enabled = false;
       runtime.settings().safeCtLeave.enabled = false;
       runtime.changed();
       assertFalse(runtime.shouldRenderHud());
@@ -177,8 +176,7 @@ class RuntimeLifecycleTest {
       runtime.settings().armor.enabled = false;
       runtime.settings().food.enabled = false;
       runtime.settings().minimap.enabled = false;
-      runtime.settings().playerHealth.enabled = false;
-      runtime.settings().playerPing.enabled = false;
+      runtime.settings().nametags.enabled = false;
       runtime.settings().safeCtLeave.enabled = false;
       runtime.settings().theme.effects.backgroundBlur = true;
       dev.nightclient.api.Canvas canvas =

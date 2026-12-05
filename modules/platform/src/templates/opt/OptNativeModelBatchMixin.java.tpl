@@ -56,7 +56,10 @@ public abstract class OptNativeModelBatchMixin {
       List<SubmitNodeStorage.ModelSubmit<?>> list = entry.getValue();
       if (list == null || list.isEmpty()) continue;
 
-      NativeGpuBridge.EntityRtMeta meta = NativeGpuBridge.resolveEntityRt(rt);
+      NativeGpuBridge.EntityRtMeta meta =
+          (rt.pipeline() != null && rt.pipeline().getBlendFunction().isPresent())
+              ? null
+              : NativeGpuBridge.resolveEntityRt(rt);
       if (meta == null) {
         VertexConsumer vc = bufferSource.getBuffer(rt);
         for (int i = 0; i < list.size(); i++) {
@@ -93,54 +96,6 @@ public abstract class OptNativeModelBatchMixin {
         }
       } finally {
         NativeGpuBridge.endEntitySubmit();
-      }
-    }
-    ci.cancel();
-  }
-
-  @Inject(
-      method = "renderTranslucents(Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;Lnet/minecraft/client/renderer/OutlineBufferSource;Ljava/util/List;Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;)V",
-      at = @At("HEAD"),
-      cancellable = true)
-  @SuppressWarnings({"rawtypes", "unchecked"})
-  private void nightclient$nativeRenderTranslucents(
-      MultiBufferSource.BufferSource bufferSource,
-      OutlineBufferSource outlineBufferSource,
-      List<SubmitNodeStorage.TranslucentModelSubmit<?>> submits,
-      MultiBufferSource.BufferSource crumblingBufferSource,
-      CallbackInfo ci) {
-    if (submits == null
-        || submits.isEmpty()
-        || StaticBeVboCache.isCapturing()
-        || StaticEntityVboCache.isCapturing()
-        || !NativeGpuBridge.isEntityInstancingActive()) {
-      return;
-    }
-
-    for (int i = 0; i < submits.size(); i++) {
-      SubmitNodeStorage.TranslucentModelSubmit<?> ts = submits.get(i);
-      RenderType rt = ts.renderType();
-      SubmitNodeStorage.ModelSubmit s = ts.modelSubmit();
-      NativeGpuBridge.EntityRtMeta meta = NativeGpuBridge.resolveEntityRt(rt);
-      if (meta == null || s.outlineColor() != 0 || s.crumblingOverlay() != null) {
-        this.renderModel(s, rt, bufferSource.getBuffer(rt), outlineBufferSource, crumblingBufferSource);
-        continue;
-      }
-      this.poseStack.pushPose();
-      this.poseStack.last().set(s.pose());
-      Model model = s.model();
-      model.setupAnim(s.state());
-      NativeGpuBridge.beginEntitySubmit(meta, s.sprite(), bufferSource, rt);
-      try {
-        model.renderToBuffer(
-            this.poseStack,
-            NativeGpuBridge.ENTITY_COLLECTOR,
-            s.lightCoords(),
-            s.overlayCoords(),
-            s.tintedColor());
-      } finally {
-        NativeGpuBridge.endEntitySubmit();
-        this.poseStack.popPose();
       }
     }
     ci.cancel();

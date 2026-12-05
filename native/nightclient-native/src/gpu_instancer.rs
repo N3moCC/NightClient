@@ -1,6 +1,9 @@
 use crate::gl_api::*;
 use crate::gpu_fences::GpuFences;
+use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::hash::Hasher;
 use std::mem::size_of;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,6 +18,39 @@ const MAX_ENTITY_INSTANCES: usize = 32768;
 const MAX_TEXT_INSTANCES: usize = 16384;
 const MAX_INDIRECT_CMDS: usize = 8192;
 const TEX_SLOTS_PER_BATCH: usize = 16;
+
+const ENTITY_INIT_VERTS: usize = 65_536;
+const ENTITY_INIT_INDICES: usize = 98_304;
+const ENTITY_MAX_VERTS: usize = 1_048_576;
+const ENTITY_MAX_INDICES: usize = 1_572_864;
+const ENTITY_MAX_MESHES: usize = 65_536;
+
+const TEXT_INIT_VERTS: usize = 65_536;
+const TEXT_INIT_INDICES: usize = 98_304;
+const TEXT_MAX_VERTS: usize = 1_048_576;
+const TEXT_MAX_INDICES: usize = 1_572_864;
+const TEXT_MAX_MESHES: usize = 65_536;
+
+const GL_CONTEXT_LOST: GLenum = 0x0507;
+const GL_SHADER_STORAGE_BUFFER_START: GLenum = 0x90D4;
+const GL_SHADER_STORAGE_BUFFER_SIZE: GLenum = 0x90D5;
+const GL_POLYGON_OFFSET_FACTOR: GLenum = 0x8038;
+const GL_POLYGON_OFFSET_UNITS: GLenum = 0x2A00;
+const MAX_GL_ERROR_DRAIN: usize = 64;
+
+#[inline]
+unsafe fn drain_gl_errors(gl: &GlApi) -> bool {
+    for _ in 0..MAX_GL_ERROR_DRAIN {
+        let err = (gl.glGetError)();
+        if err == GL_NO_ERROR {
+            return true;
+        }
+        if err == GL_CONTEXT_LOST {
+            return false;
+        }
+    }
+    false
+}
 
 #[allow(dead_code)]
 pub const ENT_FLAG_CULL_FACE: u32 = 1 << 0;
@@ -106,70 +142,200 @@ struct MeshRecord {
     base_vertex: i32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct MeshContentKey {
+    byte_len: usize,
+    hash_lo: u64,
+    hash_hi: u64,
+}
+
+fn mesh_content_key(bytes: &[u8]) -> MeshContentKey {
+    let mut h1 = DefaultHasher::new();
+    h1.write_u64(0x243F_6A88_85A3_08D3);
+    h1.write_usize(bytes.len());
+    h1.write(bytes);
+
+    let mut h2 = DefaultHasher::new();
+    h2.write_u64(0x1319_8A2E_0370_7344);
+    h2.write(bytes);
+    h2.write_u64(0xA409_3822_299F_31D0);
+    h2.write_usize(bytes.len());
+
+    MeshContentKey {
+        byte_len: bytes.len(),
+        hash_lo: h1.finish(),
+        hash_hi: h2.finish(),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MegaGeometryConfig {
+    vert_stride: usize,
+    init_verts: usize,
+    init_indices: usize,
+    max_verts: usize,
+    max_indices: usize,
+    max_meshes: usize,
+}
+
 struct MegaGeometry {
     vbo: GLuint,
     ebo: GLuint,
+    init_verts: usize,
+    init_indices: usize,
+    max_verts: usize,
+    max_indices: usize,
+    max_meshes: usize,
     vbo_cap_verts: usize,
     ebo_cap_indices: usize,
     vbo_used_verts: usize,
     ebo_used_indices: usize,
     vert_stride: usize,
     meshes: Vec<MeshRecord>,
+    mesh_dedup: HashMap<MeshContentKey, i32>,
 }
 
 impl MegaGeometry {
-    unsafe fn new(gl: &GlApi, vert_stride: usize, init_verts: usize, init_indices: usize) -> Self {
+    unsafe fn new(gl: &GlApi, cfg: MegaGeometryConfig) -> Option<Self> {
+        if cfg.init_verts > cfg.max_verts || cfg.init_indices > cfg.max_indices {
+            return None;
+        }
+        let vbo_bytes = cfg.init_verts.checked_mul(cfg.vert_stride)?;
+        let ebo_bytes = cfg.init_indices.checked_mul(size_of::<u32>())?;
+        let vbo_bytes_gl = GLsizeiptr::try_from(vbo_bytes).ok()?;
+        let ebo_bytes_gl = GLsizeiptr::try_from(ebo_bytes).ok()?;
+
         let mut bufs = [0u32; 2];
         (gl.glGenBuffers)(2, bufs.as_mut_ptr());
         let (vbo, ebo) = (bufs[0], bufs[1]);
+        if vbo == 0 || ebo == 0 {
+            if vbo != 0 {
+                (gl.glDeleteBuffers)(1, &vbo);
+            }
+            if ebo != 0 {
+                (gl.glDeleteBuffers)(1, &ebo);
+            }
+            return None;
+        }
+        if !drain_gl_errors(gl) {
+            (gl.glDeleteBuffers)(2, bufs.as_ptr());
+            return None;
+        }
+
         let mut prev_vbo = 0;
         (gl.glGetIntegerv)(GL_ARRAY_BUFFER_BINDING, &mut prev_vbo);
 
         (gl.glBindBuffer)(GL_ARRAY_BUFFER, vbo);
-        (gl.glBufferData)(
-            GL_ARRAY_BUFFER,
-            (init_verts * vert_stride) as GLsizeiptr,
-            ptr::null(),
-            GL_STATIC_DRAW,
-        );
-        (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, ebo);
-        (gl.glBufferData)(
-            GL_COPY_WRITE_BUFFER,
-            (init_indices * size_of::<u32>()) as GLsizeiptr,
-            ptr::null(),
-            GL_STATIC_DRAW,
-        );
+        (gl.glBufferData)(GL_ARRAY_BUFFER, vbo_bytes_gl, ptr::null(), GL_STATIC_DRAW);
+        let vbo_ok = (gl.glGetError)() == GL_NO_ERROR;
+
+        let ebo_ok = if vbo_ok {
+            (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, ebo);
+            (gl.glBufferData)(
+                GL_COPY_WRITE_BUFFER,
+                ebo_bytes_gl,
+                ptr::null(),
+                GL_STATIC_DRAW,
+            );
+            let ok = (gl.glGetError)() == GL_NO_ERROR;
+            (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, 0);
+            ok
+        } else {
+            false
+        };
 
         (gl.glBindBuffer)(GL_ARRAY_BUFFER, prev_vbo as GLuint);
-        (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, 0);
 
-        Self {
+        if !vbo_ok || !ebo_ok {
+            (gl.glDeleteBuffers)(2, bufs.as_ptr());
+            return None;
+        }
+
+        Some(Self {
             vbo,
             ebo,
-            vbo_cap_verts: init_verts,
-            ebo_cap_indices: init_indices,
+            init_verts: cfg.init_verts,
+            init_indices: cfg.init_indices,
+            max_verts: cfg.max_verts,
+            max_indices: cfg.max_indices,
+            max_meshes: cfg.max_meshes,
+            vbo_cap_verts: cfg.init_verts,
+            ebo_cap_indices: cfg.init_indices,
             vbo_used_verts: 0,
             ebo_used_indices: 0,
-            vert_stride,
+            vert_stride: cfg.vert_stride,
             meshes: vec![MeshRecord {
                 first_index: 0,
                 index_count: 0,
                 base_vertex: 0,
             }],
-        }
+            mesh_dedup: HashMap::new(),
+        })
     }
 
-    unsafe fn reset(&mut self) {
+    unsafe fn reset(&mut self, gl: &GlApi) {
+        let had_vbo_data = self.vbo_used_verts > 0;
+        let had_ebo_data = self.ebo_used_indices > 0;
         self.vbo_used_verts = 0;
         self.ebo_used_indices = 0;
         self.meshes.truncate(1);
+        self.meshes.shrink_to(256);
+        self.mesh_dedup.clear();
+        self.mesh_dedup.shrink_to(256);
+
+        let realloc_vbo = self.vbo != 0 && (self.vbo_cap_verts > self.init_verts || had_vbo_data);
+        let realloc_ebo =
+            self.ebo != 0 && (self.ebo_cap_indices > self.init_indices || had_ebo_data);
+        if (!realloc_vbo && !realloc_ebo) || !drain_gl_errors(gl) {
+            return;
+        }
+        if realloc_vbo {
+            let mut prev_vbo = 0;
+            (gl.glGetIntegerv)(GL_ARRAY_BUFFER_BINDING, &mut prev_vbo);
+            (gl.glBindBuffer)(GL_ARRAY_BUFFER, self.vbo);
+            (gl.glBufferData)(
+                GL_ARRAY_BUFFER,
+                (self.init_verts * self.vert_stride) as GLsizeiptr,
+                ptr::null(),
+                GL_STATIC_DRAW,
+            );
+            if (gl.glGetError)() == GL_NO_ERROR {
+                self.vbo_cap_verts = self.init_verts;
+            } else {
+                self.vbo_cap_verts = 0;
+            }
+            (gl.glBindBuffer)(GL_ARRAY_BUFFER, prev_vbo as GLuint);
+        }
+        if realloc_ebo {
+            (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, self.ebo);
+            (gl.glBufferData)(
+                GL_COPY_WRITE_BUFFER,
+                (self.init_indices * size_of::<u32>()) as GLsizeiptr,
+                ptr::null(),
+                GL_STATIC_DRAW,
+            );
+            if (gl.glGetError)() == GL_NO_ERROR {
+                self.ebo_cap_indices = self.init_indices;
+            } else {
+                self.ebo_cap_indices = 0;
+            }
+            (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, 0);
+        }
     }
 
     unsafe fn destroy(&mut self, gl: &GlApi) {
         let bufs = [self.vbo, self.ebo];
-        (gl.glDeleteBuffers)(2, bufs.as_ptr());
+        if bufs[0] != 0 || bufs[1] != 0 {
+            (gl.glDeleteBuffers)(2, bufs.as_ptr());
+        }
         self.vbo = 0;
         self.ebo = 0;
+        self.vbo_cap_verts = 0;
+        self.ebo_cap_indices = 0;
+        self.vbo_used_verts = 0;
+        self.ebo_used_indices = 0;
+        self.meshes.truncate(1);
+        self.mesh_dedup.clear();
     }
 
     unsafe fn grow_buffer(
@@ -177,35 +343,61 @@ impl MegaGeometry {
         buf: &mut GLuint,
         old_bytes: usize,
         new_bytes: usize,
-        vao_to_rebind: GLuint,
-        is_ebo: bool,
-    ) {
+    ) -> bool {
+        let Ok(new_bytes_gl) = GLsizeiptr::try_from(new_bytes) else {
+            return false;
+        };
+        let Ok(old_bytes_gl) = GLsizeiptr::try_from(old_bytes) else {
+            return false;
+        };
+        if new_bytes == 0 || old_bytes > new_bytes || !drain_gl_errors(gl) {
+            return false;
+        }
+
         let mut new_buf: GLuint = 0;
         (gl.glGenBuffers)(1, &mut new_buf);
-        (gl.glBindBuffer)(GL_COPY_READ_BUFFER, *buf);
+        if new_buf == 0 {
+            return false;
+        }
+
         (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, new_buf);
         (gl.glBufferData)(
             GL_COPY_WRITE_BUFFER,
-            new_bytes as GLsizeiptr,
+            new_bytes_gl,
             ptr::null(),
             GL_STATIC_DRAW,
         );
+        if (gl.glGetError)() != GL_NO_ERROR {
+            (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, 0);
+            (gl.glDeleteBuffers)(1, &new_buf);
+            return false;
+        }
+
         if old_bytes > 0 {
+            (gl.glBindBuffer)(GL_COPY_READ_BUFFER, *buf);
             (gl.glCopyBufferSubData)(
                 GL_COPY_READ_BUFFER,
                 GL_COPY_WRITE_BUFFER,
                 0,
                 0,
-                old_bytes as GLsizeiptr,
+                old_bytes_gl,
             );
+            (gl.glBindBuffer)(GL_COPY_READ_BUFFER, 0);
+            if (gl.glGetError)() != GL_NO_ERROR {
+                (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, 0);
+                (gl.glDeleteBuffers)(1, &new_buf);
+                return false;
+            }
         }
-        (gl.glBindBuffer)(GL_COPY_READ_BUFFER, 0);
+
         (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, 0);
 
         let old = *buf;
         *buf = new_buf;
-        let _ = (vao_to_rebind, is_ebo);
-        (gl.glDeleteBuffers)(1, &old);
+        if old != 0 {
+            (gl.glDeleteBuffers)(1, &old);
+        }
+        true
     }
 
     unsafe fn register_quads(
@@ -216,11 +408,50 @@ impl MegaGeometry {
         vao: GLuint,
         rebind_vao: impl FnOnce(&GlApi, GLuint, GLuint, GLuint),
     ) -> i32 {
-        if vert_count == 0 || (vert_count & 3) != 0 {
+        if vert_count == 0 || (vert_count & 3) != 0 || self.vbo == 0 || self.ebo == 0 {
+            return 0;
+        }
+        let Some(upload_vbo_bytes) = vert_count.checked_mul(self.vert_stride) else {
+            return 0;
+        };
+        if vertex_bytes.len() < upload_vbo_bytes {
+            return 0;
+        }
+        let upload_slice = &vertex_bytes[..upload_vbo_bytes];
+
+        let content_key = mesh_content_key(upload_slice);
+        if let Some(&existing_id) = self.mesh_dedup.get(&content_key) {
+            return existing_id;
+        }
+
+        if self.meshes.len() >= self.max_meshes {
             return 0;
         }
         let quad_count = vert_count >> 2;
-        let idx_count = quad_count * 6;
+        let Some(idx_count) = quad_count.checked_mul(6) else {
+            return 0;
+        };
+        let Some(needed_verts) = self.vbo_used_verts.checked_add(vert_count) else {
+            return 0;
+        };
+        let Some(needed_indices) = self.ebo_used_indices.checked_add(idx_count) else {
+            return 0;
+        };
+        if needed_verts > self.max_verts || needed_indices > self.max_indices {
+            return 0;
+        }
+        let Ok(base_vertex) = i32::try_from(self.vbo_used_verts) else {
+            return 0;
+        };
+        let Ok(first_index) = u32::try_from(self.ebo_used_indices) else {
+            return 0;
+        };
+        let Ok(idx_count_u32) = u32::try_from(idx_count) else {
+            return 0;
+        };
+        let Ok(id) = i32::try_from(self.meshes.len()) else {
+            return 0;
+        };
 
         let mut prev_vao = 0;
         let mut prev_vbo = 0;
@@ -232,65 +463,72 @@ impl MegaGeometry {
         (gl.glBindVertexArray)(0);
 
         let mut grew = false;
-        if self.vbo_used_verts + vert_count > self.vbo_cap_verts {
-            let new_cap = (self.vbo_cap_verts * 2).max(self.vbo_used_verts + vert_count + 4096);
-            Self::grow_buffer(
+        let mut ok = true;
+        if needed_verts > self.vbo_cap_verts {
+            let new_cap = self
+                .vbo_cap_verts
+                .saturating_mul(2)
+                .max(needed_verts.saturating_add(4096))
+                .clamp(self.init_verts, self.max_verts);
+            if Self::grow_buffer(
                 gl,
                 &mut self.vbo,
                 self.vbo_used_verts * self.vert_stride,
                 new_cap * self.vert_stride,
-                vao,
-                false,
-            );
-            self.vbo_cap_verts = new_cap;
-            grew = true;
+            ) {
+                self.vbo_cap_verts = new_cap;
+                grew = true;
+            } else {
+                ok = false;
+            }
         }
-        if self.ebo_used_indices + idx_count > self.ebo_cap_indices {
-            let new_cap = (self.ebo_cap_indices * 2).max(self.ebo_used_indices + idx_count + 8192);
-            Self::grow_buffer(
+        if ok && needed_indices > self.ebo_cap_indices {
+            let new_cap = self
+                .ebo_cap_indices
+                .saturating_mul(2)
+                .max(needed_indices.saturating_add(8192))
+                .clamp(self.init_indices, self.max_indices);
+            if Self::grow_buffer(
                 gl,
                 &mut self.ebo,
                 self.ebo_used_indices * size_of::<u32>(),
                 new_cap * size_of::<u32>(),
-                vao,
-                true,
+            ) {
+                self.ebo_cap_indices = new_cap;
+                grew = true;
+            } else {
+                ok = false;
+            }
+        }
+
+        if ok {
+            (gl.glBindBuffer)(GL_ARRAY_BUFFER, self.vbo);
+            (gl.glBufferSubData)(
+                GL_ARRAY_BUFFER,
+                (self.vbo_used_verts * self.vert_stride) as GLintptr,
+                upload_vbo_bytes as GLsizeiptr,
+                upload_slice.as_ptr() as *const c_void,
             );
-            self.ebo_cap_indices = new_cap;
-            grew = true;
+
+            let mut indices = Vec::with_capacity(idx_count);
+            for q in 0..quad_count as u32 {
+                let b = q * 4;
+                indices.push(b);
+                indices.push(b + 1);
+                indices.push(b + 2);
+                indices.push(b + 2);
+                indices.push(b + 3);
+                indices.push(b);
+            }
+            (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, self.ebo);
+            (gl.glBufferSubData)(
+                GL_COPY_WRITE_BUFFER,
+                (self.ebo_used_indices * size_of::<u32>()) as GLintptr,
+                (idx_count * size_of::<u32>()) as GLsizeiptr,
+                indices.as_ptr() as *const c_void,
+            );
+            (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, 0);
         }
-
-        let base_vertex = self.vbo_used_verts as i32;
-        let first_index = self.ebo_used_indices as u32;
-
-        (gl.glBindBuffer)(GL_ARRAY_BUFFER, self.vbo);
-        (gl.glBufferSubData)(
-            GL_ARRAY_BUFFER,
-            (self.vbo_used_verts * self.vert_stride) as GLintptr,
-            (vert_count * self.vert_stride) as GLsizeiptr,
-            vertex_bytes.as_ptr() as *const c_void,
-        );
-
-        let mut indices = Vec::with_capacity(idx_count);
-        for q in 0..quad_count as u32 {
-            let b = q * 4;
-            indices.push(b);
-            indices.push(b + 1);
-            indices.push(b + 2);
-            indices.push(b + 2);
-            indices.push(b + 3);
-            indices.push(b);
-        }
-        (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, self.ebo);
-        (gl.glBufferSubData)(
-            GL_COPY_WRITE_BUFFER,
-            (self.ebo_used_indices * size_of::<u32>()) as GLintptr,
-            (idx_count * size_of::<u32>()) as GLsizeiptr,
-            indices.as_ptr() as *const c_void,
-        );
-        (gl.glBindBuffer)(GL_COPY_WRITE_BUFFER, 0);
-
-        self.vbo_used_verts += vert_count;
-        self.ebo_used_indices += idx_count;
 
         if grew {
             rebind_vao(gl, vao, self.vbo, self.ebo);
@@ -302,12 +540,18 @@ impl MegaGeometry {
             (gl.glBindBuffer)(GL_ELEMENT_ARRAY_BUFFER, prev_ebo as GLuint);
         }
 
-        let id = self.meshes.len() as i32;
+        if !ok {
+            return 0;
+        }
+
+        self.vbo_used_verts = needed_verts;
+        self.ebo_used_indices = needed_indices;
         self.meshes.push(MeshRecord {
             first_index,
-            index_count: idx_count as u32,
+            index_count: idx_count_u32,
             base_vertex,
         });
+        self.mesh_dedup.insert(content_key, id);
         id
     }
 }
@@ -323,6 +567,12 @@ unsafe impl Send for RingBuffer {}
 
 impl RingBuffer {
     unsafe fn new(gl: &GlApi, target: GLenum, slot_bytes: usize) -> Option<Self> {
+        let total_bytes = slot_bytes.checked_mul(RING_SLOTS)?;
+        let total_bytes_gl = GLsizeiptr::try_from(total_bytes).ok()?;
+        if total_bytes == 0 {
+            return None;
+        }
+
         let mut handle: GLuint = 0;
         (gl.glGenBuffers)(1, &mut handle);
         if handle == 0 {
@@ -330,21 +580,34 @@ impl RingBuffer {
         }
         (gl.glBindBuffer)(target, handle);
 
-        let total_bytes = slot_bytes * RING_SLOTS;
         let mut mapped = ptr::null_mut();
         let mut persistent = false;
 
         if let Some(buf_storage) = gl.glBufferStorage {
-            while (gl.glGetError)() != GL_NO_ERROR {}
+            if !drain_gl_errors(gl) {
+                (gl.glBindBuffer)(target, 0);
+                (gl.glDeleteBuffers)(1, &handle);
+                return None;
+            }
             let flags = GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
-            buf_storage(target, total_bytes as GLsizeiptr, ptr::null(), flags);
-            if (gl.glGetError)() == GL_NO_ERROR {
-                let ptr_void = (gl.glMapBufferRange)(target, 0, total_bytes as GLsizeiptr, flags);
+            buf_storage(target, total_bytes_gl, ptr::null(), flags);
+            let storage_err = (gl.glGetError)();
+            if storage_err == GL_CONTEXT_LOST {
+                (gl.glBindBuffer)(target, 0);
+                (gl.glDeleteBuffers)(1, &handle);
+                return None;
+            }
+            if storage_err == GL_NO_ERROR {
+                let ptr_void = (gl.glMapBufferRange)(target, 0, total_bytes_gl, flags);
                 if !ptr_void.is_null() {
                     mapped = ptr_void as *mut u8;
                     persistent = true;
                 } else {
+                    (gl.glBindBuffer)(target, 0);
                     (gl.glDeleteBuffers)(1, &handle);
+                    if !drain_gl_errors(gl) {
+                        return None;
+                    }
                     handle = 0;
                     (gl.glGenBuffers)(1, &mut handle);
                     if handle == 0 {
@@ -355,12 +618,17 @@ impl RingBuffer {
             }
         }
         if !persistent {
-            (gl.glBufferData)(
-                target,
-                total_bytes as GLsizeiptr,
-                ptr::null(),
-                GL_STREAM_DRAW,
-            );
+            if !drain_gl_errors(gl) {
+                (gl.glBindBuffer)(target, 0);
+                (gl.glDeleteBuffers)(1, &handle);
+                return None;
+            }
+            (gl.glBufferData)(target, total_bytes_gl, ptr::null(), GL_STREAM_DRAW);
+            if (gl.glGetError)() != GL_NO_ERROR {
+                (gl.glBindBuffer)(target, 0);
+                (gl.glDeleteBuffers)(1, &handle);
+                return None;
+            }
         }
         (gl.glBindBuffer)(target, 0);
         Some(Self {
@@ -409,7 +677,11 @@ struct SavedGlState {
     vbo: GLint,
     ebo: GLint,
     indirect_buf: GLint,
+    ssbo_generic: GLint,
     ssbo0: GLint,
+    ssbo0_start: i64,
+    ssbo0_size: i64,
+    ubo_generic: GLint,
     ubo_buf: [GLint; 3],
     ubo_start: [i64; 3],
     ubo_size: [i64; 3],
@@ -427,6 +699,8 @@ struct SavedGlState {
     cull_face: bool,
     scissor_test: bool,
     polygon_offset_fill: bool,
+    polygon_offset_factor: GLfloat,
+    polygon_offset_units: GLfloat,
     color_mask: [GLboolean; 4],
 }
 
@@ -440,7 +714,11 @@ impl SavedGlState {
             vbo: 0,
             ebo: 0,
             indirect_buf: 0,
+            ssbo_generic: 0,
             ssbo0: 0,
+            ssbo0_start: 0,
+            ssbo0_size: 0,
+            ubo_generic: 0,
             ubo_buf: [0; 3],
             ubo_start: [0; 3],
             ubo_size: [0; 3],
@@ -458,6 +736,8 @@ impl SavedGlState {
             cull_face: true,
             scissor_test: false,
             polygon_offset_fill: false,
+            polygon_offset_factor: 0.0,
+            polygon_offset_units: 0.0,
             color_mask: [GL_TRUE; 4],
         };
         (gl.glGetIntegerv)(GL_DRAW_FRAMEBUFFER_BINDING, &mut s.draw_fbo);
@@ -467,11 +747,19 @@ impl SavedGlState {
         (gl.glGetIntegerv)(GL_ARRAY_BUFFER_BINDING, &mut s.vbo);
         (gl.glGetIntegerv)(GL_ELEMENT_ARRAY_BUFFER_BINDING, &mut s.ebo);
         (gl.glGetIntegerv)(GL_DRAW_INDIRECT_BUFFER_BINDING, &mut s.indirect_buf);
+        (gl.glGetIntegerv)(GL_SHADER_STORAGE_BUFFER_BINDING, &mut s.ssbo_generic);
         (gl.glGetIntegeri_v)(GL_SHADER_STORAGE_BUFFER_BINDING, 0, &mut s.ssbo0);
+        if s.ssbo0 != 0 {
+            (gl.glGetInteger64i_v)(GL_SHADER_STORAGE_BUFFER_START, 0, &mut s.ssbo0_start);
+            (gl.glGetInteger64i_v)(GL_SHADER_STORAGE_BUFFER_SIZE, 0, &mut s.ssbo0_size);
+        }
+        (gl.glGetIntegerv)(GL_UNIFORM_BUFFER_BINDING, &mut s.ubo_generic);
         for i in 0..3u32 {
             (gl.glGetIntegeri_v)(GL_UNIFORM_BUFFER_BINDING, i, &mut s.ubo_buf[i as usize]);
-            (gl.glGetInteger64i_v)(GL_UNIFORM_BUFFER_START, i, &mut s.ubo_start[i as usize]);
-            (gl.glGetInteger64i_v)(GL_UNIFORM_BUFFER_SIZE, i, &mut s.ubo_size[i as usize]);
+            if s.ubo_buf[i as usize] != 0 {
+                (gl.glGetInteger64i_v)(GL_UNIFORM_BUFFER_START, i, &mut s.ubo_start[i as usize]);
+                (gl.glGetInteger64i_v)(GL_UNIFORM_BUFFER_SIZE, i, &mut s.ubo_size[i as usize]);
+            }
         }
         (gl.glGetIntegerv)(GL_ACTIVE_TEXTURE, &mut s.active_tex);
         for u in 0..18u32 {
@@ -490,11 +778,22 @@ impl SavedGlState {
         s.cull_face = (gl.glIsEnabled)(GL_CULL_FACE) != 0;
         s.scissor_test = (gl.glIsEnabled)(GL_SCISSOR_TEST) != 0;
         s.polygon_offset_fill = (gl.glIsEnabled)(GL_POLYGON_OFFSET_FILL) != 0;
+        if let Some(get_floatv) = gl.glGetFloatv {
+            get_floatv(GL_POLYGON_OFFSET_FACTOR, &mut s.polygon_offset_factor);
+            get_floatv(GL_POLYGON_OFFSET_UNITS, &mut s.polygon_offset_units);
+        } else {
+            let mut poly_factor: GLint = 0;
+            let mut poly_units: GLint = 0;
+            (gl.glGetIntegerv)(GL_POLYGON_OFFSET_FACTOR, &mut poly_factor);
+            (gl.glGetIntegerv)(GL_POLYGON_OFFSET_UNITS, &mut poly_units);
+            s.polygon_offset_factor = poly_factor as GLfloat;
+            s.polygon_offset_units = poly_units as GLfloat;
+        }
         (gl.glGetBooleanv)(GL_COLOR_WRITEMASK, s.color_mask.as_mut_ptr());
         s
     }
 
-    unsafe fn restore(&self, gl: &GlApi) {
+    unsafe fn restore(&self, gl: &GlApi, restore_polygon_offset: bool) {
         (gl.glBindFramebuffer)(GL_DRAW_FRAMEBUFFER, self.draw_fbo as GLuint);
         (gl.glViewport)(
             self.viewport[0],
@@ -507,7 +806,19 @@ impl SavedGlState {
         (gl.glBindBuffer)(GL_ARRAY_BUFFER, self.vbo as GLuint);
         (gl.glBindBuffer)(GL_ELEMENT_ARRAY_BUFFER, self.ebo as GLuint);
         (gl.glBindBuffer)(GL_DRAW_INDIRECT_BUFFER, self.indirect_buf as GLuint);
-        (gl.glBindBufferBase)(GL_SHADER_STORAGE_BUFFER, 0, self.ssbo0 as GLuint);
+        let ssbo0 = self.ssbo0 as GLuint;
+        if ssbo0 != 0 && self.ssbo0_size > 0 {
+            (gl.glBindBufferRange)(
+                GL_SHADER_STORAGE_BUFFER,
+                0,
+                ssbo0,
+                self.ssbo0_start as GLintptr,
+                self.ssbo0_size as GLsizeiptr,
+            );
+        } else {
+            (gl.glBindBufferBase)(GL_SHADER_STORAGE_BUFFER, 0, ssbo0);
+        }
+        (gl.glBindBuffer)(GL_SHADER_STORAGE_BUFFER, self.ssbo_generic as GLuint);
         for i in 0..3u32 {
             let buf = self.ubo_buf[i as usize] as GLuint;
             let sz = self.ubo_size[i as usize];
@@ -523,6 +834,7 @@ impl SavedGlState {
                 (gl.glBindBufferBase)(GL_UNIFORM_BUFFER, i, buf);
             }
         }
+        (gl.glBindBuffer)(GL_UNIFORM_BUFFER, self.ubo_generic as GLuint);
         for u in 0..18u32 {
             (gl.glActiveTexture)(GL_TEXTURE0 + u);
             (gl.glBindTexture)(GL_TEXTURE_2D, self.tex_2d[u as usize] as GLuint);
@@ -542,6 +854,9 @@ impl SavedGlState {
         set_enabled(gl, GL_CULL_FACE, self.cull_face);
         set_enabled(gl, GL_SCISSOR_TEST, self.scissor_test);
         set_enabled(gl, GL_POLYGON_OFFSET_FILL, self.polygon_offset_fill);
+        if restore_polygon_offset {
+            (gl.glPolygonOffset)(self.polygon_offset_factor, self.polygon_offset_units);
+        }
         (gl.glColorMask)(
             self.color_mask[0],
             self.color_mask[1],
@@ -587,6 +902,7 @@ const _: () = assert!(size_of::<TextVertex>() == 24);
 const _: () = assert!(size_of::<TextInstance>() == 96);
 
 pub struct GpuInstancer {
+    gl: GlApi,
     entity_prog: GLuint,
     entity_u_mv: GLint,
     text_prog: GLuint,
@@ -595,6 +911,7 @@ pub struct GpuInstancer {
     text_vao: GLuint,
     instance_id_vbo: GLuint,
     nearest_sampler: GLuint,
+    text_sampler: GLuint,
 
     entity_geom: MegaGeometry,
     text_geom: MegaGeometry,
@@ -612,6 +929,79 @@ pub struct GpuInstancer {
 
 unsafe impl Send for GpuInstancer {}
 
+struct InstancerInitGuard<'a> {
+    gl: &'a GlApi,
+    prev_vao: GLint,
+    prev_vbo: GLint,
+    prev_ebo: GLint,
+    prev_prog: GLint,
+    prev_ssbo: GLint,
+    prev_indirect: GLint,
+    entity_prog: GLuint,
+    text_prog: GLuint,
+    instance_id_vbo: GLuint,
+    entity_geom: Option<MegaGeometry>,
+    text_geom: Option<MegaGeometry>,
+    entity_vao: GLuint,
+    text_vao: GLuint,
+    nearest_sampler: GLuint,
+    text_sampler: GLuint,
+    entity_ssbo: Option<RingBuffer>,
+    text_ssbo: Option<RingBuffer>,
+    indirect_buf: Option<RingBuffer>,
+}
+
+impl Drop for InstancerInitGuard<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(mut b) = self.indirect_buf.take() {
+                b.destroy(self.gl, GL_DRAW_INDIRECT_BUFFER);
+            }
+            if let Some(mut b) = self.text_ssbo.take() {
+                b.destroy(self.gl, GL_SHADER_STORAGE_BUFFER);
+            }
+            if let Some(mut b) = self.entity_ssbo.take() {
+                b.destroy(self.gl, GL_SHADER_STORAGE_BUFFER);
+            }
+            if let Some(mut g) = self.text_geom.take() {
+                g.destroy(self.gl);
+            }
+            if let Some(mut g) = self.entity_geom.take() {
+                g.destroy(self.gl);
+            }
+            if self.entity_vao != 0 {
+                (self.gl.glDeleteVertexArrays)(1, &self.entity_vao);
+            }
+            if self.text_vao != 0 {
+                (self.gl.glDeleteVertexArrays)(1, &self.text_vao);
+            }
+            if self.instance_id_vbo != 0 {
+                (self.gl.glDeleteBuffers)(1, &self.instance_id_vbo);
+            }
+            if self.nearest_sampler != 0 {
+                (self.gl.glDeleteSamplers)(1, &self.nearest_sampler);
+            }
+            if self.text_sampler != 0 {
+                (self.gl.glDeleteSamplers)(1, &self.text_sampler);
+            }
+            if self.text_prog != 0 {
+                (self.gl.glDeleteProgram)(self.text_prog);
+            }
+            if self.entity_prog != 0 {
+                (self.gl.glDeleteProgram)(self.entity_prog);
+            }
+            (self.gl.glUseProgram)(self.prev_prog as GLuint);
+            (self.gl.glBindVertexArray)(self.prev_vao as GLuint);
+            (self.gl.glBindBuffer)(GL_ARRAY_BUFFER, self.prev_vbo as GLuint);
+            if self.prev_vao != 0 {
+                (self.gl.glBindBuffer)(GL_ELEMENT_ARRAY_BUFFER, self.prev_ebo as GLuint);
+            }
+            (self.gl.glBindBuffer)(GL_SHADER_STORAGE_BUFFER, self.prev_ssbo as GLuint);
+            (self.gl.glBindBuffer)(GL_DRAW_INDIRECT_BUFFER, self.prev_indirect as GLuint);
+        }
+    }
+}
+
 impl GpuInstancer {
     pub unsafe fn new(gl: &GlApi) -> Result<Self, String> {
         if !gl.supports_persistent_ssbo_mdi() {
@@ -622,25 +1012,52 @@ impl GpuInstancer {
         let mut prev_vbo = 0;
         let mut prev_ebo = 0;
         let mut prev_prog = 0;
+        let mut prev_ssbo = 0;
+        let mut prev_indirect = 0;
         (gl.glGetIntegerv)(GL_VERTEX_ARRAY_BINDING, &mut prev_vao);
         (gl.glGetIntegerv)(GL_ARRAY_BUFFER_BINDING, &mut prev_vbo);
         (gl.glGetIntegerv)(GL_ELEMENT_ARRAY_BUFFER_BINDING, &mut prev_ebo);
         (gl.glGetIntegerv)(GL_CURRENT_PROGRAM, &mut prev_prog);
+        (gl.glGetIntegerv)(GL_SHADER_STORAGE_BUFFER_BINDING, &mut prev_ssbo);
+        (gl.glGetIntegerv)(GL_DRAW_INDIRECT_BUFFER_BINDING, &mut prev_indirect);
 
-        let entity_prog = compile_program(gl, ENTITY_VERT_SRC, ENTITY_FRAG_SRC)?;
-        let text_prog = match compile_program(gl, TEXT_VERT_SRC, TEXT_FRAG_SRC) {
-            Ok(p) => p,
-            Err(e) => {
-                (gl.glDeleteProgram)(entity_prog);
-                return Err(e);
-            }
+        let mut guard = InstancerInitGuard {
+            gl,
+            prev_vao,
+            prev_vbo,
+            prev_ebo,
+            prev_prog,
+            prev_ssbo,
+            prev_indirect,
+            entity_prog: 0,
+            text_prog: 0,
+            instance_id_vbo: 0,
+            entity_geom: None,
+            text_geom: None,
+            entity_vao: 0,
+            text_vao: 0,
+            nearest_sampler: 0,
+            text_sampler: 0,
+            entity_ssbo: None,
+            text_ssbo: None,
+            indirect_buf: None,
         };
 
-        let entity_u_mv = configure_program_uniforms(gl, entity_prog, true);
-        let text_u_mv = configure_program_uniforms(gl, text_prog, false);
+        guard.entity_prog = compile_program(gl, ENTITY_VERT_SRC, ENTITY_FRAG_SRC)?;
+        guard.text_prog = compile_program(gl, TEXT_VERT_SRC, TEXT_FRAG_SRC)?;
+
+        let entity_u_mv = configure_program_uniforms(gl, guard.entity_prog, true);
+        let text_u_mv = configure_program_uniforms(gl, guard.text_prog, false);
 
         let mut instance_id_vbo: GLuint = 0;
         (gl.glGenBuffers)(1, &mut instance_id_vbo);
+        if instance_id_vbo == 0 {
+            return Err("Failed to allocate instance ID VBO".to_string());
+        }
+        guard.instance_id_vbo = instance_id_vbo;
+        if !drain_gl_errors(gl) {
+            return Err("GL context lost during instancer init".to_string());
+        }
         let ids: Vec<u32> = (0..MAX_ENTITY_INSTANCES as u32).collect();
         (gl.glBindVertexArray)(0);
         (gl.glBindBuffer)(GL_ARRAY_BUFFER, instance_id_vbo);
@@ -650,23 +1067,72 @@ impl GpuInstancer {
             ids.as_ptr() as *const c_void,
             GL_STATIC_DRAW,
         );
+        if (gl.glGetError)() != GL_NO_ERROR {
+            return Err("Failed to allocate instance ID VBO storage".to_string());
+        }
 
-        let entity_geom = MegaGeometry::new(gl, size_of::<EntityVertex>(), 65536, 98304);
-        let text_geom = MegaGeometry::new(gl, size_of::<TextVertex>(), 65536, 98304);
+        let entity_geom = MegaGeometry::new(
+            gl,
+            MegaGeometryConfig {
+                vert_stride: size_of::<EntityVertex>(),
+                init_verts: ENTITY_INIT_VERTS,
+                init_indices: ENTITY_INIT_INDICES,
+                max_verts: ENTITY_MAX_VERTS,
+                max_indices: ENTITY_MAX_INDICES,
+                max_meshes: ENTITY_MAX_MESHES,
+            },
+        )
+        .ok_or_else(|| "Failed to allocate entity mega-geometry".to_string())?;
+        let (evbo, eebo) = (entity_geom.vbo, entity_geom.ebo);
+        guard.entity_geom = Some(entity_geom);
+
+        let text_geom = MegaGeometry::new(
+            gl,
+            MegaGeometryConfig {
+                vert_stride: size_of::<TextVertex>(),
+                init_verts: TEXT_INIT_VERTS,
+                init_indices: TEXT_INIT_INDICES,
+                max_verts: TEXT_MAX_VERTS,
+                max_indices: TEXT_MAX_INDICES,
+                max_meshes: TEXT_MAX_MESHES,
+            },
+        )
+        .ok_or_else(|| "Failed to allocate text mega-geometry".to_string())?;
+        let (tvbo, tebo) = (text_geom.vbo, text_geom.ebo);
+        guard.text_geom = Some(text_geom);
 
         let mut vaos = [0u32; 2];
         (gl.glGenVertexArrays)(2, vaos.as_mut_ptr());
-        let (entity_vao, text_vao) = (vaos[0], vaos[1]);
+        guard.entity_vao = vaos[0];
+        guard.text_vao = vaos[1];
+        if guard.entity_vao == 0 || guard.text_vao == 0 {
+            return Err("Failed to allocate instancer VAOs".to_string());
+        }
 
-        setup_entity_vao(gl, entity_vao, entity_geom.vbo, entity_geom.ebo, instance_id_vbo);
-        setup_text_vao(gl, text_vao, text_geom.vbo, text_geom.ebo, instance_id_vbo);
+        setup_entity_vao(gl, guard.entity_vao, evbo, eebo, guard.instance_id_vbo);
+        setup_text_vao(gl, guard.text_vao, tvbo, tebo, guard.instance_id_vbo);
 
-        let mut nearest_sampler: GLuint = 0;
-        (gl.glGenSamplers)(1, &mut nearest_sampler);
-        (gl.glSamplerParameteri)(nearest_sampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        (gl.glSamplerParameteri)(nearest_sampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        (gl.glSamplerParameteri)(nearest_sampler, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        (gl.glSamplerParameteri)(nearest_sampler, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        let mut samplers = [0u32; 2];
+        (gl.glGenSamplers)(2, samplers.as_mut_ptr());
+        if samplers[0] == 0 || samplers[1] == 0 {
+            if samplers[0] != 0 {
+                (gl.glDeleteSamplers)(1, &samplers[0]);
+            }
+            if samplers[1] != 0 {
+                (gl.glDeleteSamplers)(1, &samplers[1]);
+            }
+            return Err("Failed to allocate samplers".to_string());
+        }
+        guard.nearest_sampler = samplers[0];
+        guard.text_sampler = samplers[1];
+        (gl.glSamplerParameteri)(samplers[0], GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        (gl.glSamplerParameteri)(samplers[0], GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        (gl.glSamplerParameteri)(samplers[0], GL_TEXTURE_WRAP_S, GL_REPEAT);
+        (gl.glSamplerParameteri)(samplers[0], GL_TEXTURE_WRAP_T, GL_REPEAT);
+        (gl.glSamplerParameteri)(samplers[1], GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        (gl.glSamplerParameteri)(samplers[1], GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        (gl.glSamplerParameteri)(samplers[1], GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        (gl.glSamplerParameteri)(samplers[1], GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
         let entity_ssbo = RingBuffer::new(
             gl,
@@ -674,51 +1140,54 @@ impl GpuInstancer {
             MAX_ENTITY_INSTANCES * size_of::<EntityInstance>(),
         )
         .ok_or_else(|| "Failed to allocate entity SSBO ring".to_string())?;
+        guard.entity_ssbo = Some(entity_ssbo);
+
         let text_ssbo = RingBuffer::new(
             gl,
             GL_SHADER_STORAGE_BUFFER,
             MAX_TEXT_INSTANCES * size_of::<TextInstance>(),
         )
         .ok_or_else(|| "Failed to allocate text SSBO ring".to_string())?;
+        guard.text_ssbo = Some(text_ssbo);
+
         let indirect_buf = RingBuffer::new(
             gl,
             GL_DRAW_INDIRECT_BUFFER,
             MAX_INDIRECT_CMDS * size_of::<DrawElementsIndirectCommand>(),
         )
         .ok_or_else(|| "Failed to allocate indirect command ring".to_string())?;
+        guard.indirect_buf = Some(indirect_buf);
 
-        (gl.glUseProgram)(prev_prog as GLuint);
-        (gl.glBindVertexArray)(prev_vao as GLuint);
-        (gl.glBindBuffer)(GL_ARRAY_BUFFER, prev_vbo as GLuint);
-        if prev_vao != 0 {
-            (gl.glBindBuffer)(GL_ELEMENT_ARRAY_BUFFER, prev_ebo as GLuint);
-        }
-
-        Ok(Self {
-            entity_prog,
+        let inst = Self {
+            gl: *gl,
+            entity_prog: std::mem::take(&mut guard.entity_prog),
             entity_u_mv,
-            text_prog,
+            text_prog: std::mem::take(&mut guard.text_prog),
             text_u_mv,
-            entity_vao,
-            text_vao,
-            instance_id_vbo,
-            nearest_sampler,
-            entity_geom,
-            text_geom,
-            entity_ssbo,
-            text_ssbo,
-            indirect_buf,
+            entity_vao: std::mem::take(&mut guard.entity_vao),
+            text_vao: std::mem::take(&mut guard.text_vao),
+            instance_id_vbo: std::mem::take(&mut guard.instance_id_vbo),
+            nearest_sampler: std::mem::take(&mut guard.nearest_sampler),
+            text_sampler: std::mem::take(&mut guard.text_sampler),
+            entity_geom: guard.entity_geom.take().unwrap(),
+            text_geom: guard.text_geom.take().unwrap(),
+            entity_ssbo: guard.entity_ssbo.take().unwrap(),
+            text_ssbo: guard.text_ssbo.take().unwrap(),
+            indirect_buf: guard.indirect_buf.take().unwrap(),
             fences: GpuFences::new(),
             reserved_slot: None,
             sorted_entities: Vec::with_capacity(4096),
             sorted_texts: Vec::with_capacity(2048),
             cmds: Vec::with_capacity(512),
-        })
+        };
+        drop(guard);
+
+        Ok(inst)
     }
 
     pub unsafe fn reset_meshes(&mut self) {
-        self.entity_geom.reset();
-        self.text_geom.reset();
+        self.entity_geom.reset(&self.gl);
+        self.text_geom.reset(&self.gl);
     }
 
     pub unsafe fn destroy(&mut self, gl: &GlApi) {
@@ -732,6 +1201,7 @@ impl GpuInstancer {
         (gl.glDeleteVertexArrays)(2, vaos.as_ptr());
         (gl.glDeleteBuffers)(1, &self.instance_id_vbo);
         (gl.glDeleteSamplers)(1, &self.nearest_sampler);
+        (gl.glDeleteSamplers)(1, &self.text_sampler);
         (gl.glDeleteProgram)(self.entity_prog);
         (gl.glDeleteProgram)(self.text_prog);
     }
@@ -817,8 +1287,9 @@ impl GpuInstancer {
             );
         }
 
+        let mut polygon_offset_mutated = false;
         if txt_count > 0 {
-            self.draw_texts(
+            polygon_offset_mutated = self.draw_texts(
                 gl,
                 slot,
                 params,
@@ -828,7 +1299,7 @@ impl GpuInstancer {
         }
 
         self.fences.seal(gl, slot);
-        saved.restore(gl);
+        saved.restore(gl, polygon_offset_mutated);
     }
 
     unsafe fn draw_entities(
@@ -979,7 +1450,7 @@ impl GpuInstancer {
             for (u, &tex) in b.textures.iter().enumerate().take(b.tex_count) {
                 (gl.glActiveTexture)(GL_TEXTURE0 + u as u32);
                 (gl.glBindTexture)(GL_TEXTURE_2D, tex);
-                (gl.glBindSampler)(u as u32, self.nearest_sampler);
+                (gl.glBindSampler)(u as u32, self.text_sampler);
             }
             let byte_off =
                 indirect_base_offset + b.cmd_start * size_of::<DrawElementsIndirectCommand>();
@@ -1005,7 +1476,7 @@ impl GpuInstancer {
         params: &FramePassParams,
         raw: &[TextInstance],
         indirect_cursor: &mut usize,
-    ) {
+    ) -> bool {
         self.sorted_texts.clear();
         let max_mesh = self.text_geom.meshes.len() as u32;
         for inst in raw {
@@ -1014,7 +1485,7 @@ impl GpuInstancer {
             }
         }
         if self.sorted_texts.is_empty() {
-            return;
+            return false;
         }
 
         #[inline(always)]
@@ -1031,14 +1502,7 @@ impl GpuInstancer {
             }
         }
 
-        self.sorted_texts.sort_by_key(|t| {
-            let layer = text_layer(t.flags);
-            if layer <= 1 {
-                (layer, 0u32, 0u32)
-            } else {
-                (layer, t.gl_tex_id, t.mesh_id)
-            }
-        });
+        self.sorted_texts.sort_by_key(|t| text_layer(t.flags));
 
         struct TextBatch {
             layer: u8,
@@ -1114,7 +1578,7 @@ impl GpuInstancer {
         }
 
         if batches.is_empty() {
-            return;
+            return false;
         }
 
         let inst_bytes = std::slice::from_raw_parts(
@@ -1161,11 +1625,12 @@ impl GpuInstancer {
 
         (gl.glEnable)(GL_BLEND);
         (gl.glBlendFuncSeparate)(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        (gl.glDisable)(GL_CULL_FACE);
+        (gl.glEnable)(GL_CULL_FACE);
         (gl.glDepthFunc)(GL_LEQUAL);
 
         let mdi = gl.glMultiDrawElementsIndirect.unwrap();
         let mut draws = 0u64;
+        let mut polygon_offset_mutated = false;
         for b in &batches {
             match b.layer {
                 0 | 1 => {
@@ -1188,18 +1653,20 @@ impl GpuInstancer {
                     (gl.glDepthMask)(GL_FALSE);
                     (gl.glEnable)(GL_POLYGON_OFFSET_FILL);
                     (gl.glPolygonOffset)(-1.0, -10.0);
+                    polygon_offset_mutated = true;
                 }
                 _ => {
                     (gl.glEnable)(GL_DEPTH_TEST);
                     (gl.glDepthMask)(GL_TRUE);
                     (gl.glEnable)(GL_POLYGON_OFFSET_FILL);
                     (gl.glPolygonOffset)(-1.0, -10.0);
+                    polygon_offset_mutated = true;
                 }
             }
             for (u, &tex) in b.textures.iter().enumerate().take(b.tex_count) {
                 (gl.glActiveTexture)(GL_TEXTURE0 + u as u32);
                 (gl.glBindTexture)(GL_TEXTURE_2D, tex);
-                (gl.glBindSampler)(u as u32, self.nearest_sampler);
+                (gl.glBindSampler)(u as u32, self.text_sampler);
             }
             let byte_off = slot_base
                 + cmd_byte_off_in_slot
@@ -1217,6 +1684,7 @@ impl GpuInstancer {
         *indirect_cursor += self.cmds.len();
         TEXT_INSTANCES_DRAWN.fetch_add(self.sorted_texts.len() as u64, Ordering::Relaxed);
         TEXT_DRAW_CALLS.fetch_add(draws, Ordering::Relaxed);
+        polygon_offset_mutated
     }
 }
 
@@ -1611,13 +2079,9 @@ void main() {
     vCylindricalDist = max(length(posWorld.xz), abs(posWorld.y));
 
     vec4 baseColor = unpackAbgr(inAbgr);
-    if ((inst.flags & 1u) != 0u) {
-        vColor = baseColor;
-    } else {
-        ivec2 uv2 = ivec2(int(inst.packedLight & 0xFFFFu), int((inst.packedLight >> 16u) & 0xFFFFu));
-        vec4 lm = texelFetch(uLightMap, uv2 / 16, 0);
-        vColor = baseColor * lm;
-    }
+    ivec2 uv2 = ivec2(int(inst.packedLight & 0xFFFFu), int((inst.packedLight >> 16u) & 0xFFFFu));
+    vec4 lm = texelFetch(uLightMap, uv2 / 16, 0);
+    vColor = baseColor * lm;
     vTexCoord = inUv;
     vTexSlot = inst.texSlot;
     vFlags = inst.flags;
@@ -1678,12 +2142,14 @@ void main() {
     vec4 color;
     if ((vFlags & 4u) != 0u) {
         color = vColor;
+        if (color.a == 0.0) discard;
     } else if ((vFlags & 8u) != 0u) {
         color = sampleSlot(vTexSlot, vTexCoord).rrrr * vColor;
+        if (color.a < 0.1) discard;
     } else {
         color = sampleSlot(vTexSlot, vTexCoord) * vColor;
+        if (color.a < 0.1) discard;
     }
-    if (color.a < 0.1) discard;
 
     if ((vFlags & 1u) != 0u) {
         fragColor = color;

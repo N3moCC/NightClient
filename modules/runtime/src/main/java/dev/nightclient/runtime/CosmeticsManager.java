@@ -21,11 +21,14 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -37,6 +40,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 public final class CosmeticsManager {
@@ -76,6 +80,36 @@ public final class CosmeticsManager {
       this.key = "cape:" + id + ":" + rev;
       this.skin = skin;
       this.decoded = decoded;
+    }
+  }
+
+  private static final class ResolvedMesh {
+    final String key;
+    final CosmeticModelMesh mesh;
+
+    ResolvedMesh(String key, CosmeticModelMesh mesh) {
+      this.key = key;
+      this.mesh = mesh;
+    }
+  }
+
+  private static final class CardLookup {
+    final String id;
+    final CardEntry entry;
+
+    CardLookup(String id, CardEntry entry) {
+      this.id = id;
+      this.entry = entry;
+    }
+  }
+
+  private static final class PendingSpherePick {
+    final String sphereId;
+    final String path;
+
+    PendingSpherePick(String sphereId, String path) {
+      this.sphereId = sphereId;
+      this.path = path;
     }
   }
 
@@ -144,19 +178,31 @@ public final class CosmeticsManager {
   private Map<String, Boolean> lastSyncedSphereEnabled;
   private Map<String, String> lastSyncedSphereCustomPaths;
 
+  private long requestSeq;
+  private long requestedCapeToken;
+  private long requestedSkinToken;
+  private long requestedWeaponToken;
+  private long requestedArmorToken;
+  private String failedCapeKey = "";
+  private String failedSkinKey = "";
+  private String failedWeaponKey = "";
   private volatile String requestedCapeKey = "";
   private volatile String requestedSkinKey = "";
   private volatile String requestedWeaponKey = "";
   private volatile String requestedArmorKey = "";
   private volatile ResolvedTexture activeCape;
   private volatile ResolvedTexture activeSkin;
-  private volatile CosmeticModelMesh activeWeapon;
-  private volatile CosmeticModelMesh activeArmor;
-  private final ConcurrentHashMap<String, CosmeticModelMesh> customSphereMeshes =
-      new ConcurrentHashMap<String, CosmeticModelMesh>();
+  private volatile ResolvedMesh activeWeapon;
+  private volatile ResolvedMesh activeArmor;
+  private final ConcurrentHashMap<String, ResolvedMesh> customSphereMeshes =
+      new ConcurrentHashMap<String, ResolvedMesh>();
   private final ConcurrentHashMap<String, String> requestedSphereKeys =
       new ConcurrentHashMap<String, String>();
+  private final Map<String, Long> requestedSphereTokens = new HashMap<String, Long>();
+  private final Map<String, Long> sphereInFlightTokens = new HashMap<String, Long>();
+  private final Map<String, String> failedSphereKeys = new HashMap<String, String>();
   private final AtomicInteger sphereLoadingCount = new AtomicInteger(0);
+  private final ThreadLocal<CardLookup> lastThumbnailLookup = new ThreadLocal<CardLookup>();
   private volatile boolean spheresTabActive;
   private volatile boolean capeLoading;
   private volatile boolean skinLoading;
@@ -167,7 +213,8 @@ public final class CosmeticsManager {
   private volatile String pendingPickedSkin;
   private volatile String pendingPickedWeapon;
   private volatile String pendingPickedArmor;
-  private volatile String pendingPickedSphere;
+  private final AtomicReference<PendingSpherePick> pendingPickedSphere =
+      new AtomicReference<PendingSpherePick>();
 
   private PlayerSkin lastPreviewBase;
   private int lastPreviewCapeRev = -1;
@@ -245,6 +292,7 @@ public final class CosmeticsManager {
   }
 
   public void tick() {
+    lastThumbnailLookup.remove();
     String pickedCape = pendingPickedCape;
     if (pickedCape != null) {
       pendingPickedCape = null;
@@ -265,10 +313,9 @@ public final class CosmeticsManager {
       pendingPickedArmor = null;
       applyCustomArmorPath(pickedArmor);
     }
-    String pickedSphere = pendingPickedSphere;
+    PendingSpherePick pickedSphere = pendingPickedSphere.getAndSet(null);
     if (pickedSphere != null) {
-      pendingPickedSphere = null;
-      applyCustomSpherePath(pickedSphere);
+      applyCustomSpherePathFor(pickedSphere.sphereId, pickedSphere.path);
     }
     if (dirtyPlatform.compareAndSet(true, false)) {
       pushPlatformState();
@@ -295,6 +342,7 @@ public final class CosmeticsManager {
   }
 
   public synchronized void syncFromSettings() {
+    lastThumbnailLookup.remove();
     Settings.Cosmetics c = settings.cosmetics;
     if (c == null) return;
     boolean hwEnabled = !FeaturePolicy.isBlocked("hwhelper.spheres")
@@ -308,6 +356,7 @@ public final class CosmeticsManager {
     if (cosmeticsSyncedOnce
         && !requestedCapeKey.isEmpty() && !requestedSkinKey.isEmpty()
         && !requestedWeaponKey.isEmpty()
+        && allSpheresHaveRequestedKeys()
         && Objects.equals(lastSyncedCapeMode, c.capeMode)
         && Objects.equals(lastSyncedOfficialCape, c.officialCape)
         && Objects.equals(lastSyncedCustomCapePath, c.customCapePath)
@@ -379,47 +428,109 @@ public final class CosmeticsManager {
     dirtyPlatform.set(true);
   }
 
+  private boolean allSpheresHaveRequestedKeys() {
+    for (HwSpheres.Sphere sp : HwSpheres.all()) {
+      String key = requestedSphereKeys.get(sp.id);
+      if (key == null || key.isEmpty()) return false;
+    }
+    return true;
+  }
+
   private void syncSpheres(Settings.Cosmetics c) {
     for (HwSpheres.Sphere sp : HwSpheres.all()) {
       String customPath = c.customSpherePath(sp.id);
       if (customPath.isEmpty()) {
-        requestedSphereKeys.put(sp.id, "builtin:" + sp.id);
-        customSphereMeshes.remove(sp.id);
+        String builtinKey = "builtin:" + sp.id;
+        if (!builtinKey.equals(requestedSphereKeys.get(sp.id))
+            || customSphereMeshes.containsKey(sp.id)
+            || sphereInFlightTokens.containsKey(sp.id)
+            || failedSphereKeys.containsKey(sp.id)) {
+          requestedSphereKeys.put(sp.id, builtinKey);
+          requestedSphereTokens.put(sp.id, Long.valueOf(++requestSeq));
+          customSphereMeshes.remove(sp.id);
+          failedSphereKeys.remove(sp.id);
+          if (sphereInFlightTokens.remove(sp.id) != null) {
+            sphereLoadingCount.set(sphereInFlightTokens.size());
+          }
+        }
         continue;
       }
       final String key = "custom:sphere:" + customPath;
       String prevKey = requestedSphereKeys.get(sp.id);
-      if (key.equals(prevKey) && customSphereMeshes.containsKey(sp.id)) continue;
+      ResolvedMesh existing = customSphereMeshes.get(sp.id);
+      boolean loaded = existing != null && key.equals(existing.key);
+      boolean inFlight = sphereInFlightTokens.containsKey(sp.id);
+      boolean failed = key.equals(failedSphereKeys.get(sp.id));
+      if (key.equals(prevKey) && (loaded || inFlight || failed)) continue;
       requestedSphereKeys.put(sp.id, key);
+      final long token = ++requestSeq;
+      requestedSphereTokens.put(sp.id, Long.valueOf(token));
+      failedSphereKeys.remove(sp.id);
       CosmeticModelMesh cached = modelCache.get(key);
       if (cached != null) {
-        customSphereMeshes.put(sp.id, cached);
+        if (sphereInFlightTokens.remove(sp.id) != null) {
+          sphereLoadingCount.set(sphereInFlightTokens.size());
+        }
+        customSphereMeshes.put(sp.id, new ResolvedMesh(key, cached));
         dirtyPlatform.set(true);
         continue;
       }
-      sphereLoadingCount.incrementAndGet();
+      if (!loaded && existing != null) {
+        customSphereMeshes.remove(sp.id);
+        dirtyPlatform.set(true);
+      }
+      sphereInFlightTokens.put(sp.id, Long.valueOf(token));
+      sphereLoadingCount.set(sphereInFlightTokens.size());
       errorKey = "";
       final String sid = sp.id;
-      submitAsync(executor, () -> loadCustomSphereAsync(sid, key, customPath),
-          () -> sphereLoadingCount.decrementAndGet());
+      submitAsync(executor, () -> loadCustomSphereAsync(sid, key, token, customPath), () -> {
+        synchronized (CosmeticsManager.this) {
+          Long cur = sphereInFlightTokens.get(sid);
+          if (cur != null && cur.longValue() == token) {
+            sphereInFlightTokens.remove(sid);
+            sphereLoadingCount.set(sphereInFlightTokens.size());
+          }
+        }
+      });
     }
   }
 
-  private void loadCustomSphereAsync(String sphereId, String key, String pathStr) {
+  private void loadCustomSphereAsync(String sphereId, String key, long token, String pathStr) {
     try {
-      CosmeticModelMesh mesh = CosmeticModelLoader.loadFile(Paths.get(pathStr), false);
-      modelCache.put(key, mesh);
-      if (key.equals(requestedSphereKeys.get(sphereId))) {
-        customSphereMeshes.put(sphereId, mesh);
-        errorKey = "";
-        dirtyPlatform.set(true);
+      CosmeticModelMesh mesh = modelCache.get(key);
+      if (mesh == null) {
+        mesh = CosmeticModelLoader.loadFile(Paths.get(pathStr), false);
+        modelCache.put(key, mesh);
+      }
+      synchronized (this) {
+        Long curToken = requestedSphereTokens.get(sphereId);
+        if (curToken != null && curToken.longValue() == token
+            && key.equals(requestedSphereKeys.get(sphereId))) {
+          customSphereMeshes.put(sphereId, new ResolvedMesh(key, mesh));
+          failedSphereKeys.remove(sphereId);
+          errorKey = "";
+          dirtyPlatform.set(true);
+        }
       }
     } catch (Exception err) {
-      if (key.equals(requestedSphereKeys.get(sphereId))) {
-        errorKey = "cosmetics.error.invalid_model";
+      synchronized (this) {
+        Long curToken = requestedSphereTokens.get(sphereId);
+        if (curToken != null && curToken.longValue() == token
+            && key.equals(requestedSphereKeys.get(sphereId))) {
+          customSphereMeshes.remove(sphereId);
+          failedSphereKeys.put(sphereId, key);
+          errorKey = "cosmetics.error.invalid_model";
+          dirtyPlatform.set(true);
+        }
       }
     } finally {
-      sphereLoadingCount.decrementAndGet();
+      synchronized (this) {
+        Long cur = sphereInFlightTokens.get(sphereId);
+        if (cur != null && cur.longValue() == token) {
+          sphereInFlightTokens.remove(sphereId);
+          sphereLoadingCount.set(sphereInFlightTokens.size());
+        }
+      }
     }
   }
 
@@ -427,9 +538,13 @@ public final class CosmeticsManager {
     HwSpheres.Sphere sp = HwSpheres.byId(sphereId);
     if (sp == null) return null;
     Settings.Cosmetics c = settings.cosmetics;
-    if (c != null && !c.customSpherePath(sp.id).isEmpty()) {
-      CosmeticModelMesh custom = customSphereMeshes.get(sp.id);
-      if (custom != null) return custom;
+    if (c != null) {
+      String customPath = c.customSpherePath(sp.id);
+      if (!customPath.isEmpty()) {
+        String expectedKey = "custom:sphere:" + customPath;
+        ResolvedMesh custom = customSphereMeshes.get(sp.id);
+        if (custom != null && expectedKey.equals(custom.key)) return custom.mesh;
+      }
     }
     String cacheKey = "builtin:sphere:" + sp.id;
     CosmeticModelMesh mesh = modelCache.get(cacheKey);
@@ -443,70 +558,118 @@ public final class CosmeticsManager {
   private void syncWeapon(Settings.Cosmetics c) {
     String mode = c.weaponMode == null ? "none" : c.weaponMode;
     if ("none".equals(mode)) {
-      requestedWeaponKey = "none";
-      activeWeapon = null;
-      weaponLoading = false;
+      if (!"none".equals(requestedWeaponKey) || activeWeapon != null || weaponLoading
+          || !failedWeaponKey.isEmpty()) {
+        requestedWeaponKey = "none";
+        requestedWeaponToken = ++requestSeq;
+        failedWeaponKey = "";
+        activeWeapon = null;
+        weaponLoading = false;
+      }
       return;
     }
     if ("builtin".equals(mode)) {
       CosmeticModels.Entry entry = CosmeticModels.weaponById(c.builtinWeapon);
       if (entry == null) {
-        requestedWeaponKey = "none";
-        activeWeapon = null;
-        weaponLoading = false;
+        if (!"none".equals(requestedWeaponKey) || activeWeapon != null || weaponLoading
+            || !failedWeaponKey.isEmpty()) {
+          requestedWeaponKey = "none";
+          requestedWeaponToken = ++requestSeq;
+          failedWeaponKey = "";
+          activeWeapon = null;
+          weaponLoading = false;
+        }
         return;
       }
       final String matId = CosmeticModels.resolveMaterial(c.weaponMaterial).id;
       final String key = "builtin:weapon:" + entry.id + ":" + matId;
-      if (key.equals(requestedWeaponKey) && (activeWeapon != null || weaponLoading)) return;
+      ResolvedMesh cur = activeWeapon;
+      boolean loaded = cur != null && key.equals(cur.key);
+      if (key.equals(requestedWeaponKey)
+          && (loaded || weaponLoading || key.equals(failedWeaponKey))) {
+        return;
+      }
       requestedWeaponKey = key;
+      final long token = ++requestSeq;
+      requestedWeaponToken = token;
+      failedWeaponKey = "";
       CosmeticModelMesh cached = modelCache.get(key);
       if (cached != null) {
-        activeWeapon = cached;
+        activeWeapon = new ResolvedMesh(key, cached);
         weaponLoading = false;
         dirtyPlatform.set(true);
         return;
       }
+      if (!loaded && cur != null) {
+        activeWeapon = null;
+        dirtyPlatform.set(true);
+      }
       weaponLoading = true;
       errorKey = "";
-      submitAsync(executor, () -> loadBuiltinModelAsync(key, entry, matId, false),
-          () -> weaponLoading = false);
+      submitAsync(executor, () -> loadBuiltinModelAsync(key, token, entry, matId, false), () -> {
+        synchronized (CosmeticsManager.this) {
+          if (token == requestedWeaponToken) weaponLoading = false;
+        }
+      });
       return;
     }
     if ("custom".equals(mode)) {
       final String path = c.customWeaponPath == null ? "" : c.customWeaponPath.trim();
       if (path.isEmpty()) {
-        requestedWeaponKey = "none";
-        activeWeapon = null;
-        weaponLoading = false;
+        if (!"none".equals(requestedWeaponKey) || activeWeapon != null || weaponLoading
+            || !failedWeaponKey.isEmpty()) {
+          requestedWeaponKey = "none";
+          requestedWeaponToken = ++requestSeq;
+          failedWeaponKey = "";
+          activeWeapon = null;
+          weaponLoading = false;
+        }
         return;
       }
       final String key = "custom:weapon:" + path;
-      if (key.equals(requestedWeaponKey) && (activeWeapon != null || weaponLoading)) return;
+      ResolvedMesh cur = activeWeapon;
+      boolean loaded = cur != null && key.equals(cur.key);
+      if (key.equals(requestedWeaponKey)
+          && (loaded || weaponLoading || key.equals(failedWeaponKey))) {
+        return;
+      }
       requestedWeaponKey = key;
+      final long token = ++requestSeq;
+      requestedWeaponToken = token;
+      failedWeaponKey = "";
       CosmeticModelMesh cached = modelCache.get(key);
       if (cached != null) {
-        activeWeapon = cached;
+        activeWeapon = new ResolvedMesh(key, cached);
         weaponLoading = false;
         dirtyPlatform.set(true);
         return;
       }
+      if (!loaded && cur != null) {
+        activeWeapon = null;
+        dirtyPlatform.set(true);
+      }
       weaponLoading = true;
       errorKey = "";
-      submitAsync(executor, () -> loadCustomModelAsync(key, path, false),
-          () -> weaponLoading = false);
+      submitAsync(executor, () -> loadCustomModelAsync(key, token, path, false), () -> {
+        synchronized (CosmeticsManager.this) {
+          if (token == requestedWeaponToken) weaponLoading = false;
+        }
+      });
     }
   }
 
   private void syncArmor(Settings.Cosmetics c) {
     c.armorMode = "none";
-    requestedArmorKey = "none";
-    activeArmor = null;
-    armorLoading = false;
+    if (!"none".equals(requestedArmorKey) || activeArmor != null || armorLoading) {
+      requestedArmorKey = "none";
+      requestedArmorToken = ++requestSeq;
+      activeArmor = null;
+      armorLoading = false;
+    }
   }
 
   private void loadBuiltinModelAsync(
-      String key, CosmeticModels.Entry entry, String materialId, boolean armor) {
+      String key, long token, CosmeticModels.Entry entry, String materialId, boolean armor) {
     try {
       CosmeticModelMesh mesh = modelCache.get(key);
       if (mesh == null) {
@@ -518,62 +681,98 @@ public final class CosmeticsManager {
         }
         modelCache.put(key, mesh);
       }
-      if (armor) {
-        if (key.equals(requestedArmorKey)) {
-          activeArmor = mesh;
-          errorKey = "";
-          dirtyPlatform.set(true);
-        }
-      } else {
-        if (key.equals(requestedWeaponKey)) {
-          activeWeapon = mesh;
-          errorKey = "";
-          dirtyPlatform.set(true);
+      synchronized (this) {
+        if (armor) {
+          if (token == requestedArmorToken && key.equals(requestedArmorKey)) {
+            activeArmor = new ResolvedMesh(key, mesh);
+            errorKey = "";
+            dirtyPlatform.set(true);
+          }
+        } else {
+          if (token == requestedWeaponToken && key.equals(requestedWeaponKey)) {
+            activeWeapon = new ResolvedMesh(key, mesh);
+            failedWeaponKey = "";
+            errorKey = "";
+            dirtyPlatform.set(true);
+          }
         }
       }
     } catch (Exception err) {
-      if ((armor && key.equals(requestedArmorKey)) || (!armor && key.equals(requestedWeaponKey))) {
-        errorKey = "cosmetics.error.invalid_model";
+      synchronized (this) {
+        if (armor && token == requestedArmorToken && key.equals(requestedArmorKey)) {
+          activeArmor = null;
+          errorKey = "cosmetics.error.invalid_model";
+          dirtyPlatform.set(true);
+        } else if (!armor && token == requestedWeaponToken && key.equals(requestedWeaponKey)) {
+          activeWeapon = null;
+          failedWeaponKey = key;
+          errorKey = "cosmetics.error.invalid_model";
+          dirtyPlatform.set(true);
+        }
       }
     } finally {
-      if (armor && key.equals(requestedArmorKey)) armorLoading = false;
-      if (!armor && key.equals(requestedWeaponKey)) weaponLoading = false;
+      synchronized (this) {
+        if (armor && token == requestedArmorToken) armorLoading = false;
+        if (!armor && token == requestedWeaponToken) weaponLoading = false;
+      }
     }
   }
 
-  private void loadCustomModelAsync(String key, String pathStr, boolean armor) {
+  private void loadCustomModelAsync(String key, long token, String pathStr, boolean armor) {
     try {
-      CosmeticModelMesh mesh = CosmeticModelLoader.loadFile(Paths.get(pathStr), armor);
-      modelCache.put(key, mesh);
-      if (armor) {
-        if (key.equals(requestedArmorKey)) {
-          activeArmor = mesh;
-          errorKey = "";
-          dirtyPlatform.set(true);
-        }
-      } else {
-        if (key.equals(requestedWeaponKey)) {
-          activeWeapon = mesh;
-          errorKey = "";
-          dirtyPlatform.set(true);
+      CosmeticModelMesh mesh = modelCache.get(key);
+      if (mesh == null) {
+        mesh = CosmeticModelLoader.loadFile(Paths.get(pathStr), armor);
+        modelCache.put(key, mesh);
+      }
+      synchronized (this) {
+        if (armor) {
+          if (token == requestedArmorToken && key.equals(requestedArmorKey)) {
+            activeArmor = new ResolvedMesh(key, mesh);
+            errorKey = "";
+            dirtyPlatform.set(true);
+          }
+        } else {
+          if (token == requestedWeaponToken && key.equals(requestedWeaponKey)) {
+            activeWeapon = new ResolvedMesh(key, mesh);
+            failedWeaponKey = "";
+            errorKey = "";
+            dirtyPlatform.set(true);
+          }
         }
       }
     } catch (Exception err) {
-      if ((armor && key.equals(requestedArmorKey)) || (!armor && key.equals(requestedWeaponKey))) {
-        errorKey = "cosmetics.error.invalid_model";
+      synchronized (this) {
+        if (armor && token == requestedArmorToken && key.equals(requestedArmorKey)) {
+          activeArmor = null;
+          errorKey = "cosmetics.error.invalid_model";
+          dirtyPlatform.set(true);
+        } else if (!armor && token == requestedWeaponToken && key.equals(requestedWeaponKey)) {
+          activeWeapon = null;
+          failedWeaponKey = key;
+          errorKey = "cosmetics.error.invalid_model";
+          dirtyPlatform.set(true);
+        }
       }
     } finally {
-      if (armor && key.equals(requestedArmorKey)) armorLoading = false;
-      if (!armor && key.equals(requestedWeaponKey)) weaponLoading = false;
+      synchronized (this) {
+        if (armor && token == requestedArmorToken) armorLoading = false;
+        if (!armor && token == requestedWeaponToken) weaponLoading = false;
+      }
     }
   }
 
   private void syncCape(Settings.Cosmetics c) {
     String mode = c.capeMode == null ? "default" : c.capeMode;
     if ("default".equals(mode) || "none".equals(mode)) {
-      requestedCapeKey = mode;
-      activeCape = null;
-      capeLoading = false;
+      if (!mode.equals(requestedCapeKey) || activeCape != null || capeLoading
+          || !failedCapeKey.isEmpty()) {
+        requestedCapeKey = mode;
+        requestedCapeToken = ++requestSeq;
+        failedCapeKey = "";
+        activeCape = null;
+        capeLoading = false;
+      }
       return;
     }
     if ("official".equals(mode)) {
@@ -581,13 +780,20 @@ public final class CosmeticsManager {
       if (cape == null) {
         c.capeMode = "default";
         requestedCapeKey = "default";
+        requestedCapeToken = ++requestSeq;
+        failedCapeKey = "";
         activeCape = null;
         capeLoading = false;
         return;
       }
       final String key = "official:" + cape.id;
-      if (key.equals(requestedCapeKey) && activeCape != null) return;
+      ResolvedTexture cur = activeCape;
+      boolean loaded = cur != null && key.equals(cur.key);
+      if (key.equals(requestedCapeKey) && loaded) return;
       requestedCapeKey = key;
+      final long token = ++requestSeq;
+      requestedCapeToken = token;
+      failedCapeKey = "";
 
       CosmeticsImages.DecodedTexture cached = capeCache.get(key);
       if (cached != null) {
@@ -608,47 +814,88 @@ public final class CosmeticsManager {
         return;
       }
       capeLoading = true;
-      submitAsync(executor, () -> loadOfficialCapeAsync(key, cape), () -> capeLoading = false);
+      submitAsync(executor, () -> loadOfficialCapeAsync(key, token, cape), () -> {
+        synchronized (CosmeticsManager.this) {
+          if (token == requestedCapeToken) capeLoading = false;
+        }
+      });
       return;
     }
 
     if ("custom".equals(mode)) {
       final String path = c.customCapePath == null ? "" : c.customCapePath.trim();
       if (path.isEmpty()) {
-        requestedCapeKey = "default";
-        activeCape = null;
-        capeLoading = false;
+        if (!"default".equals(requestedCapeKey) || activeCape != null || capeLoading
+            || !failedCapeKey.isEmpty()) {
+          requestedCapeKey = "default";
+          requestedCapeToken = ++requestSeq;
+          failedCapeKey = "";
+          activeCape = null;
+          capeLoading = false;
+        }
         return;
       }
       final String key = "custom:" + path;
-      if (key.equals(requestedCapeKey) && (activeCape != null || capeLoading)) return;
+      ResolvedTexture cur = activeCape;
+      boolean loaded = cur != null && key.equals(cur.key);
+      if (key.equals(requestedCapeKey) && (loaded || capeLoading || key.equals(failedCapeKey))) {
+        return;
+      }
       requestedCapeKey = key;
+      final long token = ++requestSeq;
+      requestedCapeToken = token;
+      failedCapeKey = "";
+      if (!loaded && cur != null) {
+        activeCape = null;
+        dirtyPlatform.set(true);
+      }
       capeLoading = true;
       errorKey = "";
-      submitAsync(executor, () -> loadCustomCapeAsync(key, path), () -> capeLoading = false);
+      submitAsync(executor, () -> loadCustomCapeAsync(key, token, path), () -> {
+        synchronized (CosmeticsManager.this) {
+          if (token == requestedCapeToken) capeLoading = false;
+        }
+      });
     }
   }
 
   private void syncSkin(Settings.Cosmetics c) {
     String mode = c.skinMode == null ? "default" : c.skinMode;
     if ("default".equals(mode)) {
-      requestedSkinKey = "default";
-      activeSkin = null;
-      skinLoading = false;
+      if (!"default".equals(requestedSkinKey) || activeSkin != null || skinLoading
+          || !failedSkinKey.isEmpty()) {
+        requestedSkinKey = "default";
+        requestedSkinToken = ++requestSeq;
+        failedSkinKey = "";
+        activeSkin = null;
+        skinLoading = false;
+      }
       return;
     }
     if ("nick".equals(mode)) {
       final String nick = c.skinNickname == null ? "" : c.skinNickname.trim();
       if (!VALID_NICK.matcher(nick).matches()) {
-        requestedSkinKey = "nick:invalid:" + nick;
-        activeSkin = null;
-        skinLoading = false;
-        if (!nick.isEmpty()) errorKey = "cosmetics.error.invalid_nick";
+        String invalidKey = "nick:invalid:" + nick;
+        if (!invalidKey.equals(requestedSkinKey) || activeSkin != null || skinLoading) {
+          requestedSkinKey = invalidKey;
+          requestedSkinToken = ++requestSeq;
+          failedSkinKey = "";
+          activeSkin = null;
+          skinLoading = false;
+          if (!nick.isEmpty()) errorKey = "cosmetics.error.invalid_nick";
+        }
         return;
       }
       final String key = "nick:" + nick.toLowerCase(Locale.ROOT);
-      if (key.equals(requestedSkinKey) && (activeSkin != null || skinLoading)) return;
+      ResolvedTexture cur = activeSkin;
+      boolean loaded = cur != null && key.equals(cur.key);
+      if (key.equals(requestedSkinKey) && (loaded || skinLoading || key.equals(failedSkinKey))) {
+        return;
+      }
       requestedSkinKey = key;
+      final long token = ++requestSeq;
+      requestedSkinToken = token;
+      failedSkinKey = "";
       CosmeticsImages.DecodedTexture cached = skinCache.get(key);
       if (cached != null) {
         activeSkin = new ResolvedTexture(key, cached.pixels, cached.width, cached.height,
@@ -658,25 +905,53 @@ public final class CosmeticsManager {
         dirtyPlatform.set(true);
         return;
       }
+      if (!loaded && cur != null) {
+        activeSkin = null;
+        dirtyPlatform.set(true);
+      }
       skinLoading = true;
       errorKey = "";
-      submitAsync(executor, () -> loadNickSkinAsync(key, nick), () -> skinLoading = false);
+      submitAsync(executor, () -> loadNickSkinAsync(key, token, nick), () -> {
+        synchronized (CosmeticsManager.this) {
+          if (token == requestedSkinToken) skinLoading = false;
+        }
+      });
       return;
     }
     if ("custom".equals(mode)) {
       final String path = c.customSkinPath == null ? "" : c.customSkinPath.trim();
       if (path.isEmpty()) {
-        requestedSkinKey = "default";
-        activeSkin = null;
-        skinLoading = false;
+        if (!"default".equals(requestedSkinKey) || activeSkin != null || skinLoading
+            || !failedSkinKey.isEmpty()) {
+          requestedSkinKey = "default";
+          requestedSkinToken = ++requestSeq;
+          failedSkinKey = "";
+          activeSkin = null;
+          skinLoading = false;
+        }
         return;
       }
       final String key = "custom:" + path;
-      if (key.equals(requestedSkinKey) && (activeSkin != null || skinLoading)) return;
+      ResolvedTexture cur = activeSkin;
+      boolean loaded = cur != null && key.equals(cur.key);
+      if (key.equals(requestedSkinKey) && (loaded || skinLoading || key.equals(failedSkinKey))) {
+        return;
+      }
       requestedSkinKey = key;
+      final long token = ++requestSeq;
+      requestedSkinToken = token;
+      failedSkinKey = "";
+      if (!loaded && cur != null) {
+        activeSkin = null;
+        dirtyPlatform.set(true);
+      }
       skinLoading = true;
       errorKey = "";
-      submitAsync(executor, () -> loadCustomSkinAsync(key, path), () -> skinLoading = false);
+      submitAsync(executor, () -> loadCustomSkinAsync(key, token, path), () -> {
+        synchronized (CosmeticsManager.this) {
+          if (token == requestedSkinToken) skinLoading = false;
+        }
+      });
     }
   }
 
@@ -696,10 +971,7 @@ public final class CosmeticsManager {
           return decoded;
         }
       } catch (IOException corrupt) {
-        try {
-          Files.deleteIfExists(cachedFile);
-        } catch (IOException ignored) {
-        }
+        deleteQuietly(cachedFile);
       }
     }
     if (cape.textureUrl() != null) {
@@ -708,8 +980,7 @@ public final class CosmeticsManager {
         CosmeticsImages.DecodedTexture decoded = CosmeticsImages.decodeOfficialCape(bytes);
         if (cachedFile != null) {
           try {
-            Files.createDirectories(cachedFile.getParent());
-            Files.write(cachedFile, bytes);
+            writeAtomically(cachedFile, bytes);
           } catch (IOException ignored) {
           }
         }
@@ -720,7 +991,7 @@ public final class CosmeticsManager {
     return null;
   }
 
-  private void loadOfficialCapeAsync(String key, OfficialCapes.Cape cape) {
+  private void loadOfficialCapeAsync(String key, long token, OfficialCapes.Cape cape) {
     try {
       CosmeticsImages.DecodedTexture decoded = resolveAndCacheOfficialCape(key, cape);
       if (decoded != null) {
@@ -730,42 +1001,49 @@ public final class CosmeticsManager {
                 new PlayerSkinData(EMPTY_SKIN_PIXELS, 1, 1, decoded.pixels, decoded.width,
                     decoded.height, false),
                 true));
-        if (key.equals(requestedCapeKey)) {
-          activeCape = new ResolvedTexture(
-              key, decoded.pixels, decoded.width, decoded.height, false, rev);
-          dirtyPlatform.set(true);
+        synchronized (this) {
+          if (token == requestedCapeToken && key.equals(requestedCapeKey)) {
+            activeCape = new ResolvedTexture(
+                key, decoded.pixels, decoded.width, decoded.height, false, rev);
+            failedCapeKey = "";
+            dirtyPlatform.set(true);
+          }
         }
       }
     } catch (Exception ignored) {
     } finally {
-      if (key.equals(requestedCapeKey)) capeLoading = false;
+      synchronized (this) {
+        if (token == requestedCapeToken) capeLoading = false;
+      }
     }
+  }
+
+  private CardEntry resolveCardEntry(String id) {
+    if (id != null && id.startsWith("model:")) {
+      return modelCardEntryFor(id.substring(6));
+    }
+    if (id != null && id.startsWith("mat:")) {
+      return materialCardEntryFor(id.substring(4));
+    }
+    if (id != null && id.startsWith("sphere:")) {
+      return sphereCardEntryFor(id.substring(7));
+    }
+    return cardEntryFor(id);
   }
 
   public PlayerSkin capeThumbnail(String id) {
-    if (id != null && id.startsWith("model:")) {
-      return modelCardEntryFor(id.substring(6)).skin;
-    }
-    if (id != null && id.startsWith("mat:")) {
-      return materialCardEntryFor(id.substring(4)).skin;
-    }
-    if (id != null && id.startsWith("sphere:")) {
-      return sphereCardEntryFor(id.substring(7)).skin;
-    }
-    return cardEntryFor(id).skin;
+    CardEntry entry = resolveCardEntry(id);
+    lastThumbnailLookup.set(new CardLookup(id, entry));
+    return entry.skin;
   }
 
   public String capeThumbnailKey(String id) {
-    if (id != null && id.startsWith("model:")) {
-      return modelCardEntryFor(id.substring(6)).key;
+    CardLookup lookup = lastThumbnailLookup.get();
+    lastThumbnailLookup.remove();
+    if (lookup != null && Objects.equals(lookup.id, id)) {
+      return lookup.entry.key;
     }
-    if (id != null && id.startsWith("mat:")) {
-      return materialCardEntryFor(id.substring(4)).key;
-    }
-    if (id != null && id.startsWith("sphere:")) {
-      return sphereCardEntryFor(id.substring(7)).key;
-    }
-    return cardEntryFor(id).key;
+    return resolveCardEntry(id).key;
   }
 
   private CardEntry sphereCardEntryFor(String id) {
@@ -909,7 +1187,7 @@ public final class CosmeticsManager {
       CardEntry existing = cardCache.putIfAbsent(cape.id, fallback);
       entry = existing != null ? existing : fallback;
     }
-    if (cape.textureUrl() != null) {
+    if (!entry.decoded && cape.textureUrl() != null) {
       Long retryAt = cardRetryAfter.get(cape.id);
       if ((retryAt == null || System.currentTimeMillis() >= retryAt) && cardQueued.add(cape.id)) {
         submitAsync(cardExecutor, () -> prefetchCardAsync(cape), () -> cardQueued.remove(cape.id));
@@ -940,68 +1218,112 @@ public final class CosmeticsManager {
     }
   }
 
-  private void loadCustomCapeAsync(String key, String pathStr) {
+  private void loadCustomCapeAsync(String key, long token, String pathStr) {
     try {
       Path file = Paths.get(pathStr);
       CosmeticsImages.DecodedTexture decoded = CosmeticsImages.decodeCapeFile(file);
-      capeCache.put(key, decoded);
-      if (key.equals(requestedCapeKey)) {
-        activeCape = new ResolvedTexture(
-            key, decoded.pixels, decoded.width, decoded.height, false, revCounter.incrementAndGet());
-        errorKey = "";
-        dirtyPlatform.set(true);
+      synchronized (this) {
+        if (token == requestedCapeToken && key.equals(requestedCapeKey)) {
+          activeCape = new ResolvedTexture(
+              key, decoded.pixels, decoded.width, decoded.height, false,
+              revCounter.incrementAndGet());
+          failedCapeKey = "";
+          errorKey = "";
+          dirtyPlatform.set(true);
+        }
       }
     } catch (Exception err) {
-      if (key.equals(requestedCapeKey)) errorKey = "cosmetics.error.invalid_file";
+      synchronized (this) {
+        if (token == requestedCapeToken && key.equals(requestedCapeKey)) {
+          activeCape = null;
+          failedCapeKey = key;
+          errorKey = "cosmetics.error.invalid_file";
+          dirtyPlatform.set(true);
+        }
+      }
     } finally {
-      if (key.equals(requestedCapeKey)) capeLoading = false;
+      synchronized (this) {
+        if (token == requestedCapeToken) capeLoading = false;
+      }
     }
   }
 
-  private void loadCustomSkinAsync(String key, String pathStr) {
+  private void loadCustomSkinAsync(String key, long token, String pathStr) {
     try {
       Path file = Paths.get(pathStr);
       CosmeticsImages.DecodedTexture decoded = CosmeticsImages.decodeSkinFile(file);
-      skinCache.put(key, decoded);
-      if (key.equals(requestedSkinKey)) {
-        activeSkin = new ResolvedTexture(key, decoded.pixels, decoded.width, decoded.height,
-            decoded.slim, revCounter.incrementAndGet());
-        errorKey = "";
-        dirtyPlatform.set(true);
+      synchronized (this) {
+        if (token == requestedSkinToken && key.equals(requestedSkinKey)) {
+          activeSkin = new ResolvedTexture(key, decoded.pixels, decoded.width, decoded.height,
+              decoded.slim, revCounter.incrementAndGet());
+          failedSkinKey = "";
+          errorKey = "";
+          dirtyPlatform.set(true);
+        }
       }
     } catch (Exception err) {
-      if (key.equals(requestedSkinKey)) errorKey = "cosmetics.error.invalid_file";
+      synchronized (this) {
+        if (token == requestedSkinToken && key.equals(requestedSkinKey)) {
+          activeSkin = null;
+          failedSkinKey = key;
+          errorKey = "cosmetics.error.invalid_file";
+          dirtyPlatform.set(true);
+        }
+      }
     } finally {
-      if (key.equals(requestedSkinKey)) skinLoading = false;
+      synchronized (this) {
+        if (token == requestedSkinToken) skinLoading = false;
+      }
     }
   }
 
-  private void loadNickSkinAsync(String key, String nick) {
+  private void loadNickSkinAsync(String key, long token, String nick) {
     try {
       String lower = nick.toLowerCase(Locale.ROOT);
       Path cachedPng = cacheRoot == null ? null : cacheRoot.resolve("skins").resolve(lower + ".png");
       Path cachedMeta =
           cacheRoot == null ? null : cacheRoot.resolve("skins").resolve(lower + ".slim");
       if (cachedPng != null && Files.isRegularFile(cachedPng)) {
-        long age = System.currentTimeMillis() - Files.getLastModifiedTime(cachedPng).toMillis();
-        if (age >= 0 && age < NICK_CACHE_TTL_MS) {
-          CosmeticsImages.DecodedTexture decoded = CosmeticsImages.decodeSkinFile(cachedPng);
-          boolean slim = Files.isRegularFile(cachedMeta)
-              ? "true".equalsIgnoreCase(
-                    new String(Files.readAllBytes(cachedMeta), StandardCharsets.UTF_8).trim())
-              : decoded.slim;
-          CosmeticsImages.DecodedTexture withMeta =
-              new CosmeticsImages.DecodedTexture(decoded.pixels, decoded.width, decoded.height, slim);
-          skinCache.put(key, withMeta);
-          if (key.equals(requestedSkinKey)) {
-            activeSkin = new ResolvedTexture(key, withMeta.pixels, withMeta.width, withMeta.height,
-                withMeta.slim, revCounter.incrementAndGet());
-            errorKey = "";
-            dirtyPlatform.set(true);
-            skinLoading = false;
-            return;
+        boolean diskHit = false;
+        CosmeticsImages.DecodedTexture withMeta = null;
+        try {
+          long age = System.currentTimeMillis() - Files.getLastModifiedTime(cachedPng).toMillis();
+          if (age >= 0 && age < NICK_CACHE_TTL_MS) {
+            CosmeticsImages.DecodedTexture decoded = CosmeticsImages.decodeSkinFile(cachedPng);
+            boolean slim = decoded.slim;
+            if (cachedMeta != null && Files.isRegularFile(cachedMeta)) {
+              try {
+                slim = "true".equalsIgnoreCase(
+                    new String(Files.readAllBytes(cachedMeta), StandardCharsets.UTF_8).trim());
+              } catch (Exception badMeta) {
+                deleteQuietly(cachedMeta);
+              }
+            }
+            withMeta = new CosmeticsImages.DecodedTexture(
+                decoded.pixels, decoded.width, decoded.height, slim);
+            diskHit = true;
           }
+        } catch (Exception corrupt) {
+          deleteQuietly(cachedPng);
+          deleteQuietly(cachedMeta);
         }
+        if (diskHit) {
+          skinCache.put(key, withMeta);
+          synchronized (this) {
+            if (token == requestedSkinToken && key.equals(requestedSkinKey)) {
+              activeSkin = new ResolvedTexture(key, withMeta.pixels, withMeta.width,
+                  withMeta.height, withMeta.slim, revCounter.incrementAndGet());
+              failedSkinKey = "";
+              errorKey = "";
+              dirtyPlatform.set(true);
+            }
+          }
+          return;
+        }
+      }
+
+      synchronized (this) {
+        if (token != requestedSkinToken || !key.equals(requestedSkinKey)) return;
       }
 
       ResolvedNick fetched = fetchPlayerSkinByNickname(nick);
@@ -1013,23 +1335,35 @@ public final class CosmeticsManager {
       skinCache.put(key, result);
       if (cachedPng != null) {
         try {
-          Files.createDirectories(cachedPng.getParent());
-          Files.write(cachedPng, fetched.png);
-          if (cachedMeta != null)
-            Files.write(cachedMeta, Boolean.toString(slim).getBytes(StandardCharsets.UTF_8));
+          writeAtomically(cachedPng, fetched.png);
+          if (cachedMeta != null) {
+            writeAtomically(cachedMeta, Boolean.toString(slim).getBytes(StandardCharsets.UTF_8));
+          }
         } catch (IOException ignored) {
         }
       }
-      if (key.equals(requestedSkinKey)) {
-        activeSkin = new ResolvedTexture(key, result.pixels, result.width, result.height,
-            result.slim, revCounter.incrementAndGet());
-        errorKey = "";
-        dirtyPlatform.set(true);
+      synchronized (this) {
+        if (token == requestedSkinToken && key.equals(requestedSkinKey)) {
+          activeSkin = new ResolvedTexture(key, result.pixels, result.width, result.height,
+              result.slim, revCounter.incrementAndGet());
+          failedSkinKey = "";
+          errorKey = "";
+          dirtyPlatform.set(true);
+        }
       }
     } catch (Exception err) {
-      if (key.equals(requestedSkinKey)) errorKey = "cosmetics.error.nick_not_found";
+      synchronized (this) {
+        if (token == requestedSkinToken && key.equals(requestedSkinKey)) {
+          activeSkin = null;
+          failedSkinKey = key;
+          errorKey = "cosmetics.error.nick_not_found";
+          dirtyPlatform.set(true);
+        }
+      }
     } finally {
-      if (key.equals(requestedSkinKey)) skinLoading = false;
+      synchronized (this) {
+        if (token == requestedSkinToken) skinLoading = false;
+      }
     }
   }
 
@@ -1051,22 +1385,31 @@ public final class CosmeticsManager {
             "https://sessionserver.mojang.com/session/minecraft/profile/" + uuid);
         ResolvedNick sessionSkin = parseSessionProfile(sessionJson);
         if (sessionSkin != null) return sessionSkin;
-      } catch (IOException ignored) {
+      } catch (Exception ignored) {
       }
     }
     try {
       byte[] ashconBytes = fetcher.fetch("https://api.ashcon.app/mojang/v2/user/" + nick);
-      JsonObject root = new JsonParser()
-                            .parse(new String(ashconBytes, StandardCharsets.UTF_8))
-                            .getAsJsonObject();
-      JsonObject textures = root.getAsJsonObject("textures");
-      if (textures != null) {
-        Boolean slim = textures.has("slim") ? Boolean.valueOf(textures.get("slim").getAsBoolean())
-                                            : null;
-        JsonObject skin = textures.getAsJsonObject("skin");
-        if (skin != null && skin.has("url")) {
-          byte[] png = fetcher.fetch(skin.get("url").getAsString());
-          if (png != null && png.length > 0) return new ResolvedNick(png, slim);
+      if (ashconBytes != null && ashconBytes.length > 0) {
+        JsonElement rootEl =
+            new JsonParser().parse(new String(ashconBytes, StandardCharsets.UTF_8));
+        if (rootEl != null && rootEl.isJsonObject()) {
+          JsonElement texturesEl = rootEl.getAsJsonObject().get("textures");
+          if (texturesEl != null && texturesEl.isJsonObject()) {
+            JsonObject textures = texturesEl.getAsJsonObject();
+            JsonElement slimEl = textures.get("slim");
+            Boolean slim = (slimEl != null && slimEl.isJsonPrimitive())
+                ? Boolean.valueOf(slimEl.getAsBoolean())
+                : null;
+            JsonElement skinEl = textures.get("skin");
+            if (skinEl != null && skinEl.isJsonObject()) {
+              JsonElement urlEl = skinEl.getAsJsonObject().get("url");
+              if (urlEl != null && urlEl.isJsonPrimitive()) {
+                byte[] png = fetcher.fetch(urlEl.getAsString());
+                if (png != null && png.length > 0) return new ResolvedNick(png, slim);
+              }
+            }
+          }
         }
       }
     } catch (Exception ignored) {
@@ -1084,9 +1427,10 @@ public final class CosmeticsManager {
       try {
         byte[] raw = fetcher.fetch(url);
         if (raw == null || raw.length == 0) continue;
-        JsonObject obj =
-            new JsonParser().parse(new String(raw, StandardCharsets.UTF_8)).getAsJsonObject();
-        if (obj.has("id")) return obj.get("id").getAsString();
+        JsonElement el = new JsonParser().parse(new String(raw, StandardCharsets.UTF_8));
+        if (el == null || !el.isJsonObject()) continue;
+        JsonElement idEl = el.getAsJsonObject().get("id");
+        if (idEl != null && idEl.isJsonPrimitive()) return idEl.getAsString();
       } catch (Exception ignored) {
       }
     }
@@ -1095,23 +1439,47 @@ public final class CosmeticsManager {
 
   private ResolvedNick parseSessionProfile(byte[] sessionJson) throws IOException {
     if (sessionJson == null || sessionJson.length == 0) return null;
-    JsonObject root =
-        new JsonParser().parse(new String(sessionJson, StandardCharsets.UTF_8)).getAsJsonObject();
-    if (!root.has("properties")) return null;
-    for (JsonElement el : root.getAsJsonArray("properties")) {
+    JsonElement rootEl =
+        new JsonParser().parse(new String(sessionJson, StandardCharsets.UTF_8));
+    if (rootEl == null || !rootEl.isJsonObject()) return null;
+    JsonElement propsEl = rootEl.getAsJsonObject().get("properties");
+    if (propsEl == null || !propsEl.isJsonArray()) return null;
+    for (JsonElement el : propsEl.getAsJsonArray()) {
+      if (el == null || !el.isJsonObject()) continue;
       JsonObject prop = el.getAsJsonObject();
-      if (!"textures".equals(prop.get("name").getAsString())) continue;
-      String decodedJson = new String(
-          Base64.getDecoder().decode(prop.get("value").getAsString()), StandardCharsets.UTF_8);
-      JsonObject payload = new JsonParser().parse(decodedJson).getAsJsonObject();
-      JsonObject textures = payload.getAsJsonObject("textures");
-      if (textures == null || !textures.has("SKIN")) continue;
-      JsonObject skinObj = textures.getAsJsonObject("SKIN");
-      String url = skinObj.get("url").getAsString();
+      JsonElement nameEl = prop.get("name");
+      if (nameEl == null || !nameEl.isJsonPrimitive() || !"textures".equals(nameEl.getAsString())) {
+        continue;
+      }
+      JsonElement valEl = prop.get("value");
+      if (valEl == null || !valEl.isJsonPrimitive()) continue;
+      String rawBase64 = valEl.getAsString();
+      if (rawBase64 == null || rawBase64.isEmpty()) continue;
+      JsonElement payloadEl;
+      try {
+        String decodedJson = new String(
+            Base64.getMimeDecoder().decode(rawBase64), StandardCharsets.UTF_8);
+        payloadEl = new JsonParser().parse(decodedJson);
+      } catch (Exception badPayload) {
+        continue;
+      }
+      if (payloadEl == null || !payloadEl.isJsonObject()) continue;
+      JsonElement texturesEl = payloadEl.getAsJsonObject().get("textures");
+      if (texturesEl == null || !texturesEl.isJsonObject()) continue;
+      JsonElement skinEl = texturesEl.getAsJsonObject().get("SKIN");
+      if (skinEl == null || !skinEl.isJsonObject()) continue;
+      JsonObject skinObj = skinEl.getAsJsonObject();
+      JsonElement urlEl = skinObj.get("url");
+      if (urlEl == null || !urlEl.isJsonPrimitive()) continue;
+      String url = urlEl.getAsString();
+      if (url == null || url.isEmpty()) continue;
       Boolean slim = null;
-      if (skinObj.has("metadata")) {
-        JsonObject meta = skinObj.getAsJsonObject("metadata");
-        if (meta.has("model")) slim = Boolean.valueOf("slim".equals(meta.get("model").getAsString()));
+      JsonElement metaEl = skinObj.get("metadata");
+      if (metaEl != null && metaEl.isJsonObject()) {
+        JsonElement modelEl = metaEl.getAsJsonObject().get("model");
+        if (modelEl != null && modelEl.isJsonPrimitive()) {
+          slim = Boolean.valueOf("slim".equals(modelEl.getAsString()));
+        }
       }
       byte[] png = fetcher.fetch(url);
       if (png != null && png.length > 0) return new ResolvedNick(png, slim);
@@ -1121,9 +1489,14 @@ public final class CosmeticsManager {
 
   private void pushPlatformState() {
     Settings.Cosmetics c = settings.cosmetics;
-    ResolvedTexture skin = activeSkin;
-    ResolvedTexture cape = activeCape;
-    String capeMode = c == null ? "default" : c.capeMode;
+    String skinMode = c == null || c.skinMode == null ? "default" : c.skinMode;
+    String capeMode = c == null || c.capeMode == null ? "default" : c.capeMode;
+    ResolvedTexture skin = "default".equals(skinMode) ? null : activeSkin;
+    if (skin != null && !skin.key.equals(requestedSkinKey)) skin = null;
+    ResolvedTexture cape = ("default".equals(capeMode) || "none".equals(capeMode))
+        ? null
+        : activeCape;
+    if (cape != null && !cape.key.equals(requestedCapeKey)) cape = null;
     boolean capeOverride = "none".equals(capeMode) || (!"default".equals(capeMode) && cape != null);
     boolean capeSuppressed = "none".equals(capeMode);
     Boolean slimOverride = resolveSlimOverride(c, skin);
@@ -1142,7 +1515,11 @@ public final class CosmeticsManager {
   private void pushModelPlatformState() {
     Settings.Cosmetics c = settings.cosmetics;
     if (c == null) return;
-    CosmeticModelMesh weapon = "none".equals(c.weaponMode) ? null : activeWeapon;
+    ResolvedMesh w = activeWeapon;
+    CosmeticModelMesh weapon =
+        (!"none".equals(c.weaponMode) && w != null && w.key.equals(requestedWeaponKey))
+            ? w.mesh
+            : null;
     CosmeticModelMesh armor = null;
     int armorMask = 0;
     String wTarget = c.weaponTarget == null ? "swords" : c.weaponTarget;
@@ -1220,9 +1597,19 @@ public final class CosmeticsManager {
 
   public PlayerSkin composePreview(PlayerSkin base) {
     Settings.Cosmetics c = settings.cosmetics;
-    ResolvedTexture skin = activeSkin;
-    ResolvedTexture cape = activeCape;
-    CosmeticModelMesh weapon = c != null && !"none".equals(c.weaponMode) ? activeWeapon : null;
+    String skinMode = c == null || c.skinMode == null ? "default" : c.skinMode;
+    String capeMode = c == null || c.capeMode == null ? "default" : c.capeMode;
+    ResolvedTexture skin = "default".equals(skinMode) ? null : activeSkin;
+    if (skin != null && !skin.key.equals(requestedSkinKey)) skin = null;
+    ResolvedTexture cape = ("default".equals(capeMode) || "none".equals(capeMode))
+        ? null
+        : activeCape;
+    if (cape != null && !cape.key.equals(requestedCapeKey)) cape = null;
+    ResolvedMesh w = activeWeapon;
+    CosmeticModelMesh weapon =
+        (c != null && !"none".equals(c.weaponMode) && w != null && w.key.equals(requestedWeaponKey))
+            ? w.mesh
+            : null;
     CosmeticModelMesh armor = null;
     int weaponColor = c == null ? 0xff38bdf8 : c.weaponColor;
     float weaponScale = c == null ? 1f : c.weaponScale;
@@ -1247,7 +1634,6 @@ public final class CosmeticsManager {
       }
     }
 
-    String capeMode = c == null || c.capeMode == null ? "default" : c.capeMode;
     String modelMode = c == null || c.skinModel == null ? "auto" : c.skinModel;
     int sRev = skin == null ? 0 : skin.revision;
     int cRev = cape == null ? 0 : cape.revision;
@@ -1329,37 +1715,46 @@ public final class CosmeticsManager {
     if (!OfficialCapes.isEnabled()) return;
     OfficialCapes.Cape cape = OfficialCapes.byId(id);
     if (cape == null) return;
-    settings.cosmetics.capeMode = "official";
-    settings.cosmetics.officialCape = cape.id;
-    errorKey = "";
-    requestedCapeKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.capeMode = "official";
+      settings.cosmetics.officialCape = cape.id;
+      errorKey = "";
+      requestedCapeKey = "";
+      failedCapeKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
   public void resetCapeToAccount() {
-    settings.cosmetics.capeMode = "default";
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.capeMode = "default";
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
   public void disableCape() {
-    settings.cosmetics.capeMode = "none";
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.capeMode = "none";
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
   public void applyCustomCapePath(String rawPath) {
     String path = sanitizePathInput(rawPath);
     if (path.isEmpty()) return;
-    settings.cosmetics.customCapePath = path;
-    settings.cosmetics.capeMode = "custom";
-    requestedCapeKey = "";
-    capeCache.remove("custom:" + path);
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.customCapePath = path;
+      settings.cosmetics.capeMode = "custom";
+      requestedCapeKey = "";
+      failedCapeKey = "";
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
@@ -1369,30 +1764,37 @@ public final class CosmeticsManager {
       errorKey = "cosmetics.error.invalid_nick";
       return;
     }
-    settings.cosmetics.skinNickname = nick;
-    settings.cosmetics.skinMode = "nick";
-    requestedSkinKey = "";
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.skinNickname = nick;
+      settings.cosmetics.skinMode = "nick";
+      requestedSkinKey = "";
+      failedSkinKey = "";
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
   public void applyCustomSkinPath(String rawPath) {
     String path = sanitizePathInput(rawPath);
     if (path.isEmpty()) return;
-    settings.cosmetics.customSkinPath = path;
-    settings.cosmetics.skinMode = "custom";
-    requestedSkinKey = "";
-    skinCache.remove("custom:" + path);
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.customSkinPath = path;
+      settings.cosmetics.skinMode = "custom";
+      requestedSkinKey = "";
+      failedSkinKey = "";
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
   public void resetSkinToAccount() {
-    settings.cosmetics.skinMode = "default";
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.skinMode = "default";
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
@@ -1407,51 +1809,62 @@ public final class CosmeticsManager {
   public void selectBuiltinWeapon(String id) {
     CosmeticModels.Entry entry = CosmeticModels.weaponById(id);
     if (entry == null) return;
-    settings.cosmetics.weaponMode = "builtin";
-    settings.cosmetics.builtinWeapon = entry.id;
-    CosmeticModels.Material mat = CosmeticModels.resolveMaterial(settings.cosmetics.weaponMaterial);
-    settings.cosmetics.weaponMaterial = mat.id;
-    settings.cosmetics.weaponColor = mat.primaryColor;
-    errorKey = "";
-    requestedWeaponKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.weaponMode = "builtin";
+      settings.cosmetics.builtinWeapon = entry.id;
+      CosmeticModels.Material mat = CosmeticModels.resolveMaterial(settings.cosmetics.weaponMaterial);
+      settings.cosmetics.weaponMaterial = mat.id;
+      settings.cosmetics.weaponColor = mat.primaryColor;
+      errorKey = "";
+      requestedWeaponKey = "";
+      failedWeaponKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
   public void selectWeaponMaterial(String id) {
     CosmeticModels.Material mat = CosmeticModels.materialById(id);
     if (mat == null) return;
-    settings.cosmetics.weaponMaterial = mat.id;
-    settings.cosmetics.weaponColor = mat.primaryColor;
-    if (!"builtin".equals(settings.cosmetics.weaponMode)
-        || CosmeticModels.weaponById(settings.cosmetics.builtinWeapon) == null) {
-      settings.cosmetics.weaponMode = "builtin";
-      if (CosmeticModels.weaponById(settings.cosmetics.builtinWeapon) == null) {
-        settings.cosmetics.builtinWeapon = CosmeticModels.DEFAULT_WEAPON;
+    synchronized (this) {
+      settings.cosmetics.weaponMaterial = mat.id;
+      settings.cosmetics.weaponColor = mat.primaryColor;
+      if (!"builtin".equals(settings.cosmetics.weaponMode)
+          || CosmeticModels.weaponById(settings.cosmetics.builtinWeapon) == null) {
+        settings.cosmetics.weaponMode = "builtin";
+        if (CosmeticModels.weaponById(settings.cosmetics.builtinWeapon) == null) {
+          settings.cosmetics.builtinWeapon = CosmeticModels.DEFAULT_WEAPON;
+        }
       }
+      errorKey = "";
+      requestedWeaponKey = "";
+      failedWeaponKey = "";
+      syncFromSettings();
     }
-    errorKey = "";
-    requestedWeaponKey = "";
-    syncFromSettings();
     onChanged.run();
   }
 
   public void resetWeapon() {
-    settings.cosmetics.weaponMode = "none";
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.weaponMode = "none";
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
   public void applyCustomWeaponPath(String rawPath) {
     String path = sanitizePathInput(rawPath);
     if (path.isEmpty()) return;
-    settings.cosmetics.customWeaponPath = path;
-    settings.cosmetics.weaponMode = "custom";
-    requestedWeaponKey = "";
-    modelCache.remove("custom:weapon:" + path);
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.customWeaponPath = path;
+      settings.cosmetics.weaponMode = "custom";
+      requestedWeaponKey = "";
+      failedWeaponKey = "";
+      modelCache.remove("custom:weapon:" + path);
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
@@ -1465,6 +1878,7 @@ public final class CosmeticsManager {
   }
 
   public void setWeaponColor(int argb) {
+    lastThumbnailLookup.remove();
     settings.cosmetics.weaponColor = 0xff000000 | (argb & 0xffffff);
     dirtyPlatform.set(true);
     onChanged.run();
@@ -1475,9 +1889,11 @@ public final class CosmeticsManager {
   }
 
   public void resetArmor() {
-    settings.cosmetics.armorMode = "none";
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.armorMode = "none";
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
@@ -1500,15 +1916,15 @@ public final class CosmeticsManager {
   }
 
   public void browseCustomCape(String title) {
-    launchPicker(title, 0);
+    launchPicker(title, 0, null);
   }
 
   public void browseCustomSkin(String title) {
-    launchPicker(title, 1);
+    launchPicker(title, 1, null);
   }
 
   public void browseCustomWeapon(String title) {
-    launchPicker(title, 2);
+    launchPicker(title, 2, null);
   }
 
   public void browseCustomArmor(String title) {
@@ -1517,91 +1933,121 @@ public final class CosmeticsManager {
   public void selectSphere(String id) {
     HwSpheres.Sphere sp = HwSpheres.byId(id);
     if (sp == null) return;
-    settings.cosmetics.selectedSphere = sp.id;
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      settings.cosmetics.selectedSphere = sp.id;
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
   public void toggleSphere(String id) {
     HwSpheres.Sphere sp = HwSpheres.byId(id);
     if (sp == null) return;
-    Settings.Cosmetics c = settings.cosmetics;
-    if (c.sphereEnabled == null) c.sphereEnabled = Settings.Cosmetics.defaultSphereEnabledMap();
-    boolean next = !c.isSphereEnabled(sp.id);
-    c.sphereEnabled.put(sp.id, Boolean.valueOf(next));
-    if (next && !c.spheresEnabled) c.spheresEnabled = true;
-    c.selectedSphere = sp.id;
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      Settings.Cosmetics c = settings.cosmetics;
+      if (c.sphereEnabled == null) c.sphereEnabled = Settings.Cosmetics.defaultSphereEnabledMap();
+      boolean next = !c.isSphereEnabled(sp.id);
+      c.sphereEnabled.put(sp.id, Boolean.valueOf(next));
+      if (next && !c.spheresEnabled) c.spheresEnabled = true;
+      c.selectedSphere = sp.id;
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
   public void enableAllSpheres() {
-    Settings.Cosmetics c = settings.cosmetics;
-    c.spheresEnabled = true;
-    if (c.sphereEnabled == null) c.sphereEnabled = Settings.Cosmetics.defaultSphereEnabledMap();
-    for (HwSpheres.Sphere sp : HwSpheres.all()) {
-      c.sphereEnabled.put(sp.id, Boolean.TRUE);
+    synchronized (this) {
+      Settings.Cosmetics c = settings.cosmetics;
+      c.spheresEnabled = true;
+      if (c.sphereEnabled == null) c.sphereEnabled = Settings.Cosmetics.defaultSphereEnabledMap();
+      for (HwSpheres.Sphere sp : HwSpheres.all()) {
+        c.sphereEnabled.put(sp.id, Boolean.TRUE);
+      }
+      errorKey = "";
+      syncFromSettings();
     }
-    errorKey = "";
-    syncFromSettings();
     onChanged.run();
   }
 
   public void disableAllSpheres() {
-    Settings.Cosmetics c = settings.cosmetics;
-    if (c.sphereEnabled == null) c.sphereEnabled = Settings.Cosmetics.defaultSphereEnabledMap();
-    for (HwSpheres.Sphere sp : HwSpheres.all()) {
-      c.sphereEnabled.put(sp.id, Boolean.FALSE);
+    synchronized (this) {
+      Settings.Cosmetics c = settings.cosmetics;
+      if (c.sphereEnabled == null) c.sphereEnabled = Settings.Cosmetics.defaultSphereEnabledMap();
+      for (HwSpheres.Sphere sp : HwSpheres.all()) {
+        c.sphereEnabled.put(sp.id, Boolean.FALSE);
+      }
+      errorKey = "";
+      syncFromSettings();
     }
-    errorKey = "";
-    syncFromSettings();
     onChanged.run();
   }
 
   public void applyCustomSpherePath(String rawPath) {
     Settings.Cosmetics c = settings.cosmetics;
+    if (c == null) return;
     HwSpheres.Sphere sp = HwSpheres.byId(c.selectedSphere);
     if (sp == null) sp = HwSpheres.byId(HwSpheres.DEFAULT_SELECTED);
     if (sp == null) return;
+    applyCustomSpherePathFor(sp.id, rawPath);
+  }
+
+  private void applyCustomSpherePathFor(String sphereId, String rawPath) {
+    Settings.Cosmetics c = settings.cosmetics;
+    if (c == null) return;
+    HwSpheres.Sphere sp = HwSpheres.byId(sphereId);
+    if (sp == null) sp = HwSpheres.byId(HwSpheres.DEFAULT_SELECTED);
+    if (sp == null) return;
     String path = sanitizePathInput(rawPath);
-    if (c.sphereCustomPaths == null) c.sphereCustomPaths = new LinkedHashMap<String, String>();
-    if (path.isEmpty()) {
-      c.sphereCustomPaths.remove(sp.id);
-      customSphereMeshes.remove(sp.id);
-      requestedSphereKeys.remove(sp.id);
-    } else {
-      c.sphereCustomPaths.put(sp.id, path);
-      modelCache.remove("custom:sphere:" + path);
-      requestedSphereKeys.remove(sp.id);
+    synchronized (this) {
+      if (c.sphereCustomPaths == null) c.sphereCustomPaths = new LinkedHashMap<String, String>();
+      if (path.isEmpty()) {
+        c.sphereCustomPaths.remove(sp.id);
+        customSphereMeshes.remove(sp.id);
+        requestedSphereKeys.remove(sp.id);
+        failedSphereKeys.remove(sp.id);
+      } else {
+        c.sphereCustomPaths.put(sp.id, path);
+        modelCache.remove("custom:sphere:" + path);
+        requestedSphereKeys.remove(sp.id);
+        failedSphereKeys.remove(sp.id);
+      }
+      errorKey = "";
+      syncFromSettings();
     }
-    errorKey = "";
-    syncFromSettings();
     onChanged.run();
   }
 
   public void resetCustomSphereModel() {
     Settings.Cosmetics c = settings.cosmetics;
+    if (c == null) return;
     HwSpheres.Sphere sp = HwSpheres.byId(c.selectedSphere);
     if (sp == null) return;
-    if (c.sphereCustomPaths != null) c.sphereCustomPaths.remove(sp.id);
-    customSphereMeshes.remove(sp.id);
-    requestedSphereKeys.remove(sp.id);
-    errorKey = "";
-    syncFromSettings();
+    synchronized (this) {
+      if (c.sphereCustomPaths != null) c.sphereCustomPaths.remove(sp.id);
+      customSphereMeshes.remove(sp.id);
+      requestedSphereKeys.remove(sp.id);
+      failedSphereKeys.remove(sp.id);
+      errorKey = "";
+      syncFromSettings();
+    }
     onChanged.run();
   }
 
   public void browseCustomSphere(String title) {
-    launchPicker(title, 4);
+    Settings.Cosmetics c = settings.cosmetics;
+    HwSpheres.Sphere sp = c == null ? null : HwSpheres.byId(c.selectedSphere);
+    if (sp == null) sp = HwSpheres.byId(HwSpheres.DEFAULT_SELECTED);
+    String targetSphereId = sp == null ? HwSpheres.DEFAULT_SELECTED : sp.id;
+    launchPicker(title, 4, targetSphereId);
   }
 
   public void setSpheresTabActive(boolean active) {
     spheresTabActive = active;
   }
 
-  private void launchPicker(String title, int target) {
+  private void launchPicker(String title, int target, final String targetSphereId) {
     if (!pickerBusy.compareAndSet(false, true)) return;
     errorKey = "";
     Thread thread = new Thread(() -> {
@@ -1617,8 +2063,9 @@ public final class CosmeticsManager {
         if (target == 0) pendingPickedCape = chosen;
         else if (target == 1) pendingPickedSkin = chosen;
         else if (target == 2) pendingPickedWeapon = chosen;
-        else if (target == 4) pendingPickedSphere = chosen;
-        else pendingPickedArmor = chosen;
+        else if (target == 4) {
+          pendingPickedSphere.set(new PendingSpherePick(targetSphereId, chosen));
+        } else pendingPickedArmor = chosen;
       } catch (Throwable ignored) {
         errorKey = "cosmetics.error.no_picker";
       } finally {
@@ -1653,11 +2100,13 @@ public final class CosmeticsManager {
   }
 
   public CosmeticModelMesh activeWeaponMesh() {
-    return activeWeapon;
+    ResolvedMesh w = activeWeapon;
+    return w == null ? null : w.mesh;
   }
 
   public CosmeticModelMesh activeArmorMesh() {
-    return activeArmor;
+    ResolvedMesh a = activeArmor;
+    return a == null ? null : a.mesh;
   }
 
   public String weaponStatusSummary(String language) {
@@ -1728,6 +2177,38 @@ public final class CosmeticsManager {
       return dev.nightclient.i18n.I18n.format(language, "cosmetics.status.cape_custom",
           Collections.singletonMap("value", fileName(c.customCapePath)));
     return dev.nightclient.i18n.I18n.text(language, "cosmetics.status.cape_default");
+  }
+
+  private static void deleteQuietly(Path path) {
+    if (path == null) return;
+    try {
+      Files.deleteIfExists(path);
+    } catch (IOException ignored) {
+    }
+  }
+
+  private static void writeAtomically(Path target, byte[] data) throws IOException {
+    Path parent = target.getParent();
+    if (parent == null) {
+      Files.write(target, data);
+      return;
+    }
+    Files.createDirectories(parent);
+    Path fileName = target.getFileName();
+    String prefix = "nc-" + (fileName == null ? "cache" : fileName.toString()) + ".";
+    Path tmp = Files.createTempFile(parent, prefix, ".tmp");
+    try {
+      Files.write(tmp, data);
+      try {
+        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING,
+            StandardCopyOption.ATOMIC_MOVE);
+      } catch (AtomicMoveNotSupportedException fallback) {
+        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } catch (IOException | RuntimeException err) {
+      deleteQuietly(tmp);
+      throw err;
+    }
   }
 
   private static String sanitizePathInput(String raw) {

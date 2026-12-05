@@ -77,9 +77,10 @@ public final class CameraFeatureBridge {
     public static float equip(float original){ClientRuntime r=ClientRuntime.get();return !FeaturePolicy.isBlocked("swing")&&r!=null&&r.settings().swing.enabled&&!r.settings().swing.equip?0:original;}
     public static boolean customSwing(PoseStack pose,HumanoidArm arm,float progress){
         ClientRuntime r=ClientRuntime.get();if(FeaturePolicy.isBlocked("swing")||r==null||!r.settings().swing.enabled)return false;Settings.Swing s=r.settings().swing;
-        if("vanilla".equals(s.style)&&s.amplitude==1)return false;
+        if("vanilla".equals(s.style)&&Math.abs(s.amplitude-1f)<0.001f)return false;
         float sign=arm==HumanoidArm.RIGHT?1:-1,t=(float)Math.sin(Math.PI*Math.sqrt(Math.max(0,progress))),a=(float)Math.sin(progress*progress*Math.PI),strength=s.amplitude;
-        if("smooth".equals(s.style)){float p=progress*progress*(3-2*progress);t=(float)Math.sin(Math.PI*p);rotate(pose,-60*t*strength,12*sign*t*strength,8*sign*t*strength);}
+        if("vanilla".equals(s.style)){rotate(pose,-80*t*strength,sign*(45+a*-20)*strength-sign*45,sign*t*-20*strength);}
+        else if("smooth".equals(s.style)){float p=progress*progress*(3-2*progress);t=(float)Math.sin(Math.PI*p);rotate(pose,-60*t*strength,12*sign*t*strength,8*sign*t*strength);}
         else if("swipe".equals(s.style)){pose.translate(.15f*sign*t*strength,0,0);rotate(pose,-25*t*strength,30*sign*t*strength,60*sign*t*strength);}
         else if("spin".equals(s.style)){rotate(pose,0,0,360*progress*strength);}
         else if("custom".equals(s.style)){rotate(pose,s.rotateX*t*strength,s.rotateY*t*strength,s.rotateZ*t*strength);}

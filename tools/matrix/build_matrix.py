@@ -64,9 +64,15 @@ def find_java_home(requested):
     candidates = [requested, os.environ.get('JAVA_HOME')]
     java = shutil.which('java')
     if java:
-        candidates.append(str(Path(java).resolve().parents[1]))
+        resolved_java = Path(java).resolve()
+        if len(resolved_java.parents) >= 2:
+            candidates.append(str(resolved_java.parents[1]))
+    java_names = ('java.exe', 'java') if os.name == 'nt' else ('java',)
     for candidate in candidates:
-        if candidate and (Path(candidate) / 'bin/java').is_file():
+        if not candidate:
+            continue
+        bin_dir = Path(candidate) / 'bin'
+        if any((bin_dir / exe).is_file() for exe in java_names):
             return str(Path(candidate).resolve())
     raise SystemExit('JDK 25 is required. Set JAVA_HOME or pass --java-home /path/to/jdk-25.')
 
@@ -90,13 +96,18 @@ def main():
                         help='Build profile: full (default) or store/modrinth/curseforge/clean (omits official Mojang capes).')
     parser.add_argument('--no-official-capes', action='store_true',
                         help='Shorthand for --profile store (omits official Mojang capes).')
+    parser.add_argument('--no-native', action='store_true',
+                        help='Exclude bundled nightclient-native binaries from built JARs.')
     parser.add_argument('--dev-render-profiler', action='store_true',
                         help='Include in-game render profiling in a separate development build.')
     args = parser.parse_args()
     if args.dev_render_profiler:
         args.profile = 'full'
         args.no_official_capes = False
+        args.no_native = False
+    build_profile = 'store' if (args.no_official_capes and args.profile == 'full') else args.profile
     official_capes = (not args.no_official_capes) and (args.profile == 'full')
+    include_native = (not args.no_native) and (args.profile != 'modrinth')
     if args.build_timeout < 30:
         parser.error('--build-timeout must be at least 30 seconds')
     targets = json.loads((ROOT / 'modules/platform/compatibility/versions.json').read_text())
@@ -109,8 +120,17 @@ def main():
     env = os.environ.copy()
     env['JAVA_HOME'] = find_java_home(args.java_home)
     env['PATH'] = str(Path(env['JAVA_HOME']) / 'bin') + os.pathsep + env.get('PATH', '')
-    base = [str(ROOT / 'gradlew'), '--console=plain', '-PofficialCapes=' + ('true' if official_capes else 'false'),
-            '-PdevRenderProfiler=' + str(args.dev_render_profiler).lower()]
+    gradlew = str(ROOT / ('gradlew.bat' if os.name == 'nt' else 'gradlew'))
+    base = [
+        gradlew,
+        '--console=plain',
+        '-PbuildProfile=' + build_profile,
+        '-PofficialCapes=' + ('true' if official_capes else 'false'),
+        '-PaccountSwitcher=' + ('true' if official_capes else 'false'),
+        '-PmusicPlayer=' + ('true' if official_capes else 'false'),
+        '-PincludeNative=' + ('true' if include_native else 'false'),
+        '-PdevRenderProfiler=' + str(args.dev_render_profiler).lower(),
+    ]
     if args.offline:
         base.append('--offline')
     reports = ROOT / ('build/compatibility-dev' if args.dev_render_profiler else 'build/compatibility')
@@ -118,7 +138,7 @@ def main():
     stop_file = args.stop_file or reports / 'stop-requested'
     reports.mkdir(parents=True, exist_ok=True)
     if args.refresh_stale:
-        fingerprint = source_fingerprint(official_capes, args.dev_render_profiler)
+        fingerprint = source_fingerprint(official_capes, args.dev_render_profiler, include_native)
         fresh = []
         for version in selected:
             result_file = reports / version / 'result.json'
@@ -151,10 +171,11 @@ def main():
         log = report_dir / 'build.log'
         command = base + ['-PmcVersion=' + version, project + ':build', project + ':writeAuditClasspath']
         row = {'minecraft': version, 'startedAt': now(), 'sharedTests': shared_tests,
-               'officialCapes': official_capes, 'devRenderProfiler': args.dev_render_profiler,
+               'officialCapes': official_capes, 'includeNative': include_native,
+               'devRenderProfiler': args.dev_render_profiler,
                'compiled': False, 'apiAudit': 'not_run', 'runtime': 'not_run',
                'opengl': 'not_run', 'vulkan': 'not_run', 'buildLog': str(log.relative_to(ROOT))}
-        source_before = source_fingerprint(official_capes, args.dev_render_profiler)
+        source_before = source_fingerprint(official_capes, args.dev_render_profiler, include_native)
         with log.open('w') as output:
             process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT)
             row['buildTimedOut'] = False
@@ -189,7 +210,8 @@ def main():
                     failures.append(version)
         row['completedAt'] = now()
         row['sourceFingerprint'] = source_before
-        row['sourceChangedWhileBuilding'] = source_before != source_fingerprint(official_capes, args.dev_render_profiler)
+        row['sourceChangedWhileBuilding'] = source_before != source_fingerprint(
+            official_capes, args.dev_render_profiler, include_native)
         result_file = report_dir / 'result.json'
         result_temporary = result_file.with_suffix('.json.tmp')
         result_temporary.write_text(json.dumps(row, indent=2) + '\n')
@@ -200,7 +222,7 @@ def main():
             break
     summary = write_summary(reports, versions)
     print(f'Report: {summary}', flush=True)
-    current_fingerprint = source_fingerprint(official_capes, args.dev_render_profiler)
+    current_fingerprint = source_fingerprint(official_capes, args.dev_render_profiler, include_native)
     stale = []
     for version in selected:
         result_file = reports / version / 'result.json'

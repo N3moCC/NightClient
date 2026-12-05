@@ -440,7 +440,21 @@ fn view_nightclient_strip<'a>(
             .width(Length::Fill);
 
             if armed && !app.is_compact() {
-                let turbo_on = inst.config.turbo_mode || app.config.default_turbo_mode;
+                let turbo_on = inst
+                    .config
+                    .effective_turbo_mode(app.config.default_turbo_mode);
+                let turbo_inherited_global = inst.config.turbo_mode_override.is_none()
+                    && !inst.config.turbo_mode
+                    && app.config.default_turbo_mode;
+                let turbo_label = if turbo_inherited_global {
+                    format!(
+                        "{} ({})",
+                        app.tr("options.turbo_badge"),
+                        app.tr("options.gc_global")
+                    )
+                } else {
+                    app.tr("options.turbo_badge").to_string()
+                };
                 content = content.push(
                     Button::new(vcenter(
                         row![
@@ -449,7 +463,7 @@ fn view_nightclient_strip<'a>(
                                 11.5,
                                 if turbo_on { p.accent_green } else { p.text_muted },
                             ),
-                            text(app.tr("options.turbo_badge"))
+                            text(turbo_label)
                                 .size(11)
                                 .medium()
                                 .nowrap()
@@ -460,7 +474,7 @@ fn view_nightclient_strip<'a>(
                     ))
                     .on_press(Message::ToggleInstanceTurbo(
                         inst.config.id.clone(),
-                        !inst.config.turbo_mode,
+                        !turbo_on,
                     ))
                     .style(p.ghost_button(5.0))
                     .height(Length::Fixed(24.0))
@@ -984,10 +998,7 @@ fn view_installed_list<'a>(app: &'a App, inst: &'a InstanceRecord) -> Element<'a
     let title_budget = if is_compact { 24 } else { 38 };
     let desc_budget = if is_compact { 38 } else { 68 };
 
-    let mut list = Column::new()
-        .spacing(0)
-        .width(Length::Fill)
-        .padding(Padding::new(0.0).right(10.0));
+    let mut list = Column::new().spacing(0).width(Length::Fill);
 
     for (idx, file) in visible.into_iter().enumerate() {
         if idx > 0 {
@@ -1143,16 +1154,20 @@ fn view_installed_list<'a>(app: &'a App, inst: &'a InstanceRecord) -> Element<'a
 
         let fname = file.filename.clone();
         list = list.push(
-            mouse_area(row_box)
-                .on_enter(Message::ToggleModRowHover(Some(fname)))
-                .on_exit(Message::ToggleModRowHover(None)),
+            mouse_area(row_box).on_enter(Message::ToggleModRowHover(Some(fname))),
         );
     }
+
+    let hover_list = container(
+        mouse_area(list).on_exit(Message::ToggleModRowHover(None)),
+    )
+    .width(Length::Fill)
+    .padding(Padding::new(0.0).right(10.0));
 
     container(
         column![
             toolbar,
-            scrollable(list)
+            scrollable(hover_list)
                 .height(Length::Fill)
                 .width(Length::Fill)
                 .style(p.custom_scrollbar_style()),
@@ -1485,7 +1500,12 @@ fn view_modrinth_detail(app: &App) -> Element<'_, Message> {
         .installing_projects
         .get(&detail.id)
         .copied()
-        .unwrap_or(false);
+        .unwrap_or(false)
+        || app
+            .installing_projects
+            .get(&detail.slug)
+            .copied()
+            .unwrap_or(false);
 
     let icon_handle = detail
         .icon_url
@@ -1554,9 +1574,10 @@ fn view_modrinth_detail(app: &App) -> Element<'_, Message> {
         .style(p.inset_panel_style())
         .into()
     } else {
+        let icon_color = if installing { p.text_dim } else { p.cta_text };
         Button::new(vcenter(
             row![
-                icon_svg(SVG_DOWNLOAD, 13.0, p.cta_text),
+                icon_svg(SVG_DOWNLOAD, 13.0, icon_color),
                 text(if installing {
                     app.tr("browse.installing")
                 } else {
@@ -1564,8 +1585,7 @@ fn view_modrinth_detail(app: &App) -> Element<'_, Message> {
                 })
                 .size(12)
                 .medium()
-                .nowrap()
-                .color(p.cta_text),
+                .nowrap(),
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -1864,14 +1884,20 @@ fn view_modrinth_detail(app: &App) -> Element<'_, Message> {
                         && !title.trim().is_empty()
                     {
                         caption_bar = caption_bar.push(
-                            text(title)
-                                .size(13)
-                                .medium()
-                                .shaped()
-                                .color(p.text_primary),
+                            container(
+                                text(title)
+                                    .size(13)
+                                    .medium()
+                                    .shaped()
+                                    .width(Length::Fill)
+                                    .color(p.text_primary),
+                            )
+                            .width(Length::Fill)
+                            .clip(true),
                         );
+                    } else {
+                        caption_bar = caption_bar.push(Space::new().width(Length::Fill));
                     }
-                    caption_bar = caption_bar.push(Space::new().width(Length::Fill));
                     if total > 1 {
                         let prev_idx = (active_idx + total - 1) % total;
                         let next_idx = (active_idx + 1) % total;
@@ -2051,6 +2077,7 @@ fn view_modrinth_detail(app: &App) -> Element<'_, Message> {
                         .padding([0, 10])
                         .into()
                     } else {
+                        let row_busy = installing || ver_installing;
                         Button::new(vcenter(
                             text(if ver_installing {
                                 app.tr("browse.installing")
@@ -2061,7 +2088,7 @@ fn view_modrinth_detail(app: &App) -> Element<'_, Message> {
                             .medium()
                             .nowrap(),
                         ))
-                        .on_press_maybe(if ver_installing {
+                        .on_press_maybe(if row_busy {
                             None
                         } else {
                             Some(Message::BrowseInstallVersion {
@@ -2559,11 +2586,16 @@ fn view_console_card<'a>(app: &'a App, inst: &'a InstanceRecord) -> Element<'a, 
     let lines = app.logs.get(&inst.config.id);
     let body: Element<'a, Message> = match lines {
         Some(buf) if !buf.is_empty() => {
+            let mut matched: Vec<&'a str> = buf
+                .iter()
+                .rev()
+                .map(String::as_str)
+                .filter(|line| q.is_empty() || line.to_lowercase().contains(&q))
+                .take(400)
+                .collect();
+            matched.reverse();
             let mut col = Column::new().spacing(2).padding(12);
-            for line in buf.iter().rev().take(400).rev() {
-                if !q.is_empty() && !line.to_lowercase().contains(&q) {
-                    continue;
-                }
+            for line in matched {
                 let color = if line.contains("ERROR") || line.contains("Exception") {
                     p.accent_red
                 } else if line.contains("WARN") {
@@ -2774,13 +2806,14 @@ fn view_options_card<'a>(app: &'a App, inst: &'a InstanceRecord) -> Element<'a, 
     .spacing(10)
     .align_y(Alignment::Center);
 
+    let gc_pad_x = if app.is_compact() { 7 } else { 9 };
     let gc_btn = |prof: Option<PerformanceProfile>, key: &'a str| {
         let active = inst.config.performance_profile_override == prof;
         Button::new(vcenter(text(app.tr(key)).size(11.5).medium().nowrap()))
             .on_press(Message::SetInstanceProfile(id.clone(), prof))
             .style(p.segmented_button(active))
             .height(Length::Fixed(26.0))
-            .padding([0, 9])
+            .padding([0, gc_pad_x])
     };
     let gc_row = row![
         icon_svg(SVG_ZAP, 15.0, p.text_muted),
@@ -2795,6 +2828,7 @@ fn view_options_card<'a>(app: &'a App, inst: &'a InstanceRecord) -> Element<'a, 
                 gc_btn(Some(PerformanceProfile::Smooth), "settings.perf.smooth"),
                 gc_btn(Some(PerformanceProfile::ZeroPause), "settings.perf.zero_pause"),
                 gc_btn(Some(PerformanceProfile::PeakFps), "settings.perf.peak_fps"),
+                gc_btn(Some(PerformanceProfile::Stock), "settings.perf.stock"),
             ]
             .spacing(2),
         )
@@ -2804,44 +2838,71 @@ fn view_options_card<'a>(app: &'a App, inst: &'a InstanceRecord) -> Element<'a, 
     .spacing(10)
     .align_y(Alignment::Center);
 
-    let turbo_on = inst.config.turbo_mode || app.config.default_turbo_mode;
-    let mut turbo_controls = row![
-        toggle_switch(
-            turbo_on,
-            true,
-            Message::ToggleInstanceTurbo(id.clone(), !inst.config.turbo_mode),
-            p,
-        ),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let turbo_on = inst
+        .config
+        .effective_turbo_mode(app.config.default_turbo_mode);
+    let turbo_inherited_global = inst.config.turbo_mode_override.is_none()
+        && !inst.config.turbo_mode
+        && app.config.default_turbo_mode;
+    let mut turbo_controls = Row::new().spacing(8).align_y(Alignment::Center);
     if inst.config.loader == LoaderKind::Fabric {
-        turbo_controls = row![
+        let fps_busy = app.installing_fps_pack;
+        turbo_controls = turbo_controls.push(
             Button::new(vcenter(
                 row![
-                    icon_svg(SVG_ZAP, 12.0, p.text_secondary),
-                    text(app.tr("options.turbo_install_fps"))
-                        .size(11.5)
-                        .medium()
-                        .nowrap(),
+                    icon_svg(
+                        SVG_ZAP,
+                        12.0,
+                        if fps_busy {
+                            p.text_dim
+                        } else {
+                            p.text_secondary
+                        },
+                    ),
+                    text(if fps_busy {
+                        app.tr("browse.installing")
+                    } else {
+                        app.tr("options.turbo_install_fps")
+                    })
+                    .size(11.5)
+                    .medium()
+                    .nowrap(),
                 ]
                 .spacing(5)
                 .align_y(Alignment::Center),
             ))
-            .on_press(Message::InstallFpsPack(id.clone()))
+            .on_press_maybe((!fps_busy).then_some(Message::InstallFpsPack(id.clone())))
             .style(p.secondary_button())
             .height(Length::Fixed(28.0))
             .padding([0, 9]),
-            toggle_switch(
-                turbo_on,
-                true,
-                Message::ToggleInstanceTurbo(id.clone(), !inst.config.turbo_mode),
-                p,
-            ),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+        );
     }
+    if turbo_inherited_global {
+        turbo_controls = turbo_controls.push(
+            container(
+                row![
+                    icon_svg(SVG_CHECK, 12.0, p.accent_green),
+                    text(app.tr("options.gc_global"))
+                        .size(11.5)
+                        .medium()
+                        .nowrap()
+                        .color(p.accent_green),
+                ]
+                .spacing(5)
+                .align_y(Alignment::Center),
+            )
+            .height(Length::Fixed(28.0))
+            .padding([0, 9])
+            .align_y(Vertical::Center)
+            .style(p.inset_panel_style()),
+        );
+    }
+    turbo_controls = turbo_controls.push(toggle_switch(
+        turbo_on,
+        true,
+        Message::ToggleInstanceTurbo(id.clone(), !turbo_on),
+        p,
+    ));
     let turbo_row = row![
         icon_svg(
             SVG_ZAP,
@@ -2885,49 +2946,54 @@ fn view_options_card<'a>(app: &'a App, inst: &'a InstanceRecord) -> Element<'a, 
         .padding([0, 11])
     };
 
-    let actions_row = row![
-        act_btn(
-            SVG_EDIT,
-            "options.rename",
-            Message::OpenModal(ActiveModal::RenameInstance {
-                id: id.clone(),
-                draft: inst.config.name.clone(),
-            }),
-        ),
-        act_btn(SVG_WRENCH, "options.repair", Message::RepairInstance(id.clone())),
-        act_btn(
-            SVG_CLONE,
-            "options.clone",
-            Message::OpenModal(ActiveModal::CloneInstance(clone_form)),
-        ),
-        act_btn(
-            SVG_UPLOAD,
-            "options.export",
-            Message::ExportInstanceMrpack(id.clone()),
-        ),
-        Space::new().width(Length::Fill),
-        Button::new(vcenter(
-            row![
-                icon_svg(SVG_TRASH, 13.0, p.accent_red),
-                text(app.tr("options.delete"))
-                    .size(12)
-                    .medium()
-                    .nowrap()
-                    .color(p.accent_red),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        ))
-        .on_press(Message::RequestDelete(PendingDelete::Instance {
-            id,
-            name: inst.config.name.clone(),
-        }))
-        .style(p.subtle_danger_button())
-        .height(Length::Fixed(32.0))
-        .padding([0, 12]),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let actions_row = container(
+        row![
+            act_btn(
+                SVG_EDIT,
+                "options.rename",
+                Message::OpenModal(ActiveModal::RenameInstance {
+                    id: id.clone(),
+                    draft: inst.config.name.clone(),
+                }),
+            ),
+            act_btn(SVG_WRENCH, "options.repair", Message::RepairInstance(id.clone())),
+            act_btn(
+                SVG_CLONE,
+                "options.clone",
+                Message::OpenModal(ActiveModal::CloneInstance(clone_form)),
+            ),
+            act_btn(
+                SVG_UPLOAD,
+                "options.export",
+                Message::ExportInstanceMrpack(id.clone()),
+            ),
+            Button::new(vcenter(
+                row![
+                    icon_svg(SVG_TRASH, 13.0, p.accent_red),
+                    text(app.tr("options.delete"))
+                        .size(12)
+                        .medium()
+                        .nowrap()
+                        .color(p.accent_red),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            ))
+            .on_press(Message::RequestDelete(PendingDelete::Instance {
+                id,
+                name: inst.config.name.clone(),
+            }))
+            .style(p.subtle_danger_button())
+            .height(Length::Fixed(32.0))
+            .padding([0, 12]),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .wrap()
+        .vertical_spacing(8)
+        .align_x(Horizontal::Left),
+    )
+    .width(Length::Fill);
 
     let content = column![
         loader_section,
@@ -2942,7 +3008,8 @@ fn view_options_card<'a>(app: &'a App, inst: &'a InstanceRecord) -> Element<'a, 
             gc_row,
             turbo_row,
         ]
-        .spacing(12),
+        .spacing(12)
+        .width(Length::Fill),
         subtle_row_divider(p),
         column![
             text(app.tr("options.actions_section"))
@@ -2951,10 +3018,12 @@ fn view_options_card<'a>(app: &'a App, inst: &'a InstanceRecord) -> Element<'a, 
                 .color(p.text_muted),
             actions_row,
         ]
-        .spacing(10),
+        .spacing(10)
+        .width(Length::Fill),
     ]
     .spacing(16)
-    .padding(16);
+    .padding(16)
+    .width(Length::Fill);
 
     container(
         scrollable(content)

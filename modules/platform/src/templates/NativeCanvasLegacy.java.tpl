@@ -4,12 +4,16 @@ import dev.nightclient.renderer.FontAtlas;
 import dev.nightclient.renderer.TexturedMesh;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
+import org.lwjgl.opengl.GL12;
 @@CANVAS_IMPORTS@@
 
 public final class NativeCanvas extends GeometryCanvas {
     private final @@CONTEXT@@ graphics;
     private FontAtlas glyphAtlas=FontAtlas.get();
     private final float density;
+    private float[] iconVertices=new float[1024];
+    private int iconUsed;
+    private int iconTexId;
     public NativeCanvas(@@CONTEXT@@ graphics,int width,int height){super(width,height);this.graphics=graphics;density=(float)Math.max(1,Minecraft.getInstance().getWindow().getGuiScale());BackdropBackend.beforeCanvas();invalidateNativeBuffers();syncNativeTextures();syncNativeBlend();@@LEGACY_BEGIN@@}
     public static void prewarm(){
         preloadFont(FontAtlas.get());preloadFont(FontAtlas.get("studio-sans"));preloadFont(FontAtlas.get("studio-sans-medium"));
@@ -63,9 +67,49 @@ public final class NativeCanvas extends GeometryCanvas {
     }
     @Override protected void drawTextureCorners(String id,float x,float y,float w,float h,float tl,float tr,float bl,float br,float tileSize,int argb,float[] clip){
         float[] vertices=TexturedMesh.roundedRectCorners(x,y,w,h,tl,tr,bl,br,argb,0,0,tileSize>0?w/tileSize:1,tileSize>0?h/tileSize:1);
-        if(vertices.length>0)LegacyUiRenderer.drawTexture(vertices,nativeTexture(id),clip);
+        if(vertices.length>0){int texture=nativeTexture(id);if(texture!=0)LegacyUiRenderer.drawTexture(vertices,texture,clip);}
     }
-    private static int nativeTexture(String id){@@NATIVE_TEXTURE_LOAD@@return @@NATIVE_TEXTURE_ID@@;}
+    private static int nativeTexture(String id){
+        int active=GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        int previousTexture0=active==GL13.GL_TEXTURE0?GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D):0;
+        if(active!=GL13.GL_TEXTURE0){
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            previousTexture0=GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            GL13.glActiveTexture(active);
+        }
+        try{
+            @@NATIVE_TEXTURE_LOAD@@return @@NATIVE_TEXTURE_ID@@;
+        }finally{
+            int nowActive=GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+            if(nowActive!=GL13.GL_TEXTURE0)GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            int nowTexture0=GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            if(nowTexture0!=previousTexture0||nowActive!=active){
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D,previousTexture0);
+                if(active!=GL13.GL_TEXTURE0)GL13.glActiveTexture(active);
+                syncNativeTextures();
+            }else if(active!=GL13.GL_TEXTURE0){
+                GL13.glActiveTexture(active);
+            }
+        }
+    }
+    private static void drawTextureNearestClamped(float[] vertices,int texture,float[] clip){
+        if(vertices.length==0||texture==0)return;
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        int previousTexture0=GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D,texture);
+        int previousWrapS=GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_WRAP_S);
+        int previousWrapT=GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_WRAP_T);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_WRAP_S,GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_WRAP_T,GL12.GL_CLAMP_TO_EDGE);
+        try{
+            LegacyUiRenderer.drawTextureNearest(vertices,texture,clip);
+        }finally{
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D,texture);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_WRAP_S,previousWrapS);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D,GL11.GL_TEXTURE_WRAP_T,previousWrapT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D,previousTexture0);
+        }
+    }
     @Override public void gameSprite(String id,float x,float y,float w,float h,float u,float v,float rw,float rh,float sw,float sh,int argb){
         if(id==null||w<=0||h<=0||rw<=0||rh<=0||sw<=0||sh<=0||(argb>>>24)==0||!clipVisible())return;
         String resource;
@@ -73,39 +117,39 @@ public final class NativeCanvas extends GeometryCanvas {
         else if("minecraft:hud/effect_background".equals(id)){resource="@@EFFECT_BG_RESOURCE@@";u+=@@EFFECT_BG_U@@;v+=@@EFFECT_BG_V@@;sw=@@EFFECT_BG_ATLAS_WIDTH@@;sh=@@EFFECT_BG_ATLAS_HEIGHT@@;}
         else{int colon=id.indexOf(':');resource=(colon<0?"minecraft":id.substring(0,colon))+":textures/gui/sprites/"+(colon<0?id:id.substring(colon+1))+".png";}
         flush();int texture=nativeTexture(resource);
-        if("minecraft:hud/effect_background".equals(id))LegacyUiRenderer.drawTextureNearest(TexturedMesh.roundedRect(x,y,w,h,0,argb,u/sw,v/sh,(u+rw)/sw,(v+rh)/sh),texture,clip());
-        else LegacyUiRenderer.drawTexture(TexturedMesh.roundedRect(x,y,w,h,0,argb,u/sw,v/sh,(u+rw)/sw,(v+rh)/sh),texture,clip());
+        if(texture==0)return;
+        drawTextureNearestClamped(TexturedMesh.roundedRect(x,y,w,h,0,argb,u/sw,v/sh,(u+rw)/sw,(v+rh)/sh),texture,clip());
     }
     @Override public boolean entityHead(dev.nightclient.api.TargetView target,float x,float y,float size,float alpha){
         if(target==null||!target.player||target.headTexture.isEmpty()||size<=0||alpha<=0||!clipVisible())return false;
+        flush();
         final int texture;
         try{texture=nativeTexture(target.headTexture);}catch(Throwable ignored){return false;}
         if(texture==0)return false;
-        flush();
         int tint=Math.round(Math.max(0,Math.min(1,alpha))*255)<<24|0xffffff;
-        LegacyUiRenderer.drawTextureNearest(TexturedMesh.skinHead(x,y,size,0,tint),texture,clip());
+        drawTextureNearestClamped(TexturedMesh.skinHead(x,y,size,0,tint),texture,clip());
         return true;
     }
     @Override public boolean skinHead(String skinTextureId,float x,float y,float size,float radius,float alpha,int tintRgb){
         if(skinTextureId==null||skinTextureId.isEmpty()||size<=0||alpha<=0||!clipVisible())return false;
+        flush();
         final int texture;
         try{texture=nativeTexture(skinTextureId);}catch(Throwable ignored){return false;}
         if(texture==0)return false;
-        flush();
         int tint=(Math.round(Math.max(0,Math.min(1,alpha))*255)<<24)|(tintRgb&0xffffff);
-        LegacyUiRenderer.drawTextureNearest(TexturedMesh.skinHead(x,y,size,radius,tint),texture,clip());
+        drawTextureNearestClamped(TexturedMesh.skinHead(x,y,size,radius,tint),texture,clip());
         return true;
     }
     @Override public boolean textureRegion(String textureId,float x,float y,float w,float h,float radius,float u0,float v0,float u1,float v1,float alpha,int tintRgb){
         if(textureId==null||textureId.isEmpty()||w<=0||h<=0||u1<=u0||v1<=v0||alpha<=0||!clipVisible())return false;
+        flush();
         final int texture;
         try{texture=nativeTexture(textureId);}catch(Throwable ignored){return false;}
         if(texture==0)return false;
-        flush();
         int tint=(Math.round(Math.max(0,Math.min(1,alpha))*255)<<24)|(tintRgb&0xffffff);
         float[] vertices=TexturedMesh.roundedRect(x,y,w,h,radius,tint,u0,v0,u1,v1);
         if(vertices.length==0)return false;
-        LegacyUiRenderer.drawTextureNearest(vertices,texture,clip());
+        drawTextureNearestClamped(vertices,texture,clip());
         return true;
     }
     @Override public void mapQuad(String cacheKey,long revision,int[] pixels,int texWidth,int texHeight,float x,float y,float w,float h,float radius,float uCenter,float vCenter,float uHalfSpan,float vHalfSpan,float angleRad,boolean nearest,int argb){
@@ -124,9 +168,26 @@ public final class NativeCanvas extends GeometryCanvas {
         if(pixels==null||texWidth<=0||texHeight<=0||w<=0||h<=0||(argb>>>24)==0||!clipVisible())return;
         MapTextureBackend.IconSlot slot=MapTextureBackend.getOrPackIcon(cacheKey,revision,pixels,texWidth,texHeight);
         if(slot==null||slot.texId==0)return;
-        flush();
-        float[] vertices=TexturedMesh.roundedRect(x,y,w,h,0,argb,slot.u0,slot.v0,slot.u1,slot.v1);
-        if(vertices.length>0)LegacyUiRenderer.drawTexture(vertices,slot.texId,clip());
+        flushNonIcons();
+        if(iconUsed>0&&(iconTexId!=slot.texId||iconUsed+48>65520))flushIcons();
+        iconTexId=slot.texId;
+        if(iconUsed+48>iconVertices.length)iconVertices=java.util.Arrays.copyOf(iconVertices,Math.min(65520,iconVertices.length*2));
+        float r=((argb>>>16)&255)/255f,g=((argb>>>8)&255)/255f,b=(argb&255)/255f,a=(argb>>>24)/255f;
+        float x1=x+w,y1=y+h,u0=slot.u0,v0=slot.v0,u1=slot.u1,v1=slot.v1;
+        float[] out=iconVertices;int at=iconUsed;
+        out[at++]=x;out[at++]=y;out[at++]=u0;out[at++]=v0;out[at++]=r;out[at++]=g;out[at++]=b;out[at++]=a;
+        out[at++]=x1;out[at++]=y;out[at++]=u1;out[at++]=v0;out[at++]=r;out[at++]=g;out[at++]=b;out[at++]=a;
+        out[at++]=x1;out[at++]=y1;out[at++]=u1;out[at++]=v1;out[at++]=r;out[at++]=g;out[at++]=b;out[at++]=a;
+        out[at++]=x;out[at++]=y;out[at++]=u0;out[at++]=v0;out[at++]=r;out[at++]=g;out[at++]=b;out[at++]=a;
+        out[at++]=x1;out[at++]=y1;out[at++]=u1;out[at++]=v1;out[at++]=r;out[at++]=g;out[at++]=b;out[at++]=a;
+        out[at++]=x;out[at++]=y1;out[at++]=u0;out[at++]=v1;out[at++]=r;out[at++]=g;out[at++]=b;out[at++]=a;
+        iconUsed=at;
+    }
+    @Override protected void flushIcons(){
+        if(iconUsed==0||iconTexId==0){iconUsed=0;iconTexId=0;return;}
+        int tex=iconTexId,len=iconUsed;
+        iconUsed=0;iconTexId=0;
+        LegacyUiRenderer.drawTexture(iconVertices,len,tex,clip());
     }
     @Override public void playerPreview(dev.nightclient.api.PlayerSkin skin,float x,float y,float w,float h,float yaw,float pitch,float zoom,float time,float wind,float yawVelocity,float alpha){
         if(skin==null||w<=0||h<=0||alpha<=0||!clipVisible())return;

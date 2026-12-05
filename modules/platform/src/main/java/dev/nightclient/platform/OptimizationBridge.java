@@ -12,9 +12,10 @@ public final class OptimizationBridge {
   private OptimizationBridge() {}
 
   public static volatile boolean snapshotActive;
-  public static long mask0;
-  public static long mask1;
-  public static long mask2;
+  private static volatile boolean snapshotResolved;
+  public static volatile long mask0;
+  public static volatile long mask1;
+  public static volatile long mask2;
   public static long frameIndex;
 
   public static boolean opt005UndergroundCull;
@@ -26,14 +27,16 @@ public final class OptimizationBridge {
   public static boolean opt056ParticleCollision;
   public static boolean opt062ScoreboardCache;
   public static boolean opt116FastModelCube;
-  public static boolean opt117FastBulkQuad;
+  public static volatile boolean opt117FastBulkQuad;
   public static boolean opt119RetainedHud;
   public static boolean opt132HorizonOcclusion;
   public static boolean opt144TextDisplayCache;
   public static boolean opt147StaticVramBatch;
+  public static boolean opt147StaticBeVramBatch;
+  public static boolean opt147StaticEntityVramBatch;
   public static boolean opt165NativeGpuInstancing;
   public static boolean opt166NativePboUploads;
-  public static boolean opt169ModernBakedQuad;
+  public static volatile boolean opt169ModernBakedQuad;
   public static volatile boolean opt167NativePacketCodec;
   public static boolean anyEntityEarlyOpt;
   public static boolean anyBeEarlyOpt;
@@ -148,10 +151,11 @@ public final class OptimizationBridge {
     if (!opt.staticBlockEntityBatching) {
       mask = mask.without(OptimizationFlags.OPT_040_STATIC_BE_CHUNK_BAKE);
       mask = mask.without(OptimizationFlags.OPT_051_DECORATED_POT_BELL_BAKE);
-      mask = mask.without(OptimizationFlags.OPT_147_CROSS_ERA_STATIC_VRAM_BATCH);
     }
     if (!opt.staticEntityBatching) {
       mask = mask.without(OptimizationFlags.OPT_028_ENTITY_TRANSFORM_BATCH);
+    }
+    if (!opt.staticBlockEntityBatching && !opt.staticEntityBatching) {
       mask = mask.without(OptimizationFlags.OPT_147_CROSS_ERA_STATIC_VRAM_BATCH);
     }
     if (!opt.hologramTextCache) mask = mask.without(OptimizationFlags.OPT_144_TEXT_DISPLAY_HOLOGRAM_CACHE);
@@ -194,7 +198,7 @@ public final class OptimizationBridge {
   public static void setSystemModeOverride(String mode) {
     systemModeOverride = mode == null ? "" : mode.trim();
     cacheValid = false;
-    snapshotActive = false;
+    clearSnapshot();
     OCCLUSION.resetWorld();
     liveParticleCount = 0;
   }
@@ -202,7 +206,7 @@ public final class OptimizationBridge {
   public static void setIgnoreModCompat(boolean ignore) {
     ignoreModCompat = ignore;
     cacheValid = false;
-    snapshotActive = false;
+    clearSnapshot();
   }
 
   public static String activeModeLabel() {
@@ -227,6 +231,7 @@ public final class OptimizationBridge {
 
     try {
       if (FeaturePolicy.isBlocked("optimization")) {
+        snapshotResolved = true;
         clearSnapshot();
         return;
       }
@@ -234,6 +239,7 @@ public final class OptimizationBridge {
       String sys = systemModeOverride;
       boolean hasSys = sys != null && !sys.isEmpty();
       if (opt == null && !hasSys && !LAUNCHER_TURBO_MODE) {
+        snapshotResolved = true;
         clearSnapshot();
         return;
       }
@@ -282,51 +288,57 @@ public final class OptimizationBridge {
         cacheValid = true;
       }
 
-      mask0 = resolved.w0;
-      mask1 = resolved.w1;
-      mask2 = resolved.w2;
-      boolean any = (mask0 | mask1 | mask2) != 0L;
-      opt005UndergroundCull = any && resolved.has(OptimizationFlags.OPT_005_GPU_HIZ_OCCLUSION);
-      opt011LeafCull = any && resolved.has(OptimizationFlags.OPT_011_SMART_LEAVES_FACE_CULL);
-      opt024Occlusion = any && resolved.has(OptimizationFlags.OPT_024_ASYNC_3D_DDA_OCCLUSION);
-      opt028StaticEntityBake = any && resolved.has(OptimizationFlags.OPT_028_ENTITY_TRANSFORM_BATCH);
-      opt042SignText = any && resolved.has(OptimizationFlags.OPT_042_SIGN_TEXT_CULL_CACHE);
-      opt047EmptyBeSkip = any && resolved.has(OptimizationFlags.OPT_047_DIRECT_BE_RENDERER_FILTER);
-      opt056ParticleCollision = any && resolved.has(OptimizationFlags.OPT_056_FAST_PARTICLE_COLLISION);
-      opt062ScoreboardCache = any && resolved.has(OptimizationFlags.OPT_062_RETAINED_VANILLA_HUD_TAB);
-      opt116FastModelCube = any && resolved.has(OptimizationFlags.OPT_116_FAST_MODEL_CUBE_EMIT);
-      opt117FastBulkQuad = any && resolved.has(OptimizationFlags.OPT_117_FAST_BAKED_QUAD_EMIT);
-      opt169ModernBakedQuad = any && resolved.has(OptimizationFlags.OPT_169_MODERN_BAKED_QUAD_WRITE);
-      opt119RetainedHud = any && resolved.has(OptimizationFlags.OPT_119_RETAINED_HUD_FBO_CACHE);
-      opt132HorizonOcclusion = any && resolved.has(OptimizationFlags.OPT_132_ALL_ALTITUDE_HORIZON_OCCLUSION);
+      long w0 = resolved.w0;
+      long w1 = resolved.w1;
+      long w2 = resolved.w2;
+      boolean any = (w0 | w1 | w2) != 0L;
+      if (!any) {
+        snapshotResolved = true;
+        clearSnapshot();
+        return;
+      }
+      mask0 = w0;
+      mask1 = w1;
+      mask2 = w2;
+      opt005UndergroundCull = resolved.has(OptimizationFlags.OPT_005_GPU_HIZ_OCCLUSION);
+      opt011LeafCull = resolved.has(OptimizationFlags.OPT_011_SMART_LEAVES_FACE_CULL);
+      opt024Occlusion = resolved.has(OptimizationFlags.OPT_024_ASYNC_3D_DDA_OCCLUSION);
+      opt028StaticEntityBake = resolved.has(OptimizationFlags.OPT_028_ENTITY_TRANSFORM_BATCH);
+      opt042SignText = resolved.has(OptimizationFlags.OPT_042_SIGN_TEXT_CULL_CACHE);
+      opt047EmptyBeSkip = resolved.has(OptimizationFlags.OPT_047_DIRECT_BE_RENDERER_FILTER);
+      opt056ParticleCollision = resolved.has(OptimizationFlags.OPT_056_FAST_PARTICLE_COLLISION);
+      opt062ScoreboardCache = resolved.has(OptimizationFlags.OPT_062_RETAINED_VANILLA_HUD_TAB);
+      opt116FastModelCube = resolved.has(OptimizationFlags.OPT_116_FAST_MODEL_CUBE_EMIT);
+      opt117FastBulkQuad = resolved.has(OptimizationFlags.OPT_117_FAST_BAKED_QUAD_EMIT);
+      opt169ModernBakedQuad = resolved.has(OptimizationFlags.OPT_169_MODERN_BAKED_QUAD_WRITE);
+      opt119RetainedHud = resolved.has(OptimizationFlags.OPT_119_RETAINED_HUD_FBO_CACHE);
+      opt132HorizonOcclusion = resolved.has(OptimizationFlags.OPT_132_ALL_ALTITUDE_HORIZON_OCCLUSION);
       int terrainMeshBits = opt011LeafCull ? 1 : 0;
       if (lastTerrainMeshBits >= 0 && terrainMeshBits != lastTerrainMeshBits) {
         chunkRebuildRequested = true;
       }
       lastTerrainMeshBits = terrainMeshBits;
-      opt144TextDisplayCache = any && resolved.has(OptimizationFlags.OPT_144_TEXT_DISPLAY_HOLOGRAM_CACHE);
-      opt147StaticVramBatch = any && resolved.has(OptimizationFlags.OPT_147_CROSS_ERA_STATIC_VRAM_BATCH);
+      opt144TextDisplayCache = resolved.has(OptimizationFlags.OPT_144_TEXT_DISPLAY_HOLOGRAM_CACHE);
+      boolean opt147Base = resolved.has(OptimizationFlags.OPT_147_CROSS_ERA_STATIC_VRAM_BATCH);
+      opt147StaticBeVramBatch = opt147Base && (hasSys || opt == null || opt.staticBlockEntityBatching);
+      opt147StaticEntityVramBatch = opt147Base && (hasSys || opt == null || opt.staticEntityBatching);
+      opt147StaticVramBatch = opt147StaticBeVramBatch && opt147StaticEntityVramBatch;
       boolean nativeReady = dev.nightclient.platform.opt.NightNative.isLoaded();
-      opt165NativeGpuInstancing = any && nativeReady && resolved.has(OptimizationFlags.OPT_165_NATIVE_GPU_INSTANCING);
-      opt166NativePboUploads = any && nativeReady && resolved.has(OptimizationFlags.OPT_166_NATIVE_PBO_UPLOADS);
-      opt167NativePacketCodec = any && nativeReady && resolved.has(OptimizationFlags.OPT_167_NATIVE_PACKET_CODEC);
-      anyItemClusterOpt = any && resolved.has(OptimizationFlags.OPT_027_ITEM_XP_CLUSTERING);
-      anyEntityEarlyOpt = any && (opt028StaticEntityBake || opt147StaticVramBatch || opt024Occlusion || anyItemClusterOpt
-          || resolved.has(OptimizationFlags.OPT_023_EARLY_ENTITY_CULL));
-      anyBeEarlyOpt = any && (opt024Occlusion || opt047EmptyBeSkip || opt147StaticVramBatch
+      opt165NativeGpuInstancing = nativeReady && resolved.has(OptimizationFlags.OPT_165_NATIVE_GPU_INSTANCING);
+      opt166NativePboUploads = nativeReady && resolved.has(OptimizationFlags.OPT_166_NATIVE_PBO_UPLOADS);
+      opt167NativePacketCodec = nativeReady && resolved.has(OptimizationFlags.OPT_167_NATIVE_PACKET_CODEC);
+      anyItemClusterOpt = resolved.has(OptimizationFlags.OPT_027_ITEM_XP_CLUSTERING);
+      anyEntityEarlyOpt = opt028StaticEntityBake || opt147StaticEntityVramBatch || opt024Occlusion || anyItemClusterOpt
+          || resolved.has(OptimizationFlags.OPT_023_EARLY_ENTITY_CULL);
+      anyBeEarlyOpt = opt024Occlusion || opt047EmptyBeSkip || opt147StaticBeVramBatch
           || resolved.has(OptimizationFlags.OPT_040_STATIC_BE_CHUNK_BAKE)
           || resolved.has(OptimizationFlags.OPT_041_EARLY_BE_CULL_OCCLUSION)
-          || resolved.has(OptimizationFlags.OPT_051_DECORATED_POT_BELL_BAKE));
+          || resolved.has(OptimizationFlags.OPT_051_DECORATED_POT_BELL_BAKE);
       if (opt024Occlusion) {
         OCCLUSION.beginFrame(frameIndex, cameraX, cameraY, cameraZ);
       }
       if (anyItemClusterOpt) {
         ITEM_CLUSTERS.beginFrame(frameIndex);
-      }
-      snapshotActive = any;
-      if (!any) {
-        clearThresholds();
-        return;
       }
 
       int entD = opt != null ? distance(opt.entityDistance, 16, 256) : 96;
@@ -352,17 +364,27 @@ public final class OptimizationBridge {
       signTextDistSq = (opt == null || opt.signTextCulling || hasSys) && sgD >= 0 ? (double) sgD * sgD : -1.0;
 
       itemClusterLimit = opt != null ? Math.max(1, Math.min(16, opt.itemClusterLimit)) : 3;
+      snapshotResolved = true;
+      snapshotActive = true;
     } catch (Throwable ignored) {
+      snapshotResolved = true;
       clearSnapshot();
     }
   }
 
   public static void resetSnapshot() {
     clearSnapshot();
+    snapshotResolved = false;
+    cacheValid = false;
+    lastTerrainMeshBits = -1;
+    chunkRebuildRequested = false;
   }
 
   private static void clearSnapshot() {
     snapshotActive = false;
+    mask0 = 0L;
+    mask1 = 0L;
+    mask2 = 0L;
     opt005UndergroundCull = false;
     opt011LeafCull = false;
     opt024Occlusion = false;
@@ -378,15 +400,18 @@ public final class OptimizationBridge {
     opt132HorizonOcclusion = false;
     opt144TextDisplayCache = false;
     opt147StaticVramBatch = false;
+    opt147StaticBeVramBatch = false;
+    opt147StaticEntityVramBatch = false;
     opt165NativeGpuInstancing = false;
     opt166NativePboUploads = false;
     opt167NativePacketCodec = false;
     anyEntityEarlyOpt = false;
     anyBeEarlyOpt = false;
     anyItemClusterOpt = false;
-    mask0 = 0L;
-    mask1 = 0L;
-    mask2 = 0L;
+    if (lastTerrainMeshBits == 1) {
+      chunkRebuildRequested = true;
+    }
+    lastTerrainMeshBits = 0;
     clearThresholds();
   }
 
@@ -402,15 +427,23 @@ public final class OptimizationBridge {
 
   public static boolean isOptActive(int optId) {
     if (!snapshotActive || FeaturePolicy.isBlocked("optimization")) return false;
+    if (optId < 0) return false;
     if (optId < 64) return (mask0 & (1L << optId)) != 0L;
     if (optId < 128) return (mask1 & (1L << (optId - 64))) != 0L;
     if (optId < OptimizationFlags.MAX_SLOTS) return (mask2 & (1L << (optId - 128))) != 0L;
     return false;
   }
 
+  private static boolean canFallbackToSettings() {
+    if (snapshotResolved || FeaturePolicy.isBlocked("optimization")) return false;
+    String sys = systemModeOverride;
+    return sys == null || sys.isEmpty();
+  }
+
   public static boolean enabled() {
     if (FeaturePolicy.isBlocked("optimization")) return false;
     if (snapshotActive) return true;
+    if (snapshotResolved) return false;
     try {
       String sys = systemModeOverride;
       if (sys != null && !sys.isEmpty()) {
@@ -427,6 +460,7 @@ public final class OptimizationBridge {
     if (snapshotActive) {
       return entityDistSq > 0.0 && isOptActive(OptimizationFlags.OPT_023_EARLY_ENTITY_CULL);
     }
+    if (!canFallbackToSettings()) return false;
     try {
       Settings.Optimization optimization = optimization();
       return optimization != null && optimization.enabled && optimization.entityCulling;
@@ -439,6 +473,7 @@ public final class OptimizationBridge {
     if (snapshotActive) {
       return blockEntityDistSq > 0.0 && isOptActive(OptimizationFlags.OPT_041_EARLY_BE_CULL_OCCLUSION);
     }
+    if (!canFallbackToSettings()) return false;
     try {
       Settings.Optimization optimization = optimization();
       return optimization != null && optimization.enabled && optimization.blockEntityCulling;
@@ -451,6 +486,7 @@ public final class OptimizationBridge {
     if (snapshotActive) {
       return nametagDistSq > 0.0 && isOptActive(OptimizationFlags.OPT_032_NAMETAG_OCCLUSION_CACHE);
     }
+    if (!canFallbackToSettings()) return false;
     try {
       Settings.Optimization optimization = optimization();
       return optimization != null && optimization.enabled && optimization.nametagCulling;
@@ -465,6 +501,7 @@ public final class OptimizationBridge {
           && isOptActive(OptimizationFlags.OPT_053_O1_PARTICLE_PRIORITY_RING)
           && distanceSq > particleDistSq;
     }
+    if (!canFallbackToSettings()) return false;
     try {
       Settings.Optimization optimization = optimization();
       if (optimization == null || !optimization.enabled || !optimization.particleCulling)
@@ -486,6 +523,7 @@ public final class OptimizationBridge {
       double radius = halfDiagonalSq > 0 ? halfDiagonalSq : 0;
       return distanceSq - radius > entityDistSq;
     }
+    if (!canFallbackToSettings()) return false;
     try {
       Settings.Optimization optimization = optimization();
       if (optimization == null || !optimization.enabled || !optimization.entityCulling)
@@ -506,6 +544,7 @@ public final class OptimizationBridge {
           && isOptActive(OptimizationFlags.OPT_041_EARLY_BE_CULL_OCCLUSION)
           && distanceSq > blockEntityDistSq;
     }
+    if (!canFallbackToSettings()) return false;
     try {
       Settings.Optimization optimization = optimization();
       if (optimization == null || !optimization.enabled || !optimization.blockEntityCulling)
@@ -524,6 +563,7 @@ public final class OptimizationBridge {
           && particleLimit > 0
           && isOptActive(OptimizationFlags.OPT_053_O1_PARTICLE_PRIORITY_RING);
     }
+    if (!canFallbackToSettings()) return false;
     try {
       Settings.Optimization optimization = optimization();
       if (optimization == null || !optimization.enabled || !optimization.particleCulling)
@@ -542,6 +582,7 @@ public final class OptimizationBridge {
         return false;
       return distanceSq > particleDistSq || liveCount >= particleLimit;
     }
+    if (!canFallbackToSettings()) return false;
     try {
       if (!particleCullingActive()) return false;
       Settings.Optimization optimization = optimization();
@@ -569,6 +610,7 @@ public final class OptimizationBridge {
       }
       return false;
     }
+    if (!canFallbackToSettings()) return false;
     try {
       Settings.Optimization optimization = optimization();
       if (optimization == null || !optimization.enabled || !optimization.nametagCulling)

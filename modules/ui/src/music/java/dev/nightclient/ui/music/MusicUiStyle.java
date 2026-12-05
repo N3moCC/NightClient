@@ -73,6 +73,34 @@ public final class MusicUiStyle {
     return isLight(theme) ? 0xF0F6F6F3 : 0xEB131317;
   }
 
+  public static int menuBaseColor(Theme theme) {
+    if (theme == null) return 0xFF101012;
+    if (isCustom(theme)) return (theme.background & 0x00FFFFFF) | 0xFF000000;
+    return isLight(theme) ? 0xFFEFEFED : 0xFF101012;
+  }
+
+  public static float surfaceOpacity(Theme theme, float opacityScale) {
+    float baseOpacity = theme != null
+        ? clamp(theme.tintOpacity >= 0f ? theme.tintOpacity : theme.backgroundOpacity, 0f, 1f)
+        : 0.94f;
+    return clamp(baseOpacity * opacityScale, 0f, 1f);
+  }
+
+  public static int surfaceFill(Theme theme, int baseArgb) {
+    return surfaceFill(theme, baseArgb, 1.0f);
+  }
+
+  public static int surfaceFill(Theme theme, int baseArgb, float opacityScale) {
+    float effOpacity = surfaceOpacity(theme, opacityScale);
+    float surfaceAlpha = ((baseArgb >>> 24) / 255f)
+        * clamp(theme != null ? theme.surfaceOpacity : 1f, 0f, 1f);
+    float alpha = surfaceAlpha * effOpacity;
+    boolean composed = theme != null && theme.glassMix >= 0f;
+    float tint = composed ? GlassBlend.alpha(alpha, theme.glassMix) : alpha;
+    int tintAlpha = Math.round(clamp(tint, 0f, 1f) * 255f);
+    return (tintAlpha << 24) | (baseArgb & 0x00FFFFFF);
+  }
+
   public static int textPrimary(Theme theme) {
     if (theme == null) return 0xFFF2F2EF;
     if (isCustom(theme)) return (theme.text & 0x00FFFFFF) | 0xFF000000;
@@ -139,13 +167,40 @@ public final class MusicUiStyle {
       int borderOverride,
       int ambientColor,
       boolean ambientTint) {
+    paintGlassSurface(
+        canvas,
+        theme,
+        x,
+        y,
+        w,
+        h,
+        requestedRadius,
+        hudBaseColor(theme),
+        opacityScale,
+        borderWidth,
+        borderOverride,
+        ambientColor,
+        ambientTint);
+  }
+
+  public static void paintGlassSurface(
+      Canvas canvas,
+      Theme theme,
+      float x,
+      float y,
+      float w,
+      float h,
+      float requestedRadius,
+      int baseFill,
+      float opacityScale,
+      float borderWidth,
+      int borderOverride,
+      int ambientColor,
+      boolean ambientTint) {
     if (canvas == null || w <= 0f || h <= 0f) return;
     float radius = SurfacePainter.radius(theme, w, h, requestedRadius);
-    float baseOpacity = theme != null
-        ? clamp(theme.tintOpacity >= 0f ? theme.tintOpacity : theme.backgroundOpacity, 0f, 1f)
-        : 0.92f;
-    float effOpacity = clamp(baseOpacity * opacityScale, 0f, 1f);
-    int fill = hudBaseColor(theme);
+    float effOpacity = surfaceOpacity(theme, opacityScale);
+    int fill = baseFill != 0 ? baseFill : hudBaseColor(theme);
     float surfaceAlpha = ((fill >>> 24) / 255f)
         * clamp(theme != null ? theme.surfaceOpacity : 1f, 0f, 1f);
     float alpha = surfaceAlpha * effOpacity;
@@ -154,13 +209,12 @@ public final class MusicUiStyle {
     float sample = composed ? GlassBlend.sampleOpacity(surfaceAlpha, theme.glassMix) : surfaceAlpha;
     float tint = composed
         ? (sampled ? GlassBlend.tintOpacity(alpha, theme.glassMix) : GlassBlend.alpha(alpha, theme.glassMix))
-        : (sampled ? alpha * 0.72f : alpha);
+        : alpha;
     int tintAlpha = Math.round(clamp(tint, 0f, 1f) * 255f);
 
-    if (sampled && effOpacity > 0.01f && sample > 0.01f && tintAlpha < 255) {
-      float blurMix = clamp(theme.blurMix, 0f, 1f);
-      float blurAlpha = clamp(sample * blurMix * effOpacity, 0f, 1f);
-      if (blurAlpha > 0.01f) {
+    if (sampled && effOpacity > 0f && sample > 0f && tintAlpha < 255) {
+      float blurAlpha = clamp(sample * clamp(theme.blurMix, 0f, 1f), 0f, 1f);
+      if (blurAlpha > 0f) {
         canvas.backdrop(x, y, w, h, radius, theme.blurRadius, theme.blurQuality, blurAlpha);
       }
     }
@@ -172,7 +226,18 @@ public final class MusicUiStyle {
       canvas.gradientRoundedRect(x, y, w, h, radius, Colors.alpha(ambientColor, tintA), 0x00000000);
     }
     float bw = borderWidth > 0f ? borderWidth : (theme != null ? theme.borderWidth : 0.65f);
-    if (bw > 0f && effOpacity > 0.01f) {
+    if (composed && bw > 0f && effOpacity > 0f) {
+      float inset = Math.min(0.5f, Math.min(w, h) * 0.5f);
+      canvas.strokeRoundedRect(
+          x + inset,
+          y + inset,
+          Math.max(0f, w - inset * 2f),
+          Math.max(0f, h - inset * 2f),
+          Math.max(0f, radius - inset),
+          1f,
+          Colors.alpha(fill, effOpacity * clamp(theme.surfaceOpacity, 0f, 1f)));
+    }
+    if (bw > 0f && effOpacity > 0f) {
       float inset = Math.min(bw * 0.5f, Math.min(w, h) * 0.5f);
       int bCol = borderOverride != 0
           ? borderOverride
@@ -375,16 +440,17 @@ public final class MusicUiStyle {
     float dots = canvas.textWidthFamily(family, "...", fontSize, false, 0f);
     if (maxWidth <= dots) return "";
     int lo = 0;
-    int hi = text.length();
+    int hi = text.codePointCount(0, text.length());
     while (lo < hi) {
       int mid = (lo + hi + 1) >>> 1;
-      if (canvas.textWidthFamily(family, text.substring(0, mid), fontSize, false, 0f) + dots <= maxWidth) {
+      int end = text.offsetByCodePoints(0, mid);
+      if (canvas.textWidthFamily(family, text.substring(0, end), fontSize, false, 0f) + dots <= maxWidth) {
         lo = mid;
       } else {
         hi = mid - 1;
       }
     }
-    return text.substring(0, lo) + "...";
+    return text.substring(0, text.offsetByCodePoints(0, lo)) + "...";
   }
 
   public static boolean contains(float[] rect, float px, float py) {

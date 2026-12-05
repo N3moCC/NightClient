@@ -71,13 +71,19 @@ final class HudDataCache {
   private String coordsX, coordsY, coordsZ;
   private Map<String, Object> coordsCached;
 
-  private boolean scoreboardKnown, scoreboardEditing;
+  private boolean scoreboardKnown, scoreboardEditing, scoreboardCleanAds;
   private Object scoreboardTitle;
   private Object scoreboardActive;
   private List<?> scoreboardRawLinesCopy;
   private Map<String, Object> scoreboardCached;
   private String editingScoreboardLang;
   private Map<String, Object> editingScoreboardCached;
+  private static final java.util.regex.Pattern SCOREBOARD_AD_PATTERN =
+      java.util.regex.Pattern.compile(
+          "(?i)(?:https?://|www\\.|discord\\.gg/|discord\\.com/|t\\.me/|vk\\.com/|"
+          + "(?:^|[\\s|•»:/(\\[])(?:[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?\\.)+"
+          + "(?:com|net|org|ru|su|gg|me|fun|pro|xyz|club|top|store|shop|pw|io|tv|site|online|info|space|cc|ua|by|kz)"
+          + "(?:$|[\\s/|•«)\\]:]))");
 
   private static final Map<String, Object> EDITING_KEYSTROKES = buildEditingKeystrokes();
   private static final Map<String, Object> EDITING_COORDS = buildEditingCoords();
@@ -96,6 +102,7 @@ final class HudDataCache {
     data.put("rmbCps", 11);
     data.put("lmbText", "8 CPS");
     data.put("rmbText", "11 CPS");
+    data.put("cpsText", "8 | 11 CPS");
     return Collections.unmodifiableMap(data);
   }
 
@@ -264,12 +271,54 @@ final class HudDataCache {
     if (keystrokesKnown && !keystrokesEditing && raw.equals(keystrokesSourceCopy)) {
       return keystrokesCached;
     }
-    Map<String, Object> copy = new LinkedHashMap<String, Object>(raw);
-    keystrokesSourceCopy = copy;
-    keystrokesCached = Collections.unmodifiableMap(copy);
+    Map<String, Object> sourceCopy = new LinkedHashMap<String, Object>(raw);
+    Map<String, Object> data = new LinkedHashMap<String, Object>(raw);
+    int lmbCps = cpsValue(raw.get("lmbCps"), raw.get("cps_lmb"));
+    int rmbCps = cpsValue(raw.get("rmbCps"), raw.get("cps_rmb"));
+    data.put("lmbCps", Integer.valueOf(lmbCps));
+    data.put("rmbCps", Integer.valueOf(rmbCps));
+    Object lmbText = data.get("lmbText");
+    if (lmbText == null || String.valueOf(lmbText).isEmpty()) {
+      data.put("lmbText", lmbCps + " CPS");
+    }
+    Object rmbText = data.get("rmbText");
+    if (rmbText == null || String.valueOf(rmbText).isEmpty()) {
+      data.put("rmbText", rmbCps + " CPS");
+    }
+    Object cpsText = data.get("cpsText");
+    if (cpsText == null || String.valueOf(cpsText).isEmpty()) {
+      data.put("cpsText", lmbCps + " | " + rmbCps + " CPS");
+    }
+    keystrokesSourceCopy = sourceCopy;
+    keystrokesCached = Collections.unmodifiableMap(data);
     keystrokesEditing = false;
     keystrokesKnown = true;
     return keystrokesCached;
+  }
+
+  private static int cpsValue(Object primary, Object fallback) {
+    int value = parseCps(primary);
+    if (value >= 0) return value;
+    value = parseCps(fallback);
+    return value >= 0 ? value : 0;
+  }
+
+  private static int parseCps(Object value) {
+    if (value == null) return -1;
+    if (value instanceof Integer || value instanceof Long || value instanceof Short
+        || value instanceof Byte) {
+      return Math.max(0, ((Number) value).intValue());
+    }
+    if (value instanceof Number) {
+      double number = ((Number) value).doubleValue();
+      return Double.isFinite(number) ? Math.max(0, (int) number) : -1;
+    }
+    try {
+      double parsed = Double.parseDouble(String.valueOf(value).trim());
+      return Double.isFinite(parsed) ? Math.max(0, (int) parsed) : -1;
+    } catch (NumberFormatException ignored) {
+      return -1;
+    }
   }
 
   Map<String, Object> coordinates(Settings settings, Map<String, Object> raw, boolean editing) {
@@ -338,7 +387,8 @@ final class HudDataCache {
     Object rawActive = raw.get("active");
     Object rawLinesObj = raw.get("lines");
     List<?> rawLinesList = rawLinesObj instanceof List ? (List<?>) rawLinesObj : null;
-    if (scoreboardKnown && !scoreboardEditing
+    boolean cleanAds = settings != null && settings.scoreboard != null && settings.scoreboard.cleanAds;
+    if (scoreboardKnown && !scoreboardEditing && scoreboardCleanAds == cleanAds
         && java.util.Objects.equals(scoreboardTitle, rawTitle)
         && java.util.Objects.equals(scoreboardActive, rawActive)
         && java.util.Objects.equals(scoreboardRawLinesCopy, rawLinesList)) {
@@ -355,6 +405,10 @@ final class HudDataCache {
         @SuppressWarnings("unchecked")
         Map<String, Object> srcRow = (Map<String, Object>) entry;
         linesSnapshot.add(new LinkedHashMap<String, Object>(srcRow));
+        Object textObj = srcRow.get("text");
+        if (cleanAds && isScoreboardAdLine(textObj == null ? "" : String.valueOf(textObj))) {
+          continue;
+        }
         Map<String, Object> row = new LinkedHashMap<String, Object>(srcRow);
         if (row.get("id") == null || String.valueOf(row.get("id")).isEmpty()) {
           Object text = row.get("text");
@@ -369,10 +423,26 @@ final class HudDataCache {
     scoreboardTitle = rawTitle;
     scoreboardActive = rawActive;
     scoreboardRawLinesCopy = linesSnapshot;
+    scoreboardCleanAds = cleanAds;
     scoreboardEditing = false;
     scoreboardCached = Collections.unmodifiableMap(data);
     scoreboardKnown = true;
     return scoreboardCached;
+  }
+
+  static boolean isScoreboardAdLine(String rawText) {
+    if (rawText == null || rawText.isEmpty()) return false;
+    StringBuilder plain = new StringBuilder(rawText.length());
+    for (int i = 0; i < rawText.length(); i++) {
+      char c = rawText.charAt(i);
+      if (c == '§' && i + 1 < rawText.length()) {
+        i++;
+        continue;
+      }
+      plain.append(c);
+    }
+    String clean = plain.toString().trim();
+    return !clean.isEmpty() && SCOREBOARD_AD_PATTERN.matcher(clean).find();
   }
 
   private static boolean same(String a, String b) {

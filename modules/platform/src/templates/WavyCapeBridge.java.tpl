@@ -17,6 +17,8 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
 public final class WavyCapeBridge {
     private static final WavyCapeManager MANAGER = new WavyCapeManager();
     private static final WavyCapePose POSE = new WavyCapePose();
+    private static final org.joml.Vector3f EMIT_POS = new org.joml.Vector3f();
+    private static final org.joml.Vector3f EMIT_NORM = new org.joml.Vector3f();
     private static final boolean IRIS_LOADED = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("iris");
     private static ConfigSnapshot configSnapshot;
 

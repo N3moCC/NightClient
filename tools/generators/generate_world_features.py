@@ -22,11 +22,11 @@ def world_feature_mixins(version):
     return result
 
 def generate_world_features(version,output):
-    profiles=json.loads((ROOT/'modules/platform/compatibility/world-features.json').read_text())
+    profiles=json.loads((ROOT/'modules/platform/compatibility/world-features.json').read_text(encoding='utf-8'))
     if version not in profiles:raise ValueError('Unverified world-feature release: '+version)
     p=profiles[version];v=tuple(map(int,version.split('.')))
-    fire=json.loads((ROOT/'modules/platform/compatibility/low-fire.json').read_text())[version]
-    modern_math=True;modern_state=v>=(1,21,2);gpu=v>=(1,21,5);gizmos=v>=(1,21,11);native=v>=(26,1)
+    fire=json.loads((ROOT/'modules/platform/compatibility/low-fire.json').read_text(encoding='utf-8'))[version]
+    gpu=v>=(1,21,5);gizmos=v>=(1,21,11);native=v>=(26,1)
     registry='net.minecraft.core.registries.BuiltInRegistries'
     click=p['clickType']
     values={
@@ -40,7 +40,7 @@ def generate_world_features(version,output):
         'EFFECT_DURATION':'instance.isInfiniteDuration()?-1:instance.getDuration()/20f' if p['infiniteEffect'] else 'instance.getDuration()/20f',
         'CLICK_TYPE':click,'CLICK_TYPE_IMPORT':'net.minecraft.world.inventory.'+click,
         'SHIFT_DOWN':'mc.hasShiftDown()' if v>=(1,21,9) else 'net.minecraft.client.gui.screens.Screen.hasShiftDown()',
-        'SAME_ITEM':'ItemStack.isSameItemSameComponents(a,b)' if v>=(1,20,5) else 'ItemStack.isSameItemSameTags(a,b)',
+        'SAME_ITEM':'ItemStack.isSameItemSameComponents(a,b)',
         'COMMAND_OWNER':p['commandOwner'].replace('/','.'),'COMMAND_SHORT':p['commandOwner'].rsplit('/',1)[-1],'COMMAND_HOOK':p['commandHook'],'MAIN_ARM_TARGET':'net.minecraft.world.entity.Avatar' if v>=(1,21,9) else 'net.minecraft.world.entity.player.Player','MAIN_HAND_GET':'mc.options.mainHand().get()','NO_HURT_CAM_DESC':'(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;)V' if native else '(Lcom/mojang/blaze3d/vertex/PoseStack;F)V','NO_HURT_CAM_ARGS':'net.minecraft.client.renderer.state.level.CameraRenderState state,com.mojang.blaze3d.vertex.PoseStack poseStack' if native else 'com.mojang.blaze3d.vertex.PoseStack poseStack,float partialTick',
         'DRAG_HOOK':p['dragHook'],'DRAG_ARGS':'net.minecraft.client.input.MouseButtonEvent event,double dx,double dy,' if v>=(1,21,9) else 'double mouseX,double mouseY,int button,double dx,double dy,',
         'DRAG_BUTTON':'dev.nightclient.platform.GameBridge.mouseButton(event.button())' if v>=(26,3) else 'event.button()' if v>=(1,21,9) else 'button',
@@ -49,13 +49,13 @@ def generate_world_features(version,output):
         'CLICK_BUTTON':'dev.nightclient.platform.GameBridge.mouseButton(event.button())' if v>=(26,3) else 'event.button()' if v>=(1,21,9) else 'button',
         'CLICK_X':'event.x()' if v>=(1,21,9) else 'mouseX',
         'CLICK_Y':'event.y()' if v>=(1,21,9) else 'mouseY',
-        'INPUT_SHIFT':'(dev.nightclient.platform.GameBridge.modifiers(event.modifiers())&dev.nightclient.api.Keys.MOD_SHIFT)!=0' if v>=(1,21,9) else 'net.minecraft.client.gui.screens.Screen.hasShiftDown()',
+        'INPUT_SHIFT':'net.minecraft.client.Minecraft.getInstance().hasShiftDown()' if v>=(1,21,9) else 'net.minecraft.client.gui.screens.Screen.hasShiftDown()',
         'INPUT_CONTROL':'(dev.nightclient.platform.GameBridge.modifiers(event.modifiers())&dev.nightclient.api.Keys.MOD_CONTROL)!=0' if v>=(1,21,9) else 'net.minecraft.client.gui.screens.Screen.hasControlDown()',
         'SCROLLER_WINDOW':'mc.getWindow().handle()' if v>=(1,21,9) else 'mc.getWindow().getWindow()',
         'SCROLLER_KEY_HOOK':'keyPress(JILnet/minecraft/client/input/KeyEvent;)V' if v>=(1,21,9) else 'keyPress(JIIII)V',
         'SCROLLER_KEY_ARGS':'long window,int action,net.minecraft.client.input.KeyEvent event,' if v>=(1,21,9) else 'long window,int key,int scanCode,int action,int modifiers,',
         'SCROLLER_KEY_MATCH':'mc.options.keyDrop.matches(event)' if v>=(1,21,9) else 'mc.options.keyDrop.matches(key,scanCode)',
-        'STACK_MATCH':'ItemStack.isSameItemSameComponents(a,b)' if v>=(1,20,5) else 'a.getItem()==b.getItem()&&java.util.Objects.equals(a.getTag(),b.getTag())',
+        'STACK_MATCH':'ItemStack.isSameItemSameComponents(a,b)',
         'SCROLLER_KEY_MODS':'event.modifiers()' if v>=(1,21,9) else 'modifiers',
         'SLOT_SCREEN_X':'screen.nightclient$leftPos()+slot.x+8',
         'SLOT_SCREEN_Y':'screen.nightclient$topPos()+slot.y+8',
@@ -67,30 +67,28 @@ def generate_world_features(version,output):
         'WATER_HOOK':p['waterHook'],'FLUID_HOOK':p['fluidHook'],
         'OVERLAY_HOOK':p['overlayHook'],'OVERLAY_CALLBACK_IMPORT':'CallbackInfoReturnable' if v>=(1,21,11) else 'CallbackInfo',
         'OVERLAY_CALLBACK':'CallbackInfoReturnable<?> ' if v>=(1,21,11) else 'CallbackInfo ',
-        'ABGR_COLOR':'' if v>=(1,21,5) else 'pixel=(pixel&0xff00ff00)|((pixel&255)<<16)|((pixel>>>16)&255);',
-        'SET_PIXEL':'setPixel' if v>=(1,21,5) else 'setPixelRGBA',
+        'ABGR_COLOR':'',
+        'SET_PIXEL':'setPixel',
         'CARRIED':'screen.nightclient$menu().getCarried()',
         'ENTITY_REMOVED':'attacked.isRemoved()',
         'LIGHT_OWNER':p['lightOwner'].replace('/','.'),'LIGHT_SHORT':p['lightOwner'].rsplit('/',1)[-1],
         'LIGHT_HOOK':p['lightHook'],'LIGHT_ARGS':'net.minecraft.client.renderer.state.LightmapRenderState state,' if native else 'float delta,',
         'ITEM_HOOK':p['itemHook'],'GROUND_METHOD':p['groundGetter'].split('(')[0],
-        'QUAT_TYPE':'org.joml.Quaternionf' if modern_math else 'com.mojang.math.Quaternion',
-        'QUAT_DESC':'Lorg/joml/Quaternionf;' if modern_math else 'Lcom/mojang/math/Quaternion;',
-        'ROTATE_X':'com.mojang.math.Axis.XP.rotationDegrees(physics.x)' if modern_math else 'com.mojang.math.Vector3f.XP.rotationDegrees(physics.x)',
-        'ROTATE_Y':'com.mojang.math.Axis.YP.rotationDegrees(physics.y)' if modern_math else 'com.mojang.math.Vector3f.YP.rotationDegrees(physics.y)',
-        'ROTATE_Z':'com.mojang.math.Axis.ZP.rotationDegrees(physics.z)' if modern_math else 'com.mojang.math.Vector3f.ZP.rotationDegrees(physics.z)',
-        'PHYSICS_IMPORTS':'import net.minecraft.client.renderer.entity.state.ItemEntityRenderState;' if modern_state else '',
+        'QUAT_TYPE':'org.joml.Quaternionf',
+        'QUAT_DESC':'Lorg/joml/Quaternionf;',
+        'ROTATE_X':'com.mojang.math.Axis.XP.rotationDegrees(physics.x)',
+        'ROTATE_Y':'com.mojang.math.Axis.YP.rotationDegrees(physics.y)',
+        'ROTATE_Z':'com.mojang.math.Axis.ZP.rotationDegrees(physics.z)',
+        'PHYSICS_IMPORTS':'import net.minecraft.client.renderer.entity.state.ItemEntityRenderState;',
         'PHYSICS_EXTRACT':'''@Inject(method="extractRenderState(Lnet/minecraft/world/entity/item/ItemEntity;Lnet/minecraft/client/renderer/entity/state/ItemEntityRenderState;F)V",at=@At("TAIL"))
-    private void nightclient$extract(ItemEntity entity,ItemEntityRenderState state,float delta,CallbackInfo callback){((ItemPhysicsState)(Object)state).nightclient$physics(extract(entity,delta));}''' if modern_state else '',
-        'PHYSICS_GET':'((ItemPhysicsState)(Object)state).nightclient$physics()' if modern_state else 'extract(entity,delta)',
+    private void nightclient$extract(ItemEntity entity,ItemEntityRenderState state,float delta,CallbackInfo callback){((ItemPhysicsState)(Object)state).nightclient$physics(extract(entity,delta));}''',
+        'PHYSICS_GET':'((ItemPhysicsState)(Object)state).nightclient$physics()',
         'DEBUG_HOOK':p['debugHook'],
     }
-    values['SET_PIXEL']='setPixel' if v>=(1,21,2) else 'setPixelRGBA'
-    values['HIT_COLOR_INIT']='0xb2ff0000' if v>=(1,21,2) else '0xb20000ff'
+    values['HIT_COLOR_INIT']='0xb2ff0000'
     values['OVERLAY_UPLOAD']='texture.upload();' if gpu else 'int binding=org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_TEXTURE_BINDING_2D);try{texture.upload();}finally{com.mojang.blaze3d.platform.GlStateManager._bindTexture(binding);}'
-    values['ABGR_COLOR']='' if v>=(1,21,2) else 'pixel=(pixel&0xff00ff00)|((pixel&255)<<16)|((pixel>>>16)&255);'
     values['HUD_OWNER']='net.minecraft.client.gui.Hud' if v>=(26,2) else 'net.minecraft.client.gui.Gui'
-    values['ITEM_COMPONENTS_APPEND']='if(stack.getComponents()!=null)metadata.append(\' \').append(stack.getComponents());' if v>=(1,20,5) else ''
+    values['ITEM_COMPONENTS_APPEND']='if(stack.getComponents()!=null)metadata.append(\' \').append(stack.getComponents());'
     values['HOLOGRAM_TEXT_EXPR']=(
         'String s=null;'
         'if(e instanceof net.minecraft.world.entity.Display.TextDisplay){net.minecraft.world.entity.Display.TextDisplay.TextRenderState trs=((net.minecraft.world.entity.Display.TextDisplay)e).textRenderState();if(trs!=null&&trs.text()!=null)s=trs.text().getString();}'
@@ -113,15 +111,15 @@ def generate_world_features(version,output):
     values['COMMAND_CALLBACK_TYPE']='CallbackInfoReturnable' if cmd_returns_bool else 'CallbackInfo'
     values['COMMAND_CALLBACK_PARAM']='CallbackInfoReturnable<Boolean>' if cmd_returns_bool else 'CallbackInfo'
     values['COMMAND_CANCEL']='callback.setReturnValue(Boolean.TRUE);' if cmd_returns_bool else 'callback.cancel();'
-    values['BLOCK_OVERLAY_HOOK']=('renderTex(Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;Lcom/mojang/blaze3d/vertex/PoseStack;)V' if v<(1,21,4)
-        else 'renderTex(Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V' if v<(26,2)
+    values['BLOCK_OVERLAY_HOOK']=(
+        'renderTex(Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V' if v<(26,2)
         else 'submitBlockSprite(Lnet/minecraft/client/renderer/texture/TextureAtlasSprite;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;I)V' if v==(26,2)
         else 'submitBlockSprite(Lnet/minecraft/resources/Identifier;FFFFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;I)V')
     totem_screen=v>=(1,21,6)
     values['TOTEM_OWNER']='net.minecraft.client.renderer.ScreenEffectRenderer' if totem_screen else 'net.minecraft.client.renderer.GameRenderer'
     values['TOTEM_SHORT']='ScreenEffectRenderer' if totem_screen else 'GameRenderer'
-    values['TOTEM_HOOK']=('renderItemActivationAnimation(IIF)V' if v<(1,21)
-        else 'renderItemActivationAnimation(Lnet/minecraft/client/gui/GuiGraphics;F)V' if v<(1,21,6)
+    values['TOTEM_HOOK']=(
+        'renderItemActivationAnimation(Lnet/minecraft/client/gui/GuiGraphics;F)V' if v<(1,21,6)
         else 'renderItemActivationAnimation(Lcom/mojang/blaze3d/vertex/PoseStack;F)V' if v<(1,21,9)
         else 'renderItemActivationAnimation(Lcom/mojang/blaze3d/vertex/PoseStack;FLnet/minecraft/client/renderer/SubmitNodeCollector;)V' if v<(26,3)
         else 'renderItemActivationAnimation(Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;FLnet/minecraft/client/renderer/SubmitNodeCollector;)V')
@@ -141,70 +139,21 @@ def generate_world_features(version,output):
         else 'extractPortalOverlay(Lnet/minecraft/client/gui/GuiGraphicsExtractor;F)V')
     values['VIGNETTE_HOOK']=('renderVignette(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/world/entity/Entity;)V' if v<(26,1)
         else 'extractVignette(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/world/entity/Entity;)V')
-    nausea_in_hud=v>=(1,21,2)
-    values['NAUSEA_OWNER']=values['NORENDER_HUD_OWNER'] if nausea_in_hud else 'net.minecraft.client.renderer.GameRenderer'
-    values['NAUSEA_SHORT']=values['NORENDER_HUD_SHORT'] if nausea_in_hud else 'GameRenderer'
+    values['NAUSEA_OWNER']=values['NORENDER_HUD_OWNER']
+    values['NAUSEA_SHORT']=values['NORENDER_HUD_SHORT']
     values['NAUSEA_HOOK']=('renderConfusionOverlay(Lnet/minecraft/client/gui/GuiGraphics;F)V' if v<(26,1)
         else 'extractConfusionOverlay(Lnet/minecraft/client/gui/GuiGraphicsExtractor;F)V')
     values['BOSS_BAR_HOOK']=('render(Lnet/minecraft/client/gui/GuiGraphics;)V' if v<(26,1)
         else 'extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V')
-    skin='((net.minecraft.client.player.AbstractClientPlayer)attacked).getSkinTextureLocation()' if v<(1,20,2) else '((net.minecraft.client.player.AbstractClientPlayer)attacked).getSkin().texture()' if v<(1,21,9) else '((net.minecraft.client.player.AbstractClientPlayer)attacked).getSkin().body().texturePath()'
+    skin='((net.minecraft.client.player.AbstractClientPlayer)attacked).getSkin().texture()' if v<(1,21,9) else '((net.minecraft.client.player.AbstractClientPlayer)attacked).getSkin().body().texturePath()'
     values['TARGET_SKIN']=skin+'.toString()'
     values['LOCAL_PLAYER_SKIN']=skin.replace('((net.minecraft.client.player.AbstractClientPlayer)attacked)','mc.player')+'.toString()'
     cosmetics_id='Identifier' if v>=(1,21,11) else 'ResourceLocation'
     values['COSMETICS_IDENTIFIER']=cosmetics_id
-    values['COSMETICS_IDENTIFIER_PARSE']=cosmetics_id+'.parse(id)' if v>=(1,21) else 'new '+cosmetics_id+'(id)'
-    values['COSMETICS_SET_PIXEL']='image.setPixel(x,y,pixel);' if v>=(1,21,2) else 'pixel=(pixel&0xff00ff00)|((pixel&255)<<16)|((pixel>>>16)&255);image.setPixelRGBA(x,y,pixel);'
+    values['COSMETICS_IDENTIFIER_PARSE']=cosmetics_id+'.parse(id)'
+    values['COSMETICS_SET_PIXEL']='image.setPixel(x,y,pixel);'
     values['COSMETICS_DYN_ARGS']='()->label,' if v>=(1,21,5) else ''
-    if v<(1,20,2):
-        values['COSMETICS_PLAYER_MIXIN_IMPORTS']='import net.minecraft.resources.ResourceLocation;'
-        values['COSMETICS_PLAYER_MIXIN_BODY']='''    @Inject(method="getSkinTextureLocation()Lnet/minecraft/resources/ResourceLocation;",at=@At("RETURN"),cancellable=true)
-    private void nightclient$skinLoc(CallbackInfoReturnable<ResourceLocation> callback){
-        if(!CosmeticsBridge.appliesTo(this))return;
-        ResourceLocation id=CosmeticsBridge.skinTexture();
-        if(id!=null)callback.setReturnValue(id);
-    }
-    @Inject(method="isSkinLoaded()Z",at=@At("RETURN"),cancellable=true)
-    private void nightclient$skinLoaded(CallbackInfoReturnable<Boolean> callback){
-        if(CosmeticsBridge.appliesTo(this) && CosmeticsBridge.skinTexture()!=null)callback.setReturnValue(Boolean.TRUE);
-    }
-    @Inject(method="getCloakTextureLocation()Lnet/minecraft/resources/ResourceLocation;",at=@At("RETURN"),cancellable=true)
-    private void nightclient$cloakLoc(CallbackInfoReturnable<ResourceLocation> callback){
-        if(!CosmeticsBridge.appliesTo(this))return;
-        if(CosmeticsBridge.capeSuppressed()){callback.setReturnValue(null);return;}
-        if(CosmeticsBridge.capeOverridden()){
-            ResourceLocation id=CosmeticsBridge.capeTexture();
-            if(id!=null)callback.setReturnValue(id);
-        }
-    }
-    @Inject(method="isCapeLoaded()Z",at=@At("RETURN"),cancellable=true)
-    private void nightclient$capeLoaded(CallbackInfoReturnable<Boolean> callback){
-        if(!CosmeticsBridge.appliesTo(this))return;
-        if(CosmeticsBridge.capeSuppressed()){callback.setReturnValue(Boolean.FALSE);return;}
-        if(CosmeticsBridge.capeOverridden() && CosmeticsBridge.capeTexture()!=null)callback.setReturnValue(Boolean.TRUE);
-    }
-    @Inject(method="getElytraTextureLocation()Lnet/minecraft/resources/ResourceLocation;",at=@At("RETURN"),cancellable=true)
-    private void nightclient$elytraLoc(CallbackInfoReturnable<ResourceLocation> callback){
-        if(!CosmeticsBridge.appliesTo(this))return;
-        if(CosmeticsBridge.capeSuppressed()){callback.setReturnValue(null);return;}
-        if(CosmeticsBridge.capeOverridden()){
-            ResourceLocation id=CosmeticsBridge.capeTexture();
-            if(id!=null)callback.setReturnValue(id);
-        }
-    }
-    @Inject(method="isElytraLoaded()Z",at=@At("RETURN"),cancellable=true)
-    private void nightclient$elytraLoaded(CallbackInfoReturnable<Boolean> callback){
-        if(!CosmeticsBridge.appliesTo(this))return;
-        if(CosmeticsBridge.capeSuppressed()){callback.setReturnValue(Boolean.FALSE);return;}
-        if(CosmeticsBridge.capeOverridden() && CosmeticsBridge.capeTexture()!=null)callback.setReturnValue(Boolean.TRUE);
-    }
-    @Inject(method="getModelName()Ljava/lang/String;",at=@At("RETURN"),cancellable=true)
-    private void nightclient$modelName(CallbackInfoReturnable<String> callback){
-        if(!CosmeticsBridge.appliesTo(this))return;
-        Boolean slim=CosmeticsBridge.slimOverride();
-        if(slim!=null)callback.setReturnValue(slim.booleanValue()?"slim":"default");
-    }'''
-    elif v<(1,21,9):
+    if v<(1,21,9):
         values['COSMETICS_PLAYER_MIXIN_IMPORTS']='import java.util.Objects;\nimport net.minecraft.client.resources.PlayerSkin;\nimport net.minecraft.resources.ResourceLocation;\nimport org.spongepowered.asm.mixin.Unique;'
         values['COSMETICS_PLAYER_MIXIN_BODY']='''    @Unique private PlayerSkin nightclient$lastOrig;
     @Unique private ResourceLocation nightclient$lastBody;
@@ -276,12 +225,9 @@ def generate_world_features(version,output):
         callback.setReturnValue(next);
     }'''
     values['CHAT_LINE_HEIGHT']='access.nightclient$lineHeight()'
-    values['TOOLTIP_HOOK']=('getTooltipLines(Lnet/minecraft/world/item/Item$TooltipContext;Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/item/TooltipFlag;)Ljava/util/List;' if v>=(1,20,5) else 'getTooltipLines(Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/item/TooltipFlag;)Ljava/util/List;')
-    sidebar_obj='scoreboard.getDisplayObjective(net.minecraft.world.scores.DisplaySlot.SIDEBAR)' if v>=(1,20,2) else 'scoreboard.getDisplayObjective(1)'
-    if v>=(1,20,3):
-        scoreboard_code='net.minecraft.world.scores.Objective objective='+sidebar_obj+';if(objective==null)return Collections.emptyMap();Map<String,Object> map=new java.util.LinkedHashMap<String,Object>();map.put("active",Boolean.TRUE);map.put("title",formattedText(objective.getDisplayName()));java.util.List<Map<String,Object>> lines=new java.util.ArrayList<Map<String,Object>>();for(net.minecraft.world.scores.PlayerScoreEntry entry:scoreboard.listPlayerScores(objective)){if(entry.isHidden())continue;String owner=entry.owner();net.minecraft.world.scores.PlayerTeam team=scoreboard.getPlayersTeam(owner);String text=formattedText(net.minecraft.world.scores.PlayerTeam.formatNameForTeam(team,entry.ownerName()));Map<String,Object> row=new java.util.LinkedHashMap<String,Object>();row.put("id",owner);row.put("text",text);row.put("score",entry.value());row.put("hasScore",true);lines.add(row);}lines.sort((a,b)->{int cmp=Integer.compare((Integer)b.get("score"),(Integer)a.get("score"));if(cmp!=0)return cmp;String oa=String.valueOf(a.get("id")),ob=String.valueOf(b.get("id"));cmp=String.CASE_INSENSITIVE_ORDER.compare(oa,ob);return cmp!=0?cmp:oa.compareTo(ob);});if(lines.size()>15)lines=lines.subList(0,15);map.put("lines",lines);return map;'
-    else:
-        scoreboard_code='net.minecraft.world.scores.Objective objective='+sidebar_obj+';if(objective==null)return Collections.emptyMap();Map<String,Object> map=new java.util.LinkedHashMap<String,Object>();map.put("active",Boolean.TRUE);map.put("title",formattedText(objective.getDisplayName()));java.util.List<Map<String,Object>> lines=new java.util.ArrayList<Map<String,Object>>();for(net.minecraft.world.scores.Score entry:scoreboard.getPlayerScores(objective)){String owner=entry.getOwner();net.minecraft.world.scores.PlayerTeam team=scoreboard.getPlayersTeam(owner);String text=formattedText(net.minecraft.world.scores.PlayerTeam.formatNameForTeam(team,net.minecraft.network.chat.Component.nullToEmpty(owner)));Map<String,Object> row=new java.util.LinkedHashMap<String,Object>();row.put("id",owner);row.put("text",text);row.put("score",entry.getScore());row.put("hasScore",true);lines.add(row);}lines.sort((a,b)->{int cmp=Integer.compare((Integer)b.get("score"),(Integer)a.get("score"));if(cmp!=0)return cmp;String oa=String.valueOf(a.get("id")),ob=String.valueOf(b.get("id"));cmp=String.CASE_INSENSITIVE_ORDER.compare(oa,ob);return cmp!=0?cmp:oa.compareTo(ob);});if(lines.size()>15)lines=lines.subList(0,15);map.put("lines",lines);return map;'
+    values['TOOLTIP_HOOK']='getTooltipLines(Lnet/minecraft/world/item/Item$TooltipContext;Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/item/TooltipFlag;)Ljava/util/List;'
+    sidebar_obj='scoreboard.getDisplayObjective(net.minecraft.world.scores.DisplaySlot.SIDEBAR)'
+    scoreboard_code='net.minecraft.world.scores.Objective objective='+sidebar_obj+';if(objective==null)return Collections.emptyMap();Map<String,Object> map=new java.util.LinkedHashMap<String,Object>();map.put("active",Boolean.TRUE);map.put("title",formattedText(objective.getDisplayName()));java.util.List<Map<String,Object>> lines=new java.util.ArrayList<Map<String,Object>>();for(net.minecraft.world.scores.PlayerScoreEntry entry:scoreboard.listPlayerScores(objective)){if(entry.isHidden())continue;String owner=entry.owner();net.minecraft.world.scores.PlayerTeam team=scoreboard.getPlayersTeam(owner);String text=formattedText(net.minecraft.world.scores.PlayerTeam.formatNameForTeam(team,entry.ownerName()));Map<String,Object> row=new java.util.LinkedHashMap<String,Object>();row.put("id",owner);row.put("text",text);row.put("score",entry.value());row.put("hasScore",true);lines.add(row);}lines.sort((a,b)->{int cmp=Integer.compare((Integer)b.get("score"),(Integer)a.get("score"));if(cmp!=0)return cmp;String oa=String.valueOf(a.get("id")),ob=String.valueOf(b.get("id"));cmp=String.CASE_INSENSITIVE_ORDER.compare(oa,ob);return cmp!=0?cmp:oa.compareTo(ob);});if(lines.size()>15)lines=lines.subList(0,15);map.put("lines",lines);return map;'
     values['SCOREBOARD_CODE']=scoreboard_code
     values['CHAT_COMPONENT']='mc.gui.hud.getChat()' if v>=(26,2) else 'mc.gui.getChat()'
     values['CHAT_LINE_HEIGHT']='access.nightclient$lineHeight()'
@@ -428,7 +374,7 @@ def generate_world_features(version,output):
             '        if((c>>>24)!=0)graphics.fill(x1,y1,x2,y2,c);\n'
             '    }'+click_unmap_hooks
         )
-    elif v>=(1,20,5):
+    else:
         values['BETTER_CHAT_HISTORY_METHODS']='{"addMessageToDisplayQueue(Lnet/minecraft/client/GuiMessage;)V","addMessageToQueue(Lnet/minecraft/client/GuiMessage;)V"}'
         values['BETTER_CHAT_ADD_HOOK']='addMessage(Lnet/minecraft/network/chat/Component;Lnet/minecraft/network/chat/MessageSignature;Lnet/minecraft/client/GuiMessageTag;)V'
         values['BETTER_CHAT_TAG_HOOK']='@ModifyVariable(method="addMessage(Lnet/minecraft/network/chat/Component;Lnet/minecraft/network/chat/MessageSignature;Lnet/minecraft/client/GuiMessageTag;)V",at=@At("HEAD"),argsOnly=true,ordinal=0)\n    private net.minecraft.client.GuiMessageTag nightclient$hideChatTag(net.minecraft.client.GuiMessageTag tag){return WorldFeatureBridge.betterChatHideSignatureBar()?null:tag;}'
@@ -448,26 +394,6 @@ def generate_world_features(version,output):
             '        if((c>>>24)!=0)graphics.fill(x1,y1,x2,y2,c);\n'
             '    }'+click_unmap_hooks
         )
-    else:
-        values['BETTER_CHAT_HISTORY_METHODS']='"addMessage(Lnet/minecraft/network/chat/Component;Lnet/minecraft/network/chat/MessageSignature;ILnet/minecraft/client/GuiMessageTag;Z)V"'
-        values['BETTER_CHAT_ADD_HOOK']='addMessage(Lnet/minecraft/network/chat/Component;Lnet/minecraft/network/chat/MessageSignature;Lnet/minecraft/client/GuiMessageTag;)V'
-        values['BETTER_CHAT_TAG_HOOK']='@ModifyVariable(method="addMessage(Lnet/minecraft/network/chat/Component;Lnet/minecraft/network/chat/MessageSignature;Lnet/minecraft/client/GuiMessageTag;)V",at=@At("HEAD"),argsOnly=true,ordinal=0)\n    private net.minecraft.client.GuiMessageTag nightclient$hideChatTag(net.minecraft.client.GuiMessageTag tag){return WorldFeatureBridge.betterChatHideSignatureBar()?null:tag;}'
-        values['BETTER_CHAT_IMPORTS']='import net.minecraft.client.gui.GuiGraphics;'
-        values['BETTER_CHAT_RENDER_HOOKS']=(
-            '@Inject(method="render(Lnet/minecraft/client/gui/GuiGraphics;III)V",at=@At("HEAD"))\n'
-            '    private void nightclient$chatBegin(GuiGraphics graphics,int tickCount,int mouseX,int mouseY,CallbackInfo cb){\n'
-            '        nightclient$chatPushed=WorldFeatureBridge.beginBetterChatRender(graphics,this,tickCount);\n'
-            '    }\n'
-            '    @Inject(method="render(Lnet/minecraft/client/gui/GuiGraphics;III)V",at=@At("RETURN"))\n'
-            '    private void nightclient$chatEnd(GuiGraphics graphics,int tickCount,int mouseX,int mouseY,CallbackInfo cb){\n'
-            '        if(nightclient$chatPushed){WorldFeatureBridge.endBetterChatRender(graphics);nightclient$chatPushed=false;}\n'
-            '    }\n'
-            '    @Redirect(method="render(Lnet/minecraft/client/gui/GuiGraphics;III)V",at=@At(value="INVOKE",target="Lnet/minecraft/client/gui/GuiGraphics;fill(IIIII)V"))\n'
-            '    private void nightclient$chatFill(GuiGraphics graphics,int x1,int y1,int x2,int y2,int color){\n'
-            '        int c=WorldFeatureBridge.modifyBetterChatFill(x1,y1,x2,y2,color);\n'
-            '        if((c>>>24)!=0)graphics.fill(x1,y1,x2,y2,c);\n'
-            '    }'+click_unmap_hooks
-        )
     values['SEND_CLIENT_MESSAGE']='mc.player.sendSystemMessage(net.minecraft.network.chat.Component.nullToEmpty(message));' if v>=(26,1) else 'mc.player.displayClientMessage(net.minecraft.network.chat.Component.nullToEmpty(message),false);'
     values['SET_SCREEN'] = 'mc.gui.setScreen(nextScreen);' if v >= (26, 2) else 'mc.setScreen(nextScreen);'
     values['SET_OVERLAY_MESSAGE'] = (
@@ -476,7 +402,7 @@ def generate_world_features(version,output):
         else 'if(mc.gui!=null)mc.gui.setOverlayMessage(net.minecraft.network.chat.Component.nullToEmpty(msg),false);'
     )
     values['SEND_COMMAND_TO_SERVER'] = 'if(mc.getConnection()!=null)mc.getConnection().sendCommand(command.startsWith("/")?command.substring(1):command);'
-    values['EXTRACT_STACK_TAG'] = 'stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA)!=null?stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA).copyTag():null' if v >= (1, 20, 5) else 'stack.hasTag()?stack.getTag():null'
+    values['EXTRACT_STACK_TAG'] = 'stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA)!=null?stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA).copyTag():null'
     if v >= (1, 21, 5):
         values['NBT_HELPERS'] = (
             'private static net.minecraft.nbt.CompoundTag nbtCompound(net.minecraft.nbt.CompoundTag tag,String key){return tag==null?new net.minecraft.nbt.CompoundTag():tag.getCompoundOrEmpty(key);}\n'
@@ -495,20 +421,9 @@ def generate_world_features(version,output):
             '    private static net.minecraft.nbt.ListTag nbtCompoundList(net.minecraft.nbt.CompoundTag tag,String key){return tag.getList(key,net.minecraft.nbt.Tag.TAG_COMPOUND);}\n'
             '    private static java.util.Set<String> nbtKeys(net.minecraft.nbt.CompoundTag tag){return tag==null?Collections.<String>emptySet():tag.getAllKeys();}'
         )
-    values['ITEM_COOLDOWN_BY_ITEM'] = (
-        'mc.player.getCooldowns().isOnCooldown(new ItemStack(item))' if v >= (1, 21, 2)
-        else 'mc.player.getCooldowns().isOnCooldown(item)'
-    )
-    values['LEVEL_Y_BOUNDS'] = (
-        'double worldMinY=mc.level.getMinY();double worldMaxY=mc.level.getMaxY();'
-        if v >= (1, 21, 2)
-        else 'double worldMinY=mc.level.getMinBuildHeight();double worldMaxY=mc.level.getMaxBuildHeight();'
-    )
-    values['TAB_LIST_OBJECTIVE'] = (
-        'sb.getDisplayObjective(net.minecraft.world.scores.DisplaySlot.LIST)'
-        if v >= (1, 20, 2)
-        else 'sb.getDisplayObjective(0)'
-    )
+    values['ITEM_COOLDOWN_BY_ITEM'] = 'mc.player.getCooldowns().isOnCooldown(new ItemStack(item))'
+    values['LEVEL_Y_BOUNDS'] = 'double worldMinY=mc.level.getMinY();double worldMaxY=mc.level.getMaxY();'
+    values['TAB_LIST_OBJECTIVE'] = 'sb.getDisplayObjective(net.minecraft.world.scores.DisplaySlot.LIST)'
     values['TAB_ANIM_DRAW'] = (
         'tabList.extractRenderState(graphics,screenW,sb,obj);'
         if v >= (26, 1)
@@ -531,26 +446,19 @@ def generate_world_features(version,output):
     values['SLOT_FILL_CALL'] = 'graphics.fill(slot.x,slot.y,slot.x+16,slot.y+16,color);'
     values['FPS_CODE'] = 'return Math.max(0,Minecraft.getInstance().getFps());'
     values['PLAYER_INVENTORY'] = 'mc.player.getInventory()'
-    if v >= (1, 20, 5):
-        values['READ_LORE_BODY'] = 'net.minecraft.world.item.component.ItemLore lore=stack.get(net.minecraft.core.component.DataComponents.LORE);if(lore==null)return "";StringBuilder sb=new StringBuilder();for(net.minecraft.network.chat.Component c:lore.lines()){if(sb.length()>0)sb.append(\'\\n\');sb.append(c.getString());}return sb.toString();'
-        values['EXTRACT_POTION_COLOR'] = '(stack.get(net.minecraft.core.component.DataComponents.POTION_CONTENTS)!=null?stack.get(net.minecraft.core.component.DataComponents.POTION_CONTENTS).getColor():-1)'
-    else:
-        values['READ_LORE_BODY'] = 'net.minecraft.nbt.CompoundTag tag=stack.getTag();if(tag==null||!tag.contains("display",10))return "";net.minecraft.nbt.CompoundTag disp=tag.getCompound("display");if(!disp.contains("Lore",9))return "";net.minecraft.nbt.ListTag list=disp.getList("Lore",8);StringBuilder sb=new StringBuilder();for(int li=0;li<list.size();li++){if(sb.length()>0)sb.append(\'\\n\');sb.append(extractJsonComponentText(list.getString(li)));}return sb.toString();'
-        values['EXTRACT_POTION_COLOR'] = 'net.minecraft.world.item.alchemy.PotionUtils.getColor(stack)'
+    values['READ_LORE_BODY'] = 'net.minecraft.world.item.component.ItemLore lore=stack.get(net.minecraft.core.component.DataComponents.LORE);if(lore==null)return "";StringBuilder sb=new StringBuilder();for(net.minecraft.network.chat.Component c:lore.lines()){if(sb.length()>0)sb.append(\'\\n\');sb.append(c.getString());}return sb.toString();'
+    values['EXTRACT_POTION_COLOR'] = '(stack.get(net.minecraft.core.component.DataComponents.POTION_CONTENTS)!=null?stack.get(net.minecraft.core.component.DataComponents.POTION_CONTENTS).getColor():-1)'
     values['SET_SELECTED_SLOT'] = 'inv.setSelectedSlot(match);' if v >= (1, 21, 5) else 'inv.selected=match;'
     values['GET_SELECTED_SLOT'] = 'inv.getSelectedSlot()' if v >= (1, 21, 5) else 'inv.selected'
     values['USE_MAIN_HAND_ITEM'] = 'mc.gameMode.useItem(mc.player,net.minecraft.world.InteractionHand.MAIN_HAND);'
-    values['ITEM_ON_COOLDOWN'] = (
-        'player.getCooldowns().isOnCooldown(stack)' if v >= (1, 21, 2)
-        else 'player.getCooldowns().isOnCooldown(stack.getItem())'
-    )
+    values['ITEM_ON_COOLDOWN'] = 'player.getCooldowns().isOnCooldown(stack)'
     values['HANDLE_CONTAINER_CLICK'] = 'handleContainerInput' if v >= (26, 1) else 'handleInventoryMouseClick'
     values['OTHER_SWINGING'] = 'other.isSwinging()||other.getSwingAnimation(1.0f)>0.01f' if v >= (26, 3) else 'other.swinging||other.attackAnim>0.01f'
     values['SOUND_ENGINE_PLAY_HOOK'] = 'play(Lnet/minecraft/client/resources/sounds/SoundInstance;)Lnet/minecraft/client/sounds/SoundEngine$PlayResult;' if v >= (1, 21, 6) else 'play(Lnet/minecraft/client/resources/sounds/SoundInstance;)V'
     values['SOUND_INSTANCE_ID'] = 'sound.getIdentifier()' if v >= (1, 21, 11) else 'sound.getLocation()'
-    values['HW_CAST_SOUND_ID'] = 'packet.getSound().value().location()' if v >= (1, 21, 2) else 'packet.getSound().value().getLocation()'
+    values['HW_CAST_SOUND_ID'] = 'packet.getSound().value().location()'
     values['HW_REMOVED_ENTITY_IDS'] = 'packet.entityIds()' if v >= (26, 3) else 'packet.getEntityIds()'
-    values['ACTION_BAR_PACKET_TEXT'] = 'packet.text()' if v >= (1, 20, 5) else 'packet.getText()'
+    values['ACTION_BAR_PACKET_TEXT'] = 'packet.text()'
     if v >= (26, 3):
         values['CURSOR_FIX_CENTER_CALL'] = 'com.mojang.blaze3d.platform.InputConstants.releaseMouse(mc.getWindow(),cx,cy);'
     elif v >= (1, 21, 9):
@@ -559,9 +467,9 @@ def generate_world_features(version,output):
         values['CURSOR_FIX_CENTER_CALL'] = 'com.mojang.blaze3d.platform.InputConstants.grabOrReleaseMouse(mc.getWindow().getWindow(),212993,cx,cy);'
     values['RENDER_STACK_TOOLTIP'] = 'graphics.setTooltipForNextFrame(mc.font,inner,mouseX,mouseY);' if v >= (1, 21, 6) else 'graphics.renderTooltip(mc.font,inner,mouseX,mouseY);'
     values['RESISTANCE_EFFECT'] = 'net.minecraft.world.effect.MobEffects.RESISTANCE' if v >= (1, 21, 5) else 'net.minecraft.world.effect.MobEffects.DAMAGE_RESISTANCE'
-    values['NAMETAG_DISTANCE_DESC'] = '' if v < (1, 21, 2) else 'D'
-    values['NAMETAG_DISTANCE_ARG'] = '' if v < (1, 21, 2) else 'double distanceSq,'
-    values['NAMETAG_DISTANCE_SQ'] = 'minecraft.player.distanceToSqr(entity)' if v < (1, 21, 2) else 'distanceSq'
+    values['NAMETAG_DISTANCE_DESC'] = 'D'
+    values['NAMETAG_DISTANCE_ARG'] = 'double distanceSq,'
+    values['NAMETAG_DISTANCE_SQ'] = 'distanceSq'
     values['NAMETAG_GLOW'] = 'isCurrentlyGlowing'
     values['POSE_ROTATION_TARGET']=p['rotationTarget']
     values['ROTATION_ARGS']=('com.mojang.math.Axis axis,float angle' if v>=(26,3) else p['rotationTarget'].split('(',1)[1].split(';',1)[0][1:].replace('/','.')+' rotation')
@@ -570,8 +478,7 @@ def generate_world_features(version,output):
     if v>=(1,21,9):
         camera='net.minecraft.client.renderer.state.level.CameraRenderState' if native else 'net.minecraft.client.renderer.state.CameraRenderState'
         item_args='ItemEntityRenderState state,PoseStack pose,net.minecraft.client.renderer.SubmitNodeCollector buffers,'+camera+' camera'
-    elif modern_state:item_args='ItemEntityRenderState state,PoseStack pose,net.minecraft.client.renderer.MultiBufferSource buffers,int light'
-    else:item_args='ItemEntity entity,float yaw,float delta,PoseStack pose,net.minecraft.client.renderer.MultiBufferSource buffers,int light'
+    else:item_args='ItemEntityRenderState state,PoseStack pose,net.minecraft.client.renderer.MultiBufferSource buffers,int light'
     values['ITEM_ARGS']=item_args+',';values['ITEM_ARGS_NO_COMMA']=item_args
     float_translate=p['translateTarget']=='(FFF)V'
     values['TRANSLATE_DESC']='FFF' if float_translate else 'DDD'
@@ -593,7 +500,7 @@ def generate_world_features(version,output):
         values['LIGHT_FORCE_REBUILD']='updateLightTexture=true;'
         values['LIGHT_MARK_CLEAN']='updateLightTexture=false;'
         values['LIGHT_FILL']='RenderSystem.getDevice().createCommandEncoder().clearColorTexture(texture,0xff000000|Math.round(policy.illumination*255)*0x010101);'
-    elif modern_state:
+    else:
         values['LIGHT_IMPORTS']='import com.mojang.blaze3d.pipeline.TextureTarget;'
         values['LIGHT_FIELDS']='@Shadow private boolean updateLightTexture;\n@Shadow @org.spongepowered.asm.mixin.Final private TextureTarget target;'
         values['LIGHT_FORCE_REBUILD']='updateLightTexture=true;'
@@ -604,12 +511,6 @@ def generate_world_features(version,output):
         boolean scissor=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);
         try{org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER,target.frameBufferId);org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);org.lwjgl.opengl.GL11.glColorMask(true,true,true,true);org.lwjgl.opengl.GL11.glClearColor(policy.illumination,policy.illumination,policy.illumination,1);org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT);}
         finally{org.lwjgl.opengl.GL11.glColorMask(colorMask.get(0)!=0,colorMask.get(1)!=0,colorMask.get(2)!=0,colorMask.get(3)!=0);if(scissor)org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_SCISSOR_TEST);org.lwjgl.opengl.GL11.glClearColor(color[0],color[1],color[2],color[3]);org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER,drawFramebuffer);org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_READ_FRAMEBUFFER,readFramebuffer);}'''
-    else:
-        values['LIGHT_IMPORTS']='import com.mojang.blaze3d.platform.NativeImage;\nimport net.minecraft.client.renderer.texture.DynamicTexture;'
-        values['LIGHT_FIELDS']='@Shadow private boolean updateLightTexture;\n@Shadow @org.spongepowered.asm.mixin.Final private NativeImage lightPixels;\n@Shadow @org.spongepowered.asm.mixin.Final private DynamicTexture lightTexture;'
-        values['LIGHT_FORCE_REBUILD']='updateLightTexture=true;'
-        values['LIGHT_MARK_CLEAN']='updateLightTexture=false;'
-        values['LIGHT_FILL']='int rgb=0xff000000|Math.round(policy.illumination*255)*0x010101;for(int y=0;y<16;y++)for(int x=0;x<16;x++)lightPixels.setPixelRGBA(x,y,rgb);lightTexture.upload();'
 
     camera_get='mc.gameRenderer.mainCamera()' if v>=(26,2) else 'mc.gameRenderer.getMainCamera()'
     camera_pos='camera.position()' if v>=(1,21,11) else 'camera.getPosition()'
@@ -625,16 +526,12 @@ def generate_world_features(version,output):
     values['DIMENSION']='mc.level.dimension().identifier().toString()' if v>=(1,21,11) else 'mc.level.dimension().location().toString()'
     values['WORLD_SPAWN_KEY']=(
         'net.minecraft.world.level.storage.LevelData.RespawnData rd=mc.level.getLevelData().getRespawnData();net.minecraft.core.BlockPos p=rd==null?null:rd.pos();return p==null?"":(p.getX()+"_"+p.getY()+"_"+p.getZ());' if v>=(1,21,9)
-        else 'net.minecraft.core.BlockPos p=mc.level.getLevelData().getSpawnPos();return p==null?"":(p.getX()+"_"+p.getY()+"_"+p.getZ());' if v>=(1,20,5)
-        else 'return mc.level.getLevelData().getXSpawn()+"_"+mc.level.getLevelData().getYSpawn()+"_"+mc.level.getLevelData().getZSpawn();')
+        else 'net.minecraft.core.BlockPos p=mc.level.getLevelData().getSpawnPos();return p==null?"":(p.getX()+"_"+p.getY()+"_"+p.getZ());')
     values['WORLD_IMPORTS']+='\nimport net.minecraft.resources.'+cosmetics_id+';'
     values['ALT_DOWN']='mc.hasAltDown()' if v>=(1,21,9) else 'net.minecraft.client.gui.screens.Screen.hasAltDown()'
     values['CTRL_DOWN']='mc.hasControlDown()' if v>=(1,21,9) else 'net.minecraft.client.gui.screens.Screen.hasControlDown()'
     values['TNT_FUSE_GET']='tnt.getFuse()'
-    if v<(1,21,2):
-        values['BLOCK_OUTLINE_HOOK']='renderHitOutline(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/world/entity/Entity;DDDLnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;)V'
-        values['BLOCK_OUTLINE_ARGS']='com.mojang.blaze3d.vertex.PoseStack pose,com.mojang.blaze3d.vertex.VertexConsumer vc,net.minecraft.world.entity.Entity entity,double x,double y,double z,net.minecraft.core.BlockPos pos,net.minecraft.world.level.block.state.BlockState state,'
-    elif v<(1,21,9):
+    if v<(1,21,9):
         values['BLOCK_OUTLINE_HOOK']='renderBlockOutline(Lnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/MultiBufferSource$BufferSource;Lcom/mojang/blaze3d/vertex/PoseStack;Z)V'
         values['BLOCK_OUTLINE_ARGS']='net.minecraft.client.Camera cam,net.minecraft.client.renderer.MultiBufferSource.BufferSource buffers,com.mojang.blaze3d.vertex.PoseStack pose,boolean translucent,'
     elif v<(26,1):
@@ -658,31 +555,18 @@ def generate_world_features(version,output):
         values['GLINT_TIME_TARGET']='Lnet/minecraft/Util;getMillis()J'
     values['GLINT_TEXTURE_PATHS']='"minecraft:textures/misc/enchanted_glint_item.png","minecraft:textures/misc/enchanted_glint_entity.png"'
     values['OPEN_RESOURCE_STREAM']='mc.getResourceManager().open(id)'
-    values['NATIVE_GET_ARGB']='src.getPixel(x,y)' if v>=(1,21,2) else '((src.getPixelRGBA(x,y)&0xff00ff00)|((src.getPixelRGBA(x,y)&255)<<16)|((src.getPixelRGBA(x,y)>>>16)&255))'
+    values['NATIVE_GET_ARGB']='src.getPixel(x,y)'
     if v>=(1,21,11):
         values['GLINT_MAKE_TEXTURE']='new net.minecraft.client.renderer.texture.DynamicTexture(()->path,image){{if(existing!=null&&existing.getSampler()!=null)this.sampler=existing.getSampler();}}'
     elif v>=(1,21,5):
         values['GLINT_MAKE_TEXTURE']='new net.minecraft.client.renderer.texture.DynamicTexture(()->path,image){{setFilter(true,false);setClamp(false);}}'
-    elif v>=(1,21,4):
+    else:
         values['GLINT_MAKE_TEXTURE']='new net.minecraft.client.renderer.texture.DynamicTexture(image){{setFilter(true,false);setClamp(false);}}'
-    else:
-        values['GLINT_MAKE_TEXTURE']='new net.minecraft.client.renderer.texture.DynamicTexture(image){{setFilter(true,false);}}'
-    if v<(1,21,2):
-        values['EXPLODE_PACKET_BODY']='long nowMs=System.currentTimeMillis();double ex=packet.getX(),ey=packet.getY(),ez=packet.getZ();notifyExplosiveThingExplosion(runtime,ex,ey,ez,nowMs);if(learnExp){float pw=packet.getPower();float maxD=0f;for(net.minecraft.core.BlockPos bp:packet.getToBlow()){double dx=bp.getX()+0.5-ex,dy=bp.getY()+0.5-ey,dz=bp.getZ()+0.5-ez;float d=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);if(d>maxD)maxD=d;}runtime.explosionLearner().recordExplosion(ex,ey,ez,pw,maxD,nowMs);}'
-    elif v<(1,21,9):
-        values['EXPLODE_PACKET_BODY']='long nowMs=System.currentTimeMillis();Vec3 c=packet.center();notifyExplosiveThingExplosion(runtime,c.x,c.y,c.z,nowMs);if(learnExp)runtime.explosionLearner().recordExplosion(c.x,c.y,c.z,0f,0f,nowMs);'
-    else:
-        values['EXPLODE_PACKET_BODY']='long nowMs=System.currentTimeMillis();Vec3 c=packet.center();notifyExplosiveThingExplosion(runtime,c.x,c.y,c.z,nowMs);if(learnExp){float pw=packet.radius();runtime.explosionLearner().recordExplosion(c.x,c.y,c.z,pw,0f,nowMs);}'
-    if v>=(1,20,5):
-        values['ARMOR_EPF_LOOP']='for(it.unimi.dsi.fastutil.objects.Object2IntMap.Entry<net.minecraft.core.Holder<net.minecraft.world.item.enchantment.Enchantment>> e:stack.getEnchantments().entrySet()){String k=e.getKey().toString().toLowerCase(Locale.ROOT);int lvl=e.getIntValue();if(k.contains("blast_protection"))epf+=lvl*2;else if(k.contains("protection")&&!k.contains("fire")&&!k.contains("projectile"))epf+=lvl;}'
-    else:
-        values['ARMOR_EPF_LOOP']='net.minecraft.nbt.ListTag elist=stack.getEnchantmentTags();for(int ei=0;ei<elist.size();ei++){net.minecraft.nbt.CompoundTag et=elist.getCompound(ei);String k=et.getString("id").toLowerCase(Locale.ROOT);int lvl=et.getInt("lvl");if(k.contains("blast_protection"))epf+=lvl*2;else if(k.contains("protection")&&!k.contains("fire")&&!k.contains("projectile"))epf+=lvl;}'
+    values['EXPLODE_PACKET_BODY']='long nowMs=System.currentTimeMillis();Vec3 c=packet.center();notifyExplosiveThingExplosion(runtime,c.x,c.y,c.z,nowMs);'
     if v>=(26,1):
         values['EXTRACT_CONTAINER_ITEMS']='net.minecraft.world.item.component.ItemContainerContents cont=stack.get(net.minecraft.core.component.DataComponents.CONTAINER);if(cont!=null){net.minecraft.core.NonNullList<ItemStack> grid=net.minecraft.core.NonNullList.withSize(27,ItemStack.EMPTY);cont.copyInto(grid);out.addAll(grid);isBundleOut[0]=false;fullnessOut[0]=0f;return true;}net.minecraft.world.item.component.BundleContents bundle=stack.get(net.minecraft.core.component.DataComponents.BUNDLE_CONTENTS);if(bundle!=null){for(net.minecraft.world.item.ItemStackTemplate tpl:bundle.items()){if(tpl!=null){ItemStack s=tpl.create();if(!s.isEmpty())out.add(s);}}isBundleOut[0]=true;fullnessOut[0]=bundle.weight().result().map(f->Math.max(0f,Math.min(1f,f.floatValue()))).orElse(0f);return true;}return false;'
-    elif v>=(1,20,5):
-        values['EXTRACT_CONTAINER_ITEMS']='net.minecraft.world.item.component.ItemContainerContents cont=stack.get(net.minecraft.core.component.DataComponents.CONTAINER);if(cont!=null){net.minecraft.core.NonNullList<ItemStack> grid=net.minecraft.core.NonNullList.withSize(27,ItemStack.EMPTY);cont.copyInto(grid);out.addAll(grid);isBundleOut[0]=false;fullnessOut[0]=0f;return true;}net.minecraft.world.item.component.BundleContents bundle=stack.get(net.minecraft.core.component.DataComponents.BUNDLE_CONTENTS);if(bundle!=null){for(ItemStack s:bundle.items())if(s!=null&&!s.isEmpty())out.add(s);isBundleOut[0]=true;fullnessOut[0]=Math.max(0f,Math.min(1f,bundle.weight().floatValue()));return true;}return false;'
     else:
-        values['EXTRACT_CONTAINER_ITEMS']='net.minecraft.nbt.CompoundTag tag=stack.getTag();if(tag==null)return false;if(tag.contains("BlockEntityTag",10)){net.minecraft.nbt.CompoundTag bet=tag.getCompound("BlockEntityTag");if(bet.contains("Items",9)){net.minecraft.nbt.ListTag list=bet.getList("Items",10);ItemStack[] grid=new ItemStack[27];Arrays.fill(grid,ItemStack.EMPTY);for(int li=0;li<list.size();li++){net.minecraft.nbt.CompoundTag entry=list.getCompound(li);int sl=entry.getByte("Slot")&255;ItemStack s=ItemStack.of(entry);if(!s.isEmpty()&&sl<27)grid[sl]=s;}for(int gi=0;gi<27;gi++)out.add(grid[gi]);isBundleOut[0]=false;fullnessOut[0]=0f;return true;}}if(tag.contains("Items",9)){net.minecraft.nbt.ListTag list=tag.getList("Items",10);float weight=0f;for(int li=0;li<list.size();li++){ItemStack s=ItemStack.of(list.getCompound(li));if(!s.isEmpty()){out.add(s);weight+=s.getCount()/(float)Math.max(1,s.getMaxStackSize());}}isBundleOut[0]=true;fullnessOut[0]=Math.max(0f,Math.min(1f,weight));return !out.isEmpty();}return false;'
+        values['EXTRACT_CONTAINER_ITEMS']='net.minecraft.world.item.component.ItemContainerContents cont=stack.get(net.minecraft.core.component.DataComponents.CONTAINER);if(cont!=null){net.minecraft.core.NonNullList<ItemStack> grid=net.minecraft.core.NonNullList.withSize(27,ItemStack.EMPTY);cont.copyInto(grid);out.addAll(grid);isBundleOut[0]=false;fullnessOut[0]=0f;return true;}net.minecraft.world.item.component.BundleContents bundle=stack.get(net.minecraft.core.component.DataComponents.BUNDLE_CONTENTS);if(bundle!=null){for(ItemStack s:bundle.items())if(s!=null&&!s.isEmpty())out.add(s);isBundleOut[0]=true;fullnessOut[0]=Math.max(0f,Math.min(1f,bundle.weight().floatValue()));return true;}return false;'
     if v>=(26,1):
         values['CONTAINER_TOOLTIP_IMPORTS']='import net.minecraft.client.gui.GuiGraphicsExtractor;'
         values['CONTAINER_TOOLTIP_HOOK']='extractTooltip(Lnet/minecraft/client/gui/GuiGraphicsExtractor;II)V'
@@ -707,7 +591,7 @@ def generate_world_features(version,output):
         values['TOOLTIP_BG_IMPORTS']='import net.minecraft.client.gui.GuiGraphics;\nimport net.minecraft.resources.ResourceLocation;'
         values['TOOLTIP_BG_HOOK']='renderTooltipBackground(Lnet/minecraft/client/gui/GuiGraphics;IIIILnet/minecraft/resources/ResourceLocation;)V'
         values['TOOLTIP_BG_ARGS']='GuiGraphics graphics,int x,int y,int width,int height,ResourceLocation bg,'
-    elif v>=(1,21,2):
+    else:
         values['CONTAINER_TOOLTIP_IMPORTS']='import net.minecraft.client.gui.GuiGraphics;'
         values['CONTAINER_TOOLTIP_HOOK']='renderTooltip(Lnet/minecraft/client/gui/GuiGraphics;II)V'
         values['CONTAINER_SLOT_HOOK']='renderSlot(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/world/inventory/Slot;)V'
@@ -715,24 +599,7 @@ def generate_world_features(version,output):
         values['TOOLTIP_BG_IMPORTS']='import net.minecraft.client.gui.GuiGraphics;\nimport net.minecraft.resources.ResourceLocation;'
         values['TOOLTIP_BG_HOOK']='renderTooltipBackground(Lnet/minecraft/client/gui/GuiGraphics;IIIIILnet/minecraft/resources/ResourceLocation;)V'
         values['TOOLTIP_BG_ARGS']='GuiGraphics graphics,int x,int y,int width,int height,int z,ResourceLocation bg,'
-    elif v>=(1,20):
-        values['CONTAINER_TOOLTIP_IMPORTS']='import net.minecraft.client.gui.GuiGraphics;'
-        values['CONTAINER_TOOLTIP_HOOK']='renderTooltip(Lnet/minecraft/client/gui/GuiGraphics;II)V'
-        values['CONTAINER_SLOT_HOOK']='renderSlot(Lnet/minecraft/client/gui/GuiGraphics;Lnet/minecraft/world/inventory/Slot;)V'
-        values['CONTAINER_SLOT_ARGS']='GuiGraphics graphics,net.minecraft.world.inventory.Slot slot,'
-        values['TOOLTIP_BG_IMPORTS']='import net.minecraft.client.gui.GuiGraphics;'
-        values['TOOLTIP_BG_HOOK']='renderTooltipBackground(Lnet/minecraft/client/gui/GuiGraphics;IIIII)V'
-        values['TOOLTIP_BG_ARGS']='GuiGraphics graphics,int x,int y,int width,int height,int z,'
-    else:
-        values['CONTAINER_TOOLTIP_IMPORTS']='import com.mojang.blaze3d.vertex.PoseStack;'
-        values['CONTAINER_TOOLTIP_HOOK']='renderTooltip(Lcom/mojang/blaze3d/vertex/PoseStack;II)V'
-        values['CONTAINER_SLOT_HOOK']='renderSlot(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/world/inventory/Slot;)V'
-        values['CONTAINER_SLOT_ARGS']='PoseStack graphics,net.minecraft.world.inventory.Slot slot,'
-        values['TOOLTIP_BG_IMPORTS']=''
-        values['TOOLTIP_BG_HOOK']=''
-        values['TOOLTIP_BG_ARGS']=''
-    values['WORLD_OVERLAY_VERTEX']=('vertices.addVertex(view, x, y, z).setColor(color);' if v>=(1,21)
-        else 'vertices.vertex(view, x, y, z).color((color >>> 16) & 255, (color >>> 8) & 255, color & 255, color >>> 24).endVertex();')
+    values['WORLD_OVERLAY_VERTEX']='vertices.addVertex(view, x, y, z).setColor(color);'
     if v>=(26,2):
         pearl=v>=(26,3)
         topology='com.mojang.renderpearl.api.pipeline.PrimitiveTopology' if pearl else 'com.mojang.blaze3d.PrimitiveTopology'
@@ -754,10 +621,11 @@ def generate_world_features(version,output):
         values['WORLD_OVERLAY_BUFFER']='if (buffer == null) buffer = new StagedVertexBuffer(() -> "NightClient world overlays", 1536);\n                batch = buffer.appendDraw(DefaultVertexFormat.POSITION_COLOR, PrimitiveTopology.QUADS);\n                vertices = buffer.getVertexBuilder(batch);'
         draw_overlay=('RenderTypes.debugQuads().prepare().drawFromBuffer(draw);' if not pearl else
             '''var target = mc.gameRenderer.mainRenderTarget();
+                        var prepared = RenderTypes.debugQuads().prepare();
                         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
                                 () -> "NightClient world overlays", target.getColorTextureView(), Optional.empty(),
                                 target.getDepthTextureView(), OptionalDouble.empty())) {
-                            RenderTypes.debugQuads().prepare().drawFromBuffer(draw, pass);
+                            prepared.drawFromBuffer(draw, pass);
                         }''')
         values['WORLD_OVERLAY_FLUSH']='''try {
                     buffer.upload();
@@ -769,14 +637,39 @@ def generate_world_features(version,output):
                     batch = null;
                     buffer.endFrame();
                 }'''
+        values['WORLD_OVERLAY_CLOSE']='''batch = null;
+        if (buffer != null) {
+            StagedVertexBuffer staged = buffer;
+            buffer = null;
+            try {
+                staged.close();
+            } catch (Throwable ignored) {}
+        }'''
+        values['WORLD_OVERLAY_END_IDLE']='''batch = null;
+        if (buffer != null) {
+            buffer.endFrame();
+        }'''
     else:
-        builder='ByteBufferBuilder' if v>=(1,21) else 'BufferBuilder'
         render_type='RenderTypes.debugQuads()' if gizmos else 'HitboxRenderTypes.lines(1f)'
-        values['WORLD_OVERLAY_IMPORTS']='import com.mojang.blaze3d.vertex.'+builder+';\nimport net.minecraft.client.renderer.MultiBufferSource;'
+        values['WORLD_OVERLAY_IMPORTS']='''import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import net.minecraft.client.renderer.MultiBufferSource;'''
         if gizmos:values['WORLD_OVERLAY_IMPORTS']+='\nimport net.minecraft.client.renderer.rendertype.RenderTypes;'
-        values['WORLD_OVERLAY_FIELDS']='private static MultiBufferSource.BufferSource buffers;'
-        values['WORLD_OVERLAY_BUFFER']='if (buffers == null) buffers = MultiBufferSource.immediate(new '+builder+'(1536));\n                vertices = buffers.getBuffer('+render_type+');'
+        values['WORLD_OVERLAY_FIELDS']='private static ByteBufferBuilder backingBuffer;\n    private static MultiBufferSource.BufferSource buffers;'
+        values['WORLD_OVERLAY_BUFFER']='''if (buffers == null) {
+                    backingBuffer = new ByteBufferBuilder(1536);
+                    buffers = MultiBufferSource.immediate(backingBuffer);
+                }
+                vertices = buffers.getBuffer('''+render_type+');'
         values['WORLD_OVERLAY_FLUSH']='buffers.endBatch();'
+        values['WORLD_OVERLAY_CLOSE']='''buffers = null;
+        if (backingBuffer != null) {
+            ByteBufferBuilder backing = backingBuffer;
+            backingBuffer = null;
+            try {
+                backing.close();
+            } catch (Throwable ignored) {}
+        }'''
+        values['WORLD_OVERLAY_END_IDLE']=''
     if gizmos:
         values['WORLD_IMPORTS']+='\nimport net.minecraft.gizmos.Gizmos;'
         values['BOX_IMPORTS']='import net.minecraft.client.renderer.culling.Frustum;'
@@ -787,9 +680,11 @@ def generate_world_features(version,output):
         '''+view_setup+'''
         if(p.hitbox||p.hitboxFill||p.invisibleArmorHitbox){
             int count=0;for(Entity entity:mc.level.entitiesForRendering()){
-                if(!boxEligible(entity,p))continue;boolean outline=boxOutline(entity,p);int fill=boxFill(entity,p);if(!outline&&(fill>>>24)==0)continue;if(++count>256)break;
+                if(!boxEligible(entity,p))continue;boolean outline=boxOutline(entity,p);int fill=boxFill(entity,p);if(!outline&&(fill>>>24)==0)continue;
                 AABB bounds=entity.getBoundingBox().move(entity.getPosition(delta).subtract(entity.position()));
                 Vec3 eye=p.hitbox&&p.eyeLine?entity.getEyePosition(delta):null,end=eye==null?null:eye.add(entity.getViewVector(delta).scale(2));
+                if(view!=null&&!isBoxVisible(view,bounds,outline?eye:null,outline?end:null,p.lineWidth))continue;
+                if(++count>256)break;
                 Gizmos.addGizmo(new HitboxRibbonGizmo(bounds,view,outline,p.boxColor,fill,p.lineWidth,eye,end));
             }
         }
@@ -802,19 +697,22 @@ def generate_world_features(version,output):
         values['BOX_CALL']='WorldFeatureBridge.boxes(pose,buffers,cameraX,cameraY,cameraZ);'
         acquire='return buffers.getBuffer(HitboxRenderTypes.lines(p.lineWidth));'
         values['HITBOX_BUFFER_ACQUIRE']='private static VertexConsumer boxBuffer(MultiBufferSource buffers,Policy p){'+acquire+'}'
-        vertex='out.addVertex(pose.last().pose(),(float)x,(float)y,(float)z).setColor(color);' if v>=(1,21) else 'out.vertex(pose.last().pose(),(float)x,(float)y,(float)z).color((color>>>16)&255,(color>>>8)&255,color&255,(color>>>24)&255).endVertex();'
+        vertex='out.addVertex(pose.last().pose(),(float)x,(float)y,(float)z).setColor(color);'
         values['HITBOX_RENDER']='''public static void boxes(final PoseStack pose,MultiBufferSource buffers,final double cameraX,final double cameraY,final double cameraZ){
         Minecraft mc=Minecraft.getInstance();Policy p=policy;if(!(p.hitbox||p.hitboxFill||p.invisibleArmorHitbox)||mc.level==null||mc.player==null)return;
         float delta=mc.'''+p['partialTick']+('();' if p['partialTick']=='getFrameTime' else '().getGameTimeDeltaPartialTick(false);')+'''
         '''+view_setup+'''
         // Empty fill-only frames must leave vanilla's pending batches untouched.
-        dev.nightclient.renderer.WorldRibbon.Quads quads=new dev.nightclient.renderer.WorldRibbon.Quads(){private VertexConsumer out;public void quad(double ax,double ay,double az,double bx,double by,double bz,double cx,double cy,double cz,double dx,double dy,double dz,int color){if(out==null)out=boxBuffer(buffers,p);vertex(pose,out,ax-cameraX,ay-cameraY,az-cameraZ,color);vertex(pose,out,bx-cameraX,by-cameraY,bz-cameraZ,color);vertex(pose,out,cx-cameraX,cy-cameraY,cz-cameraZ,color);vertex(pose,out,dx-cameraX,dy-cameraY,dz-cameraZ,color);}};
+        dev.nightclient.renderer.WorldRibbon.Quads quads=new dev.nightclient.renderer.WorldRibbon.Quads(){private VertexConsumer out;public boolean supportsGradientQuad(){return true;}public void quad(double ax,double ay,double az,double bx,double by,double bz,double cx,double cy,double cz,double dx,double dy,double dz,int color){if(out==null)out=boxBuffer(buffers,p);vertex(pose,out,ax-cameraX,ay-cameraY,az-cameraZ,color);vertex(pose,out,bx-cameraX,by-cameraY,bz-cameraZ,color);vertex(pose,out,cx-cameraX,cy-cameraY,cz-cameraZ,color);vertex(pose,out,dx-cameraX,dy-cameraY,dz-cameraZ,color);}public void quad(double ax,double ay,double az,double bx,double by,double bz,double cx,double cy,double cz,double dx,double dy,double dz,int colorAB,int colorCD){if(((colorAB|colorCD)>>>24)==0)return;if(out==null)out=boxBuffer(buffers,p);vertex(pose,out,ax-cameraX,ay-cameraY,az-cameraZ,colorAB);vertex(pose,out,bx-cameraX,by-cameraY,bz-cameraZ,colorAB);vertex(pose,out,cx-cameraX,cy-cameraY,cz-cameraZ,colorCD);vertex(pose,out,dx-cameraX,dy-cameraY,dz-cameraZ,colorCD);}};
         pose.pushPose();
         try{if(p.hitbox||p.hitboxFill||p.invisibleArmorHitbox){int count=0;for(Entity entity:mc.level.entitiesForRendering()){
-            if(!boxEligible(entity,p))continue;boolean outline=boxOutline(entity,p);int fill=boxFill(entity,p);if(!outline&&(fill>>>24)==0)continue;if(++count>256)break;
+            if(!boxEligible(entity,p))continue;boolean outline=boxOutline(entity,p);int fill=boxFill(entity,p);if(!outline&&(fill>>>24)==0)continue;
             AABB b=entity.getBoundingBox().move(entity.getPosition(delta).subtract(entity.position()));
+            Vec3 eye=p.hitbox&&p.eyeLine?entity.getEyePosition(delta):null,end=eye==null?null:eye.add(entity.getViewVector(delta).scale(2));
+            if(view!=null&&!isBoxVisible(view,b,outline?eye:null,outline?end:null,p.lineWidth))continue;
+            if(++count>256)break;
             drawBox(quads,view,b,outline,p.boxColor,fill,p.lineWidth);
-            if(p.hitbox&&p.eyeLine){Vec3 a=entity.getEyePosition(delta),end=a.add(entity.getViewVector(delta).scale(2));dev.nightclient.renderer.WorldRibbon.line(quads,view,a.x,a.y,a.z,end.x,end.y,end.z,p.lineWidth,p.boxColor);}
+            if(eye!=null&&end!=null){dev.nightclient.renderer.WorldRibbon.line(quads,view,eye.x,eye.y,eye.z,end.x,end.y,end.z,p.lineWidth,p.boxColor);}
         }}
         }finally{pose.popPose();}
     }
@@ -868,107 +766,29 @@ def generate_world_features(version,output):
         values['TAB_PING_FLUSH_NAME']='graphics.drawString(font,name,x,y,color);'
 
     values['MAP_IMPORTS']=''
-    values['MAP_CHUNK_STATUS']='net.minecraft.world.level.chunk.status.ChunkStatus' if v>=(1,20,5) else 'net.minecraft.world.level.chunk.ChunkStatus'
-    values['MAP_MIN_Y']='level.getMinY()' if v>=(1,21,2) else 'level.getMinBuildHeight()'
-    values['MAP_MAX_Y']='level.getMaxY()' if v>=(1,21,2) else 'level.getMaxBuildHeight()'
+    values['MAP_CHUNK_STATUS']='net.minecraft.world.level.chunk.status.ChunkStatus'
+    values['MAP_MIN_Y']='level.getMinY()'
+    values['MAP_MAX_Y']='(level.getMaxY()+1)'
     values['MAP_SECTION_EMPTY']='section==null||section.hasOnlyAir()'
     values['MAP_BLOCK_REGISTRY']=registry+'.BLOCK'
     values['MAP_ITEM_REGISTRY']=registry+'.ITEM'
     values['MAP_PLAYER_SKIN']=(
-        '((AbstractClientPlayer)p).getSkinTextureLocation().toString()' if v<(1,20,2)
-        else '((AbstractClientPlayer)p).getSkin().texture().toString()' if v<(1,21,9)
+        '((AbstractClientPlayer)p).getSkin().texture().toString()' if v<(1,21,9)
         else '((AbstractClientPlayer)p).getSkin().body().texturePath().toString()')
     values['MAP_ENTITY_YAW']='e.getViewYRot(pt)'
-    if v<(1,20,2):
-        values['MAP_MIXIN_IMPORTS']='import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;\nimport net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;'
-        values['MAP_CHUNK_HOOK']='handleLevelChunkWithLight(Lnet/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket;)V'
-        values['MAP_CHUNK_PACKET']='ClientboundLevelChunkWithLightPacket'
-    else:
-        values['MAP_MIXIN_IMPORTS']='import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;'
-        values['MAP_CHUNK_HOOK']='handleLevelChunkWithLight(Lnet/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket;)V'
-        values['MAP_CHUNK_PACKET']='ClientboundLevelChunkWithLightPacket'
-    values['SNOW_FORGET_CHUNK_COORDS'] = (
-        'packet.pos().x(), packet.pos().z()' if v >= (26,1)
-        else 'packet.pos().x, packet.pos().z' if v >= (1,20,2)
-        else 'packet.getX(), packet.getZ()'
-    )
+    values['MAP_MIXIN_IMPORTS']='import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;'
+    values['MAP_CHUNK_HOOK']='handleLevelChunkWithLight(Lnet/minecraft/network/protocol/game/ClientboundLevelChunkWithLightPacket;)V'
+    values['MAP_CHUNK_PACKET']='ClientboundLevelChunkWithLightPacket'
     values['MAP_CHUNK_X']='packet.x()' if v>=(26,3) else 'packet.getX()'
     values['MAP_CHUNK_Z']='packet.z()' if v>=(26,3) else 'packet.getZ()'
     values['MAP_SPAWN_POS']='packet.respawnData().pos()' if v>=(1,21,9) else 'packet.getPos()'
-    values['MAP_CUSTOM_PAYLOAD_HOOK']=(
-        '    @Inject(method="handleCustomPayload(Lnet/minecraft/network/protocol/game/ClientboundCustomPayloadPacket;)V",at=@At("HEAD"),cancellable=true)\n'
-        '    private void nightclient$onCustomPayload(ClientboundCustomPayloadPacket packet,CallbackInfo callback){\n'
-        '        if(packet==null)return;\n'
-        '        try{\n'
-        '            String ch=packet.getIdentifier().toString();\n'
-        '            if(dev.nightclient.config.FeaturePolicy.CHANNEL.equals(ch)){\n'
-        '                net.minecraft.network.FriendlyByteBuf buf=packet.getData();\n'
-        '                int avail=Math.max(0,Math.min(262144,buf.readableBytes()));\n'
-        '                byte[] bytes=new byte[avail];\n'
-        '                buf.readBytes(bytes);\n'
-        '                if(buf.readableBytes()>0)buf.skipBytes(buf.readableBytes());\n'
-        '                LiteApiBridge.onPayload(bytes);\n'
-        '                callback.cancel();\n'
-        '                return;\n'
-        '            }\n'
-        '            if("xaeroworldmap:main".equals(ch)||"xaerominimap:main".equals(ch)){\n'
-        '                net.minecraft.network.FriendlyByteBuf buf=packet.getData();\n'
-        '                int idx=buf.readerIndex();\n'
-        '                int avail=Math.min(32,buf.readableBytes());\n'
-        '                byte[] bytes=new byte[avail];\n'
-        '                buf.readBytes(bytes);\n'
-        '                buf.readerIndex(idx);\n'
-        '                WorldMapBridge.onCustomPayload(ch,bytes);\n'
-        '            }\n'
-        '        }catch(Throwable ignored){}\n'
-        '    }\n'
-        '    @Inject(method="onDisconnect(Lnet/minecraft/network/chat/Component;)V",at=@At("HEAD"))\n'
-        '    private void nightclient$onDisconnect(net.minecraft.network.chat.Component reason,CallbackInfo callback){\n'
-        '        LiteApiBridge.onDisconnect();\n'
-        '    }' if v<(1,20,2) else '')
-    if v<(1,20,2):
-        values['LITEAPI_BRIDGE_IMPORTS']=(
-            'import io.netty.buffer.Unpooled;\n'
-            'import net.minecraft.network.FriendlyByteBuf;\n'
-            'import net.minecraft.network.protocol.game.ServerboundCustomPayloadPacket;')
-        values['LITEAPI_SEND_BODY']=(
-            'FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer(payload.length));\n'
-            '            buf.writeBytes(payload);\n'
-            '            connection.send(new ServerboundCustomPayloadPacket(GameBridge.identifier(channel), buf));')
-        values['LITEAPI_PAYLOAD_IMPORTS']=''
-        values['LITEAPI_PAYLOAD_BODY']=''
-        values['LITEAPI_DISCONNECT_IMPORT']=''
-        values['LITEAPI_DISCONNECT_METHOD']=''
-        values['LITEAPI_DISCONNECT_ARG']=''
-    else:
-        values['LITEAPI_BRIDGE_IMPORTS']='import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;'
-        values['LITEAPI_SEND_BODY']='connection.send(new ServerboundCustomPayloadPacket(new LiteApiPayload(payload)));'
-        if v<(1,20,5):
-            values['LITEAPI_PAYLOAD_IMPORTS']=(
-                'import net.minecraft.network.FriendlyByteBuf;\n'
-                'import net.minecraft.resources.ResourceLocation;')
-            values['LITEAPI_PAYLOAD_BODY']='''    public static LiteApiPayload read(FriendlyByteBuf buf) {
-        int len = Math.max(0, Math.min(MAX_BYTES, buf.readableBytes()));
-        byte[] bytes = new byte[len];
-        buf.readBytes(bytes);
-        if (buf.readableBytes() > 0) buf.skipBytes(buf.readableBytes());
-        return new LiteApiPayload(bytes);
-    }
-
-    @Override
-    public void write(FriendlyByteBuf buf) {
-        buf.writeBytes(data);
-    }
-
-    @Override
-    public ResourceLocation id() {
-        return GameBridge.identifier(FeaturePolicy.CHANNEL);
-    }'''
-        else:
-            values['LITEAPI_PAYLOAD_IMPORTS']=(
-                'import io.netty.buffer.ByteBuf;\n'
-                'import net.minecraft.network.codec.StreamCodec;')
-            values['LITEAPI_PAYLOAD_BODY']='''    public static final CustomPacketPayload.Type<LiteApiPayload> TYPE =
+    values['MAP_CUSTOM_PAYLOAD_HOOK']=''
+    values['LITEAPI_BRIDGE_IMPORTS']='import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;'
+    values['LITEAPI_SEND_BODY']='connection.send(new ServerboundCustomPayloadPacket(new LiteApiPayload(payload)));'
+    values['LITEAPI_PAYLOAD_IMPORTS']=(
+        'import io.netty.buffer.ByteBuf;\n'
+        'import net.minecraft.network.codec.StreamCodec;')
+    values['LITEAPI_PAYLOAD_BODY']='''    public static final CustomPacketPayload.Type<LiteApiPayload> TYPE =
         new CustomPacketPayload.Type<LiteApiPayload>(GameBridge.identifier(FeaturePolicy.CHANNEL));
     public static final StreamCodec<ByteBuf, LiteApiPayload> STREAM_CODEC =
         StreamCodec.of(LiteApiPayload::encode, LiteApiPayload::decode);
@@ -989,21 +809,16 @@ def generate_world_features(version,output):
     public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
         return TYPE;
     }'''
-        if v<(1,21):
-            values['LITEAPI_DISCONNECT_IMPORT']='import net.minecraft.network.chat.Component;'
-            values['LITEAPI_DISCONNECT_METHOD']='onDisconnect(Lnet/minecraft/network/chat/Component;)V'
-            values['LITEAPI_DISCONNECT_ARG']='Component reason'
-        else:
-            values['LITEAPI_DISCONNECT_IMPORT']='import net.minecraft.network.DisconnectionDetails;'
-            values['LITEAPI_DISCONNECT_METHOD']='onDisconnect(Lnet/minecraft/network/DisconnectionDetails;)V'
-            values['LITEAPI_DISCONNECT_ARG']='DisconnectionDetails details'
+    values['LITEAPI_DISCONNECT_IMPORT']='import net.minecraft.network.DisconnectionDetails;'
+    values['LITEAPI_DISCONNECT_METHOD']='onDisconnect(Lnet/minecraft/network/DisconnectionDetails;)V'
+    values['LITEAPI_DISCONNECT_ARG']='DisconnectionDetails details'
 
     values['WAVY_CAPE_FAST_EMIT'] = '' if v < (26, 2) else '''if (!IRIS_LOADED
                 && !(OptimizationBridge.sodiumLoaded && org.joml.Options.USE_MATH_FMA)
                 && consumer.getClass() == com.mojang.blaze3d.vertex.BufferBuilder.class) {
             var buffer = (com.mojang.blaze3d.vertex.BufferBuilder) consumer;
-            var position = new org.joml.Vector3f();
-            var normal = new org.joml.Vector3f();
+            var position = EMIT_POS;
+            var normal = EMIT_NORM;
             var transform = pose.pose();
             for (int vertex = 0; vertex < totalVerts; vertex++) {
                 int p = vertex * 3, t = vertex * 2;
@@ -1016,111 +831,16 @@ def generate_world_features(version,output):
             }
             return;
         }'''
-    if v<(1,20,5):
-        values['WAVY_CAPE_EMIT_VERTEX']=(
-            'consumer.vertex(pose.pose(), xyz[p], xyz[p + 1], xyz[p + 2])'
-            '.color(rgb, rgb, rgb, 255).uv(uv[t], uv[t + 1])'
-            '.overlayCoords(overlay).uv2(packedLight)'
-            '.normal(pose.normal(), nrm[p], nrm[p + 1], nrm[p + 2]).endVertex();')
-    elif v<(1,21):
-        values['WAVY_CAPE_EMIT_VERTEX']=(
-            'consumer.vertex(pose, xyz[p], xyz[p + 1], xyz[p + 2])'
-            '.color(rgb, rgb, rgb, 255).uv(uv[t], uv[t + 1])'
-            '.overlayCoords(overlay).uv2(packedLight)'
-            '.normal(pose, nrm[p], nrm[p + 1], nrm[p + 2]).endVertex();')
-    else:
-        values['WAVY_CAPE_EMIT_VERTEX']=(
-            'consumer.addVertex(pose, xyz[p], xyz[p + 1], xyz[p + 2])'
-            '.setColor(rgb, rgb, rgb, 255).setUv(uv[t], uv[t + 1])'
-            '.setOverlay(overlay).setLight(packedLight)'
-            '.setNormal(pose, nrm[p], nrm[p + 1], nrm[p + 2]);')
+    values['WAVY_CAPE_EMIT_VERTEX']=(
+        'consumer.addVertex(pose, xyz[p], xyz[p + 1], xyz[p + 2])'
+        '.setColor(rgb, rgb, rgb, 255).setUv(uv[t], uv[t + 1])'
+        '.setOverlay(overlay).setLight(packedLight)'
+        '.setNormal(pose, nrm[p], nrm[p + 1], nrm[p + 2]);')
 
-    if v<(1,21,2):
-        cape_lookup=(
-            'if (!player.isCapeLoaded()) return false;\n'
-            '        ResourceLocation capeTex = player.getCloakTextureLocation();'
-            if v<(1,20,2)
-            else 'ResourceLocation capeTex = player.getSkin().capeTexture();')
-        values['WAVY_CAPE_BRIDGE_IMPORTS']=(
-            'import net.minecraft.client.player.AbstractClientPlayer;\n'
-            'import net.minecraft.client.renderer.MultiBufferSource;\n'
-            'import net.minecraft.client.renderer.RenderType;\n'
-            'import net.minecraft.resources.ResourceLocation;\n'
-            'import net.minecraft.util.Mth;\n'
-            'import net.minecraft.world.entity.EquipmentSlot;\n'
-            'import net.minecraft.world.entity.player.PlayerModelPart;\n'
-            'import net.minecraft.world.item.ItemStack;\n'
-            'import net.minecraft.world.item.Items;')
-        values['WAVY_CAPE_BRIDGE_ENTRY']=f'''    public static boolean renderLegacy(
-            HumanoidModel<?> parentModel, PoseStack poseStack, MultiBufferSource bufferSource,
-            int packedLight, AbstractClientPlayer player, float limbSwing, float limbSwingAmount,
-            float partialTick) {{
-        WavyCapeConfig config = currentConfig();
-        if (config == null || player == null) return false;
-        Minecraft mc = Minecraft.getInstance();
-        boolean isSelf = mc != null && player == mc.player;
-        if (WavyCapeConfig.PLAYERS_SELF.equals(config.players) && !isSelf) return false;
-        if (!isSelf && mc != null && mc.player != null) {{
-            double maxD = config.maxDistance;
-            if (player.distanceToSqr(mc.player) > maxD * maxD) return false;
-        }}
-        if (player.isInvisible() || !player.isModelPartShown(PlayerModelPart.CAPE)) return false;
-        {cape_lookup}
-        if (capeTex == null) return false;
-        ItemStack chest = player.getItemBySlot(EquipmentSlot.CHEST);
-        if (chest.getItem() == Items.ELYTRA) return false;
-
-        boolean guiDoll = packedLight == 15728880 && mc != null && mc.screen != null;
-        POSE.entityId = guiDoll ? (player.getId() ^ 0x40000000) : player.getId();
-        POSE.worldX = guiDoll ? 0.0 : Mth.lerp((double) partialTick, player.xo, player.getX());
-        POSE.worldY = guiDoll ? 0.0 : Mth.lerp((double) partialTick, player.yo, player.getY());
-        POSE.worldZ = guiDoll ? 0.0 : Mth.lerp((double) partialTick, player.zo, player.getZ());
-        POSE.bodyRot = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot);
-        POSE.crouching = !guiDoll && player.isCrouching();
-        POSE.hasChestArmor = !chest.isEmpty();
-        POSE.showJacket = player.isModelPartShown(PlayerModelPart.JACKET);
-        POSE.inWater = !guiDoll && player.isInWater();
-        POSE.swimAmount = guiDoll ? 0.0f : player.getSwimAmount(partialTick);
-        POSE.walkPos = guiDoll ? 0.0f : limbSwing;
-        POSE.walkSpeed = guiDoll ? 0.0f : limbSwingAmount;
-        populateModelParts(parentModel, POSE);
-        if (guiDoll) {{
-            POSE.rainLevel = 0.0f;
-            POSE.thunderLevel = 0.0f;
-        }} else {{
-            populateWeather(mc, POSE, partialTick);
-        }}
-        POSE.timeNanos = System.nanoTime();
-
-        WavyCapeMesh mesh = MANAGER.updateAndBuild(POSE, config);
-        VertexConsumer consumer = bufferSource.getBuffer(RenderType.entityCutout(capeTex));
-        emitMesh(poseStack.last(), consumer, mesh, packedLight);
-        return true;
-    }}'''
-        values['WAVY_CAPE_MIXIN_IMPORTS']=(
-            'import net.minecraft.client.model.PlayerModel;\n'
-            'import net.minecraft.client.player.AbstractClientPlayer;\n'
-            'import net.minecraft.client.renderer.MultiBufferSource;')
-        values['WAVY_CAPE_RENDER_LAYER_GENERICS']='AbstractClientPlayer, PlayerModel<AbstractClientPlayer>'
-        values['WAVY_CAPE_MIXIN_BODY']='''    @Inject(
-        method = "render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/client/player/AbstractClientPlayer;FFFFFF)V",
-        at = @At("HEAD"),
-        cancellable = true)
-    private void nightclient$wavyCape(
-            PoseStack poseStack, MultiBufferSource bufferSource, int packedLight,
-            AbstractClientPlayer player, float limbSwing, float limbSwingAmount,
-            float partialTick, float ageInTicks, float netHeadYaw, float headPitch,
-            CallbackInfo callback) {
-        if (WavyCapeBridge.renderLegacy(
-                this.getParentModel(), poseStack, bufferSource, packedLight,
-                player, limbSwing, limbSwingAmount, partialTick)) {
-            callback.cancel();
-        }
-    }'''
-    elif v<(1,21,9):
-        layer_type_pkg='net.minecraft.world.item.equipment.EquipmentModel' if v<(1,21,4) else 'net.minecraft.client.resources.model.EquipmentClientInfo'
-        layer_type_short='EquipmentModel.LayerType' if v<(1,21,4) else 'EquipmentClientInfo.LayerType'
-        chest_field='chestItem' if v<(1,21,4) else 'chestEquipment'
+    if v<(1,21,9):
+        layer_type_pkg='net.minecraft.client.resources.model.EquipmentClientInfo'
+        layer_type_short='EquipmentClientInfo.LayerType'
+        chest_field='chestEquipment'
         values['WAVY_CAPE_BRIDGE_IMPORTS']=(
             'import net.minecraft.client.renderer.MultiBufferSource;\n'
             'import net.minecraft.client.renderer.RenderType;\n'
@@ -1135,7 +855,6 @@ def generate_world_features(version,output):
         boolean isSelf = mc != null && mc.player != null && state.id == mc.player.getId();
         if (WavyCapeConfig.PLAYERS_SELF.equals(config.players) && !isSelf) return false;
         boolean guiDoll = poseStack.last().pose().m11() > 2.0f
-                || (packedLight == 15728880 && mc != null && mc.screen != null)
                 || (Math.abs(state.x) < 1e-4 && Math.abs(state.y) < 1e-4 && Math.abs(state.z) < 1e-4
                     && mc != null && mc.player != null
                     && (mc.player.getX() * mc.player.getX() + mc.player.getY() * mc.player.getY() + mc.player.getZ() * mc.player.getZ()) > 1.0);
@@ -1258,7 +977,7 @@ def generate_world_features(version,output):
         }}
         POSE.timeNanos = System.nanoTime();
 
-        final WavyCapeMesh baked = MANAGER.updateAndBuild(POSE, config).snapshot();
+        final WavyCapeMesh baked = MANAGER.updateAndBuildDeferred(POSE, config);
         final int light = packedLight;
         collector.submitCustomGeometry(poseStack, {cape_rt_call}, (pose, consumer) -> emitMesh(pose, consumer, baked, light));
         return true;
@@ -1297,83 +1016,8 @@ def generate_world_features(version,output):
         }
     }'''
 
-    if v<(1,21,2):
-        armor_model_sel=(
-            'renderModel(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/item/ArmorItem;Lnet/minecraft/client/model/HumanoidModel;ZFFFLjava/lang/String;)V'
-            if v<(1,20,5)
-            else 'renderModel(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/client/model/HumanoidModel;FFFLnet/minecraft/resources/ResourceLocation;)V'
-            if v<(1,21)
-            else 'renderModel(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/client/model/HumanoidModel;ILnet/minecraft/resources/ResourceLocation;)V')
-        armor_model_buf=(
-            'Lnet/minecraft/client/model/HumanoidModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;IIFFFF)V'
-            if v<(1,21)
-            else 'Lnet/minecraft/client/model/HumanoidModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;III)V')
-        armor_trim_sel=(
-            'renderTrim(Lnet/minecraft/world/item/ArmorMaterial;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/item/armortrim/ArmorTrim;Lnet/minecraft/client/model/HumanoidModel;Z)V'
-            if v<(1,20,5)
-            else 'renderTrim(Lnet/minecraft/core/Holder;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/item/armortrim/ArmorTrim;Lnet/minecraft/client/model/HumanoidModel;Z)V')
-        armor_trim_sheet=(
-            'Lnet/minecraft/client/renderer/Sheets;armorTrimsSheet()Lnet/minecraft/client/renderer/RenderType;'
-            if v<(1,20,2)
-            else 'Lnet/minecraft/client/renderer/Sheets;armorTrimsSheet(Z)Lnet/minecraft/client/renderer/RenderType;')
-        armor_trim_redirect=(
-            'private RenderType nightclient$trimRenderType(){return nightclient$hurt?RenderType.entityCutoutNoCullZOffset(Sheets.ARMOR_TRIMS_SHEET):Sheets.armorTrimsSheet();}'
-            if v<(1,20,2)
-            else 'private RenderType nightclient$trimRenderType(boolean decal){return nightclient$hurt?RenderType.entityCutoutNoCullZOffset(Sheets.ARMOR_TRIMS_SHEET):Sheets.armorTrimsSheet(decal);}')
-        armor_trim_buf=(
-            'Lnet/minecraft/client/model/HumanoidModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;IIFFFF)V'
-            if v<(1,21)
-            else 'Lnet/minecraft/client/model/HumanoidModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;II)V')
-        values['HIT_COLOR_ELYTRA_RENDER_TARGET']=(
-            'Lnet/minecraft/client/model/ElytraModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;IIFFFF)V'
-            if v<(1,21)
-            else 'Lnet/minecraft/client/model/ElytraModel;renderToBuffer(Lcom/mojang/blaze3d/vertex/PoseStack;Lcom/mojang/blaze3d/vertex/VertexConsumer;II)V')
-        values['HIT_COLOR_ARMOR_TARGET']='HumanoidArmorLayer'
-        values['HIT_COLOR_ARMOR_IMPORTS']=(
-            'import com.mojang.blaze3d.vertex.PoseStack;\n'
-            'import net.minecraft.client.renderer.MultiBufferSource;\n'
-            'import net.minecraft.client.renderer.RenderType;\n'
-            'import net.minecraft.client.renderer.Sheets;\n'
-            'import net.minecraft.client.renderer.entity.layers.HumanoidArmorLayer;\n'
-            'import net.minecraft.resources.ResourceLocation;\n'
-            'import net.minecraft.world.entity.LivingEntity;\n'
-            'import org.spongepowered.asm.mixin.Unique;\n'
-            'import org.spongepowered.asm.mixin.injection.Inject;\n'
-            'import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;')
-        values['HIT_COLOR_ARMOR_BODY']=f'''    @Unique private boolean nightclient$hurt;
-
-    @Inject(method="render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/LivingEntity;FFFFFF)V",at=@At("HEAD"))
-    private void nightclient$beginHurt(PoseStack poseStack,MultiBufferSource buffer,int packedLight,LivingEntity entity,float limbSwing,float limbSwingAmount,float partialTick,float ageInTicks,float netHeadYaw,float headPitch,CallbackInfo callback){{
-        nightclient$hurt=WorldFeatureBridge.policy().hitColorArmor&&entity!=null&&(entity.hurtTime>0||entity.deathTime>0);
-    }}
-
-    @Inject(method="render(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/world/entity/LivingEntity;FFFFFF)V",at=@At("RETURN"))
-    private void nightclient$endHurt(CallbackInfo callback){{
-        nightclient$hurt=false;
-    }}
-
-    @Redirect(method="{armor_model_sel}",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/RenderType;armorCutoutNoCull(Lnet/minecraft/resources/ResourceLocation;)Lnet/minecraft/client/renderer/RenderType;"))
-    private RenderType nightclient$armorRenderType(ResourceLocation texture){{
-        return nightclient$hurt?RenderType.entityCutoutNoCullZOffset(texture):RenderType.armorCutoutNoCull(texture);
-    }}
-
-    @ModifyArg(method="{armor_model_sel}",at=@At(value="INVOKE",target="{armor_model_buf}"),index=3)
-    private int nightclient$armorOverlay(int overlay){{
-        return nightclient$hurt?OverlayTexture.pack(OverlayTexture.u(0.0F),OverlayTexture.v(true)):overlay;
-    }}
-
-    @Redirect(method="{armor_trim_sel}",at=@At(value="INVOKE",target="{armor_trim_sheet}"))
-    {armor_trim_redirect}
-
-    @ModifyArg(method="{armor_trim_sel}",at=@At(value="INVOKE",target="{armor_trim_buf}"),index=3)
-    private int nightclient$trimOverlay(int overlay){{
-        return nightclient$hurt?OverlayTexture.pack(OverlayTexture.u(0.0F),OverlayTexture.v(true)):overlay;
-    }}'''
-    elif v<(1,21,9):
-        eq_sel=(
-            'renderLayers(Lnet/minecraft/world/item/equipment/EquipmentModel$LayerType;Lnet/minecraft/resources/ResourceLocation;Lnet/minecraft/client/model/Model;Lnet/minecraft/world/item/ItemStack;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/resources/ResourceLocation;)V'
-            if v<(1,21,4)
-            else 'renderLayers(Lnet/minecraft/client/resources/model/EquipmentClientInfo$LayerType;Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/client/model/Model;Lnet/minecraft/world/item/ItemStack;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/resources/ResourceLocation;)V')
+    if v<(1,21,9):
+        eq_sel='renderLayers(Lnet/minecraft/client/resources/model/EquipmentClientInfo$LayerType;Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/client/model/Model;Lnet/minecraft/world/item/ItemStack;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;ILnet/minecraft/resources/ResourceLocation;)V'
         values['HIT_COLOR_ARMOR_TARGET']='EquipmentLayerRenderer'
         values['HIT_COLOR_ARMOR_IMPORTS']=(
             'import net.minecraft.client.renderer.RenderType;\n'
@@ -1517,26 +1161,32 @@ def generate_world_features(version,output):
         return nightclient$hurt?OverlayTexture.pack(OverlayTexture.u(0.0F),OverlayTexture.v(true)):overlay;
     }}'''
 
-    files=['WorldFeatureBridge','WorldOverlayRenderer','WorldMapBridge','CosmeticsBridge','WavyCapeBridge','LiteApiBridge','ItemPhysicsPose','ItemPhysicsState']+world_feature_mixins(version)
-    if v>=(1,20,2):files.append('LiteApiPayload')
+    mixins=world_feature_mixins(version)
+    active_mixins=set(mixins)
+    files=['WorldFeatureBridge','WorldOverlayRenderer','WorldMapBridge','CosmeticsBridge','WavyCapeBridge','LiteApiBridge','LiteApiPayload','ItemPhysicsPose','ItemPhysicsState']+mixins
     if not gizmos:files.append('HitboxRenderTypes')
     else:files.append('HitboxRibbonGizmo')
     if gpu and not gizmos:files.append('HitboxGpuLineType')
     package=Path(output)/'dev/nightclient/platform'
     for name in files:
-        source=(TEMPLATES/(name+'.java.tpl')).read_text()
+        source=(TEMPLATES/(name+'.java.tpl')).read_text(encoding='utf-8')
         for key,value in values.items():source=source.replace('@@'+key+'@@',value)
         if name=='ItemPhysicsMixin':source=source.replace('target.translate(x,physics.enabled&&physics.grounded?.0625:y,z);',values['TRANSLATE_CALL'])
         if re.search(r'@@[A-Z_]+@@',source):raise ValueError('Unresolved world-feature template: '+version+': '+name)
-        target=package/('mixin/'+name+'.java' if name in world_feature_mixins(version) else name+'.java')
+        target=package/('mixin/'+name+'.java' if name in active_mixins else name+'.java')
         target.parent.mkdir(parents=True,exist_ok=True)
-        if not target.exists()or target.read_text()!=source:target.write_text(source)
-    active_mixins=set(world_feature_mixins(version))
-    for stale in ('TrapBlockUpdateMixin','HitColorElytraMixin','HitColorLivingMixin','LiteApiClientCommonMixin','LiteApiCustomPayloadMixin','LiteApiPayloadCodecMixin','GuiOverlayAccessor'):
+        try:
+            unchanged=target.exists()and target.read_text(encoding='utf-8')==source
+        except UnicodeDecodeError:
+            unchanged=False
+        if not unchanged:target.write_text(source,encoding='utf-8')
+    for stale in ('TrapBlockUpdateMixin','HitColorElytraMixin','HitColorLivingMixin','HitboxPipelineAccessor','LiteApiClientCommonMixin','LiteApiCustomPayloadMixin','LiteApiPayloadCodecMixin','GuiOverlayAccessor'):
         if stale not in active_mixins:
             (package/('mixin/'+stale+'.java')).unlink(missing_ok=True)
-    if v<(1,20,2):
-        (package/'LiteApiPayload.java').unlink(missing_ok=True)
+    active_files=set(files)
+    for stale in ('LiteApiPayload','HitboxRenderTypes','HitboxRibbonGizmo','HitboxGpuLineType'):
+        if stale not in active_files:
+            (package/(stale+'.java')).unlink(missing_ok=True)
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--version',required=True);parser.add_argument('--output',required=True,type=Path);args=parser.parse_args();generate_world_features(args.version,args.output)

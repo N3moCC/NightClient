@@ -2,7 +2,7 @@ style class nc-ctrl-btn {
   background = "{{= vars.d_raised}}"
   color = "{{= vars.d_text}}"
   borderWidth = .6px
-  borderColor = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24')}}"
+  borderColor = "{{= vars.d_border_hi}}"
   borderRadius = "{{= vars.r_ctrl}}"
   padding = "0px 8px"
   textAlign = center
@@ -13,7 +13,7 @@ style class nc-ctrl-btn {
   pressScale = .98
   transitionDuration = 150ms
   easing = "cubic-bezier(0.22,1,0.36,1)"
-  hover { background = "{{= (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.075) : theme.mode=='light' ? '#EFEFEC' : '#28282E')}}" }
+  hover { background = "{{= vars.d_hover}}" }
   active { background = "{{= vars.d_accent}}"; color = "{{= vars.d_on_accent}}" }
 }
 
@@ -38,11 +38,12 @@ style class nc-sheet {
   background = "{{= vars.d_surface}}"
   color = "{{= vars.d_text}}"
   borderWidth = .65px
-  borderColor = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24')}}"
+  borderColor = "{{= vars.d_border_hi}}"
   borderRadius = "{{= vars.r_outer}}"
   layout = column
   padding = 10px
   gap = 6px
+  animateEnter = true
   enterOpacity = 0%
   enterOffsetY = 6px
   enterDuration = 190ms
@@ -77,11 +78,11 @@ component "element.toggle" {
     text "{{label}}" { position = absolute; x = 0px; y = 0px; width = "{{= max(0,boxWidth-34)}}"; height = 100%; fontSize = 7.1px; color = "{{= alphaColor(vars.d_text,moduleEnabled ? 1 : .5)}}" }
     rect {
       position = absolute; right = 0px; y = 4px; width = 26px; height = 14px; radius = 7px
-      fillTopLeft = "{{= active ? (theme.mode=='custom' ? (theme.accent==theme.text ? '#070709' : lerpColor(theme.accent,'#000000',.25)) : theme.mode=='light' ? '#0F0F12' : '#070709') : (theme.mode=='custom' ? lerpColor(theme.background,'#000000',.22) : theme.mode=='light' ? '#D4D4CF' : '#0B0B0D')}}"
-      fillTopRight = "{{= active ? (theme.mode=='custom' ? (theme.accent==theme.text ? '#070709' : lerpColor(theme.accent,'#000000',.25)) : theme.mode=='light' ? '#0F0F12' : '#070709') : (theme.mode=='custom' ? lerpColor(theme.background,'#000000',.22) : theme.mode=='light' ? '#D4D4CF' : '#0B0B0D')}}"
-      fillBottomLeft = "{{= active ? (theme.mode=='custom' ? (theme.accent==theme.text ? '#18181D' : theme.accent) : theme.mode=='light' ? '#26262B' : '#18181D') : (theme.mode=='custom' ? lerpColor(theme.surface,theme.raised,.35) : theme.mode=='light' ? '#EFEFEB' : '#1E1E23')}}"
-      fillBottomRight = "{{= active ? (theme.mode=='custom' ? (theme.accent==theme.text ? '#18181D' : theme.accent) : theme.mode=='light' ? '#26262B' : '#18181D') : (theme.mode=='custom' ? lerpColor(theme.surface,theme.raised,.35) : theme.mode=='light' ? '#EFEFEB' : '#1E1E23')}}"
-      stroke = "{{= active ? (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24') : vars.d_border}}"; strokeWidth = .55px
+      fillTopLeft = "{{= active ? vars.d_sw_rim_on : vars.d_sw_rim_off}}"
+      fillTopRight = "{{= active ? vars.d_sw_rim_on : vars.d_sw_rim_off}}"
+      fillBottomLeft = "{{= active ? vars.d_sw_track_on : vars.d_sw_track_off}}"
+      fillBottomRight = "{{= active ? vars.d_sw_track_on : vars.d_sw_track_off}}"
+      stroke = "{{= active ? vars.d_border_hi : vars.d_border}}"; strokeWidth = .55px
       animateValue = true; transitionDuration = 160ms
     }
     rect {
@@ -91,10 +92,10 @@ component "element.toggle" {
     }
     rect {
       position = absolute; right = "{{= active ? 2 : 14}}"; y = 6px; width = 10px; height = 10px; radius = 5px
-      fillTopLeft = "{{= active ? (theme.mode=='custom' ? (theme.accent==theme.text ? theme.text : '#FFFFFF') : theme.mode=='light' ? '#3E3E45' : '#F8F8F5') : (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.28) : theme.mode=='light' ? '#FFFFFF' : '#62626B')}}"
-      fillTopRight = "{{= active ? (theme.mode=='custom' ? (theme.accent==theme.text ? theme.text : '#FFFFFF') : theme.mode=='light' ? '#3E3E45' : '#F8F8F5') : (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.28) : theme.mode=='light' ? '#FFFFFF' : '#62626B')}}"
-      fillBottomLeft = "{{= active ? (theme.mode=='custom' ? (theme.accent==theme.text ? lerpColor(theme.text,theme.surface,.14) : lerpColor('#FFFFFF',theme.accent,.12)) : theme.mode=='light' ? '#28282E' : '#DDDDD8') : (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.14) : theme.mode=='light' ? '#F2F2EF' : '#474750')}}"
-      fillBottomRight = "{{= active ? (theme.mode=='custom' ? (theme.accent==theme.text ? lerpColor(theme.text,theme.surface,.14) : lerpColor('#FFFFFF',theme.accent,.12)) : theme.mode=='light' ? '#28282E' : '#DDDDD8') : (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.14) : theme.mode=='light' ? '#F2F2EF' : '#474750')}}"
+      fillTopLeft = "{{= active ? vars.d_sw_knob_on : vars.d_sw_knob_off}}"
+      fillTopRight = "{{= active ? vars.d_sw_knob_on : vars.d_sw_knob_off}}"
+      fillBottomLeft = "{{= active ? vars.d_sw_knob_rim_on : vars.d_sw_knob_rim_off}}"
+      fillBottomRight = "{{= active ? vars.d_sw_knob_rim_on : vars.d_sw_knob_rim_off}}"
       stroke = "{{= (theme.mode=='light' ? '#FFFFFF42' : '#FFFFFF34')}}"; strokeWidth = .45px
       animateLayout = true; animateValue = true; transitionDuration = 170ms; easing = "cubic-bezier(0.22,1,0.36,1)"
     }
@@ -109,7 +110,7 @@ component "element.toggle.compact" {
     rect {
       position = absolute; right = 0px; y = 4px; width = 12px; height = 12px; radius = "{{= min(vars.r_sm,4)}}"
       fill = "{{= active ? vars.d_accent : vars.d_well}}"
-      stroke = "{{= active ? vars.d_accent : (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24')}}"; strokeWidth = .65px
+      stroke = "{{= active ? vars.d_accent : vars.d_border_hi}}"; strokeWidth = .65px
       animateValue = true; transitionDuration = 140ms
     }
     icon (src = "check", if = "active") {
@@ -121,9 +122,9 @@ component "element.toggle.compact" {
 
 component "element.slider" {
   layout = absolute
-  text "{{label}}" { position = absolute; x = 0px; y = 0px; width = "{{= max(0,boxWidth-44)}}"; height = 11px; fontSize = 6.9px; color = "{{= alphaColor((theme.mode=='custom' ? lerpColor(theme.text,theme.surface,.3) : theme.mode=='light' ? '#52525B' : '#A3A3AA'),moduleEnabled ? 1 : .55)}}" }
-  text "{{= format(clamp(value,min,max),'decimal:2')}}" {
-    position = absolute; right = 0px; y = 0px; width = 40px; height = 11px
+  text "{{label}}" { position = absolute; x = 0px; y = 0px; width = "{{= max(0,boxWidth-48)}}"; height = 11px; fontSize = 6.9px; color = "{{= alphaColor(vars.d_subtle,moduleEnabled ? 1 : .55)}}" }
+  text "{{= format(clamp(value,min,max),'decimal:2')}}{{unit}}" {
+    position = absolute; right = 0px; y = 0px; width = 46px; height = 11px
     fontFamily = studio-sans-medium; fontSize = 6.9px; textAlign = right; color = "{{= vars.d_text}}"
     textMotion = numeric; animateValue = true; transitionDuration = 150ms
   }
@@ -148,7 +149,7 @@ component "element.slider" {
 
 component "element.slider.compact" {
   layout = absolute
-  text "{{label}}" { position = absolute; x = 0px; y = 0px; width = "{{= max(0,boxWidth-84)}}"; height = 100%; fontSize = 6.7px; color = "{{= (theme.mode=='custom' ? lerpColor(theme.text,theme.surface,.3) : theme.mode=='light' ? '#52525B' : '#A3A3AA')}}" }
+  text "{{label}}" { position = absolute; x = 0px; y = 0px; width = "{{= max(0,boxWidth-84)}}"; height = 100%; fontSize = 6.7px; color = "{{= vars.d_subtle}}" }
   text "{{= format(clamp(value,min,max),'decimal:1')}}" { position = absolute; right = 48px; width = 30px; height = 100%; fontSize = 6.5px; fontFamily = studio-sans-medium; textAlign = right; color = "{{= vars.d_text}}" }
   slider (id = "{{elementId}}", bind = "{{bind}}", min = "{{min}}", max = "{{max}}", step = "{{step}}", value-scale = "{{valueScale}}", value-offset = "{{valueOffset}}", visual = "none", text = "{{label}}", tooltip = "{{tooltipText}}") {
     position = absolute; right = 0px; width = 44px; height = 100%; padding = 0px; background = #00000000; borderWidth = 0px; hoverScale = 1; pressScale = 1
@@ -160,26 +161,26 @@ component "element.slider.compact" {
 
 component "element.choice" (scope = "nc-choice.{{elementId}}") {
   intrinsicHeight = true; layout = column; width = 100%; height = auto; padding = 0px; gap = 3px
-  text "{{label}}" { width = 100%; height = 10px; fontSize = 6.9px; color = "{{= (theme.mode=='custom' ? lerpColor(theme.text,theme.surface,.3) : theme.mode=='light' ? '#52525B' : '#A3A3AA')}}" }
+  text "{{label}}" { width = 100%; height = 10px; fontSize = 6.9px; color = "{{= vars.d_subtle}}" }
   button (id = "{{elementId}}", action = "local-toggle:expanded", tooltip = "{{tooltipText}}") {
     width = 100%; height = 22px; layout = absolute; padding = 0px
     background = "{{= vars.d_raised}}"
-    borderWidth = .6px; borderColor = "{{= local.expanded ? (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24') : vars.d_border}}"; borderRadius = "{{= vars.r_ctrl}}"
+    borderWidth = .6px; borderColor = "{{= local.expanded ? vars.d_border_hi : vars.d_border}}"; borderRadius = "{{= vars.r_ctrl}}"
     hoverScale = 1; pressScale = .99; transitionDuration = 150ms
-    hover { background = "{{= (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.075) : theme.mode=='light' ? '#EFEFEC' : '#28282E')}}" }
+    hover { background = "{{= vars.d_hover}}" }
     text "{{chosenLabel}}" { position = absolute; x = 8px; y = 0px; width = "{{= max(0,boxWidth-28)}}"; height = 100%; fontFamily = studio-sans-medium; fontSize = 6.9px; color = "{{= vars.d_text}}" }
     icon (src = "chevron-down") { position = absolute; right = 8px; y = 7.5px; width = 7px; height = 7px; color = "{{= vars.d_muted}}" }
   }
   panel (if = "local.expanded") {
     width = 100%; layout = column; padding = 3px; gap = 2px
-    background = "{{= vars.d_surface}}"; borderWidth = .65px; borderColor = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24')}}"; borderRadius = "{{= vars.r_card}}"
+    background = "{{= vars.d_surface}}"; borderWidth = .65px; borderColor = "{{= vars.d_border_hi}}"; borderRadius = "{{= vars.r_card}}"
     overflow = hidden; animateEnter = true; enterOpacity = 0%; enterOffsetY = -3px; enterDuration = 160ms; exitDuration = 110ms; easing = "cubic-bezier(0.22,1,0.36,1)"
     repeat (source = "choiceOptions", as = "option", key = "{{option.value}}") { layout = column; width = 100%
       button (id = "option.{{elementId}}.{{option.value}}", action = "sequence:set:{{bind}}:{{option.value}};local-set:expanded:false") {
         width = 100%; height = 19px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_sm}}"; borderWidth = 0px; pressScale = .99
-        background = "{{= option.selected ? (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.075) : theme.mode=='light' ? '#EFEFEC' : '#28282E') : '#00000000'}}"
-        hover { background = "{{= (theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.075) : theme.mode=='light' ? '#EFEFEC' : '#28282E')}}" }
-        text "{{option.label}}" { position = absolute; x = 6px; y = 0px; width = "{{= max(0,boxWidth-22)}}"; height = 100%; fontFamily = "{{= option.selected ? 'studio-sans-medium' : 'studio-sans'}}"; fontSize = 6.8px; color = "{{= option.selected ? vars.d_text : (theme.mode=='custom' ? lerpColor(theme.text,theme.surface,.3) : theme.mode=='light' ? '#52525B' : '#A3A3AA')}}" }
+        background = "{{= option.selected ? vars.d_hover : '#00000000'}}"
+        hover { background = "{{= vars.d_hover}}" }
+        text "{{option.label}}" { position = absolute; x = 6px; y = 0px; width = "{{= max(0,boxWidth-22)}}"; height = 100%; fontFamily = "{{= option.selected ? 'studio-sans-medium' : 'studio-sans'}}"; fontSize = 6.8px; color = "{{= option.selected ? vars.d_text : vars.d_subtle}}" }
         icon (src = "check", if = "option.selected") { position = absolute; right = 6px; y = 5.5px; width = 8px; height = 8px; strokeWidth = 1.9px; color = "{{= vars.d_text}}" }
       }
     }
@@ -198,7 +199,7 @@ component "element.choice.segmented" {
         borderColor = "{{= option.selected ? vars.d_accent : '#00000000'}}"
         hoverScale = 1; pressScale = .98; transitionDuration = 150ms
         hover { background = "{{= option.selected ? vars.d_accent : alphaColor(vars.d_text,.05)}}" }
-        text "{{option.label}}" { width = 100%; height = 100%; textAlign = center; fontFamily = studio-sans-medium; fontSize = 6.8px; color = "{{= option.selected ? vars.d_on_accent : (theme.mode=='custom' ? lerpColor(theme.text,theme.surface,.3) : theme.mode=='light' ? '#52525B' : '#A3A3AA')}}" }
+        text "{{option.label}}" { width = 100%; height = 100%; textAlign = center; fontFamily = studio-sans-medium; fontSize = 6.8px; color = "{{= option.selected ? vars.d_on_accent : vars.d_subtle}}" }
       }
     }
   }
@@ -209,7 +210,7 @@ component "element.color" {
   color (id = "{{elementId}}", bind = "{{bind}}", visual = "none", text = "{{label}}", tooltip = "{{tooltipText}}") {
     width = 100%; height = 100%; padding = 0px; background = #00000000; borderWidth = 0px; borderRadius = "{{= vars.r_ctrl}}"; pressScale = .99
     text "{{label}}" { position = absolute; x = 0px; y = 0px; width = "{{= max(0,boxWidth-44)}}"; height = 100%; fontSize = 7.1px; color = "{{= vars.d_text}}" }
-    rect { position = absolute; right = 0px; y = 3px; width = 34px; height = 18px; radius = "{{= vars.r_ctrl}}"; fill = "{{= vars.d_raised}}"; stroke = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24')}}"; strokeWidth = .6px }
+    rect { position = absolute; right = 0px; y = 3px; width = 34px; height = 18px; radius = "{{= vars.r_ctrl}}"; fill = "{{= vars.d_raised}}"; stroke = "{{= vars.d_border_hi}}"; strokeWidth = .6px }
     color-swatch (id = "{{elementId}}.preview", bind = "{{bind}}") { position = absolute; right = 19px; y = 6px; width = 12px; height = 12px; borderRadius = "{{= min(vars.r_sm,4)}}" }
     icon (src = "chevron-down") { position = absolute; right = 6px; y = 8.5px; width = 7px; height = 7px; color = "{{= vars.d_muted}}" }
   }
@@ -220,13 +221,13 @@ component "element.color.inline" (scope = "nc-color.{{elementId}}") {
   button (id = "{{elementId}}", action = "local-toggle:expanded", tooltip = "{{tooltipText}}") {
     width = 100%; height = 22px; layout = absolute; padding = 0px; background = #00000000; borderWidth = 0px; pressScale = .99
     text "{{label}}" { position = absolute; x = 0px; y = 0px; width = "{{= max(0,boxWidth-44)}}"; height = 100%; fontSize = 6.9px; color = "{{= vars.d_text}}" }
-    rect { position = absolute; right = 0px; y = 2px; width = 34px; height = 18px; radius = "{{= vars.r_ctrl}}"; fill = "{{= vars.d_raised}}"; stroke = "{{= local.expanded ? (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24') : vars.d_border}}"; strokeWidth = .6px }
+    rect { position = absolute; right = 0px; y = 2px; width = 34px; height = 18px; radius = "{{= vars.r_ctrl}}"; fill = "{{= vars.d_raised}}"; stroke = "{{= local.expanded ? vars.d_border_hi : vars.d_border}}"; strokeWidth = .6px }
     color-swatch (id = "{{elementId}}.preview", bind = "{{bind}}") { position = absolute; right = 19px; y = 5px; width = 12px; height = 12px; borderRadius = "{{= min(vars.r_sm,4)}}" }
     icon (src = "chevron-down") { position = absolute; right = 6px; y = 7.5px; width = 7px; height = 7px; color = "{{= vars.d_muted}}" }
   }
   panel (if = "local.expanded") {
     width = 100%; layout = column; padding = "6px 7px"; gap = 4px
-    background = "{{= vars.d_surface}}"; borderWidth = .65px; borderColor = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24')}}"; borderRadius = "{{= vars.r_card}}"
+    background = "{{= vars.d_surface}}"; borderWidth = .65px; borderColor = "{{= vars.d_border_hi}}"; borderRadius = "{{= vars.r_card}}"
     animateEnter = true; enterOpacity = 0%; enterOffsetY = -3px; enterDuration = 170ms; exitDuration = 120ms; overflow = hidden
     color-plane (id = "{{elementId}}.plane", bind = "{{bind}}") { width = 100%; height = 42px; borderRadius = "{{= vars.r_sm}}"; hoverScale = 1; pressScale = 1 }
     hue-strip (id = "{{elementId}}.hue", bind = "{{bind}}") { width = 100%; height = 7px; borderRadius = 3.5px; hoverScale = 1; pressScale = 1 }
@@ -235,14 +236,21 @@ component "element.color.inline" (scope = "nc-color.{{elementId}}") {
       input (id = "{{elementId}}.hex", bind = "{{bind}}", format = "hex", maxlength = "9") { grow = 1; height = 18px; fontSize = 6.7px; borderRadius = "{{= vars.r_sm}}"; background = "{{= vars.d_well}}"; color = "{{= vars.d_text}}" }
       color-swatch (bind = "{{bind}}") { width = 18px; height = 18px; borderRadius = "{{= vars.r_sm}}" }
     }
-    row { width = 100%; height = 11px; gap = 4px; justify = space-between; align = center
+    row { width = 100%; height = 11px; gap = 0px; align = center
       button (action = "set:{{bind}}:#3478F6") { width = 11px; height = 11px; padding = 0px; background = #3478F6; borderRadius = 5.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{bind}}:#9270E8") { width = 11px; height = 11px; padding = 0px; background = #9270E8; borderRadius = 5.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{bind}}:#E66AA4") { width = 11px; height = 11px; padding = 0px; background = #E66AA4; borderRadius = 5.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{bind}}:#E55656") { width = 11px; height = 11px; padding = 0px; background = #E55656; borderRadius = 5.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{bind}}:#ED9141") { width = 11px; height = 11px; padding = 0px; background = #ED9141; borderRadius = 5.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{bind}}:#E5B63C") { width = 11px; height = 11px; padding = 0px; background = #E5B63C; borderRadius = 5.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{bind}}:#65A65A") { width = 11px; height = 11px; padding = 0px; background = #65A65A; borderRadius = 5.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{bind}}:#169D83") { width = 11px; height = 11px; padding = 0px; background = #169D83; borderRadius = 5.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
     }
     row { width = 100%; height = 16px; gap = 4px
@@ -271,14 +279,21 @@ component "color-picker" {
       input (id = "color-hex", bind = "{{colorBind}}", format = "hex", maxlength = "9") { grow = 1; height = 20px; fontSize = 6.9px; borderRadius = "{{= vars.r_sm}}"; background = "{{= vars.d_well}}"; color = "{{= vars.d_text}}" }
       color-swatch (bind = "{{colorBind}}") { width = 20px; height = 20px; borderRadius = "{{= vars.r_sm}}" }
     }
-    row { width = 100%; height = 13px; gap = 4px; justify = space-between; align = center
+    row { width = 100%; height = 13px; gap = 0px; align = center
       button (action = "set:{{colorBind}}:#3478F6") { width = 13px; height = 13px; padding = 0px; background = #3478F6; borderRadius = 6.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{colorBind}}:#9270E8") { width = 13px; height = 13px; padding = 0px; background = #9270E8; borderRadius = 6.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{colorBind}}:#E66AA4") { width = 13px; height = 13px; padding = 0px; background = #E66AA4; borderRadius = 6.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{colorBind}}:#E55656") { width = 13px; height = 13px; padding = 0px; background = #E55656; borderRadius = 6.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{colorBind}}:#ED9141") { width = 13px; height = 13px; padding = 0px; background = #ED9141; borderRadius = 6.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{colorBind}}:#E5B63C") { width = 13px; height = 13px; padding = 0px; background = #E5B63C; borderRadius = 6.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{colorBind}}:#65A65A") { width = 13px; height = 13px; padding = 0px; background = #65A65A; borderRadius = 6.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
+      spacer { grow = 1; height = 1px }
       button (action = "set:{{colorBind}}:#169D83") { width = 13px; height = 13px; padding = 0px; background = #169D83; borderRadius = 6.5px; borderWidth = .5px; borderColor = "{{= vars.d_border}}" }
     }
     row { width = 100%; height = 19px; gap = 4px
@@ -313,11 +328,11 @@ component "overlay.tooltip" {
 }
 
 component "overlay.notification" {
-  fontSize = 6.9px; lineHeight = 1.35
+  fontFamily = studio-sans-medium; fontSize = 6.9px; lineHeight = 1.35
   panel (id = "notification") {
     position = absolute; x = 50%; anchorX = .5; y = "{{= viewportHeight-44}}"; width = "{{= min(viewportWidth-24,notification.width+30)}}"; height = 26px; layout = absolute; padding = 0px
-    background = "{{= vars.d_surface}}"; borderWidth = .65px; borderColor = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24')}}"; borderRadius = "{{= vars.r_outer}}"
-    enterOpacity = 0%; enterOffsetY = 8px; enterDuration = 220ms; exitDuration = 160ms; backgroundOpacity = 100%; surfaceOpacity = 100%
+    background = "{{= vars.d_surface}}"; borderWidth = .65px; borderColor = "{{= vars.d_border_hi}}"; borderRadius = "{{= vars.r_outer}}"
+    animateEnter = true; enterOpacity = 0%; enterOffsetY = 8px; enterDuration = 220ms; exitDuration = 160ms; backgroundOpacity = 100%; surfaceOpacity = 100%
     rect { position = absolute; x = 10px; y = 8px; width = 2.5px; height = 10px; radius = 1.25px; fill = "{{= vars.d_accent}}" }
     text "{{notification.text}}" { position = absolute; x = 20px; width = "{{= max(0,boxWidth-28)}}"; height = 100%; padding = 0px; fontSize = 6.9px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
   }
@@ -334,9 +349,9 @@ component "editor.behavior" {
 
 component "editor.chrome" {
   panel (id = "editor-toolbar", style = "nc-editor-glass") {
-    position = absolute; x = 50%; anchorX = .5; y = "{{editorToolbarY}}"; width = "{{editorToolbarWidth}}"; maxWidth = 96%; height = "{{editorToolbarHeight}}"; layout = row; padding = "{{editorToolbarPadding}}"; gap = "{{editorToolbarGap}}"
+    position = absolute; x = 50%; anchorX = .5; y = "{{editorToolbarY}}"; width = "{{editorToolbarWidth}}"; maxWidth = 96%; height = "{{editorToolbarHeight}}"; layout = row; align = center; padding = "{{editorToolbarPadding}}"; gap = "{{editorToolbarGap}}"
     background = "{{= vars.d_surface}}"; borderWidth = .7px; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"; borderRadius = "{{= vars.r_outer}}"; surfaceOpacity = 100%
-    enterOpacity = 0%; enterOffsetY = -6px; enterDuration = 200ms; exitDuration = 150ms
+    animateEnter = true; enterOpacity = 0%; enterOffsetY = -6px; enterDuration = 200ms; exitDuration = 150ms
     repeat (source = "editorTargets", as = "target") { layout = row; grow = 1; height = 100%; gap = 2px
       button "{{= editorCompact ? '' : target.label}}" (id = "editor-target-{{target.id}}", action = "editor-target:{{target.id}}", tooltip = "{{target.label}}", style = "nc-ctrl-btn") {
         grow = 1; height = 100%; padding = 0px; borderWidth = 0px; borderRadius = "{{= vars.r_ctrl}}"; fontSize = 6.6px
@@ -345,7 +360,7 @@ component "editor.chrome" {
         icon (src = "{{target.icon}}", if = "{{= editorCompact}}") { position = absolute; x = 50%; y = 50%; anchorX = .5; anchorY = .5; width = 10px; height = 10px; color = "{{= editorTarget==target.id ? vars.d_on_accent : vars.d_muted}}" }
       }
     }
-    rect { width = .6px; height = 64%; fill = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24')}}" }
+    rect { width = .6px; height = 64%; fill = "{{= vars.d_border_hi}}" }
     button "{{i18n.ui.done}}" (id = "editor-done", action = "editor-done", style = "nc-ctrl-primary") { width = "{{= editorCompact ? 46 : 64}}"; height = 100%; grow = 0; padding = 0px; fontSize = 6.8px; borderRadius = "{{= vars.r_ctrl}}" }
   }
 }
@@ -404,11 +419,11 @@ component "editor.viewmodel" {
 component "editor.lowfire" {
   panel (id = "lowfire-inspector", style = "nc-sheet nc-editor-glass") {
     position = absolute; x = "{{editorInspectorX}}"; y = "{{editorInspectorY}}"; width = "{{editorInspectorWidth}}"; height = "{{editorInspectorHeight}}"; overflow = scroll; scrollbarWidth = 1.5px
-    text "{{i18n.module.lowFire.label}}" (style = "nc-label") { height = 16px; fontSize = 8.2px }
+    text "{{i18n.field.noRender.fire}}" (style = "nc-label") { height = 16px; fontSize = 8.2px }
     text "{{i18n.ui.drag_the_fire_down}}" (style = "nc-note", if = "fireVisible")
     text "{{i18n.ui.fire_appears_while_the_player_is_burning}}" (style = "nc-note", if = "!fireVisible") { height = 30px }
-    toggle "{{i18n.ui.hide_fire}}" (id = "lowFire.hidden", bind = "lowFire.hidden", visual = "compact") { height = 20px }
-    slider "{{i18n.ui.fire_position}}" (id = "lowFire.offsetY", bind = "lowFire.offsetY", min = "0", max = "1.5", step = ".01") { height = 28px }
+    toggle "{{i18n.ui.hide_fire}}" (id = "editor.noRender.hideFire", bind = "noRender.hideFire", visual = "compact") { height = 20px }
+    slider "{{i18n.ui.fire_position}}" (id = "editor.noRender.fireOffset", bind = "noRender.fireOffset", min = "0", max = "1.5", step = ".01") { height = 28px }
   }
 }
 
@@ -429,8 +444,8 @@ component "editor.viewmodel-gizmo" {
       text "{{axis.axis}}" { position = absolute; x = "{{= axis.x-3}}"; y = "{{= axis.y-5}}"; width = 13px; height = 10px; fontFamily = studio-sans-medium; fontSize = 8.5px; color = "{{= axis.axis=='X' ? '#E55656' : axis.axis=='Y' ? '#65A65A' : '#3478F6'}}" }
     }
     circle (if = "viewmodelGizmo.hoverCenter") { position = absolute; x = "{{viewmodelGizmo.pivot.x}}"; y = "{{viewmodelGizmo.pivot.y}}"; anchorX = .5; anchorY = .5; width = 18px; height = 18px; fill = #FFFFFF22 }
-    circle { position = absolute; x = "{{viewmodelGizmo.pivot.x}}"; y = "{{viewmodelGizmo.pivot.y}}"; anchorX = .5; anchorY = .5; width = 10px; height = 10px; fill = #FFFFFF16; stroke = #FFFFFFD8; strokeWidth = 1px }
-    panel (if = "{{= viewmodelGizmo.active && (len(viewmodelGizmo.axis)>0 || len(viewmodelGizmo.number)>0)}}") { position = absolute; x = "{{= viewmodelGizmo.pivot.x+12}}"; y = "{{= viewmodelGizmo.pivot.y+12}}"; width = 92px; height = 18px; padding = "0px 7px"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .6px; borderColor = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24')}}"; background = "{{= vars.d_surface}}"
+    rect { position = absolute; x = "{{viewmodelGizmo.pivot.x}}"; y = "{{viewmodelGizmo.pivot.y}}"; anchorX = .5; anchorY = .5; width = 10px; height = 10px; radius = 5px; fill = #FFFFFF16; stroke = #FFFFFFD8; strokeWidth = 1px }
+    panel (if = "{{= viewmodelGizmo.active && (len(viewmodelGizmo.axis)>0 || len(viewmodelGizmo.number)>0)}}") { position = absolute; x = "{{= viewmodelGizmo.pivot.x+12}}"; y = "{{= viewmodelGizmo.pivot.y+12}}"; width = 92px; height = 18px; padding = "0px 7px"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .6px; borderColor = "{{= vars.d_border_hi}}"; background = "{{= vars.d_surface}}"
       text "{{viewmodelGizmo.mode}} {{viewmodelGizmo.axis}}  {{viewmodelGizmo.number}}" { width = 100%; height = 100%; fontSize = 6.8px; color = "{{= vars.d_text}}" }
     }
   }

@@ -53,7 +53,7 @@ public final class AccountButtonLayout {
     int colTop = Integer.MAX_VALUE;
     for (int i = 0; i < obs.size(); i++) {
       int[] r = obs.get(i);
-      if (r == null || r.length < 4 || r[2] < 80) continue;
+      if (r == null || r.length < 4 || r[2] < 80 || r[3] < 16 || r[3] > 28) continue;
       int rxCenter = r[0] + r[2] / 2;
       if (Math.abs(rxCenter - centerX) <= 120) {
         if (r[1] < colTop) colTop = r[1];
@@ -210,6 +210,12 @@ public final class AccountButtonLayout {
     if (p != null) return p;
     p = tryHeaderLeft(vw, vh, bw, bh, vw / 2 - 28, obs);
     if (p != null) return p;
+    if (bw > 20) {
+      p = tryHeaderRight(vw, vh, 20, bh, vw / 2 + 28, obs);
+      if (p != null) return p;
+      p = tryHeaderLeft(vw, vh, 20, bh, vw / 2 - 28, obs);
+      if (p != null) return p;
+    }
     return new Placement(clamp(vw - bw - MARGIN, 4, vw - bw - 4), HEADER_Y, bw, bh);
   }
 
@@ -231,6 +237,12 @@ public final class AccountButtonLayout {
     if (p != null) return p;
     p = tryHeaderRight(vw, vh, bw, bh, vw / 2 + 28, obs);
     if (p != null) return p;
+    if (bw > 20) {
+      p = tryHeaderLeft(vw, vh, 20, bh, vw / 2 - 28, obs);
+      if (p != null) return p;
+      p = tryHeaderRight(vw, vh, 20, bh, vw / 2 + 28, obs);
+      if (p != null) return p;
+    }
     return new Placement(MARGIN, HEADER_Y, bw, bh);
   }
 

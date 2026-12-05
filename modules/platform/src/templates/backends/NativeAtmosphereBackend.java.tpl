@@ -3,12 +3,11 @@ package dev.nightclient.platform;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
+import dev.nightclient.config.FeaturePolicy;
+import dev.nightclient.config.Settings;
 import dev.nightclient.renderer.atmosphere.AtmosphereColumns;
 import dev.nightclient.renderer.atmosphere.AtmosphereEngine;
 import dev.nightclient.renderer.atmosphere.AtmospherePresets;
-import dev.nightclient.renderer.atmosphere.snow.SnowChunkManager;
-import dev.nightclient.renderer.atmosphere.snow.SnowEntityMesh;
-import dev.nightclient.renderer.atmosphere.snow.SnowTrampleField;
 import dev.nightclient.runtime.ClientRuntime;
 import java.nio.ByteBuffer;
 import java.util.Optional;
@@ -19,34 +18,6 @@ import net.minecraft.client.Minecraft;
 
 public final class AtmosphereBackend {
   private static final AtmosphereEngine ENGINE = new AtmosphereEngine();
-
-  private static final class GpuSnowSlot {
-    GpuBuffer vbo;
-    GpuBuffer ibo;
-    int vboCap;
-    int iboCap;
-    long uploadedVersion = -1L;
-
-    void dispose() {
-      if (vbo != null) {
-        vbo.close();
-        vbo = null;
-      }
-      if (ibo != null) {
-        ibo.close();
-        ibo = null;
-      }
-      vboCap = 0;
-      iboCap = 0;
-      uploadedVersion = -1L;
-    }
-  }
-
-  private static final GpuSnowSlot[] SNOW_SLOTS = new GpuSnowSlot[SnowChunkManager.SLOT_COUNT];
-  private static final GpuSnowSlot ENTITY_SNOW_SLOT = new GpuSnowSlot();
-  static {
-    for (int i = 0; i < SNOW_SLOTS.length; i++) SNOW_SLOTS[i] = new GpuSnowSlot();
-  }
 
   private static final float[] VIEW_ROT = new float[16];
   private static final float[] PROJ = new float[16];
@@ -65,9 +36,8 @@ public final class AtmosphereBackend {
   private static RenderPipeline pipeDawn;
   private static RenderPipeline pipeCustomSky;
   private static RenderPipeline pipeMotionBlur;
-  private static final RenderPipeline[] pipeMood = new RenderPipeline[3];
+  private static final RenderPipeline[] pipeMood = new RenderPipeline[2];
   @@ATMO_PRECIP_PIPE_DECL@@
-  @@ATMO_SNOW_PIPE_DECL@@
 
   private static GpuTexture sceneCopy;
   private static GpuTextureView sceneCopyView;
@@ -76,17 +46,12 @@ public final class AtmosphereBackend {
   private static GpuTexture columnsTex;
   private static GpuTextureView columnsView;
   private static NativeImage columnsImage;
-  private static GpuTexture trampleTex;
-  private static GpuTextureView trampleView;
-  private static final ByteBuffer TRAMPLE_BYTES = ByteBuffer.allocateDirect(
-      SnowTrampleField.TEX_SIZE * SnowTrampleField.TEX_SIZE * 4);
   private static GpuTexture zeroTex;
   private static GpuTextureView zeroView;
   private static GpuTexture skyAtlasTex;
   private static GpuTextureView skyAtlasView;
   private static int sceneW, sceneH, qW, qH;
   private static boolean columnsUploaded;
-  private static boolean trampleUploaded;
 
   private static GpuBuffer uboBokehEx;
   private static GpuBuffer uboBokehDisc;
@@ -97,33 +62,12 @@ public final class AtmosphereBackend {
   private static GpuBuffer uboMotionBlur;
   private static GpuBuffer uboMood;
   private static GpuBuffer uboPrecip;
-  private static GpuBuffer uboSnowFrame;
-  private static GpuBuffer uboSnowChunk;
   @@ATMO_VERTEX_DECL@@
 
   private AtmosphereBackend() {}
 
   public static boolean isCameraSubmerged() {
     return submerged;
-  }
-
-  public static float humanoidSnowLoad(int entityId) {
-    return ENGINE.humanoidSnowLoad(AtmosphereWorldBridge.INSTANCE.worldIdentity(), entityId);
-  }
-
-  public static void onSnowChunkDirty(int chunkX, int chunkZ) {
-    ENGINE.onSnowChunkDirty(chunkX, chunkZ);
-  }
-
-  public static void onSnowBlockDirty(int worldX, int worldZ) {
-    ENGINE.onSnowBlockDirty(worldX, worldZ);
-  }
-
-  public static void onSnowWorldReset() {
-    ENGINE.snowChunks().reset();
-    ENGINE.snowTrample().reset();
-    ENGINE.snowEntities().reset();
-    ENGINE.snowEntityMesh().reset();
   }
 
   public static void captureBobbedProjection(float[] projection) {
@@ -158,19 +102,81 @@ public final class AtmosphereBackend {
     invalidated = true;
   }
 
+  public static boolean shouldRenderCustomSky() {
+    if (!captured) return false;
+    ClientRuntime runtime = ClientRuntime.get();
+    if (runtime == null) return false;
+    Settings settings = runtime.settings();
+    if (!AtmosphereEngine.isCustomSkyActive(
+        settings, AtmosphereWorldBridge.INSTANCE.isOverworld())) {
+      return false;
+    }
+    return Minecraft.getInstance().level != null;
+  }
+
+  public static void renderSkyPass(RenderTarget target) {
+    if (!captured || target == null || target.width <= 1 || target.height <= 1) return;
+    ClientRuntime runtime = ClientRuntime.get();
+    if (runtime == null) return;
+    Settings settings = runtime.settings();
+    if (!AtmosphereEngine.isCustomSkyActive(
+        settings, AtmosphereWorldBridge.INSTANCE.isOverworld())) {
+      return;
+    }
+    Minecraft mc = Minecraft.getInstance();
+    if (mc.level == null) return;
+    GpuTextureView mainColorView = target.getColorTextureView();
+    if (mainColorView == null) return;
+
+    int revDepth = @@ATMO_REVERSED_DEPTH@@;
+    AtmosphereEngine.FramePlan plan =
+        ENGINE.prepareCustomSkyPass(
+            settings,
+            AtmosphereWorldBridge.INSTANCE,
+            target.width,
+            target.height,
+            camX,
+            camY,
+            camZ,
+            VIEW_ROT,
+            PROJ,
+            revDepth);
+    if (plan == null) return;
+
+    if (invalidated) {
+      disposeGpu();
+      invalidated = false;
+    }
+    ensurePipelines();
+    CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
+    ensureSkyResources(encoder);
+
+    writeUbo(encoder, uboCustomSky, plan.customSkyUbo);
+    try (RenderPass pass = @@ATMO_PASS_MAIN_NODEPTH@@) {
+      @@ATMO_SET_PIPE_CUSTOM_SKY@@
+      @@ATMO_BIND_CUSTOM_SKY_PASS@@
+      pass.setUniform("NightCustomSky", uboCustomSky);
+      @@ATMO_VERTEX_BIND@@
+      @@ATMO_DRAW_FS@@
+    }
+  }
+
   public static void renderLevel() {
     if (!captured) return;
     captured = false;
     ClientRuntime runtime = ClientRuntime.get();
     if (runtime == null) return;
-    boolean atmoOn = runtime.settings().atmosphere.enabled;
-    boolean skyOn = AtmosphereEngine.isCustomSkyActive(
-        runtime.settings(), AtmosphereWorldBridge.INSTANCE.isOverworld());
-    boolean mbOn = AtmosphereEngine.isMotionBlurActive(runtime.settings());
+    Settings settings = runtime.settings();
+    boolean atmoOn =
+        !FeaturePolicy.isBlocked("atmosphere")
+            && settings != null
+            && settings.atmosphere != null
+            && settings.atmosphere.enabled;
+    boolean mbOn = AtmosphereEngine.isMotionBlurActive(settings);
     if (!mbOn) {
       ENGINE.resetMotionBlur();
     }
-    if (!atmoOn && !skyOn && !mbOn) {
+    if (!atmoOn && !mbOn) {
       return;
     }
     Minecraft mc = Minecraft.getInstance();
@@ -200,7 +206,7 @@ public final class AtmosphereBackend {
             VIEW_ROT,
             PROJ,
             revDepth);
-    if (!plan.active) return;
+    if (!plan.drawAtmosphere && !plan.drawMotionBlur) return;
 
     if (invalidated) {
       disposeGpu();
@@ -208,7 +214,8 @@ public final class AtmosphereBackend {
     }
     ensurePipelines();
     CommandEncoder encoder = RenderSystem.getDevice().createCommandEncoder();
-    ensureResources(encoder, mainColor, target.width, target.height, plan.quarterWidth, plan.quarterHeight);
+    boolean needBokeh = plan.drawAtmosphere && plan.runBokeh && !plan.isDawn;
+    ensureResources(encoder, mainColor, target.width, target.height, plan.quarterWidth, plan.quarterHeight, needBokeh);
 
     if (plan.drawAtmosphere && (plan.uploadColumns || !columnsUploaded)) {
       int[] argb = ENGINE.columns().argbTexels();
@@ -222,103 +229,10 @@ public final class AtmosphereBackend {
       columnsUploaded = true;
     }
 
-    boolean snowPass = plan.drawAtmosphere && !plan.isDawn && plan.drawSnowMesh;
-    if (snowPass && (plan.uploadSnowTrample || !trampleUploaded)) {
-      SnowTrampleField field = ENGINE.snowTrample();
-      if (!trampleUploaded || field.needsFullUpload()) {
-        uploadTrample(encoder, field, 0, 0, SnowTrampleField.TEX_SIZE, SnowTrampleField.TEX_SIZE);
-      } else {
-        for (int tile = 0; tile < SnowTrampleField.UPLOAD_TILES; tile++) {
-          int width = field.uploadWidth(tile);
-          int height = field.uploadHeight(tile);
-          if (width > 0 && height > 0) {
-            uploadTrample(encoder, field, field.uploadX(tile), field.uploadY(tile), width, height);
-          }
-        }
-      }
-      field.consumeDirty();
-      trampleUploaded = true;
-    }
-
-    if (!snowPass || plan.drawCustomSky) {
-      encoder.copyTextureToTexture(mainColor, sceneCopy, 0, 0, 0, 0, 0, sceneW, sceneH);
-    }
+    encoder.copyTextureToTexture(mainColor, sceneCopy, 0, 0, 0, 0, 0, sceneW, sceneH);
     @@ATMO_DEPTH_FILTER_PREP@@
 
-    if (plan.drawCustomSky) {
-      writeUbo(encoder, uboCustomSky, plan.customSkyUbo);
-      try (RenderPass pass = @@ATMO_PASS_MAIN_NODEPTH@@) {
-        @@ATMO_SET_PIPE_CUSTOM_SKY@@
-        @@ATMO_BIND_CUSTOM_SKY@@
-        pass.setUniform("NightCustomSky", uboCustomSky);
-        @@ATMO_VERTEX_BIND@@
-        @@ATMO_DRAW_FS@@
-      }
-      if ((plan.drawAtmosphere && !snowPass) || (!plan.drawAtmosphere && plan.drawMotionBlur)) {
-        encoder.copyTextureToTexture(mainColor, sceneCopy, 0, 0, 0, 0, 0, sceneW, sceneH);
-      }
-    }
-
     if (plan.drawAtmosphere) {
-      if (snowPass) {
-        SnowChunkManager mgr = ENGINE.snowChunks();
-        int visible = plan.snowVisibleChunkCount;
-        for (int d = 0; d < visible; d++) {
-          int slotIdx = mgr.visibleSlotIndex(d);
-          syncSnowSlotGpu(encoder, mgr.slot(slotIdx), SNOW_SLOTS[slotIdx]);
-        }
-        SnowEntityMesh entityMesh = ENGINE.snowEntityMesh();
-        if (plan.drawSnowEntities) {
-          syncEntitySnowGpu(encoder, entityMesh, ENTITY_SNOW_SLOT);
-        }
-        writeUbo(encoder, uboSnowFrame, plan.snowFrameUbo);
-        int totalSlices = visible + (plan.drawSnowEntities ? 1 : 0);
-        int chunkUboBytes = totalSlices * AtmosphereEngine.SNOW_CHUNK_UBO_STRIDE;
-        plan.snowChunkUbo.position(0);
-        plan.snowChunkUbo.limit(chunkUboBytes);
-        encoder.writeToBuffer(uboSnowChunk.slice(0, chunkUboBytes), plan.snowChunkUbo);
-
-        RenderPipeline snowPipe = @@ATMO_SNOW_PIPE_EXPR@@;
-        try (RenderPass pass = @@ATMO_PASS_MAIN_DEPTH@@) {
-          @@ATMO_SET_PIPE_SNOW@@
-          @@ATMO_BIND_SNOW@@
-          pass.setUniform("NightSnowFrame", uboSnowFrame);
-          for (int d = 0; d < visible; d++) {
-            int slotIdx = mgr.visibleSlotIndex(d);
-            SnowChunkManager.ChunkSlot chunk = mgr.slot(slotIdx);
-            GpuSnowSlot gpu = SNOW_SLOTS[slotIdx];
-            if (!chunk.hasMesh || chunk.indexCount <= 0 || gpu.vbo == null || gpu.ibo == null) {
-              continue;
-            }
-            int drawIdxCount = chunk.indexCount;
-            pass.setUniform(
-                "NightSnowChunk",
-                uboSnowChunk.slice(
-                    d * AtmosphereEngine.SNOW_CHUNK_UBO_STRIDE,
-                    AtmosphereEngine.SNOW_CHUNK_UBO_STRIDE));
-            @@ATMO_SNOW_BIND_VERTEX@@
-            @@ATMO_SNOW_BIND_INDEX@@
-            @@ATMO_SNOW_DRAW_INDEXED@@
-          }
-          if (plan.drawSnowEntities
-              && entityMesh.indexCount() > 0
-              && ENTITY_SNOW_SLOT.vbo != null
-              && ENTITY_SNOW_SLOT.ibo != null) {
-            GpuSnowSlot gpu = ENTITY_SNOW_SLOT;
-            int drawIdxCount = entityMesh.indexCount();
-            pass.setUniform(
-                "NightSnowChunk",
-                uboSnowChunk.slice(
-                    visible * AtmosphereEngine.SNOW_CHUNK_UBO_STRIDE,
-                    AtmosphereEngine.SNOW_CHUNK_UBO_STRIDE));
-            @@ATMO_SNOW_BIND_VERTEX@@
-            @@ATMO_SNOW_BIND_INDEX@@
-            @@ATMO_SNOW_DRAW_INDEXED@@
-          }
-        }
-        encoder.copyTextureToTexture(mainColor, sceneCopy, 0, 0, 0, 0, 0, sceneW, sceneH);
-      }
-
       if (plan.runBokeh && !plan.isDawn) {
         writeUbo(encoder, uboBokehEx, plan.bokehExtractUbo);
         try (RenderPass pass = @@ATMO_PASS_QA@@) {
@@ -382,7 +296,9 @@ public final class AtmosphereBackend {
 
       if (plan.drawPrecip && plan.precipVertexCount > 0) {
         RenderPipeline precipPipe = @@ATMO_PRECIP_PIPE_EXPR@@;
-        encoder.copyTextureToTexture(mainColor, sceneCopy, 0, 0, 0, 0, 0, sceneW, sceneH);
+        if (plan.precipNeedsScene) {
+          encoder.copyTextureToTexture(mainColor, sceneCopy, 0, 0, 0, 0, 0, sceneW, sceneH);
+        }
         writeUbo(encoder, uboPrecip, plan.precipUbo);
         try (RenderPass pass = @@ATMO_PASS_MAIN_DEPTH@@) {
           @@ATMO_SET_PIPE_PRECIP@@
@@ -409,102 +325,13 @@ public final class AtmosphereBackend {
     }
   }
 
-  private static void uploadTrample(
-      CommandEncoder encoder, SnowTrampleField field, int x, int y, int width, int height) {
-    field.writeRgbaBytes(TRAMPLE_BYTES, x, y, width, height);
-    @@ATMO_TRAMPLE_UPLOAD@@
-  }
-
-  private static void syncSnowSlotGpu(
-      CommandEncoder encoder, SnowChunkManager.ChunkSlot chunk, GpuSnowSlot gpu) {
-    if (!chunk.hasMesh || chunk.indexCount <= 0 || chunk.vertexStaging == null || chunk.indexStaging == null) {
-      return;
-    }
-    if (gpu.uploadedVersion == chunk.meshVersion && gpu.vbo != null && gpu.ibo != null) {
-      return;
-    }
-    ByteBuffer vData = chunk.vertexStaging;
-    ByteBuffer iData = chunk.indexStaging;
-    int vBytes = vData.limit();
-    int iBytes = iData.limit();
-    if (vBytes <= 0 || iBytes <= 0) return;
-
-    if (gpu.vbo == null || gpu.vboCap < vBytes) {
-      if (gpu.vbo != null) gpu.vbo.close();
-      int cap = Math.max(4096, Integer.highestOneBit(Math.max(1, vBytes - 1)) << 1);
-      gpu.vbo =
-          RenderSystem.getDevice()
-              .createBuffer(
-                  () -> "NightClient Snow VBO",
-                  GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
-                  cap);
-      gpu.vboCap = cap;
-    }
-    if (gpu.ibo == null || gpu.iboCap < iBytes) {
-      if (gpu.ibo != null) gpu.ibo.close();
-      int cap = Math.max(4096, Integer.highestOneBit(Math.max(1, iBytes - 1)) << 1);
-      gpu.ibo =
-          RenderSystem.getDevice()
-              .createBuffer(
-                  () -> "NightClient Snow IBO",
-                  GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST,
-                  cap);
-      gpu.iboCap = cap;
-    }
-
-    vData.position(0);
-    encoder.writeToBuffer(gpu.vbo.slice(0, vBytes), vData);
-    iData.position(0);
-    encoder.writeToBuffer(gpu.ibo.slice(0, iBytes), iData);
-    gpu.uploadedVersion = chunk.meshVersion;
-  }
-
-  private static void syncEntitySnowGpu(
-      CommandEncoder encoder, SnowEntityMesh mesh, GpuSnowSlot gpu) {
-    if (mesh == null || !mesh.hasGeometry()) return;
-    ByteBuffer vData = mesh.vertexBytes();
-    ByteBuffer iData = mesh.indexBytes();
-    int vBytes = vData.limit();
-    int iBytes = iData.limit();
-    if (vBytes <= 0 || iBytes <= 0) return;
-
-    if (gpu.vbo == null || gpu.vboCap < vBytes) {
-      if (gpu.vbo != null) gpu.vbo.close();
-      int cap = Math.max(4096, Integer.highestOneBit(Math.max(1, vBytes - 1)) << 1);
-      gpu.vbo =
-          RenderSystem.getDevice()
-              .createBuffer(
-                  () -> "NightClient EntitySnow VBO",
-                  GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST,
-                  cap);
-      gpu.vboCap = cap;
-    }
-    if (gpu.ibo == null || gpu.iboCap < iBytes) {
-      if (gpu.ibo != null) gpu.ibo.close();
-      int cap = Math.max(4096, Integer.highestOneBit(Math.max(1, iBytes - 1)) << 1);
-      gpu.ibo =
-          RenderSystem.getDevice()
-              .createBuffer(
-                  () -> "NightClient EntitySnow IBO",
-                  GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST,
-                  cap);
-      gpu.iboCap = cap;
-    }
-    vData.position(0);
-    encoder.writeToBuffer(gpu.vbo.slice(0, vBytes), vData);
-    iData.position(0);
-    encoder.writeToBuffer(gpu.ibo.slice(0, iBytes), iData);
-  }
-
   private static void writeUbo(CommandEncoder encoder, GpuBuffer ubo, ByteBuffer data) {
     data.rewind();
     encoder.writeToBuffer(ubo.slice(), data);
   }
 
   private static int moodSlot(int kind) {
-    if (kind == AtmospherePresets.KIND_SAKURA) return 1;
-    if (kind == AtmospherePresets.KIND_AUTUMN) return 2;
-    return 0;
+    return kind == AtmospherePresets.KIND_AUTUMN ? 1 : 0;
   }
 
   private static void ensurePipelines() {
@@ -512,52 +339,12 @@ public final class AtmosphereBackend {
     @@ATMO_BUILD_PIPELINES@@
   }
 
-  private static void ensureResources(
-      CommandEncoder encoder, GpuTexture mainColor, int w, int h, int qw, int qh) {
+  private static void ensureSkyResources(CommandEncoder encoder) {
     @@ATMO_VERTEX_CREATE@@
-    if (uboBokehEx == null) {
-      uboBokehEx = createUbo("NightClient Atmo BokehEx", AtmosphereEngine.BOKEH_EXTRACT_UBO_BYTES);
-      uboBokehDisc = createUbo("NightClient Atmo BokehDisc", AtmosphereEngine.BOKEH_DISC_UBO_BYTES);
-      uboBokehStreakWide = createUbo("NightClient Atmo BokehStrW", AtmosphereEngine.BOKEH_STREAK_UBO_BYTES);
-      uboBokehStreakFine = createUbo("NightClient Atmo BokehStrF", AtmosphereEngine.BOKEH_STREAK_UBO_BYTES);
-      uboDawn = createUbo("NightClient Atmo Dawn", AtmosphereEngine.DAWN_UBO_BYTES);
+    if (uboCustomSky == null) {
       uboCustomSky = createUbo("NightClient Custom Sky", AtmosphereEngine.CUSTOM_SKY_UBO_BYTES);
-      uboMotionBlur = createUbo("NightClient Motion Blur", AtmosphereEngine.MOTION_BLUR_UBO_BYTES);
-      uboMood = createUbo("NightClient Atmo Mood", AtmosphereEngine.MOOD_UBO_BYTES);
-      uboPrecip = createUbo("NightClient Atmo Precip", AtmosphereEngine.PRECIP_UBO_BYTES);
-      uboSnowFrame = createUbo("NightClient Snow Frame", AtmosphereEngine.SNOW_FRAME_UBO_BYTES);
-      uboSnowChunk = createUbo("NightClient Snow Chunk", AtmosphereEngine.SNOW_CHUNK_UBO_TOTAL_BYTES);
     }
-    if (columnsTex == null) {
-      columnsTex =
-          RenderSystem.getDevice()
-              .createTexture(
-                  "NightClient Atmo Columns",
-                  GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
-                  @@ATMO_RGBA8_FORMAT@@,
-                  AtmosphereColumns.TEX_WIDTH,
-                  AtmosphereColumns.TEX_HEIGHT,
-                  1,
-                  1);
-      @@ATMO_COLUMNS_TEX_SETUP@@
-      columnsView = RenderSystem.getDevice().createTextureView(columnsTex);
-      columnsImage = new NativeImage(AtmosphereColumns.TEX_WIDTH, AtmosphereColumns.TEX_HEIGHT, false);
-      columnsUploaded = false;
-
-      trampleTex =
-          RenderSystem.getDevice()
-              .createTexture(
-                  "NightClient Snow Trample",
-                  GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
-                  @@ATMO_RGBA8_FORMAT@@,
-                  SnowTrampleField.TEX_SIZE,
-                  SnowTrampleField.TEX_SIZE,
-                  1,
-                  1);
-      @@ATMO_TRAMPLE_TEX_SETUP@@
-      trampleView = RenderSystem.getDevice().createTextureView(trampleTex);
-      trampleUploaded = false;
-
+    if (zeroTex == null) {
       zeroTex =
           RenderSystem.getDevice()
               .createTexture(
@@ -574,8 +361,40 @@ public final class AtmosphereBackend {
         zImg.setPixel(0, 0, 0);
         encoder.writeToTexture(zeroTex, zImg);
       }
-
+    }
+    if (skyAtlasView == null) {
       loadSkyAtlas(encoder);
+    }
+  }
+
+  private static void ensureResources(
+      CommandEncoder encoder, GpuTexture mainColor, int w, int h, int qw, int qh, boolean needBokeh) {
+    ensureSkyResources(encoder);
+    if (uboBokehEx == null) {
+      uboBokehEx = createUbo("NightClient Atmo BokehEx", AtmosphereEngine.BOKEH_EXTRACT_UBO_BYTES);
+      uboBokehDisc = createUbo("NightClient Atmo BokehDisc", AtmosphereEngine.BOKEH_DISC_UBO_BYTES);
+      uboBokehStreakWide = createUbo("NightClient Atmo BokehStrW", AtmosphereEngine.BOKEH_STREAK_UBO_BYTES);
+      uboBokehStreakFine = createUbo("NightClient Atmo BokehStrF", AtmosphereEngine.BOKEH_STREAK_UBO_BYTES);
+      uboDawn = createUbo("NightClient Atmo Dawn", AtmosphereEngine.DAWN_UBO_BYTES);
+      uboMotionBlur = createUbo("NightClient Motion Blur", AtmosphereEngine.MOTION_BLUR_UBO_BYTES);
+      uboMood = createUbo("NightClient Atmo Mood", AtmosphereEngine.MOOD_UBO_BYTES);
+      uboPrecip = createUbo("NightClient Atmo Precip", AtmosphereEngine.PRECIP_UBO_BYTES);
+    }
+    if (columnsTex == null) {
+      columnsTex =
+          RenderSystem.getDevice()
+              .createTexture(
+                  "NightClient Atmo Columns",
+                  GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_TEXTURE_BINDING,
+                  @@ATMO_RGBA8_FORMAT@@,
+                  AtmosphereColumns.TEX_WIDTH,
+                  AtmosphereColumns.TEX_HEIGHT,
+                  1,
+                  1);
+      @@ATMO_COLUMNS_TEX_SETUP@@
+      columnsView = RenderSystem.getDevice().createTextureView(columnsTex);
+      columnsImage = new NativeImage(AtmosphereColumns.TEX_WIDTH, AtmosphereColumns.TEX_HEIGHT, false);
+      columnsUploaded = false;
     }
     if (sceneCopy == null || sceneW != w || sceneH != h || !sceneCopy.getFormat().equals(mainColor.getFormat())) {
       closeSceneCopy();
@@ -594,14 +413,14 @@ public final class AtmosphereBackend {
       @@ATMO_LINEAR_SCENE_SETUP@@
       sceneCopyView = RenderSystem.getDevice().createTextureView(sceneCopy);
     }
-    if (qA == null || qW != qw || qH != qh) {
+    if (needBokeh && (qA == null || qW != qw || qH != qh)) {
       closeQuarter();
       qW = qw;
       qH = qh;
       int usage = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING;
-      qA = RenderSystem.getDevice().createTexture("NightClient Atmo qA", usage, @@ATMO_RGBA8_FORMAT@@, qw, qh, 1, 1);
-      qB = RenderSystem.getDevice().createTexture("NightClient Atmo qB", usage, @@ATMO_RGBA8_FORMAT@@, qw, qh, 1, 1);
-      qC = RenderSystem.getDevice().createTexture("NightClient Atmo qC", usage, @@ATMO_RGBA8_FORMAT@@, qw, qh, 1, 1);
+      qA = RenderSystem.getDevice().createTexture("NightClient Atmo qA", usage, @@ATMO_BOKEH_FORMAT@@, qw, qh, 1, 1);
+      qB = RenderSystem.getDevice().createTexture("NightClient Atmo qB", usage, @@ATMO_BOKEH_FORMAT@@, qw, qh, 1, 1);
+      qC = RenderSystem.getDevice().createTexture("NightClient Atmo qC", usage, @@ATMO_BOKEH_FORMAT@@, qw, qh, 1, 1);
       @@ATMO_LINEAR_QUARTER_SETUP@@
       qAView = RenderSystem.getDevice().createTextureView(qA);
       qBView = RenderSystem.getDevice().createTextureView(qB);
@@ -687,10 +506,6 @@ public final class AtmosphereBackend {
   private static void disposeGpu() {
     closeSceneCopy();
     closeQuarter();
-    for (int i = 0; i < SNOW_SLOTS.length; i++) {
-      SNOW_SLOTS[i].dispose();
-    }
-    ENTITY_SNOW_SLOT.dispose();
     if (columnsView != null) {
       columnsView.close();
       columnsView = null;
@@ -702,14 +517,6 @@ public final class AtmosphereBackend {
     if (columnsImage != null) {
       columnsImage.close();
       columnsImage = null;
-    }
-    if (trampleView != null) {
-      trampleView.close();
-      trampleView = null;
-    }
-    if (trampleTex != null) {
-      trampleTex.close();
-      trampleTex = null;
     }
     if (skyAtlasView != null && skyAtlasView != zeroView) {
       skyAtlasView.close();
@@ -736,19 +543,14 @@ public final class AtmosphereBackend {
     closeUbo(uboMotionBlur);
     closeUbo(uboMood);
     closeUbo(uboPrecip);
-    closeUbo(uboSnowFrame);
-    closeUbo(uboSnowChunk);
     uboBokehEx = uboBokehDisc = uboBokehStreakWide = uboBokehStreakFine = null;
     uboDawn = uboCustomSky = uboMotionBlur = uboMood = uboPrecip = null;
-    uboSnowFrame = uboSnowChunk = null;
     @@ATMO_VERTEX_CLOSE@@
     pipeBokehEx = pipeBokehDisc = pipeBokehStreak = pipeDawn = pipeCustomSky = pipeMotionBlur = null;
     @@ATMO_PRECIP_PIPE_CLOSE@@
-    @@ATMO_SNOW_PIPE_CLOSE@@
     for (int i = 0; i < pipeMood.length; i++) pipeMood[i] = null;
     sceneW = sceneH = qW = qH = 0;
     columnsUploaded = false;
-    trampleUploaded = false;
   }
 
   public static void close() {

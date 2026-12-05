@@ -54,7 +54,6 @@ pub fn apply_window_blur<M: Clone + Send + 'static>(
 mod linux_wayland {
     use std::cell::RefCell;
     use std::ffi::c_void;
-    use std::mem::ManuallyDrop;
 
     use wayland_client::{
         Connection, Dispatch, EventQueue, Proxy, QueueHandle,
@@ -88,23 +87,24 @@ mod linux_wayland {
     }
 
     struct BlurHandle {
-        conn: ManuallyDrop<Connection>,
-        queue: ManuallyDrop<EventQueue<BlurState>>,
+        conn: Option<Connection>,
+        queue: Option<EventQueue<BlurState>>,
         compositor: wl_compositor::WlCompositor,
         surface: wl_surface::WlSurface,
         effect: BlurEffect,
         region: Option<wl_region::WlRegion>,
+        display_ptr: *mut c_void,
         surface_ptr: *mut c_void,
         last_geom: Option<(i32, i32, i32)>,
     }
 
     impl Drop for BlurHandle {
         fn drop(&mut self) {
-            unsafe {
-                let conn = ManuallyDrop::take(&mut self.conn);
-                let queue = ManuallyDrop::take(&mut self.queue);
-                std::mem::forget(conn);
+            if let Some(queue) = self.queue.take() {
                 std::mem::forget(queue);
+            }
+            if let Some(conn) = self.conn.take() {
+                std::mem::forget(conn);
             }
         }
     }
@@ -197,20 +197,23 @@ mod linux_wayland {
         BLUR_HANDLE.with(|cell| {
             let mut slot = cell.borrow_mut();
             match &mut *slot {
-                BlurSlot::Active(existing) if existing.surface_ptr == surface_ptr => {
+                BlurSlot::Active(existing)
+                    if existing.display_ptr == display_ptr
+                        && existing.surface_ptr == surface_ptr =>
+                {
                     existing.set_region(width, height, corner_radius);
                     return;
                 }
                 BlurSlot::Unsupported(ptr) if *ptr == surface_ptr => {
                     return;
                 }
-                BlurSlot::Active(existing) => {
-                    if let Some(old) = existing.region.take() {
-                        old.destroy();
-                    }
-                    *slot = BlurSlot::Uninitialized;
-                }
                 _ => {}
+            }
+
+            if let BlurSlot::Active(existing) =
+                std::mem::replace(&mut *slot, BlurSlot::Uninitialized)
+            {
+                existing.teardown(display_ptr);
             }
 
             if let Ok(mut created) = unsafe { BlurHandle::new(display_ptr, surface_ptr) } {
@@ -227,18 +230,24 @@ mod linux_wayland {
             let backend = unsafe {
                 Backend::from_foreign_display(display_ptr as *mut wayland_sys::client::wl_display)
             };
-            let conn = ManuallyDrop::new(Connection::from_backend(backend));
-            let (globals, queue) = registry_queue_init::<BlurState>(&conn)
+            let conn = Connection::from_backend(backend);
+            let (globals, mut queue) = registry_queue_init::<BlurState>(&conn)
                 .map_err(|e| format!("wayland registry init failed: {e}"))?;
-            let mut queue = ManuallyDrop::new(queue);
+            let has_blur = globals.contents().with_list(|list| {
+                list.iter().any(|g| {
+                    g.interface == ExtBackgroundEffectManagerV1::interface().name
+                        || g.interface == OrgKdeKwinBlurManager::interface().name
+                })
+            });
+            if !has_blur {
+                return Err("no compositor blur protocol advertised".to_string());
+            }
+
             let qh = queue.handle();
             let mut state = BlurState;
             let compositor: wl_compositor::WlCompositor = globals
                 .bind(&qh, 1..=6, ())
                 .map_err(|e| format!("wl_compositor bind failed: {e}"))?;
-            queue
-                .roundtrip(&mut state)
-                .map_err(|e| format!("wayland roundtrip failed: {e}"))?;
 
             let surface_id = unsafe {
                 ObjectId::from_ptr(
@@ -250,39 +259,58 @@ mod linux_wayland {
             let surface = wl_surface::WlSurface::from_id(&conn, surface_id)
                 .map_err(|e| format!("WlSurface::from_id failed: {e}"))?;
 
-            if let Ok(mgr) = globals.bind::<ExtBackgroundEffectManagerV1, _, _>(&qh, 1..=1, ()) {
+            let effect = if let Ok(mgr) =
+                globals.bind::<ExtBackgroundEffectManagerV1, _, _>(&qh, 1..=1, ())
+            {
                 let effect = mgr.get_background_effect(&surface, &qh, ());
-                std::mem::forget(mgr);
-                return Ok(Self {
-                    conn,
-                    queue,
-                    compositor,
-                    surface,
-                    effect: BlurEffect::Ext(effect),
-                    region: None,
-                    surface_ptr,
-                    last_geom: None,
-                });
-            }
+                mgr.destroy();
+                BlurEffect::Ext(effect)
+            } else {
+                let mgr: OrgKdeKwinBlurManager = globals
+                    .bind(&qh, 1..=1, ())
+                    .map_err(|_| "no compositor blur protocol advertised".to_string())?;
+                let blur = mgr.create(&surface, &qh, ());
+                BlurEffect::Legacy(blur)
+            };
+            queue
+                .roundtrip(&mut state)
+                .map_err(|e| format!("wayland roundtrip failed: {e}"))?;
 
-            let mgr: OrgKdeKwinBlurManager = globals
-                .bind(&qh, 1..=1, ())
-                .map_err(|_| "no compositor blur protocol advertised".to_string())?;
-            let blur = mgr.create(&surface, &qh, ());
-            std::mem::forget(mgr);
             Ok(Self {
-                conn,
-                queue,
+                conn: Some(conn),
+                queue: Some(queue),
                 compositor,
                 surface,
-                effect: BlurEffect::Legacy(blur),
+                effect,
                 region: None,
+                display_ptr,
                 surface_ptr,
                 last_geom: None,
             })
         }
 
+        fn teardown(mut self, live_display_ptr: *mut c_void) {
+            if self.display_ptr != live_display_ptr {
+                return;
+            }
+            if let Some(old) = self.region.take() {
+                old.destroy();
+            }
+            match &self.effect {
+                BlurEffect::Ext(effect) => effect.destroy(),
+                BlurEffect::Legacy(blur) => blur.release(),
+            }
+            if let Some(conn) = self.conn.as_ref() {
+                let _ = conn.flush();
+            }
+            self.queue = None;
+            self.conn = None;
+        }
+
         fn set_region(&mut self, width: i32, height: i32, corner_radius: i32) {
+            if let Some(queue) = self.queue.as_mut() {
+                let _ = queue.dispatch_pending(&mut BlurState);
+            }
             if width <= 0 || height <= 0 {
                 return;
             }
@@ -290,8 +318,10 @@ mod linux_wayland {
             if self.last_geom == Some(geom) {
                 return;
             }
+            let Some(qh) = self.queue.as_ref().map(EventQueue::handle) else {
+                return;
+            };
             self.last_geom = Some(geom);
-            let qh = self.queue.handle();
             let region = self.compositor.create_region(&qh, ());
             let r = corner_radius.max(0).min(width / 2).min(height / 2);
             if r == 0 {
@@ -321,9 +351,11 @@ mod linux_wayland {
                     self.surface.commit();
                 }
             }
-            let _ = self.conn.flush();
             if let Some(old) = self.region.replace(region) {
                 old.destroy();
+            }
+            if let Some(conn) = self.conn.as_ref() {
+                let _ = conn.flush();
             }
         }
     }

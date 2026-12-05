@@ -9,6 +9,19 @@ public interface FastEntityVertexWriter {
     return false;
   }
 
+  default boolean nightclient$emitGuiTexturedQuads(
+      float[] triangles, float depth, boolean analytic, boolean quads) {
+    return nightclient$emitGuiTexturedQuads(triangles, depth, analytic);
+  }
+
+  default boolean nightclient$emitGuiPackedQuads(int[] packedQuads, float depth) {
+    return false;
+  }
+
+  default boolean nightclient$emitGuiColorQuads(float[] triangles, float depth, boolean quads) {
+    return false;
+  }
+
   boolean nightclient$emitFlatCube(
       float[] flatQuads,
       Matrix4f pose,

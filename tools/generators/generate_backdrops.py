@@ -61,6 +61,8 @@ import {tex_pkg}.FilterMode;'''
     target = 'mc.gameRenderer.mainRenderTarget()' if layouts else 'mc.getMainRenderTarget()'
     no_screen = '(mc.gui==null||mc.gui.screen()==null)' if layouts else '(mc.screen==null)'
     texture_settings = '' if sampler_object else 'texture.setAddressMode(AddressMode.CLAMP_TO_EDGE);texture.setTextureFilter(FilterMode.LINEAR,false);'
+    source_filter_begin = '' if sampler_object else 'source.setAddressMode(AddressMode.CLAMP_TO_EDGE);source.setTextureFilter(FilterMode.LINEAR,false);try{'
+    source_filter_end = '' if sampler_object else '}finally{source.setTextureFilter(FilterMode.NEAREST,false);}'
     pass_create = 'encoder.createRenderPass(() -> "NightClient backdrop",target.view,Optional.empty())' if layouts else 'encoder.createRenderPass(() -> "NightClient backdrop",target.view,OptionalInt.empty())'
     pipeline_set = 'pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));' if pearl else 'pass.setPipeline(pipeline);'
     sampler = 'pass.setUniform("InSampler",source,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));' if pearl else ('pass.bindTexture("InSampler",source,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));' if sampler_object else 'pass.bindSampler("InSampler",source);')
@@ -140,7 +142,7 @@ public final class BackdropBackend {{
         pipeline();
         {vertex_create}
         CommandEncoder encoder=RenderSystem.getDevice().createCommandEncoder();
-        for(Layer layer:layers)if(layer.requested==frame){{
+        {source_filter_begin}for(Layer layer:layers)if(layer.requested==frame){{
             int count=layer.fast?BlurPlan.fastLevels(layer.radius,layer.quality):BlurPlan.levels(layer.radius,layer.quality);
             int parameter=0,samples=layer.fast?1:BlurPlan.samples(layer.quality);
             float offset=layer.fast?BlurPlan.fastOffset(layer.radius,count):BlurPlan.offset(layer.radius,count,layer.quality);
@@ -148,7 +150,7 @@ public final class BackdropBackend {{
             int firstDown=layer.fast?0:BlurPlan.firstDownLevel(layer.quality);
             for(int i=firstDown;i<count;i++){{Image output=layer.images.get(i);float stepOffset=(layer.fast&&i==0)?Math.max(1.0f,offset):offset;pass(encoder,inputView,inputWidth,inputHeight,output,stepOffset/inputWidth,stepOffset/inputHeight,false,samples,layer.passes.get(parameter++));inputView=output.view;inputWidth=output.width;inputHeight=output.height;}}
             for(int i=count-2;i>=0;i--){{Image output=layer.images.get(i);pass(encoder,inputView,inputWidth,inputHeight,output,offset/inputWidth,offset/inputHeight,true,samples,layer.passes.get(parameter++));inputView=output.view;inputWidth=output.width;inputHeight=output.height;}}
-        }}
+        }}{source_filter_end}
         captured=frame;
     }}
     private static Image image(String label,int w,int h,GpuTexture source,int usage){{GpuTexture texture=RenderSystem.getDevice().createTexture(label,usage,source.getFormat(),w,h,1,1);{texture_settings}return new Image(texture,RenderSystem.getDevice().createTextureView(texture),w,h);}}

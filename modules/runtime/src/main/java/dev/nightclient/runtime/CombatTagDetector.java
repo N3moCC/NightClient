@@ -39,14 +39,19 @@ public final class CombatTagDetector {
     }
   }
 
-  private static final Pattern FORMAT_STRIP =
-      Pattern.compile("(?:§x(?:§[0-9a-fA-F]){6})|§[0-9a-fk-orA-FK-OR]|&[0-9a-fk-orA-FK-OR]");
-  private static final Pattern MM_SS = Pattern.compile("\\b(\\d{1,2}):(\\d{2})\\b");
-  private static final Pattern SEC_UNIT =
-      Pattern.compile("(\\d{1,3})(?:[.,]\\d+)?\\s*(?:сек\\.?|с\\.?|sec(?:onds?)?|s\\b)",
-          Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-  private static final Pattern BARE_NUM =
-      Pattern.compile("(?<![#№a-zA-Zа-яА-ЯёЁ])\\b(\\d{1,3})\\b");
+  private static final Pattern MM_SS =
+      Pattern.compile("(?<!\\d:)\\b(\\d{1,2}):(\\d{2})\\b(?!:\\d)");
+  private static final Pattern SEC_UNIT = Pattern.compile(
+      "(?<![#№\\p{L}0-9])(?<!\\d[.,])(\\d{1,3})(?:[.,](\\d+))?"
+          + "(?:"
+          + "\\s*(?:сек(?:унд[аыу]?)?|sec(?:s|onds?)?)(?:\\.|(?![\\p{L}0-9]))"
+          + "|\\s*s(?:\\.|(?![\\p{L}0-9]))"
+          + "|с(?:\\.|(?![\\p{L}0-9]))"
+          + "|\\s+с(?:\\.|(?![\\p{L}0-9]|\\s+(?!(?:осталось|до|left)(?![\\p{L}0-9]))[\\p{L}0-9]))"
+          + ")",
+      Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  private static final Pattern BARE_NUM = Pattern.compile(
+      "(?<![#№\\p{L}0-9])(?<!\\d[.,:])(\\d{1,3})(?:[.,](\\d+))?(?![\\p{L}0-9]|[.,:]\\d)");
 
   private static final Pattern CT_TOKEN = Pattern.compile(
       "(?:^|[\\s\\[\\(\\|•·:-])(?:кт|ct|pvp|пвп)(?:$|[\\s\\]\\)\\|•·:!-])",
@@ -55,7 +60,7 @@ public final class CombatTagDetector {
   private static final Pattern PLAYER_CHAT_PREFIX = Pattern.compile(
       "^(?:"
           + "<[^>]{1,32}>\\s*"
-          + "|\\[(?:g|l|г|л|global|local|глобал|локал|лс|pm|msg|clan|клан|party|пати|trade|торг|vip|mvp|helper|mod|admin|youtube|yt|tiktok|media)[^\\]]*\\]\\s*"
+          + "|\\[\\s*(?:g|l|г|л|global|local|глобал(?:ьный)?|локал(?:ьный)?|лс|pm|msg|clan|клан|party|пати|trade|торг(?:овый)?|vip|mvp|helper|mod(?:erator)?|admin(?:istrator)?|youtube(?:r)?|yt|tiktok|media)(?![\\p{L}0-9])[^\\]]*\\]\\s*"
           + "|[a-zA-Z0-9_]{3,16}\\s*(?:»|->|→)\\s*"
           + ")",
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -71,14 +76,14 @@ public final class CombatTagDetector {
       "(?U)\\bдуэль\\b.*\\b(?:заверш[её]на|окончена|отмен[её]на)\\b");
   private static final Pattern NON_COMBAT_BOSS_BAR = Pattern.compile(
       "(?U)\\b(?:арен(?:а|ы|е|у)|arena|лобби|lobby|очеред[ьи]|queue|наблюдени[ея]"
-          + "|наблюдател[ьяи]|spectat(?:or|ing)|реклама|advert(?:isement)?)\\b");
+          + "|наблюдател[ьяи]|spectat(?:or|ing)|реклама|advert(?:isement)?"
+          + "|голосовани(?:е|ю|ем|и|й|я(?:м|ми|х)?)"
+          + "|перезагрузк(?:а|и|е|у|ой|ою|ам|ами|ах)|перезагрузок)\\b");
   private static final Pattern INACTIVE_BOSS_BAR = Pattern.compile(
       "(?U)\\b(?:pvp|пвп|дуэль)\\b[\\s:—–-]+(?:(?:has|is)\\s+)?(?:"
           + "включ[её]н[оа]?|выключ[её]н[оа]?|отключ[её]н[оа]?|on|off|enabled|disabled"
           + "|открыт[оа]?|заверш[её]н[оа]?|окончен[оа]?|отмен[её]н[оа]?|ended|over|cancelled|canceled"
           + "|начн[её]тся|starts?\\s+in)\\b");
-  private static final Pattern ZERO_BOSS_BAR_TIME = Pattern.compile(
-      "(?U)\\b(?:00?:00|0+\\s*(?:сек(?:унд[аы]?)?|с|sec(?:onds?)?|s))\\b");
   private static final Pattern FIRST_INT = Pattern.compile("(\\d+)");
   public static final CombatMatch DUEL_BOSS_BAR = new CombatMatch(true, -1);
 
@@ -233,8 +238,7 @@ public final class CombatTagDetector {
       Pattern.compile("^(?:an|anarchy|lt|grief|lobby|hub|limbo|logout|srv|server)(?:[-_]?\\d+)?$");
 
   public static String stripFormatting(String raw) {
-    if (raw == null || raw.isEmpty()) return "";
-    return FORMAT_STRIP.matcher(raw).replaceAll("").trim();
+    return dev.nightclient.api.FormattedText.stripFormattingAndAmpersand(raw).trim();
   }
 
   public static boolean isCombatEndText(String raw) {
@@ -258,6 +262,7 @@ public final class CombatTagDetector {
     for (String ended : COMBAT_END_PHRASES) {
       if (lower.contains(ended)) return CombatMatch.NONE;
     }
+    if (isExplicitZeroTime(lower)) return CombatMatch.NONE;
 
     for (String phrase : STRONG_CT_PHRASES) {
       if (lower.contains(phrase)) {
@@ -306,6 +311,7 @@ public final class CombatTagDetector {
     for (String ended : COMBAT_END_PHRASES) {
       if (lower.contains(ended)) return CombatMatch.NONE;
     }
+    if (isExplicitZeroTime(lower)) return CombatMatch.NONE;
     for (String reject : FALSE_POSITIVE_WORDS) {
       if (lower.contains(reject)) return CombatMatch.NONE;
     }
@@ -342,6 +348,7 @@ public final class CombatTagDetector {
     for (String ended : COMBAT_END_PHRASES) {
       if (lower.contains(ended)) return CombatMatch.NONE;
     }
+    if (isExplicitZeroTime(lower)) return CombatMatch.NONE;
     for (String reject : FALSE_POSITIVE_WORDS) {
       if (lower.contains(reject)) return CombatMatch.NONE;
     }
@@ -356,7 +363,7 @@ public final class CombatTagDetector {
   public static int extractExplicitTimeSeconds(String lowerText) {
     if (lowerText == null || lowerText.isEmpty()) return -1;
     Matcher mmss = MM_SS.matcher(lowerText);
-    if (mmss.find()) {
+    while (mmss.find()) {
       try {
         int m = Integer.parseInt(mmss.group(1));
         int s = Integer.parseInt(mmss.group(2));
@@ -368,9 +375,9 @@ public final class CombatTagDetector {
       }
     }
     Matcher sec = SEC_UNIT.matcher(lowerText);
-    if (sec.find()) {
+    while (sec.find()) {
       try {
-        int val = Integer.parseInt(sec.group(1));
+        int val = parseDecimalSeconds(sec.group(1), sec.group(2));
         if (val > 0 && val <= 300) return val;
       } catch (NumberFormatException ignored) {
       }
@@ -378,14 +385,54 @@ public final class CombatTagDetector {
     return -1;
   }
 
+  private static boolean isExplicitZeroTime(String lowerText) {
+    if (lowerText == null || lowerText.isEmpty()) return false;
+    if (extractExplicitTimeSeconds(lowerText) > 0) return false;
+    Matcher mmss = MM_SS.matcher(lowerText);
+    while (mmss.find()) {
+      try {
+        int m = Integer.parseInt(mmss.group(1));
+        int s = Integer.parseInt(mmss.group(2));
+        if (m == 0 && s == 0) return true;
+      } catch (NumberFormatException ignored) {
+      }
+    }
+    Matcher sec = SEC_UNIT.matcher(lowerText);
+    while (sec.find()) {
+      try {
+        if (parseDecimalSeconds(sec.group(1), sec.group(2)) == 0) return true;
+      } catch (NumberFormatException ignored) {
+      }
+    }
+    return false;
+  }
+
+  private static int parseDecimalSeconds(String intPart, String fracPart) {
+    int val = Integer.parseInt(intPart);
+    if (hasNonZeroDigit(fracPart)) {
+      return val + 1;
+    }
+    return val;
+  }
+
+  private static boolean hasNonZeroDigit(String digits) {
+    if (digits == null) return false;
+    for (int i = 0; i < digits.length(); i++) {
+      char c = digits.charAt(i);
+      if (c >= '1' && c <= '9') return true;
+    }
+    return false;
+  }
+
   public static int extractSeconds(String lowerText) {
     if (lowerText == null || lowerText.isEmpty()) return -1;
     int explicit = extractExplicitTimeSeconds(lowerText);
     if (explicit > 0) return explicit;
+    if (isExplicitZeroTime(lowerText)) return -1;
     Matcher bare = BARE_NUM.matcher(lowerText);
     while (bare.find()) {
       try {
-        int val = Integer.parseInt(bare.group(1));
+        int val = parseDecimalSeconds(bare.group(1), bare.group(2));
         if (val > 0 && val <= 180) return val;
       } catch (NumberFormatException ignored) {
       }
@@ -433,7 +480,7 @@ public final class CombatTagDetector {
     if (lower.isEmpty() || OWN_MOD_PREFIX.matcher(lower).find()
         || NON_COMBAT_BOSS_BAR.matcher(lower).find() || INACTIVE_BOSS_BAR.matcher(lower).find()
         || FINISHED_DUEL_BAR.matcher(lower).find()
-        || ZERO_BOSS_BAR_TIME.matcher(lower).find()) {
+        || isExplicitZeroTime(lower)) {
       return true;
     }
     for (String phrase : COMBAT_END_PHRASES) {

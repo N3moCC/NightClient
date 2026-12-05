@@ -1,6 +1,5 @@
 package dev.nightclient.platform.mixin;
 
-import dev.nightclient.config.OptimizationFlags;
 import dev.nightclient.platform.OptimizationBridge;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.world.phys.AABB;
@@ -16,6 +15,8 @@ public abstract class OptParticlePhysicsMixin {
   @Shadow protected double y;
   @Shadow protected double z;
   @Shadow protected boolean hasPhysics;
+  @Shadow protected boolean onGround;
+  @Shadow private boolean stoppedByCollision;
   @Shadow public abstract AABB getBoundingBox();
   @Shadow public abstract void setBoundingBox(AABB box);
   @Shadow protected abstract void setLocationFromBoundingbox();
@@ -25,8 +26,9 @@ public abstract class OptParticlePhysicsMixin {
     if (!OptimizationBridge.opt056ParticleCollision) {
       return;
     }
-    if (!this.hasPhysics) return;
+    if (this.stoppedByCollision || !this.hasPhysics) return;
     if (dx == 0.0 && dy == 0.0 && dz == 0.0) {
+      this.onGround = false;
       ci.cancel();
       return;
     }
@@ -36,6 +38,7 @@ public abstract class OptParticlePhysicsMixin {
     if (cdx * cdx + cdy * cdy + cdz * cdz > 36.0) {
       this.setBoundingBox(this.getBoundingBox().move(dx, dy, dz));
       this.setLocationFromBoundingbox();
+      this.onGround = false;
       ci.cancel();
     }
   }

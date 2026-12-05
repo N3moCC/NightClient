@@ -1,5 +1,6 @@
 use crate::gl_api::{
-    GlApi, GLsync, GL_ALREADY_SIGNALED, GL_CONDITION_SATISFIED, GL_SYNC_GPU_COMMANDS_COMPLETE,
+    GlApi, GLsync, GL_ALREADY_SIGNALED, GL_CONDITION_SATISFIED, GL_SYNC_FLUSH_COMMANDS_BIT,
+    GL_SYNC_GPU_COMMANDS_COMPLETE, GL_TIMEOUT_EXPIRED,
 };
 
 #[derive(Clone, Copy)]
@@ -8,6 +9,13 @@ enum Slot {
     Reserved,
     InFlight(GLsync),
     Unavailable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FenceStatus {
+    Signaled,
+    Pending,
+    Failed,
 }
 
 pub struct GpuFences<const N: usize> {
@@ -24,22 +32,42 @@ impl<const N: usize> GpuFences<N> {
     }
 
     pub unsafe fn try_acquire(&mut self, gl: &GlApi) -> Option<usize> {
+        let mut flushed = false;
         self.acquire(|sync| {
-            let result = (gl.glClientWaitSync)(sync, 0, 0);
-            if result == GL_ALREADY_SIGNALED || result == GL_CONDITION_SATISFIED {
-                (gl.glDeleteSync)(sync);
-                return true;
+            let flags = if flushed { 0 } else { GL_SYNC_FLUSH_COMMANDS_BIT };
+            let result = (gl.glClientWaitSync)(sync, flags, 0);
+            match result {
+                GL_ALREADY_SIGNALED | GL_CONDITION_SATISFIED => {
+                    (gl.glDeleteSync)(sync);
+                    FenceStatus::Signaled
+                }
+                GL_TIMEOUT_EXPIRED => {
+                    flushed = true;
+                    FenceStatus::Pending
+                }
+                _ => {
+                    // GL_WAIT_FAILED or unexpected error: delete the sync object and
+                    // permanently retire this slot so it is never reused or re-polled.
+                    (gl.glDeleteSync)(sync);
+                    FenceStatus::Failed
+                }
             }
-            false
         })
     }
 
-    fn acquire(&mut self, mut retire_if_signaled: impl FnMut(GLsync) -> bool) -> Option<usize> {
+    fn acquire(&mut self, mut poll_fence: impl FnMut(GLsync) -> FenceStatus) -> Option<usize> {
         for offset in 0..N {
             let index = (self.next + offset) % N;
             let available = match self.slots[index] {
                 Slot::Free => true,
-                Slot::InFlight(sync) => retire_if_signaled(sync),
+                Slot::InFlight(sync) => match poll_fence(sync) {
+                    FenceStatus::Signaled => true,
+                    FenceStatus::Pending => false,
+                    FenceStatus::Failed => {
+                        self.slots[index] = Slot::Unavailable;
+                        false
+                    }
+                },
                 Slot::Reserved | Slot::Unavailable => false,
             };
             if available {
@@ -86,14 +114,27 @@ mod tests {
         assert_eq!(
             ring.acquire(|sync| {
                 polled.push(sync);
-                sync == signaled
+                if sync == signaled {
+                    FenceStatus::Signaled
+                } else {
+                    FenceStatus::Pending
+                }
             }),
             Some(1)
         );
         assert_eq!(polled, [pending, signaled]);
-        assert_eq!(ring.acquire(|_| false), Some(2));
-        assert_eq!(ring.acquire(|_| false), None);
-        assert_eq!(ring.acquire(|sync| sync == pending), Some(0));
+        assert_eq!(ring.acquire(|_| FenceStatus::Pending), Some(2));
+        assert_eq!(ring.acquire(|_| FenceStatus::Pending), None);
+        assert_eq!(
+            ring.acquire(|sync| {
+                if sync == pending {
+                    FenceStatus::Signaled
+                } else {
+                    FenceStatus::Pending
+                }
+            }),
+            Some(0)
+        );
     }
 
     #[test]
@@ -102,5 +143,24 @@ mod tests {
         ring.slots[0] = Slot::Unavailable;
         assert_eq!(ring.acquire(|_| panic!("no fence to query")), Some(1));
         assert_eq!(ring.acquire(|_| panic!("no fence to query")), None);
+    }
+
+    #[test]
+    fn wait_failed_retires_slot_without_repolling() {
+        let mut ring = GpuFences::<2>::new();
+        let broken = 4usize as GLsync;
+        ring.slots = [Slot::InFlight(broken), Slot::Free];
+
+        let mut polls = 0usize;
+        assert_eq!(
+            ring.acquire(|sync| {
+                assert_eq!(sync, broken);
+                polls += 1;
+                FenceStatus::Failed
+            }),
+            Some(1)
+        );
+        assert_eq!(polls, 1);
+        assert_eq!(ring.acquire(|_| panic!("failed slot should stay unavailable")), None);
     }
 }

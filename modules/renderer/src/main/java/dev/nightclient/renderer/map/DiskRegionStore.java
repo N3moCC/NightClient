@@ -8,10 +8,13 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -27,6 +30,7 @@ import java.util.zip.InflaterInputStream;
 public final class DiskRegionStore {
   private static final int MAGIC = 0x54564D31;
   private static final int FORMAT_VERSION = 1;
+  private static final int MAX_DELETE_DEPTH = 16;
   private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
   private final Path rootDir;
@@ -256,43 +260,74 @@ public final class DiskRegionStore {
   }
 
   public int deleteDimensionCache(String serverKey, String subWorldDir, String dimension) {
-    if (rootDir == null) return 0;
-    Path dir = dimensionDirectory(serverKey, subWorldDir, dimension);
-    if (dir == null || !Files.isDirectory(dir)) return 0;
+    if (rootDir == null || !Files.isDirectory(rootDir)) return 0;
+    Path serverDir = serverDirectory(serverKey);
+    if (serverDir == null || !isRealDirectory(serverDir)) return 0;
+    Path subWorldPath = serverDir.resolve(sanitizeDirSegment(subWorldDir));
+    if (!isRealDirectory(subWorldPath)) return 0;
+    Path dir = subWorldPath.resolve(sanitizeDirSegment(dimension));
+    if (!isRealDirectory(dir)) return 0;
     int deleted = 0;
     try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
       for (Path p : stream) {
-        String name = p.getFileName().toString();
-        if (Files.isRegularFile(p) && (name.endsWith(".tvmap") || name.endsWith(".tvmap.tmp"))) {
-          if (Files.deleteIfExists(p)) deleted++;
+        try {
+          BasicFileAttributes attrs =
+              Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+          if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) {
+            continue;
+          }
+          String name = p.getFileName().toString();
+          if (name.endsWith(".tvmap") || name.endsWith(".tvmap.tmp")) {
+            if (Files.deleteIfExists(p)) deleted++;
+          }
+        } catch (IOException ignored) {
         }
       }
-    } catch (IOException ignored) {
+    } catch (IOException | DirectoryIteratorException ignored) {
     }
     return deleted;
   }
 
   public int deleteAllCache() {
     if (rootDir == null || !Files.isDirectory(rootDir)) return 0;
-    return deleteRecursiveSafe(rootDir, false);
+    return deleteRecursiveSafe(rootDir, false, 0);
   }
 
-  private static int deleteRecursiveSafe(Path path, boolean deleteSelf) {
+  private static boolean isRealDirectory(Path dir) {
+    try {
+      BasicFileAttributes attrs =
+          Files.readAttributes(dir, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      return attrs.isDirectory() && !attrs.isSymbolicLink() && !attrs.isOther();
+    } catch (IOException ignored) {
+      return false;
+    }
+  }
+
+  private static int deleteRecursiveSafe(Path path, boolean deleteSelf, int depth) {
+    if (depth > MAX_DELETE_DEPTH) return 0;
     int deleted = 0;
     try (DirectoryStream<Path> stream = Files.newDirectoryStream(path)) {
       for (Path child : stream) {
-        if (Files.isDirectory(child)) {
-          deleted += deleteRecursiveSafe(child, true);
-        } else if (Files.isRegularFile(child)) {
-          String name = child.getFileName().toString();
-          if (name.endsWith(".tvmap") || name.endsWith(".tvmap.tmp")
-              || "worlds-index.json".equals(name) || name.endsWith("worlds-index.json.tmp")
-              || (name.startsWith(".worlds-index-") && name.endsWith(".tmp"))) {
-            if (Files.deleteIfExists(child)) deleted++;
+        try {
+          BasicFileAttributes attrs =
+              Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+          if (attrs.isSymbolicLink() || attrs.isOther()) {
+            continue;
           }
+          if (attrs.isDirectory()) {
+            deleted += deleteRecursiveSafe(child, true, depth + 1);
+          } else if (attrs.isRegularFile()) {
+            String name = child.getFileName().toString();
+            if (name.endsWith(".tvmap") || name.endsWith(".tvmap.tmp")
+                || "worlds-index.json".equals(name) || name.endsWith("worlds-index.json.tmp")
+                || (name.startsWith(".worlds-index-") && name.endsWith(".tmp"))) {
+              if (Files.deleteIfExists(child)) deleted++;
+            }
+          }
+        } catch (IOException ignored) {
         }
       }
-    } catch (IOException ignored) {
+    } catch (IOException | DirectoryIteratorException ignored) {
     }
     if (deleteSelf) {
       try {

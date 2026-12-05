@@ -132,6 +132,72 @@ public final class FormattedText {
     return out.toString();
   }
 
+  /** Strips Minecraft section-sign formatting codes ({@code §a}, {@code §#rrggbb}, {@code §x§r...}). */
+  public static String stripFormatting(String value) {
+    return stripFormatting(value, false);
+  }
+
+  /** Strips both {@code §} and legacy {@code &} color/style formatting codes. */
+  public static String stripFormattingAndAmpersand(String value) {
+    return stripFormatting(value, true);
+  }
+
+  private static String stripFormatting(String value, boolean includeAmpersand) {
+    if (value == null || value.isEmpty()) return "";
+    int len = value.length();
+    if (value.indexOf('§') < 0 && (!includeAmpersand || value.indexOf('&') < 0)) return value;
+    StringBuilder out = new StringBuilder(len);
+    for (int i = 0; i < len; i++) {
+      char c = value.charAt(i);
+      if (c == '§' && i + 1 < len) {
+        char next = value.charAt(i + 1);
+        if (next == '#' && i + 7 < len && isHex6(value, i + 2)) {
+          i += 7;
+          continue;
+        }
+        if ((next == 'x' || next == 'X') && i + 13 < len && isSectionHex6(value, i + 2)) {
+          i += 13;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      if (includeAmpersand && c == '&' && i + 1 < len) {
+        char next = value.charAt(i + 1);
+        if (next == '#' && i + 7 < len && isHex6(value, i + 2)) {
+          i += 7;
+          continue;
+        }
+        if (isLegacyStyleCode(next) || next == 'x' || next == 'X') {
+          i++;
+          continue;
+        }
+      }
+      out.append(c);
+    }
+    return out.toString();
+  }
+
+  private static boolean isHex6(String s, int start) {
+    for (int k = 0; k < 6; k++) {
+      if (Character.digit(s.charAt(start + k), 16) < 0) return false;
+    }
+    return true;
+  }
+
+  private static boolean isSectionHex6(String s, int start) {
+    for (int n = 0; n < 6; n++) {
+      int at = start + n * 2;
+      if (s.charAt(at) != '§' || Character.digit(s.charAt(at + 1), 16) < 0) return false;
+    }
+    return true;
+  }
+
+  private static boolean isLegacyStyleCode(char ch) {
+    char c = Character.toLowerCase(ch);
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'k' && c <= 'o') || c == 'r';
+  }
+
   public static float runsWidth(
       Canvas canvas, String family, List<Run> runs, float size, boolean bold, float tracking) {
     float width = 0;
@@ -148,38 +214,57 @@ public final class FormattedText {
 
   public static List<Run> fit(Canvas canvas, String family, List<Run> runs, float width, float size,
       boolean bold, float tracking) {
-    if (runs == null || runs.isEmpty() || width <= 0) return Collections.emptyList();
+    if (runs == null || runs.isEmpty() || !(width > 0)) return Collections.emptyList();
     if (runsWidth(canvas, family, runs, size, bold, tracking) <= width) return runs;
     String suffix = "…";
-    float suffixWidth = canvas.textWidthFamily(family, suffix, size, bold, tracking);
-    if (suffixWidth > width) return Collections.emptyList();
-    float budget = Math.max(0, width - suffixWidth);
     List<Run> out = new ArrayList<Run>();
+    float[] prefixWidths = new float[runs.size()];
+    Run firstRun = null;
     float used = 0;
     for (Run run : runs) {
       if (run.text.isEmpty()) continue;
+      if (firstRun == null) firstRun = run;
       boolean runBold = bold || run.bold;
       float runWidth = canvas.textWidthFamily(family, run.text, size, runBold, tracking);
-      if (used + runWidth <= budget) {
+      if (used + runWidth <= width) {
+        prefixWidths[out.size()] = used;
         out.add(run);
         used += runWidth;
         continue;
       }
-      String part = run.text;
-      while (!part.isEmpty()
-          && used + canvas.textWidthFamily(family, part, size, runBold, tracking) > budget)
-        part = part.substring(0, part.offsetByCodePoints(part.length(), -1));
+      String part = fitPrefixWithSuffix(
+          canvas, family, run.text, suffix, used, width, size, runBold, tracking);
       if (!part.isEmpty()) {
         out.add(run.withText(part + suffix));
-      } else if (!out.isEmpty()) {
-        Run last = out.remove(out.size() - 1);
-        out.add(last.withText(last.text + suffix));
-      } else {
-        out.add(run.withText(suffix));
+        return Collections.unmodifiableList(out);
       }
       break;
     }
+    while (!out.isEmpty()) {
+      Run last = out.remove(out.size() - 1);
+      float baseUsed = prefixWidths[out.size()];
+      boolean lastBold = bold || last.bold;
+      String part = fitPrefixWithSuffix(
+          canvas, family, last.text, suffix, baseUsed, width, size, lastBold, tracking);
+      if (!part.isEmpty()) {
+        out.add(last.withText(part + suffix));
+        return Collections.unmodifiableList(out);
+      }
+    }
+    if (firstRun != null
+        && canvas.textWidthFamily(family, suffix, size, bold || firstRun.bold, tracking) <= width) {
+      out.add(firstRun.withText(suffix));
+    }
     return Collections.unmodifiableList(out);
+  }
+
+  private static String fitPrefixWithSuffix(Canvas canvas, String family, String text,
+      String suffix, float used, float width, float size, boolean runBold, float tracking) {
+    String part = text;
+    while (!part.isEmpty()
+        && used + canvas.textWidthFamily(family, part + suffix, size, runBold, tracking) > width)
+      part = part.substring(0, part.offsetByCodePoints(part.length(), -1));
+    return part;
   }
 
   public static void drawRuns(Canvas canvas, String family, List<Run> runs, float x, float y,

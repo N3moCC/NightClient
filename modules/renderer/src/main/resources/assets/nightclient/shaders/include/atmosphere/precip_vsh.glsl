@@ -26,26 +26,11 @@ vec3 flutterAt(float t,float phase) {
 return vec3(sin(t*0.9 + phase)*0.35,sin(t*1.9 + 1.7*phase)*0.12,
 cos(t*0.7 + 2.3*phase)*0.3);
 }
-const vec2 SNOW_WIND=vec2(0.8944272,0.4472136);
-bool snowClump(vec3 g) { return fract(g.z*61.0) < FallDetail[0].y;}
 const float LEAF_CLEARANCE = 0.012;
 
 float rollingLeafVisibility(float pixels, vec3 toLeaf, vec3 normal) {
     float incidence = abs(dot(normal, toLeaf)) / max(length(toLeaf), 0.001);
     return smoothstep(0.65, 1.9, pixels * incidence);
-}
-Fall snowFall(float t,vec3 g) {
-float phase=g.y*6.2831853;
-float wind=1.0 + FallDetail[0].z;
-bool clump=snowClump(g);
-Fall f;
-f.wind=vec3(0.4*wind,clump?-1.7:-1.3,0.2*wind)*(0.75 + 0.5*g.x);
-f.sway=vec3(sin(t*0.7 + phase),cos(t*0.5 + 1.3*phase)*0.4,
-sin(t*0.6 + 2.1*phase))*(clump?0.26:0.18);
-f.gust=wind;
-f.radius=(0.018 + 0.022*g.z)*(1.0 + FallDetail[0].x)*(clump?2.3:1.0);
-f.lies=vec2(0.7,0.0);
-return f;
 }
 const float BLIZZARD_W=0.1047;
 float blizzard(float t) {
@@ -69,7 +54,6 @@ f.lies=vec2(2.5,4.0);
 return f;
 }
 Fall fallOf(float t,vec3 g) {
-if (Kind==1) return snowFall(t,g);
 return petalFall(t,g);
 }
 vec3 inAir(float t,vec3 h,vec3 g) {
@@ -102,46 +86,6 @@ float rollingSupportFade(vec2 rel, ivec2 cell, float height, float radius) {
     return rollingSupportEdge(cell + ivec2(side.x, 0), height, edge.x, margin)
         * rollingSupportEdge(cell + ivec2(0, side.y), height, edge.y, margin)
         * rollingSupportEdge(cell + side, height, max(edge.x, edge.y), margin);
-}
-float snowDriftFloor(vec2 at) {
-ivec2 c=ivec2(floor(at - GridOrigin.xz));
-if (!onMap(c)) return -1000.0;
-vec4 top=ncColumnAt(Columns, c);
-if (top.a < 0.5 || abs(top.b - 2.0) < 0.5) return -1000.0;
-return abs(top.b - 3.0) < 0.5?top.g:top.r;
-}
-void snowDrift(int index,int corner) {
-vec3 h=random3(uint(index)*2u + 1u);
-vec3 g=random3(uint(index)*2u + 2u);
-float wind=max(1.0 + FallDetail[0].z,0.0);
-float gust=smoothstep(0.3,0.9,0.5 + 0.5*sin(Time*0.19 + g.z*0.9)*sin(Time*0.083 + 1.3));
-float show=FallDetail[0].w*gust*clamp(wind*0.8,0.0,1.0);
-if (show <=0.004) return;
-vec3 dir=vec3(SNOW_WIND.x,0.0,SNOW_WIND.y);
-float run=(3.0 + 3.0*g.x)*wind*Speed;
-vec3 rel=mod(h*BoxSize + dir*(run*Time) - BoxOrigin + 0.5*BoxSize,BoxSize) - 0.5*BoxSize;
-float len=0.7 + 1.3*g.y;
-float ground=snowDriftFloor(rel.xz);
-float ahead=snowDriftFloor(rel.xz + dir.xz*(len*0.5));
-float behind=snowDriftFloor(rel.xz - dir.xz*(len*0.5));
-if (ground < -999.0 || abs(ahead - ground) > 0.3 || abs(behind - ground) > 0.3) return;
-rel.y=ground + GridOrigin.y + 0.06 + 0.3*g.z*g.z;
-float dist=length(rel);
-float fade=(1.0 - smoothstep(0.32*BoxSize,0.5*BoxSize,max(abs(rel.x),abs(rel.z))))
-*smoothstep(1.0,2.5,dist)*show*exp(-FallDetail[1].z*dist);
-vec3 up=cross(dir,rel/max(dist,0.0001));
-float across=length(up);
-fade*=smoothstep(0.08,0.25,across);
-if (fade <=0.002) return;
-up=up/max(across,0.0001);
-if (up.y < 0.0) up=-up;
-float thick=max(0.07 + 0.08*g.z,1.5*dist*PixelWorld);
-const vec2 CORNERS[6]=vec2[6](vec2(-1.0,-1.0),vec2(1.0,-1.0),vec2(1.0,1.0),
-vec2(-1.0,-1.0),vec2(1.0,1.0),vec2(-1.0,1.0));
-vec2 q=CORNERS[corner];
-gl_Position=ViewProj*vec4(rel + dir*(q.x*len*0.5) + up*(q.y*thick),1.0);
-precipUv=q;
-precipLook=vec4(h.x,2.0,fade,g.y);
 }
 void petalSeeds(int particle,inout vec3 at,inout vec3 g,out float flower,out float rank) {
 uint flock=uint(particle) >> 2u;
@@ -294,11 +238,14 @@ void autumnGroundLeaf(int index, int corner) {
     vec3 h = random3(seed ^ 0x7f4a7c15u);
     if (h.x >= Ground*(1.48 + 0.65*FallDetail[5].z) || !ncBroadGroundCover(Columns,cell)) return;
 
-    vec4 column = ncColumnAt(Columns,cell);
     vec3 g = random3(seed ^ 0xd1b54a35u);
     vec2 local = (vec2(slot%3,slot/3) + 0.5 + (g.xy - 0.5)*0.36)/3.0;
     vec2 xz = GridOrigin.xz + vec2(cell) + local;
+    if (dot(xz,xz) > 132.25) return;
+    vec4 column = ncColumnAt(Columns,cell);
     vec3 support = vec3(xz.x,column.g + GridOrigin.y,xz.y);
+    vec4 clipCenter = ViewProj*vec4(support,1.0);
+    if (clipCenter.w <= 0.0 || abs(clipCenter.x) > clipCenter.w*1.15 || abs(clipCenter.y) > clipCenter.w*1.15) return;
     float detail = ncAutumnGroundDetail(support,PixelWorld);
     if (detail <= 0.002) return;
 
@@ -500,16 +447,11 @@ int corner=TV_VERTEX_ID - particle*6;
 precipUv=vec2(0.0);
 precipLook=vec4(0.0);
 precipAutumn=vec4(0.0);
-gl_Position=vec4(0.0,0.0,0.0,1.0);
-if (Kind==1 && FallDetail[0].w > 0.0 && float(particle) >=FallDetail[1].x) {
-snowDrift(particle,corner);
-return;
-}
+gl_Position=vec4(0.0,0.0,2.0,1.0);
 if (Kind==4) {
 autumnParticle(particle,corner);
 return;
 }
-bool flutters=Kind !=1;
 vec3 h=random3(uint(particle)*2u + 1u);
 vec3 g=random3(uint(particle)*2u + 2u);
 vec3 at=h;
@@ -520,34 +462,8 @@ Fall f=fallOf(Time,g);
 if (flower > 0.5) f.radius*=1.9;
 vec3 rel=inAir(Time,at,g);
 float clock=Time;
-float lying=-1.0;
-float landing=flutters?leafLandingFade(rel,f.radius):1.0;
+float landing=leafLandingFade(rel,f.radius);
 if (landing <=0.002) return;
-ivec2 c=ivec2(floor(rel.xz - GridOrigin.xz));
-if (!flutters && onMap(c)) {
-vec4 top=ncColumnAt(Columns, c);
-float floorY=top.r;
-float under=floorY - (rel.y - GridOrigin.y);
-        if (top.a > 0.5 && under > 0.0) {
-            float since = under / max(-f.wind.y * Speed, 0.01);
-            float keep = Ground * (abs(top.b - 2.0) < 0.5 ? f.lies.y : f.lies.x);
-            if (since >= keep) return;
-            clock = Time - since;
-            rel = inAir(clock, at, g);
-            ivec2 landed = ivec2(floor(rel.xz - GridOrigin.xz));
-            float landFloor = floorY;
-            if (landed != c) {
-                if (!onMap(landed)) return;
-                vec4 there = ncColumnAt(Columns, landed);
-                if (there.a < 0.5) return;
-                float tf = there.r;
-                if (abs(tf - floorY) > 0.65) return;
-                landFloor = tf;
-            }
-            rel.y = landFloor + GridOrigin.y;
-            lying = since / max(keep, 0.001);
-        }
-}
 float dist=length(rel);
 float radius=f.radius;
 float pixels=radius/max(dist*PixelWorld,0.000001);
@@ -555,8 +471,6 @@ float extent=max(radius,1.3*dist*PixelWorld);
 float fade=(1.0 - smoothstep(0.32*BoxSize,0.5*BoxSize,
 max(max(abs(rel.x),abs(rel.y)),abs(rel.z))))
 *smoothstep(0.6,1.5,dist)*(1.0 - smoothstep(28.0,50.0,pixels))*landing;
-if (lying >=0.0) fade*=1.0 - smoothstep(0.35,1.0,lying);
-if (Kind==1) fade*=exp(-FallDetail[1].z*dist);
 if (Kind==3 && fade > 0.002) {
 ivec2 sc=ivec2(floor(rel.xz - GridOrigin.xz));
 if (onMap(sc)) fade*=petalShare(sc,clock,rank);
@@ -570,34 +484,17 @@ vec3 up=cross(right,dir);
 const vec2 CORNERS[6]=vec2[6](vec2(-1.0,-1.0),vec2(1.0,-1.0),vec2(1.0,1.0),
 vec2(-1.0,-1.0),vec2(1.0,1.0),vec2(-1.0,1.0));
 vec2 q=CORNERS[corner];
-vec2 shape=q*1.25;
-float face=1.0;
-vec3 lift=lying >=0.0?vec3(0.0,extent,0.0):vec3(0.0);
-if (flutters) {
 float turning=flower > 0.5?clock*0.3:clock;
 float whirling=flower > 0.5?clock*2.4:clock;
-face=abs(cos(turning*(1.2 + 1.4*g.x) + h.y*11.0));
+float face=abs(cos(turning*(1.2 + 1.4*g.x) + h.y*11.0));
 float spin=(h.z < 0.5?-1.0:1.0)*whirling*(0.5 + 0.6*g.y) + h.x*6.2831853;
-shape=vec2(q.x*mix(0.32,1.0,face),q.y*(flower > 0.5?1.0:1.55));
+vec2 shape=vec2(q.x*mix(0.32,1.0,face),q.y*(flower > 0.5?1.0:1.55));
 float cs=cos(spin);
 float sn=sin(spin);
 shape=vec2(cs*shape.x - sn*shape.y,sn*shape.x + cs*shape.y);
-}
-precipUv=flutters?q:q*1.25;
-float look=Kind==1 && snowClump(g)?1.0:0.0;
-if (Kind==1 && lying < 0.0 && look < 0.5) {
-vec3 v=f.wind*Speed;
-vec2 seen=vec2(dot(v,right),dot(v,up));
-float run=min(length(seen)*(0.5/80.0)/extent,4.0);
-if (run > 0.05) {
-vec2 way=seen/length(seen);
-precipUv=vec2(q.x*(1.25 + run),q.y*1.25);
-shape=way*precipUv.x + vec2(-way.y,way.x)*precipUv.y;
-look=3.0 + run;
-}
-}
-gl_Position=ViewProj*vec4(rel + lift + (right*shape.x + up*shape.y)*extent,1.0);
-precipLook=vec4(h.x,Kind==3?flower:look,fade,flutters?face:pixels);
+precipUv=q;
+gl_Position=ViewProj*vec4(rel + (right*shape.x + up*shape.y)*extent,1.0);
+precipLook=vec4(h.x,flower,fade,face);
 }
 
 void main() {

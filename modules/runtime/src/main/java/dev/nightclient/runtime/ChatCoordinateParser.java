@@ -73,9 +73,10 @@ public final class ChatCoordinateParser {
       try {
         double x = Double.parseDouble(triple.group(1)), y = Double.parseDouble(triple.group(2)),
                z = Double.parseDouble(triple.group(3));
-        return validCoord(x, y, z) ? new double[] {x, y, z} : null;
+        if (validCoord(x, y, z)) {
+          return new double[] {x, y, z};
+        }
       } catch (NumberFormatException ignored) {
-        return null;
       }
     }
     Matcher pair = COORD_2.matcher(clean);
@@ -83,11 +84,10 @@ public final class ChatCoordinateParser {
       if (character < pair.start() || character >= pair.end()) continue;
       try {
         double x = Double.parseDouble(pair.group(1)), z = Double.parseDouble(pair.group(2));
-        return validCoord(x, defaultY, z) && (Math.abs(x) >= 20 || Math.abs(z) >= 20)
-            ? new double[] {x, defaultY, z}
-            : null;
+        if (validCoord(x, defaultY, z) && (Math.abs(x) >= 20 || Math.abs(z) >= 20)) {
+          return new double[] {x, defaultY, z};
+        }
       } catch (NumberFormatException ignored) {
-        return null;
       }
     }
     return null;

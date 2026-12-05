@@ -95,6 +95,7 @@ jobs:
           python3 tools/checks/test_hitbox_depth.py
           python3 tools/checks/test_optimization_features.py
           python3 tools/checks/test_viewmodel_outline.py
+          python3 tools/checks/check_architecture.py
 
   launcher-verify:
     strategy:

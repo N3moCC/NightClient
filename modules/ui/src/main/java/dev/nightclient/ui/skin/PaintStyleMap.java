@@ -51,13 +51,22 @@ final class PaintStyleMap extends AbstractMap<String, String> {
   }
 
   private Map<String, String> base = Collections.emptyMap();
+  private Map<String, String> presRest;
+  private boolean intrinsicHeight;
   private final Values node = new Values(), presentation = new Values();
   private SkinBindings bindings;
   private Map<String, Object> context;
 
   void reset(Map<String, String> base, Plan node, Plan presentation, SkinBindings bindings,
       Map<String, Object> context) {
+    reset(base, node, presentation, null, false, bindings, context);
+  }
+
+  void reset(Map<String, String> base, Plan node, Plan presentation, Map<String, String> presRest,
+      boolean intrinsicHeight, SkinBindings bindings, Map<String, Object> context) {
     this.base = base;
+    this.presRest = presRest;
+    this.intrinsicHeight = intrinsicHeight;
     this.bindings = bindings;
     this.context = context;
     this.node.reset(node);
@@ -78,7 +87,13 @@ final class PaintStyleMap extends AbstractMap<String, String> {
     }
     if (node.plan != null) {
       Integer index = node.plan.index.get(key);
-      if (index != null) return value(node, index);
+      if (index != null) {
+        if (presRest != null && !(intrinsicHeight && "height".equals(key))
+            && presRest.containsKey(key)) {
+          return base.get(key);
+        }
+        return value(node, index);
+      }
     }
     return base.get(key);
   }

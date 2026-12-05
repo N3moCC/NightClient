@@ -27,6 +27,7 @@ public abstract class OptBufferBuilderFastMixin implements @@FAST_BB_INTERFACES@
   @Shadow private long vertexPointer;
   @Shadow private int vertices;
   @Shadow @Final private VertexFormat format;
+  @@FAST_BB_MODE_SHADOW@@
   @@FAST_BB_FORMAT_SHADOWS@@
   @Shadow @Final private int vertexSize;
   @Shadow private int elementsToFill;
@@ -50,9 +51,83 @@ public abstract class OptBufferBuilderFastMixin implements @@FAST_BB_INTERFACES@
 
   @Override
   public boolean nightclient$emitGuiTexturedQuads(float[] triangles, float depth, boolean analytic) {
-    if (!NC_LITTLE_ENDIAN || !this.building || this.format != DefaultVertexFormat.POSITION_TEX_COLOR
+    return nightclient$emitGuiTexturedQuads(triangles, depth, analytic, false);
+  }
+
+  @Override
+  public boolean nightclient$emitGuiPackedQuads(int[] packedQuads, float depth) {
+    if (!NC_LITTLE_ENDIAN || !this.building || !(@@FAST_BB_QUADS_CHECK@@)
+        || this.format != DefaultVertexFormat.POSITION_TEX_COLOR
+        || this.vertexSize != 24 || ((Object) this).getClass() != BufferBuilder.class
+        || (packedQuads.length % 24) != 0) return false;
+    int quadCount = packedQuads.length / 24;
+    if (quadCount == 0) return true;
+    int vertexCount = quadCount << 2;
+    if (vertexCount >= 16777215 - this.vertices) return false;
+    this.endLastVertex();
+    long ptr = this.buffer.reserve(vertexCount * 24);
+    this.vertices += vertexCount;
+    this.vertexPointer = ptr + (long) (vertexCount - 1) * 24;
+    this.elementsToFill = 0;
+    if (depth == 0.0f) {
+      if (packedQuads.length >= 96) {
+        MemoryUtil.memIntBuffer(ptr, packedQuads.length).put(packedQuads);
+      } else {
+        for (int i = 0; i < packedQuads.length; i++, ptr += 4L) {
+          MemoryUtil.memPutInt(ptr, packedQuads[i]);
+        }
+      }
+    } else {
+      int zBits = Float.floatToRawIntBits(depth);
+      for (int i = 0; i < packedQuads.length; i += 6, ptr += 24L) {
+        MemoryUtil.memPutInt(ptr, packedQuads[i]);
+        MemoryUtil.memPutInt(ptr + 4L, packedQuads[i + 1]);
+        MemoryUtil.memPutInt(ptr + 8L, zBits);
+        MemoryUtil.memPutInt(ptr + 12L, packedQuads[i + 3]);
+        MemoryUtil.memPutInt(ptr + 16L, packedQuads[i + 4]);
+        MemoryUtil.memPutInt(ptr + 20L, packedQuads[i + 5]);
+      }
+    }
+    return true;
+  }
+
+  @Override
+  public boolean nightclient$emitGuiTexturedQuads(
+      float[] triangles, float depth, boolean analytic, boolean quads) {
+    if (!NC_LITTLE_ENDIAN || !this.building || !(@@FAST_BB_QUADS_CHECK@@)
+        || this.format != DefaultVertexFormat.POSITION_TEX_COLOR
         || this.vertexSize != 24 || ((Object) this).getClass() != BufferBuilder.class
         || triangles.length % 24 != 0) return false;
+    int zBits = Float.floatToRawIntBits(depth);
+    if (quads && (triangles.length % 48) == 0) {
+      int quadCount = triangles.length / 48;
+      if (quadCount == 0) return true;
+      int vertexCount = quadCount * 4;
+      if (vertexCount >= 16777215 - this.vertices) return false;
+      this.endLastVertex();
+      long ptr = this.buffer.reserve(vertexCount * 24);
+      this.vertices += vertexCount;
+      this.vertexPointer = ptr + (long) (vertexCount - 1) * 24;
+      this.elementsToFill = 0;
+      for (int i = 0; i < triangles.length; i += 48, ptr += 96) {
+        float r0 = triangles[i + 4], g0 = triangles[i + 5], b0 = triangles[i + 6], a0 = triangles[i + 7];
+        if (r0 == triangles[i + 44] && g0 == triangles[i + 45] && b0 == triangles[i + 46] && a0 == triangles[i + 47]
+            && r0 == triangles[i + 20] && g0 == triangles[i + 21] && b0 == triangles[i + 22] && a0 == triangles[i + 23]
+            && r0 == triangles[i + 12] && g0 == triangles[i + 13] && b0 == triangles[i + 14] && a0 == triangles[i + 15]) {
+          int abgr = ncPackColor(r0, g0, b0, a0);
+          ncWriteGuiVertexPacked(ptr, triangles, i, zBits, abgr);
+          ncWriteGuiVertexPacked(ptr + 24, triangles, i + 40, zBits, abgr);
+          ncWriteGuiVertexPacked(ptr + 48, triangles, i + 16, zBits, abgr);
+          ncWriteGuiVertexPacked(ptr + 72, triangles, i + 8, zBits, abgr);
+        } else {
+          ncWriteGuiVertex(ptr, triangles, i, zBits);
+          ncWriteGuiVertex(ptr + 24, triangles, i + 40, zBits);
+          ncWriteGuiVertex(ptr + 48, triangles, i + 16, zBits);
+          ncWriteGuiVertex(ptr + 72, triangles, i + 8, zBits);
+        }
+      }
+      return true;
+    }
     int quadCount = triangles.length / 24;
     if (analytic) {
       for (int i = 0; i < triangles.length; i += 24) {
@@ -73,33 +148,112 @@ public abstract class OptBufferBuilderFastMixin implements @@FAST_BB_INTERFACES@
     this.vertexPointer = ptr + (long) (vertexCount - 1) * 24;
     this.elementsToFill = 0;
     for (int i = 0; i < triangles.length; i += 24, ptr += 96) {
-      ncWriteGuiVertex(ptr, triangles, i, depth);
       if (analytic && triangles[i + 3] > 15f) {
-        ncWriteGuiVertex(ptr + 24, triangles, i + 40, depth);
-        ncWriteGuiVertex(ptr + 48, triangles, i + 16, depth);
-        ncWriteGuiVertex(ptr + 72, triangles, i + 8, depth);
+        float r0 = triangles[i + 4], g0 = triangles[i + 5], b0 = triangles[i + 6], a0 = triangles[i + 7];
+        if (r0 == triangles[i + 44] && g0 == triangles[i + 45] && b0 == triangles[i + 46] && a0 == triangles[i + 47]
+            && r0 == triangles[i + 20] && g0 == triangles[i + 21] && b0 == triangles[i + 22] && a0 == triangles[i + 23]
+            && r0 == triangles[i + 12] && g0 == triangles[i + 13] && b0 == triangles[i + 14] && a0 == triangles[i + 15]) {
+          int abgr = ncPackColor(r0, g0, b0, a0);
+          ncWriteGuiVertexPacked(ptr, triangles, i, zBits, abgr);
+          ncWriteGuiVertexPacked(ptr + 24, triangles, i + 40, zBits, abgr);
+          ncWriteGuiVertexPacked(ptr + 48, triangles, i + 16, zBits, abgr);
+          ncWriteGuiVertexPacked(ptr + 72, triangles, i + 8, zBits, abgr);
+        } else {
+          ncWriteGuiVertex(ptr, triangles, i, zBits);
+          ncWriteGuiVertex(ptr + 24, triangles, i + 40, zBits);
+          ncWriteGuiVertex(ptr + 48, triangles, i + 16, zBits);
+          ncWriteGuiVertex(ptr + 72, triangles, i + 8, zBits);
+        }
         i += 24;
       } else {
-        ncWriteGuiVertex(ptr + 24, triangles, i + 16, depth);
-        ncWriteGuiVertex(ptr + 48, triangles, i + 8, depth);
-        ncWriteGuiVertex(ptr + 72, triangles, i + 8, depth);
+        ncWriteGuiVertex(ptr, triangles, i, zBits);
+        ncWriteGuiVertex(ptr + 24, triangles, i + 16, zBits);
+        ncWriteGuiVertex(ptr + 48, triangles, i + 8, zBits);
+        ncWriteGuiVertex(ptr + 72, triangles, i + 8, zBits);
+      }
+    }
+    return true;
+  }
+
+  @Override
+  public boolean nightclient$emitGuiColorQuads(float[] triangles, float depth, boolean quads) {
+    if (!NC_LITTLE_ENDIAN || !this.building || !(@@FAST_BB_QUADS_CHECK@@)
+        || this.format != DefaultVertexFormat.POSITION_COLOR
+        || this.vertexSize != 16 || ((Object) this).getClass() != BufferBuilder.class
+        || triangles.length % 18 != 0) return false;
+    boolean paired = quads && (triangles.length % 36) == 0;
+    int quadCount = paired ? (triangles.length / 36) : (triangles.length / 18);
+    if (quadCount == 0) return true;
+    int vertexCount = quadCount * 4;
+    if (vertexCount >= 16777215 - this.vertices) return false;
+    this.endLastVertex();
+    long ptr = this.buffer.reserve(vertexCount * 16);
+    this.vertices += vertexCount;
+    this.vertexPointer = ptr + (long) (vertexCount - 1) * 16;
+    this.elementsToFill = 0;
+    if (paired) {
+      for (int i = 0; i < triangles.length; i += 36, ptr += 64) {
+        ncWriteGuiColorVertex(ptr, triangles, i, depth);
+        ncWriteGuiColorVertex(ptr + 16, triangles, i + 30, depth);
+        ncWriteGuiColorVertex(ptr + 32, triangles, i + 12, depth);
+        ncWriteGuiColorVertex(ptr + 48, triangles, i + 6, depth);
+      }
+    } else {
+      for (int i = 0; i < triangles.length; i += 18, ptr += 64) {
+        ncWriteGuiColorVertex(ptr, triangles, i, depth);
+        ncWriteGuiColorVertex(ptr + 16, triangles, i + 12, depth);
+        ncWriteGuiColorVertex(ptr + 32, triangles, i + 6, depth);
+        ncWriteGuiColorVertex(ptr + 48, triangles, i + 6, depth);
       }
     }
     return true;
   }
 
   @Unique
-  private static void ncWriteGuiVertex(long ptr, float[] data, int i, float depth) {
+  private static void ncWriteGuiColorVertex(long ptr, float[] data, int i, float depth) {
     MemoryUtil.memPutFloat(ptr, data[i]);
     MemoryUtil.memPutFloat(ptr + 4, data[i + 1]);
     MemoryUtil.memPutFloat(ptr + 8, depth);
+    int red = ncClampChannel(data[i + 2]);
+    int green = ncClampChannel(data[i + 3]);
+    int blue = ncClampChannel(data[i + 4]);
+    int alpha = ncClampChannel(data[i + 5]);
+    MemoryUtil.memPutInt(ptr + 12, red | green << 8 | blue << 16 | alpha << 24);
+  }
+
+  @Unique
+  private static int ncClampChannel(float v) {
+    if (v <= 0.0f) return 0;
+    if (v >= 1.0f) return 255;
+    return (int) (v * 255.0f);
+  }
+
+  @Unique
+  private static int ncPackColor(float r, float g, float b, float a) {
+    return ncClampChannel(r)
+        | (ncClampChannel(g) << 8)
+        | (ncClampChannel(b) << 16)
+        | (ncClampChannel(a) << 24);
+  }
+
+  @Unique
+  private static void ncWriteGuiVertexPacked(long ptr, float[] data, int i, int zBits, int abgr) {
+    MemoryUtil.memPutFloat(ptr, data[i]);
+    MemoryUtil.memPutFloat(ptr + 4, data[i + 1]);
+    MemoryUtil.memPutInt(ptr + 8, zBits);
     MemoryUtil.memPutFloat(ptr + 12, data[i + 2]);
     MemoryUtil.memPutFloat(ptr + 16, data[i + 3]);
-    int red = (int) (data[i + 4] * 255f) & 255;
-    int green = (int) (data[i + 5] * 255f) & 255;
-    int blue = (int) (data[i + 6] * 255f) & 255;
-    int alpha = (int) (data[i + 7] * 255f) & 255;
-    MemoryUtil.memPutInt(ptr + 20, red | green << 8 | blue << 16 | alpha << 24);
+    MemoryUtil.memPutInt(ptr + 20, abgr);
+  }
+
+  @Unique
+  private static void ncWriteGuiVertex(long ptr, float[] data, int i, int zBits) {
+    MemoryUtil.memPutFloat(ptr, data[i]);
+    MemoryUtil.memPutFloat(ptr + 4, data[i + 1]);
+    MemoryUtil.memPutInt(ptr + 8, zBits);
+    MemoryUtil.memPutFloat(ptr + 12, data[i + 2]);
+    MemoryUtil.memPutFloat(ptr + 16, data[i + 3]);
+    MemoryUtil.memPutInt(ptr + 20, ncPackColor(data[i + 4], data[i + 5], data[i + 6], data[i + 7]));
   }
 
   @Unique
@@ -356,7 +510,8 @@ public abstract class OptBufferBuilderFastMixin implements @@FAST_BB_INTERFACES@
       int quadCount,
       Matrix4fc pose,
       int packedLight) {
-    if (!NC_LITTLE_ENDIAN || !this.building || quadCount <= 0) return false;
+    if (!NC_LITTLE_ENDIAN || !this.building || !(@@FAST_BB_QUADS_CHECK@@)
+        || ((Object) this).getClass() != BufferBuilder.class || quadCount <= 0) return false;
     final int vertCount = quadCount << 2;
     if (this.vertices + vertCount >= 16777215) return false;
 

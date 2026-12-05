@@ -28,6 +28,21 @@ public final class Waypoint {
 
   public boolean temp = false;
 
+  private transient String cachedWorldRaw;
+  private transient String cachedWorldNormalized;
+
+  private static final class NormalizedWorldEntry {
+    final String raw;
+    final String normalized;
+
+    NormalizedWorldEntry(String raw, String normalized) {
+      this.raw = raw;
+      this.normalized = normalized;
+    }
+  }
+
+  private static volatile NormalizedWorldEntry lastNormalizedWorld;
+
   public Waypoint() {}
 
   public Waypoint(String label, double x, double y, double z) {
@@ -61,10 +76,32 @@ public final class Waypoint {
 
   public static String normalizeWorld(String value) {
     if (value == null || value.isEmpty()) return "";
-    if (value.length() <= WORLD_LIMIT && validWorld(value)) return value;
-    String normalized = tidy(value).toLowerCase(Locale.ROOT);
-    if (normalized.length() > WORLD_LIMIT) normalized = normalized.substring(0, WORLD_LIMIT);
-    return validWorld(normalized) ? normalized : "";
+    NormalizedWorldEntry cached = lastNormalizedWorld;
+    if (cached != null && cached.raw == value) {
+      return cached.normalized;
+    }
+    String result;
+    if (value.length() <= WORLD_LIMIT && validWorld(value)) {
+      result = value;
+    } else {
+      String normalized = tidy(value).toLowerCase(Locale.ROOT);
+      if (normalized.length() > WORLD_LIMIT) normalized = normalized.substring(0, WORLD_LIMIT);
+      result = validWorld(normalized) ? normalized : "";
+    }
+    lastNormalizedWorld = new NormalizedWorldEntry(value, result);
+    return result;
+  }
+
+  public String normalizedWorld() {
+    String raw = this.world;
+    if (raw == null || raw.isEmpty()) return "";
+    if (raw == cachedWorldRaw && cachedWorldNormalized != null) {
+      return cachedWorldNormalized;
+    }
+    String normalized = normalizeWorld(raw);
+    cachedWorldRaw = raw;
+    cachedWorldNormalized = normalized;
+    return normalized;
   }
 
   private static boolean validWorld(String value) {
@@ -82,8 +119,12 @@ public final class Waypoint {
   }
 
   public boolean matchesWorld(String currentWorld) {
-    String mine = normalizeWorld(world);
-    String target = normalizeWorld(currentWorld);
+    return matchesNormalizedWorld(normalizeWorld(currentWorld));
+  }
+
+  public boolean matchesNormalizedWorld(String normalizedCurrentWorld) {
+    String mine = normalizedWorld();
+    String target = normalizedCurrentWorld == null ? "" : normalizedCurrentWorld;
     if (mine.equals(target)) return true;
     if (mine.isEmpty() || target.isEmpty()) return false;
     return legacySeedMatchesRealm(mine, target) || legacySeedMatchesRealm(target, mine);
@@ -93,21 +134,23 @@ public final class Waypoint {
     if (!legacy.startsWith("mp:") || !realm.startsWith("mp:")) return false;
     int sAt = legacy.indexOf("/s:");
     int rAt = realm.indexOf("/r:");
-    if (sAt <= 3 || rAt <= 3) return false;
-    if (!legacy.substring(0, sAt).equals(realm.substring(0, rAt))) return false;
-    String seedHex = legacy.substring(sAt + 3);
+    if (sAt <= 3 || rAt <= 3 || sAt != rAt) return false;
+    if (!legacy.regionMatches(0, realm, 0, sAt)) return false;
+    int seedStart = sAt + 3;
+    int seedLen = legacy.length() - seedStart;
     int uAt = realm.lastIndexOf('_');
     if (uAt <= rAt + 3) return false;
-    String seedSuffix = realm.substring(uAt + 1);
-    if (seedHex.length() < 6 || seedSuffix.length() < 6) return false;
-    int cmp = Math.min(seedHex.length(), seedSuffix.length());
-    return cmp >= 6 && seedHex.regionMatches(0, seedSuffix, 0, cmp);
+    int suffixStart = uAt + 1;
+    int suffixLen = realm.length() - suffixStart;
+    if (seedLen < 6 || suffixLen < 6) return false;
+    int cmp = Math.min(seedLen, suffixLen);
+    return cmp >= 6 && legacy.regionMatches(seedStart, realm, suffixStart, cmp);
   }
 
   public String displayWorld() {
     String pretty = worldLabel == null ? "" : worldLabel.trim();
     if (!pretty.isEmpty()) return pretty;
-    String idKey = normalizeWorld(world);
+    String idKey = normalizedWorld();
     if (idKey.isEmpty()) return "";
     if (idKey.startsWith("sp:")) return idKey.substring(3);
     if (idKey.startsWith("mp:")) {
@@ -171,6 +214,8 @@ public final class Waypoint {
     dimension = tidy(dimension).toLowerCase(Locale.ROOT);
     if (!dimension.matches("[a-z0-9_:/.-]{1,64}")) dimension = DEFAULT_DIMENSION;
     world = normalizeWorld(world);
+    cachedWorldRaw = world;
+    cachedWorldNormalized = world;
     worldLabel = normalizeWorldLabel(worldLabel);
     return true;
   }

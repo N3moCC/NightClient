@@ -21,6 +21,14 @@ public final class MusicUiStyle {
     return 0xFF1E1E22;
   }
 
+  public static int surfaceFill(Theme theme, int baseArgb) {
+    return baseArgb;
+  }
+
+  public static int surfaceFill(Theme theme, int baseArgb, float opacityScale) {
+    return baseArgb;
+  }
+
   public static int borderColor(Theme theme) {
     return 0x18FFFFFF;
   }

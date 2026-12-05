@@ -194,8 +194,7 @@ class SoundControlLogicTest {
         runtime.settings().armor.enabled = false;
         runtime.settings().food.enabled = false;
         runtime.settings().minimap.enabled = false;
-        runtime.settings().playerHealth.enabled = false;
-        runtime.settings().playerPing.enabled = false;
+        runtime.settings().nametags.enabled = false;
         runtime.settings().safeCtLeave.enabled = false;
         runtime.settings().protect.enabled = false;
         runtime.settings().soundControl.enabled = true;
@@ -335,5 +334,68 @@ class SoundControlLogicTest {
             }
           });
     }
+  }
+
+  @Test
+  void ignoresOwnChatAcrossMultiSeparatorPrefixesAndStillDetectsRealMentions() {
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "G ▸ [TITAN] NemoCC ▸ всем привет", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "G » [TITAN] NemoCC » иду на вулкан", "NemoCC", "вулкан"));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "Клан » [Глава] NemoCC: го на мистик", "NemoCC", "мистик"));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "G: [VIP] NemoCC: всем ку", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "G | [VIP] NemoCC | всем ку", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "<G> <NemoCC> всем привет", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "Анархия #1 ▸ [TITAN] NemoCC ▸ всем привет", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "Ⓖ [TITAN] NemoCC привет", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "[G] [TITAN] NemoCC ► всем ку", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "Вы » Alex: привет", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "NemoCC ➔ Alex: привет", "NemoCC", ""));
+    assertFalse(SoundControlLogic.matchesChatMention(
+        "ЛС ▸ NemoCC -> Alex: привет", "NemoCC", ""));
+
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "G ▸ [TITAN] Alex ▸ привет NemoCC!", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "G ▸ [TITAN] Alex ▸ NemoCC: пошли!", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "Клан » [Глава] Alex: NemoCC: ты тут?", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "<Alex> NemoCC: пошли!", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "[G] King: NemoCC: пошли!", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "Alex » Вы: го дуэль", "NemoCC", ""));
+    assertTrue(SoundControlLogic.matchesChatMention(
+        "ЛС ▸ Alex -> NemoCC: го дуэль", "NemoCC", ""));
+
+    assertEquals("привет", SoundControlLogic.extractOutgoingChatBody("#привет"));
+    assertEquals("привет", SoundControlLogic.extractOutgoingChatBody("@привет"));
+    assertEquals("привет", SoundControlLogic.extractOutgoingChatBody("!&aпривет"));
+    assertEquals("привет", SoundControlLogic.extractOutgoingChatBody("!&#ff5500привет"));
+    assertEquals("го мистик", SoundControlLogic.extractOutgoingChatBody("/c го мистик"));
+    assertEquals("го мистик", SoundControlLogic.extractOutgoingChatBody("/clan chat го мистик"));
+    assertEquals("го пати", SoundControlLogic.extractOutgoingChatBody("/party chat го пати"));
+    assertEquals("", SoundControlLogic.extractOutgoingChatBody("/l secretpass"));
+
+    assertTrue(SoundControlLogic.isOwnOutgoingEcho(
+        "G ▸ [TITAN] NemoCC ▸ всем привет", "NemoCC", "всем привет"));
+    assertTrue(SoundControlLogic.isOwnOutgoingEcho(
+        "HolyWorld ▸ [TITAN] NemoCC ▸ всем привет", "NemoCC", "всем привет"));
+    assertTrue(SoundControlLogic.isOwnOutgoingEcho(
+        "Ⓖ [TITAN] NemoCC всем привет", "NemoCC", "всем привет"));
+    assertFalse(SoundControlLogic.isOwnOutgoingEcho(
+        "Alex: NemoCC всем привет", "NemoCC", "всем привет"));
+    assertFalse(SoundControlLogic.isOwnOutgoingEcho(
+        "G ▸ [TITAN] Alex ▸ NemoCC: всем привет", "NemoCC", "всем привет"));
   }
 }

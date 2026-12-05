@@ -33,6 +33,14 @@ public interface UiActions {
 
   void deleteProfile(String name);
 
+  default void renameProfile(String oldName, String newName) {
+    throw new UnsupportedOperationException("Profile rename is unavailable");
+  }
+
+  default Map<String, Object> profileMetadata(String name) {
+    return Collections.emptyMap();
+  }
+
   String exportProfile();
 
   void importProfile(String json);
@@ -104,6 +112,10 @@ public interface UiActions {
   default void clearCurrentWorldMapCache() {}
 
   default void clearAllMapCache() {}
+
+  default void saveReplayNow() {}
+
+  default void openReplayFolder() {}
 
   default List<InventorySlot> armor() {
     return Collections.emptyList();

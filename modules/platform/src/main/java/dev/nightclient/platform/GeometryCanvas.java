@@ -16,10 +16,8 @@ public abstract class GeometryCanvas implements Canvas {
     final float[][] meshes = new float[CORNER_CACHE_SIZE][];
   }
   private static long cornerHash(
-      float x, float y, float w, float h, float tl, float tr, float bl, float br) {
+      float w, float h, float tl, float tr, float bl, float br) {
     long result = -3750763034362895579L;
-    result = (result ^ (Float.floatToIntBits(x) & 0xffffffffL)) * 1099511628211L;
-    result = (result ^ (Float.floatToIntBits(y) & 0xffffffffL)) * 1099511628211L;
     result = (result ^ (Float.floatToIntBits(w) & 0xffffffffL)) * 1099511628211L;
     result = (result ^ (Float.floatToIntBits(h) & 0xffffffffL)) * 1099511628211L;
     result = (result ^ (Float.floatToIntBits(tl) & 0xffffffffL)) * 1099511628211L;
@@ -45,13 +43,35 @@ public abstract class GeometryCanvas implements Canvas {
   }
 
   private int used;
+  private boolean geometryQuadsOnly = true;
   private float[] roundedVertices;
   private int roundedUsed;
+  private boolean roundedQuadsOnly = true;
   private int analyticBatchDepth;
+  private int glyphDrawColor;
+  private final FontAtlas.GlyphConsumer glyphConsumer =
+      (gx, gy, gw, gh, px, py, pw, ph) -> glyph(gx, gy, gw, gh, px, py, pw, ph, glyphDrawColor);
   private static final ThreadLocal<float[]> ROUNDED_SCRATCH = new ThreadLocal<float[]>();
   private static final ThreadLocal<float[]> GLYPH_SCRATCH = new ThreadLocal<float[]>();
+  private static final ThreadLocal<int[]> PACKED_GLYPH_SCRATCH = new ThreadLocal<int[]>();
   private static final ThreadLocal<float[][]> CLIP_SCRATCH = new ThreadLocal<float[][]>();
   private static final ThreadLocal<float[][]> CONTOUR_SCRATCH = new ThreadLocal<float[][]>();
+  private static final class PolyScratch {
+    float[] ox = new float[16];
+    float[] oy = new float[16];
+    boolean[] valid = new boolean[16];
+
+    void ensure(int n) {
+      if (ox.length < n) {
+        int cap = Math.max(n, ox.length * 2);
+        ox = new float[cap];
+        oy = new float[cap];
+        valid = new boolean[cap];
+      }
+    }
+  }
+  private static final ThreadLocal<PolyScratch> POLY_SCRATCH =
+      ThreadLocal.withInitial(PolyScratch::new);
 
   private static float[][] contourScratch() {
     float[][] scratch = CONTOUR_SCRATCH.get();
@@ -64,9 +84,14 @@ public abstract class GeometryCanvas implements Canvas {
   }
   private static final float[][] EMPTY_CLIPS = new float[0][];
   private float[][] clips = borrowClips();
+  private boolean[] clipInherited = new boolean[4];
   private int clipDepth;
   private float[] glyphVertices;
   private int glyphUsed;
+  private int[] packedGlyphQuads;
+  private int packedGlyphUsed;
+  private float glyphMinX = Float.POSITIVE_INFINITY, glyphMinY = Float.POSITIVE_INFINITY;
+  private float glyphMaxX = Float.NEGATIVE_INFINITY, glyphMaxY = Float.NEGATIVE_INFINITY;
   protected final int width;
   protected final int height;
 
@@ -83,12 +108,24 @@ public abstract class GeometryCanvas implements Canvas {
 
   protected abstract void draw(float[] vertices, int length, float[] clip);
 
+  protected void draw(float[] vertices, int length, float[] clip, boolean quadsOnly) {
+    draw(vertices, length, clip);
+  }
+
   protected boolean usesGpuRounded() {
+    return false;
+  }
+
+  protected boolean usesPackedQuads() {
     return false;
   }
 
   protected void drawRounded(float[] vertices, int length, float[] clip) {
     throw new UnsupportedOperationException("Analytic surface executor is missing");
+  }
+
+  protected void drawRounded(float[] vertices, int length, float[] clip, boolean quadsOnly) {
+    drawRounded(vertices, length, clip);
   }
 
   protected abstract void glyph(float x, float y, float width, float height, int atlasX, int atlasY,
@@ -131,8 +168,13 @@ public abstract class GeometryCanvas implements Canvas {
 
   protected void flushText() {}
 
+  protected void flushIcons() {}
+
   protected final float[] clip() {
-    return clipDepth == 0 ? null : clips[clipDepth - 1];
+    for (int i = clipDepth - 1; i >= 0; i--) {
+      if (clips[i] != null) return clips[i];
+    }
+    return null;
   }
 
   protected final boolean clipVisible() {
@@ -142,18 +184,71 @@ public abstract class GeometryCanvas implements Canvas {
 
   protected final void beginGlyphs() {
     glyphUsed = 0;
+    packedGlyphUsed = 0;
+    glyphMinX = Float.POSITIVE_INFINITY;
+    glyphMinY = Float.POSITIVE_INFINITY;
+    glyphMaxX = Float.NEGATIVE_INFINITY;
+    glyphMaxY = Float.NEGATIVE_INFINITY;
   }
 
   protected final int glyphCount() {
-    return glyphUsed;
+    return usesPackedQuads() ? packedGlyphUsed : glyphUsed;
   }
 
   protected final float[] glyphData() {
     return glyphVertices;
   }
 
+  protected final int[] packedGlyphData() {
+    return packedGlyphQuads;
+  }
+
+  protected final float glyphMinX() {
+    return glyphMinX;
+  }
+
+  protected final float glyphMinY() {
+    return glyphMinY;
+  }
+
+  protected final float glyphMaxX() {
+    return glyphMaxX;
+  }
+
+  protected final float glyphMaxY() {
+    return glyphMaxY;
+  }
+
+  protected static int packAbgr(int argb) {
+    return (argb & 0xFF00FF00) | ((argb & 0xFF) << 16) | ((argb >>> 16) & 0xFF);
+  }
+
   protected final void glyphQuad(
       float x, float y, float width, float height, float u, float v, float u1, float v1, int argb) {
+    if (usesPackedQuads()) {
+      if (packedGlyphQuads == null) packedGlyphQuads = borrowPackedGlyphBuffer();
+      if (packedGlyphUsed + 24 > packedGlyphQuads.length)
+        packedGlyphQuads = Arrays.copyOf(packedGlyphQuads, packedGlyphQuads.length * 2);
+      float x1 = x + width, y1 = y + height;
+      if (x < glyphMinX) glyphMinX = x;
+      if (y < glyphMinY) glyphMinY = y;
+      if (x1 > glyphMaxX) glyphMaxX = x1;
+      if (y1 > glyphMaxY) glyphMaxY = y1;
+      int abgr = packAbgr(argb);
+      int xb0 = Float.floatToRawIntBits(x), yb0 = Float.floatToRawIntBits(y);
+      int xb1 = Float.floatToRawIntBits(x1), yb1 = Float.floatToRawIntBits(y1);
+      int ub0 = Float.floatToRawIntBits(u), vb0 = Float.floatToRawIntBits(v);
+      int ub1 = Float.floatToRawIntBits(u1), vb1 = Float.floatToRawIntBits(v1);
+      int[] out = packedGlyphQuads;
+      int at = packedGlyphUsed;
+      // Quad winding: TL, BL, BR, TR (matches GuiTextureMeshState & OptBufferBuilderFastMixin)
+      out[at] = xb0; out[at + 1] = yb0; out[at + 2] = 0; out[at + 3] = ub0; out[at + 4] = vb0; out[at + 5] = abgr;
+      out[at + 6] = xb0; out[at + 7] = yb1; out[at + 8] = 0; out[at + 9] = ub0; out[at + 10] = vb1; out[at + 11] = abgr;
+      out[at + 12] = xb1; out[at + 13] = yb1; out[at + 14] = 0; out[at + 15] = ub1; out[at + 16] = vb1; out[at + 17] = abgr;
+      out[at + 18] = xb1; out[at + 19] = yb0; out[at + 20] = 0; out[at + 21] = ub1; out[at + 22] = vb0; out[at + 23] = abgr;
+      packedGlyphUsed = at + 24;
+      return;
+    }
     if (glyphVertices == null) glyphVertices = borrowGlyphBuffer();
     if (glyphUsed + 48 > glyphVertices.length)
       glyphVertices = Arrays.copyOf(glyphVertices, glyphVertices.length * 2);
@@ -168,6 +263,12 @@ public abstract class GeometryCanvas implements Canvas {
     at = glyphVertex(out, at, x + width, y + height, u1, v1, red, green, blue, alpha);
     at = glyphVertex(out, at, x, y + height, u, v1, red, green, blue, alpha);
     glyphUsed = at;
+  }
+
+  private static int[] borrowPackedGlyphBuffer() {
+    int[] buffer = PACKED_GLYPH_SCRATCH.get();
+    PACKED_GLYPH_SCRATCH.set(null);
+    return buffer == null ? new int[1024] : buffer;
   }
 
   private static float[] borrowGlyphBuffer() {
@@ -209,12 +310,20 @@ public abstract class GeometryCanvas implements Canvas {
           if (glyphAvailable == null || glyphAvailable.length < glyphVertices.length)
             GLYPH_SCRATCH.set(glyphVertices);
         }
+        if (packedGlyphQuads != null) {
+          int[] packedAvailable = PACKED_GLYPH_SCRATCH.get();
+          if (packedAvailable == null || packedAvailable.length < packedGlyphQuads.length)
+            PACKED_GLYPH_SCRATCH.set(packedGlyphQuads);
+        }
         float[][] availableClips = CLIP_SCRATCH.get();
         if (availableClips == null || availableClips.length < clips.length) CLIP_SCRATCH.set(clips);
         vertices = null;
         roundedVertices = null;
         glyphVertices = null;
-        used = roundedUsed = glyphUsed = clipDepth = analyticBatchDepth = 0;
+        packedGlyphQuads = null;
+        used = roundedUsed = glyphUsed = packedGlyphUsed = clipDepth = analyticBatchDepth = 0;
+        geometryQuadsOnly = true;
+        roundedQuadsOnly = true;
         clips = EMPTY_CLIPS;
       }
     }
@@ -223,22 +332,35 @@ public abstract class GeometryCanvas implements Canvas {
   protected void finished() {}
 
   protected final void flush() {
+    flushIcons();
     flushText();
-    flushGeometry();
+    flushGeometryOnly();
+  }
+
+  protected final void flushNonIcons() {
+    flushText();
+    flushGeometryOnly();
   }
 
   private void flushGeometry() {
+    flushIcons();
+    flushGeometryOnly();
+  }
+
+  private void flushGeometryOnly() {
     if (used > 0) {
-      if (clipVisible()) draw(vertices, used, clip());
+      if (clipVisible()) draw(vertices, used, clip(), geometryQuadsOnly);
       used = 0;
+      geometryQuadsOnly = true;
     }
     flushRounded();
   }
 
   private void flushRounded() {
     if (roundedUsed > 0) {
-      if (clipVisible()) drawRounded(roundedVertices, roundedUsed, clip());
+      if (clipVisible()) drawRounded(roundedVertices, roundedUsed, clip(), roundedQuadsOnly);
       roundedUsed = 0;
+      roundedQuadsOnly = true;
     }
   }
 
@@ -264,6 +386,52 @@ public abstract class GeometryCanvas implements Canvas {
     return true;
   }
 
+  @Override
+  public boolean holidaySnow(float x, float y, float w, float h, double time, float density,
+      float wind, float intensity, boolean foreground) {
+    if (!usesGpuRounded() || w <= 0f || h <= 0f || intensity <= 0.001f) return false;
+    if (!clipVisible()) return true;
+    reserveRounded(RoundedQuadMesh.QUAD_FLOATS);
+    roundedUsed = RoundedQuadMesh.appendHolidaySnow(
+        roundedVertices, roundedUsed, x, y, w, h, time, density, wind, intensity, foreground);
+    return true;
+  }
+
+  @Override
+  public boolean holidayGarlandWire(float x, float y, float w, float h, int swags, float sagNorm,
+      float thicknessPx, float alpha) {
+    if (!usesGpuRounded() || w <= 0f || h <= 0f || alpha <= 0.001f) return false;
+    if (!clipVisible()) return true;
+    reserveRounded(RoundedQuadMesh.QUAD_FLOATS);
+    roundedUsed = RoundedQuadMesh.appendHolidayGarlandWire(
+        roundedVertices, roundedUsed, x, y, w, h, swags, sagNorm, thicknessPx, alpha);
+    return true;
+  }
+
+  @Override
+  public boolean holidayFairyBulb(float pivotX, float pivotY, float halfSize, float angleRad,
+      int rgb, float brightness) {
+    if (!usesGpuRounded() || halfSize <= 0.5f || brightness <= 0.001f) return false;
+    if (!clipVisible()) return true;
+    reserveRounded(RoundedQuadMesh.QUAD_FLOATS);
+    roundedUsed = RoundedQuadMesh.appendHolidayFairyBulb(
+        roundedVertices, roundedUsed, pivotX, pivotY, halfSize, angleRad, rgb, brightness);
+    return true;
+  }
+
+  @Override
+  public boolean holidayFrostRim(float x, float y, float w, float h, float cornerRadius,
+      float intensity, boolean frost, boolean snowRim) {
+    if (!usesGpuRounded() || (!frost && !snowRim) || w < 8f || h < 8f || intensity <= 0.001f) {
+      return false;
+    }
+    if (!clipVisible()) return true;
+    reserveRounded(RoundedQuadMesh.QUAD_FLOATS);
+    roundedUsed = RoundedQuadMesh.appendHolidayFrostRim(
+        roundedVertices, roundedUsed, x, y, w, h, cornerRadius, intensity, frost, snowRim);
+    return true;
+  }
+
   private boolean gpuRounded(float x, float y, float w, float h, float radius, float stroke, int tl,
       int tr, int bl, int br) {
     if (!usesGpuRounded() || radius < .25f || stroke >= radius) return false;
@@ -276,10 +444,12 @@ public abstract class GeometryCanvas implements Canvas {
 
   private void reserveRounded(int required) {
     if (vertices == null) throw new IllegalStateException("Canvas is finished");
+    flushIcons();
     flushText();
     if (used > 0) {
-      draw(vertices, used, clip());
+      draw(vertices, used, clip(), geometryQuadsOnly);
       used = 0;
+      geometryQuadsOnly = true;
     }
     if (roundedVertices == null) {
       roundedVertices = ROUNDED_SCRATCH.get();
@@ -304,11 +474,13 @@ public abstract class GeometryCanvas implements Canvas {
   private void triangle(
       float ax, float ay, int ac, float bx, float by, int bc, float cx, float cy, int cc) {
     if (vertices == null) throw new IllegalStateException("Canvas is finished");
+    flushIcons();
     flushText();
     flushRounded();
     if (used + 18 > MAX_BATCH_FLOATS) flush();
     if (used + 18 > vertices.length)
       vertices = Arrays.copyOf(vertices, Math.min(MAX_BATCH_FLOATS, vertices.length * 2));
+    geometryQuadsOnly = false;
 
     float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     if (area < 0) {
@@ -330,6 +502,7 @@ public abstract class GeometryCanvas implements Canvas {
       return;
     }
     reserveRounded(RoundedQuadMesh.TRIANGLE_FLOATS);
+    roundedQuadsOnly = false;
     roundedUsed = RoundedQuadMesh.appendSolidTriangle(
         roundedVertices, roundedUsed, ax, ay, bx, by, cx, cy, argb);
   }
@@ -340,34 +513,39 @@ public abstract class GeometryCanvas implements Canvas {
     int n = xy.length / 2;
     float signedArea = 0f;
     for (int i = 0; i < n; i++) {
-      int j = (i + 1) % n;
+      int j = i + 1 == n ? 0 : i + 1;
       signedArea += xy[i * 2] * xy[j * 2 + 1] - xy[j * 2] * xy[i * 2 + 1];
     }
     if (Math.abs(signedArea) < 1e-5f) return;
     float sign = signedArea >= 0f ? 1f : -1f;
     float fringe = 0.65f / Math.max(1f, rasterDensity());
     int edge = argb & 0x00ffffff;
-    float[] ox = new float[n];
-    float[] oy = new float[n];
-    boolean[] valid = new boolean[n];
+    PolyScratch scratch = POLY_SCRATCH.get();
+    scratch.ensure(n);
+    float[] ox = scratch.ox;
+    float[] oy = scratch.oy;
+    boolean[] valid = scratch.valid;
     for (int i = 0; i < n; i++) {
-      int j = (i + 1) % n;
+      int j = i + 1 == n ? 0 : i + 1;
       float ax = xy[i * 2], ay = xy[i * 2 + 1], bx = xy[j * 2], by = xy[j * 2 + 1];
       triangle(centerX, centerY, argb, ax, ay, argb, bx, by, argb);
       float dx = bx - ax, dy = by - ay;
-      float len = (float) Math.hypot(dx, dy);
-      if (len >= 1e-4f) {
-        ox[i] = sign * dy / len * fringe;
-        oy[i] = -sign * dx / len * fringe;
+      float lenSq = dx * dx + dy * dy;
+      if (lenSq >= 1e-8f) {
+        float invLen = fringe / (float) Math.sqrt(lenSq);
+        ox[i] = sign * dy * invLen;
+        oy[i] = -sign * dx * invLen;
         valid[i] = true;
         quad(ax, ay, argb, bx, by, argb, bx + ox[i], by + oy[i], edge, ax + ox[i], ay + oy[i],
             edge);
+      } else {
+        valid[i] = false;
       }
     }
     for (int i = 0; i < n; i++) {
-      int prev = (i - 1 + n) % n;
+      int prev = i == 0 ? n - 1 : i - 1;
       if (!valid[prev] || !valid[i]) continue;
-      int next = (i + 1) % n;
+      int next = i + 1 == n ? 0 : i + 1;
       float vx = xy[i * 2], vy = xy[i * 2 + 1];
       float e1x = vx - xy[prev * 2], e1y = vy - xy[prev * 2 + 1];
       float e2x = xy[next * 2] - vx, e2y = xy[next * 2 + 1] - vy;
@@ -380,6 +558,7 @@ public abstract class GeometryCanvas implements Canvas {
   private void quad(float ax, float ay, int ac, float bx, float by, int bc, float cx, float cy,
       int cc, float dx, float dy, int dc) {
     if (vertices == null) throw new IllegalStateException("Canvas is finished");
+    flushIcons();
     flushText();
     flushRounded();
 
@@ -402,6 +581,7 @@ public abstract class GeometryCanvas implements Canvas {
     int at = used;
     float area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     if (area < 0) {
+      geometryQuadsOnly = false;
       at = quadVertex(out, at, ax, ay, ar, ag, ab, aa);
       at = quadVertex(out, at, cx, cy, cr, cg, cb, ca);
       at = quadVertex(out, at, bx, by, br, bg, bb, ba);
@@ -412,6 +592,7 @@ public abstract class GeometryCanvas implements Canvas {
     }
     area = (cx - ax) * (dy - ay) - (cy - ay) * (dx - ax);
     if (area < 0) {
+      geometryQuadsOnly = false;
       at = quadVertex(out, at, ax, ay, ar, ag, ab, aa);
       at = quadVertex(out, at, dx, dy, dr, dg, db, da);
       at = quadVertex(out, at, cx, cy, cr, cg, cb, ca);
@@ -436,6 +617,7 @@ public abstract class GeometryCanvas implements Canvas {
 
   private void solidRect(float x, float y, float w, float h, int color) {
     if (vertices == null) throw new IllegalStateException("Canvas is finished");
+    flushIcons();
     flushText();
     flushRounded();
     if (used + 36 > MAX_BATCH_FLOATS) {
@@ -460,6 +642,7 @@ public abstract class GeometryCanvas implements Canvas {
 
   private void gradientRectQuad(float x, float y, float w, float h, int top, int bottom) {
     if (vertices == null) throw new IllegalStateException("Canvas is finished");
+    flushIcons();
     flushText();
     flushRounded();
     if (used + 36 > MAX_BATCH_FLOATS) {
@@ -592,7 +775,7 @@ public abstract class GeometryCanvas implements Canvas {
         && gpuRounded(
             x, y, w, h, Math.max(0, Math.min(tl, Math.min(w, h) / 2)), 0, ctl, ctr, cbl, cbr))
       return;
-    long hash = cornerHash(x, y, w, h, tl, tr, bl, br);
+    long hash = cornerHash(w, h, tl, tr, bl, br);
     int slot = (int) (hash ^ (hash >>> 32)) & (CORNER_CACHE_SIZE - 1);
     CornerCache cache = CORNER_CACHE.get();
     float[] mesh = null;
@@ -604,26 +787,26 @@ public abstract class GeometryCanvas implements Canvas {
         if (free < 0) free = index;
         break;
       }
-      if (cache.hashes[index] == hash && params[0] == x && params[1] == y && params[2] == w
-          && params[3] == h && params[4] == tl && params[5] == tr && params[6] == bl
-          && params[7] == br) {
+      if (cache.hashes[index] == hash && params[0] == w && params[1] == h
+          && params[2] == tl && params[3] == tr && params[4] == bl && params[5] == br) {
         mesh = cache.meshes[index];
         break;
       }
     }
     if (mesh == null) {
       mesh = dev.nightclient.renderer.TexturedMesh.roundedRectCorners(
-          x, y, w, h, tl, tr, bl, br, 0xffffffff, 0, 0, 1, 1);
+          0, 0, w, h, tl, tr, bl, br, 0xffffffff, 0, 0, 1, 1);
       if (free < 0) free = slot;
       cache.hashes[free] = hash;
-      cache.params[free] = new float[] {x, y, w, h, tl, tr, bl, br};
+      cache.params[free] = new float[] {w, h, tl, tr, bl, br};
       cache.meshes[free] = mesh;
     }
     for (int i = 0; i < mesh.length; i += 24) {
       int a = cornerColor(ctl, ctr, cbl, cbr, mesh[i + 2], mesh[i + 3], mesh[i + 7]);
       int b = cornerColor(ctl, ctr, cbl, cbr, mesh[i + 10], mesh[i + 11], mesh[i + 15]);
       int c = cornerColor(ctl, ctr, cbl, cbr, mesh[i + 18], mesh[i + 19], mesh[i + 23]);
-      triangle(mesh[i], mesh[i + 1], a, mesh[i + 8], mesh[i + 9], b, mesh[i + 16], mesh[i + 17], c);
+      triangle(mesh[i] + x, mesh[i + 1] + y, a, mesh[i + 8] + x, mesh[i + 9] + y, b,
+          mesh[i + 16] + x, mesh[i + 17] + y, c);
     }
   }
 
@@ -648,16 +831,19 @@ public abstract class GeometryCanvas implements Canvas {
     float[][] scratch = contourScratch();
     float[] outer = scratch[0], inner = scratch[1], fringe = scratch[2];
     int len = RoundedContour.fill(outer, x, y, w, h, tl, tr, bl, br, steps);
-    RoundedContour.fill(inner, x + thickness, y + thickness, w - 2 * thickness, h - 2 * thickness,
+    float innerW = w - 2 * thickness, innerH = h - 2 * thickness;
+    RoundedContour.fill(inner, x + thickness, y + thickness, innerW, innerH,
         tl - thickness, tr - thickness, bl - thickness, br - thickness, steps);
     ring(outer, len, color, inner, color);
     float aa = .5f / Math.max(1, rasterDensity());
     RoundedContour.fill(
         fringe, x - aa, y - aa, w + 2 * aa, h + 2 * aa, tl + aa, tr + aa, bl + aa, br + aa, steps);
     ring(fringe, len, color & 0xffffff, outer, color);
-    RoundedContour.fill(fringe, x + thickness + aa, y + thickness + aa, w - 2 * thickness - 2 * aa,
-        h - 2 * thickness - 2 * aa, tl - thickness - aa, tr - thickness - aa,
-        bl - thickness - aa, br - thickness - aa, steps);
+    float innerAa = Math.min(aa, Math.min(innerW, innerH) / 2);
+    RoundedContour.fill(fringe, x + thickness + innerAa, y + thickness + innerAa,
+        Math.max(0, innerW - 2 * innerAa), Math.max(0, innerH - 2 * innerAa),
+        Math.max(0, tl - thickness - innerAa), Math.max(0, tr - thickness - innerAa),
+        Math.max(0, bl - thickness - innerAa), Math.max(0, br - thickness - innerAa), steps);
     ring(inner, len, color, fringe, color & 0xffffff);
   }
 
@@ -774,9 +960,9 @@ public abstract class GeometryCanvas implements Canvas {
     if (!hasNativeTextFallback() || atlas.supportsAll(value, bold)) {
       flushGeometry();
       beginText(atlas);
+      glyphDrawColor = color;
       try {
-        atlas.visitGlyphs(value, x, y, size, bold, tracking, rasterDensity(),
-            (gx, gy, gw, gh, px, py, pw, ph) -> glyph(gx, gy, gw, gh, px, py, pw, ph, color));
+        atlas.visitGlyphs(value, x, y, size, bold, tracking, rasterDensity(), glyphConsumer);
       } finally {
         endText();
       }
@@ -916,7 +1102,6 @@ public abstract class GeometryCanvas implements Canvas {
 
   @Override
   public void pushClip(float x, float y, float w, float h) {
-    flush();
     float[] parent = clip();
     float left = Math.min(width, Math.max(0, x)), top = Math.min(height, Math.max(0, y)),
           right = Math.max(0, Math.min(width, x + Math.max(0, w))),
@@ -927,21 +1112,43 @@ public abstract class GeometryCanvas implements Canvas {
       right = Math.min(right, parent[2]);
       bottom = Math.min(bottom, parent[3]);
     }
-    if (clipDepth == clips.length) clips = Arrays.copyOf(clips, Math.max(4, clips.length * 2));
+    right = Math.max(left, right);
+    bottom = Math.max(top, bottom);
+    boolean unchanged = parent == null
+        ? (left <= 0f && top <= 0f && right >= width && bottom >= height)
+        : (left == parent[0] && top == parent[1] && right == parent[2] && bottom == parent[3]);
+    if (clipDepth == clips.length) {
+      int nextLen = Math.max(4, clips.length * 2);
+      clips = Arrays.copyOf(clips, nextLen);
+    }
+    if (clipDepth == clipInherited.length) {
+      clipInherited = Arrays.copyOf(clipInherited, Math.max(4, clipInherited.length * 2));
+    }
+    if (unchanged) {
+      clips[clipDepth] = null;
+      clipInherited[clipDepth] = true;
+      clipDepth++;
+      return;
+    }
+    flush();
     float[] slot = clips[clipDepth];
     if (slot == null) clips[clipDepth] = slot = new float[4];
     slot[0] = left;
     slot[1] = top;
-    slot[2] = Math.max(left, right);
-    slot[3] = Math.max(top, bottom);
+    slot[2] = right;
+    slot[3] = bottom;
+    clipInherited[clipDepth] = false;
     clipDepth++;
   }
 
   @Override
   public void popClip() {
-    flush();
     if (clipDepth == 0) throw new IllegalStateException("Unbalanced canvas clip");
-    clipDepth--;
+    int idx = clipDepth - 1;
+    if (!clipInherited[idx]) {
+      flush();
+    }
+    clipDepth = idx;
   }
 
   @Override

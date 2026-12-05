@@ -313,7 +313,7 @@ final class Decoder {
           0x000a, 0x000b, 0x0401, 0x0201, 0x000c, 0x000d, 0x0201, 0x000e, 0x000f,
   };
   private static final int[] HUFFMAN_TABLE_OFFSET_LAYER_III = {
-          Short.MIN_VALUE, 0, 7, 24, Short.MIN_VALUE, 41, 72, 103, 174, 245, 316, 443, 570, 697, Short.MIN_VALUE, 1208, 1719, 1719, 1719, 1719, 1719, 1719, 1719, 1719, 2230, 2230, 2230, 2230, 2230, 2230, 2230, 2230, 2742, 2261
+          Short.MIN_VALUE, 0, 7, 24, Short.MIN_VALUE, 41, 72, 103, 174, 245, 316, 443, 570, 697, Short.MIN_VALUE, 1208, 1719, 1719, 1719, 1719, 1719, 1719, 1719, 1719, 2230, 2230, 2230, 2230, 2230, 2230, 2230, 2230, 2742, 2773
   };
   private static final int[] HUFFMAN_TREELEN_LAYER_III = {
           0, 7, 17, 17, 0, 31, 31, 71, 71, 71, 127, 127, 127, 511, 0, 511, 511, 511, 511, 511, 511, 511, 511, 511, 512, 512, 512, 512, 512, 512, 512, 512, 31, 31
@@ -417,55 +417,84 @@ final class Decoder {
         return false;
       }
 
+      int b0 = soundData.buffer.lastByte;
+      int b1 = soundData.buffer.in.read();
+      if (b1 == -1) {
+        soundData.buffer.lastByte = -1;
+        return false;
+      }
+      int b2 = soundData.buffer.in.read();
+      if (b2 == -1) {
+        soundData.buffer.lastByte = -1;
+        return false;
+      }
+      int b3 = soundData.buffer.in.read();
+      if (b3 == -1) {
+        soundData.buffer.lastByte = -1;
+        return false;
+      }
+
+      int layer;
+      int protectionBit;
+      int bitrateIndex;
+      int samplingFrequency;
+      int paddingBit;
+      int mode;
+      int modeExtension;
+
       while (true) {
-        int read;
-        do {
-          read = soundData.buffer.lastByte;
-          soundData.buffer.lastByte = soundData.buffer.in.read();
-          if (soundData.buffer.lastByte == -1) {
-            return false;
+        if (b0 == 0xFF && (b1 & 0xF0) == 0xF0) {
+          int id = (b1 >>> 3) & 0x1;
+          layer = (b1 >>> 1) & 0x3;
+          protectionBit = b1 & 0x1;
+          bitrateIndex = (b2 >>> 4) & 0xF;
+          samplingFrequency = (b2 >>> 2) & 0x3;
+          paddingBit = (b2 >>> 1) & 0x1;
+          mode = (b3 >>> 6) & 0x3;
+          modeExtension = (b3 >>> 4) & 0x3;
+
+          boolean valid = (id == 1)
+                  && (layer != 0)
+                  && (bitrateIndex != 0 && bitrateIndex != 15)
+                  && (samplingFrequency != 3);
+          if (valid && soundData.stereo != -1) {
+            int frameStereo = (mode == 0b11) ? 0 : 1;
+            valid = (layer == soundData.layer)
+                    && (SAMPLING_FREQUENCY[samplingFrequency] == soundData.frequency)
+                    && (frameStereo == soundData.stereo);
           }
-        } while (read != 0b11111111);
-        if ((soundData.buffer.lastByte >>> 4) != 0b1111) {
-          soundData.buffer.lastByte = soundData.buffer.in.read();
-          if (soundData.buffer.lastByte == -1) {
-            return false;
+          if (valid) {
+            break;
           }
-        } else {
-          break;
+        }
+
+        b0 = b1;
+        b1 = b2;
+        b2 = b3;
+        b3 = soundData.buffer.in.read();
+        if (b3 == -1) {
+          soundData.buffer.lastByte = -1;
+          return false;
         }
       }
 
-    soundData.buffer.current = 4;
-
-      int id = read(soundData.buffer, 1);
-      int layer = read(soundData.buffer, 2);
-      int protectionBit = read(soundData.buffer, 1);
-      int bitrateIndex = read(soundData.buffer, 4);
-      int samplingFrequency = read(soundData.buffer, 2);
-      int paddingBit = read(soundData.buffer, 1);
-      int privateBit = read(soundData.buffer, 1);
-      int mode = read(soundData.buffer, 2);
-      int modeExtension = read(soundData.buffer, 2);
-      read(soundData.buffer, 4);
-
-      if (soundData.frequency == -1) {
-        soundData.frequency = SAMPLING_FREQUENCY[samplingFrequency];
-      }
+      soundData.buffer.current = 0;
+      soundData.buffer.lastByte = soundData.buffer.in.read();
 
       if (soundData.stereo == -1) {
+        soundData.frequency = SAMPLING_FREQUENCY[samplingFrequency];
+        soundData.layer = layer;
         if (mode == 0b11 ) {
           soundData.stereo = 0;
         } else {
           soundData.stereo = 1;
         }
         if (layer == 0b01 ) {
+          soundData.mainData = new byte[2 * 1024];
           if (mode == 0b11 ) {
-            soundData.mainData = new byte[1024];
             soundData.store = new float[32 * 18];
             soundData.v = new float[1024];
           } else {
-            soundData.mainData = new byte[2 * 1024];
             soundData.store = new float[2 * 32 * 18];
             soundData.v = new float[2 * 1024];
           }
@@ -521,7 +550,7 @@ final class Decoder {
         if (frameSize > 2000) {
           System.err.println("Frame too large! " + frameSize);
         }
-        samples_III(soundData.buffer, soundData.stereo == 1 ? 2 : 1, soundData.mainDataReader, frameSize, samplingFrequency, mode, modeExtension, soundData.store, soundData.v, soundData);
+        samples_III(soundData.buffer, soundData.stereo == 1 ? 2 : 1, soundData.mainDataReader, frameSize, protectionBit, samplingFrequency, mode, modeExtension, soundData.store, soundData.v, soundData);
       }
 
       if (soundData.buffer.current != 0) {
@@ -531,7 +560,7 @@ final class Decoder {
       return true;
   }
 
-  private static void samples_III(Buffer buffer, int stereo, MainDataReader mainDataReader, int frameSize, int samplingFrequency, int mode, int modeExtension, float[] store, float[] v, SoundData soundData) throws IOException {
+  private static void samples_III(Buffer buffer, int stereo, MainDataReader mainDataReader, int frameSize, int protectionBit, int samplingFrequency, int mode, int modeExtension, float[] store, float[] v, SoundData soundData) throws IOException {
     int[] scfsi = new int[stereo * 4];
     int[] part2_3_length = new int[stereo * 2];
     int[] big_values = new int[stereo * 2];
@@ -600,282 +629,372 @@ final class Decoder {
       }
     }
 
-    System.arraycopy(mainDataReader.array, mainDataReader.top - mainDataBegin, mainDataReader.array, 0, mainDataBegin);
+    int crcSize = (protectionBit == 0) ? 2 : 0;
+    int mainDataSize = frameSize - (stereo == 2 ? 32 : 17) - 4 - crcSize;
+    if (mainDataSize < 0 || mainDataSize > mainDataReader.array.length) {
+      throw new IOException("Invalid Layer III main data size: " + mainDataSize);
+    }
 
-    int mainDataSize = frameSize - (stereo == 2 ? 32 : 17) - 4;
-    readInto(buffer, mainDataReader.array, mainDataBegin, mainDataSize);
-    mainDataReader.index = 0;
+    int maxKeep = Math.min(511, mainDataReader.array.length - mainDataSize);
+    int keep = Math.min(mainDataReader.top, maxKeep);
+    if (keep > 0 && mainDataReader.top > keep) {
+      System.arraycopy(mainDataReader.array, mainDataReader.top - keep, mainDataReader.array, 0, keep);
+    }
+
+    readInto(buffer, mainDataReader.array, keep, mainDataSize);
+    mainDataReader.top = keep + mainDataSize;
     mainDataReader.current = 0;
-    mainDataReader.top = mainDataBegin + mainDataSize;
 
-    for (int gr = 0; gr < 2; gr++) {
-      for (int ch = 0; ch < stereo; ch++) {
+    boolean reservoirAvailable = mainDataBegin <= keep;
+    if (reservoirAvailable) {
+      mainDataReader.index = keep - mainDataBegin;
+      int maxBitPos = mainDataReader.top * 8;
 
-        int part_2_start = mainDataReader.index * 8 + mainDataReader.current;
+      for (int gr = 0; gr < 2; gr++) {
+        for (int ch = 0; ch < stereo; ch++) {
 
-        int slen1 = SCALEFACTOR_SIZES_LAYER_III[scalefac_compress[ch * 2 + gr] * 2];
-        int slen2 = SCALEFACTOR_SIZES_LAYER_III[scalefac_compress[ch * 2 + gr] * 2 + 1];
+          int part_2_start = mainDataReader.index * 8 + mainDataReader.current;
+          int granuleEndBit = Math.min(part_2_start + part2_3_length[ch * 2 + gr], maxBitPos);
 
-        if ((win_switch_flag[ch * 2 + gr] != 0) &&
-                (block_type[ch * 2 + gr] == 2)) {
-          if (mixed_block_flag[ch * 2 + gr] != 0) {
-            for (int sfb = 0; sfb < 8; sfb++) {
-              scalefac_l[ch * 2 * 21 + gr * 21 + sfb] = read(mainDataReader, slen1);
-            }
-            for (int sfb = 3; sfb < 12; sfb++) {
-              int nbits;
-              if (sfb < 6) {
-                nbits = slen1;
-              } else {
-                nbits = slen2;
-              }
+          int slen1 = SCALEFACTOR_SIZES_LAYER_III[scalefac_compress[ch * 2 + gr] * 2];
+          int slen2 = SCALEFACTOR_SIZES_LAYER_III[scalefac_compress[ch * 2 + gr] * 2 + 1];
 
-              for (int win = 0; win < 3; win++) {
-                scalefac_s[ch * 2 * 12 * 3 + gr * 12 * 3 + sfb * 3 + win] =
-                        read(mainDataReader, nbits);
-              }
-            }
-          } else {
-            for (int sfb = 0; sfb < 12; sfb++) {
-              int nbits;
-              if (sfb < 6) {
-                nbits = slen1;
-              } else {
-                nbits = slen2;
-              }
-
-              for (int win = 0; win < 3; win++) {
-                scalefac_s[ch * 2 * 12 * 3 + gr * 12 * 3 + sfb * 3 + win] =
-                        read(mainDataReader, nbits);
-              }
-            }
-          }
-        } else {
-
-          if ((scfsi[ch * 4 + 0] == 0) || (gr == 0)) {
-            for (int sfb = 0; sfb < 6; sfb++) {
-              scalefac_l[ch * 2 * 21 + gr * 21 + sfb] = read(mainDataReader, slen1);
-            }
-          } else if ((scfsi[ch * 4 + 0] == 1) && (gr == 1)) {
-            for (int sfb = 0; sfb < 6; sfb++) {
-              scalefac_l[ch * 2 * 21 + 1 * 21 + sfb] =
-                      scalefac_l[ch * 2 * 21 + 0 * 21 + sfb];
-            }
-          }
-
-          if ((scfsi[ch * 4 + 1] == 0) || (gr == 0)) {
-            for (int sfb = 6; sfb < 11; sfb++) {
-              scalefac_l[ch * 2 * 21 + gr * 21 + sfb] = read(mainDataReader, slen1);
-            }
-          } else if ((scfsi[ch * 4 + 1] == 1) && (gr == 1)) {
-            for (int sfb = 6; sfb < 11; sfb++) {
-              scalefac_l[ch * 2 * 21 + 1 * 21 + sfb] =
-                      scalefac_l[ch * 2 * 21 + 0 * 21 + sfb];
-            }
-          }
-
-          if ((scfsi[ch * 4 + 2] == 0) || (gr == 0)) {
-            for (int sfb = 11; sfb < 16; sfb++) {
-              scalefac_l[ch * 2 * 21 + gr * 21 + sfb] = read(mainDataReader, slen2);
-            }
-          } else if ((scfsi[ch * 4 + 2] == 1) && (gr == 1)) {
-            for (int sfb = 11; sfb < 16; sfb++) {
-              scalefac_l[ch * 2 * 21 + 1 * 21 + sfb] =
-                      scalefac_l[ch * 2 * 21 + 0 * 21 + sfb];
-            }
-          }
-
-          if ((scfsi[ch * 4 + 3] == 0) || (gr == 0)) {
-            for (int sfb = 16; sfb < 21; sfb++) {
-              scalefac_l[ch * 2 * 21 + gr * 21 + sfb] = read(mainDataReader, slen2);
-            }
-          } else if ((scfsi[ch * 4 + 3] == 1) && (gr == 1)) {
-            for (int sfb = 16; sfb < 21; sfb++) {
-              scalefac_l[ch * 2 * 21 + 1 * 21 + sfb] =
-                      scalefac_l[ch * 2 * 21 + 0 * 21 + sfb];
-            }
-          }
-        }
-
-        if (part2_3_length[ch * 2 + gr] != 0) {
-
-          int bit_pos_end = part_2_start + part2_3_length[ch * 2 + gr] - 1;
-
-          int region_1_start;
-          int region_2_start;
-          int table_num;
-          int is_pos;
-
-          int[] huffman = new int[4];
-
-          if ((win_switch_flag[ch * 2 + gr] == 1) &&
+          if ((win_switch_flag[ch * 2 + gr] != 0) &&
                   (block_type[ch * 2 + gr] == 2)) {
+            if (part2_3_length[ch * 2 + gr] != 0) {
+              if (mixed_block_flag[ch * 2 + gr] != 0) {
+                for (int sfb = 0; sfb < 8; sfb++) {
+                  scalefac_l[ch * 2 * 21 + gr * 21 + sfb] = read(mainDataReader, slen1);
+                }
+                for (int sfb = 3; sfb < 12; sfb++) {
+                  int nbits;
+                  if (sfb < 6) {
+                    nbits = slen1;
+                  } else {
+                    nbits = slen2;
+                  }
 
-            region_1_start = 36;
-            region_2_start = 576;
+                  for (int win = 0; win < 3; win++) {
+                    scalefac_s[ch * 2 * 12 * 3 + gr * 12 * 3 + sfb * 3 + win] =
+                            read(mainDataReader, nbits);
+                  }
+                }
+              } else {
+                for (int sfb = 0; sfb < 12; sfb++) {
+                  int nbits;
+                  if (sfb < 6) {
+                    nbits = slen1;
+                  } else {
+                    nbits = slen2;
+                  }
+
+                  for (int win = 0; win < 3; win++) {
+                    scalefac_s[ch * 2 * 12 * 3 + gr * 12 * 3 + sfb * 3 + win] =
+                            read(mainDataReader, nbits);
+                  }
+                }
+              }
+            }
           } else {
-            region_1_start =
-                    SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + region0_count[ch * 2 + gr] + 1];
-            region_2_start =
-                    SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + region0_count[ch * 2 + gr] + region1_count[ch * 2 + gr] + 2];
+
+            if ((scfsi[ch * 4 + 0] == 0) || (gr == 0)) {
+              if (part2_3_length[ch * 2 + gr] != 0) {
+                for (int sfb = 0; sfb < 6; sfb++) {
+                  scalefac_l[ch * 2 * 21 + gr * 21 + sfb] = read(mainDataReader, slen1);
+                }
+              }
+            } else if ((scfsi[ch * 4 + 0] == 1) && (gr == 1)) {
+              for (int sfb = 0; sfb < 6; sfb++) {
+                scalefac_l[ch * 2 * 21 + 1 * 21 + sfb] =
+                        scalefac_l[ch * 2 * 21 + 0 * 21 + sfb];
+              }
+            }
+
+            if ((scfsi[ch * 4 + 1] == 0) || (gr == 0)) {
+              if (part2_3_length[ch * 2 + gr] != 0) {
+                for (int sfb = 6; sfb < 11; sfb++) {
+                  scalefac_l[ch * 2 * 21 + gr * 21 + sfb] = read(mainDataReader, slen1);
+                }
+              }
+            } else if ((scfsi[ch * 4 + 1] == 1) && (gr == 1)) {
+              for (int sfb = 6; sfb < 11; sfb++) {
+                scalefac_l[ch * 2 * 21 + 1 * 21 + sfb] =
+                        scalefac_l[ch * 2 * 21 + 0 * 21 + sfb];
+              }
+            }
+
+            if ((scfsi[ch * 4 + 2] == 0) || (gr == 0)) {
+              if (part2_3_length[ch * 2 + gr] != 0) {
+                for (int sfb = 11; sfb < 16; sfb++) {
+                  scalefac_l[ch * 2 * 21 + gr * 21 + sfb] = read(mainDataReader, slen2);
+                }
+              }
+            } else if ((scfsi[ch * 4 + 2] == 1) && (gr == 1)) {
+              for (int sfb = 11; sfb < 16; sfb++) {
+                scalefac_l[ch * 2 * 21 + 1 * 21 + sfb] =
+                        scalefac_l[ch * 2 * 21 + 0 * 21 + sfb];
+              }
+            }
+
+            if ((scfsi[ch * 4 + 3] == 0) || (gr == 0)) {
+              if (part2_3_length[ch * 2 + gr] != 0) {
+                for (int sfb = 16; sfb < 21; sfb++) {
+                  scalefac_l[ch * 2 * 21 + gr * 21 + sfb] = read(mainDataReader, slen2);
+                }
+              }
+            } else if ((scfsi[ch * 4 + 3] == 1) && (gr == 1)) {
+              for (int sfb = 16; sfb < 21; sfb++) {
+                scalefac_l[ch * 2 * 21 + 1 * 21 + sfb] =
+                        scalefac_l[ch * 2 * 21 + 0 * 21 + sfb];
+              }
+            }
           }
 
-          for (is_pos = 0; is_pos < big_values[ch * 2 + gr] * 2; is_pos++) {
+          if (part2_3_length[ch * 2 + gr] != 0 && big_values[ch * 2 + gr] <= 288) {
 
-            if (is_pos < region_1_start) {
-              table_num = table_select[ch * 2 * 3 + gr * 3 + 0];
-            } else if (is_pos < region_2_start) {
-              table_num = table_select[ch * 2 * 3 + gr * 3 + 1];
+            int bit_pos_end = granuleEndBit - 1;
+
+            int region_1_start;
+            int region_2_start;
+            int table_num;
+            int is_pos;
+
+            int[] huffman = new int[4];
+
+            if ((win_switch_flag[ch * 2 + gr] == 1) &&
+                    (block_type[ch * 2 + gr] == 2)) {
+
+              region_1_start = 36;
+              region_2_start = 576;
             } else {
-              table_num = table_select[ch * 2 * 3 + gr * 3 + 2];
+              region_1_start =
+                      SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + region0_count[ch * 2 + gr] + 1];
+              int region2Index = Math.min(region0_count[ch * 2 + gr] + region1_count[ch * 2 + gr] + 2, 22);
+              region_2_start =
+                      SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + region2Index];
             }
 
-            huffman_III(mainDataReader, table_num, huffman);
+            int bigValuesEnd = big_values[ch * 2 + gr] * 2;
+            for (is_pos = 0; is_pos < bigValuesEnd; is_pos += 2) {
 
-            is[ch * 2 * 576 + gr * 576 + is_pos++] = huffman[0];
-            is[ch * 2 * 576 + gr * 576 + is_pos] = huffman[1];
-          }
+              if (is_pos < region_1_start) {
+                table_num = table_select[ch * 2 * 3 + gr * 3 + 0];
+              } else if (is_pos < region_2_start) {
+                table_num = table_select[ch * 2 * 3 + gr * 3 + 1];
+              } else {
+                table_num = table_select[ch * 2 * 3 + gr * 3 + 2];
+              }
 
-          table_num = count1table_select[ch * 2 + gr] + 32;
-          for (is_pos = big_values[ch * 2 + gr] * 2;
-               (is_pos <= 572) && (mainDataReader.index * 8 + mainDataReader.current <= bit_pos_end); is_pos++) {
+              if (HUFFMAN_TREELEN_LAYER_III[table_num] != 0
+                      && mainDataReader.index * 8 + mainDataReader.current > bit_pos_end) {
+                break;
+              }
 
-            huffman_III(mainDataReader, table_num, huffman);
+              huffman_III(mainDataReader, table_num, huffman);
 
-            is[ch * 2 * 576 + gr * 576 + is_pos++] = huffman[2];
-            if (is_pos >= 576) {
-              break;
+              is[ch * 2 * 576 + gr * 576 + is_pos] = huffman[0];
+              is[ch * 2 * 576 + gr * 576 + is_pos + 1] = huffman[1];
             }
 
-            is[ch * 2 * 576 + gr * 576 + is_pos++] = huffman[3];
-            if (is_pos >= 576) {
-              break;
+            int count1Start = is_pos;
+            table_num = count1table_select[ch * 2 + gr] + 32;
+            for (; (is_pos <= 572) && (mainDataReader.index * 8 + mainDataReader.current <= bit_pos_end); is_pos += 4) {
+
+              huffman_III(mainDataReader, table_num, huffman);
+
+              is[ch * 2 * 576 + gr * 576 + is_pos] = huffman[2];
+              is[ch * 2 * 576 + gr * 576 + is_pos + 1] = huffman[3];
+              is[ch * 2 * 576 + gr * 576 + is_pos + 2] = huffman[0];
+              is[ch * 2 * 576 + gr * 576 + is_pos + 3] = huffman[1];
             }
 
-            is[ch * 2 * 576 + gr * 576 + is_pos++] = huffman[0];
-            if (is_pos >= 576) {
-              break;
+            if (is_pos > count1Start && mainDataReader.index * 8 + mainDataReader.current > (bit_pos_end + 1)) {
+              is_pos -= 4;
             }
 
-            is[ch * 2 * 576 + gr * 576 + is_pos] = huffman[1];
+            count1[ch * 2 + gr] = is_pos;
+
+            for (; is_pos < 576; is_pos++) {
+              is[ch * 2 * 576 + gr * 576 + is_pos] = 0.0f;
+            }
           }
 
-          if (mainDataReader.index * 8 + mainDataReader.current > (bit_pos_end + 1)) {
-            is_pos -= 4;
-          }
-
-          count1[ch * 2 + gr] = is_pos;
-
-          for (; is_pos < 576; is_pos++) {
-            is[ch * 2 * 576 + gr * 576 + is_pos] = 0.0f;
-          }
-
-          mainDataReader.index = (bit_pos_end + 1) / 8;
-          mainDataReader.current = (bit_pos_end + 1) % 8;
+          mainDataReader.index = granuleEndBit / 8;
+          mainDataReader.current = granuleEndBit % 8;
         }
       }
     }
 
-    if(soundData.samplesBuffer == null)
-      soundData.samplesBuffer = new byte[18 * 32 * 2 * stereo * 2];
+    int requiredLength = 18 * 32 * 2 * stereo * 2;
+    if (soundData.samplesBuffer == null || soundData.samplesBuffer.length != requiredLength) {
+      soundData.samplesBuffer = new byte[requiredLength];
+    }
 
     for (int gr = 0; gr < 2; gr++) {
-      for (int ch = 0; ch < stereo; ch++) {
+      if (reservoirAvailable) {
+        for (int ch = 0; ch < stereo; ch++) {
 
-        if ((win_switch_flag[ch * 2 + gr] == 1) &&
-                (block_type[ch * 2 + gr] == 2)) {
+          if ((win_switch_flag[ch * 2 + gr] == 1) &&
+                  (block_type[ch * 2 + gr] == 2)) {
 
-          if (mixed_block_flag[ch * 2 + gr] != 0) {
+            if (mixed_block_flag[ch * 2 + gr] != 0) {
+
+              int sfb = 0;
+              int next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb + 1];
+              for (int i = 0; i < 36; i++) {
+                if (i == next_sfb) {
+                  sfb++;
+                  next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb + 1];
+                }
+                requantize_long_III(gr, ch, scalefac_scale, preflag, global_gain, scalefac_l, is, i, sfb);
+              }
+
+              sfb = 3;
+              next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] * 3;
+              int win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] -
+                      SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
+
+              for (int i = 36; i < count1[ch * 2 + gr]; ) {
+
+                if (i == next_sfb) {
+                  sfb++;
+                  next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] * 3;
+                  win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] -
+                          SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
+                }
+
+                for (int win = 0; win < 3; win++) {
+                  for (int j = 0; j < win_len; j++) {
+                    requantize_short_III(gr, ch, scalefac_scale, subblock_gain, global_gain, scalefac_s, is, i, sfb, win);
+                    i++;
+                  }
+                }
+              }
+            } else {
+
+              int sfb = 0;
+              int next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] * 3;
+              int win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] -
+                      SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
+
+              for (int i = 0; i < count1[ch * 2 + gr]; ) {
+
+                if (i == next_sfb) {
+                  sfb++;
+                  next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] * 3;
+                  win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] -
+                          SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
+                }
+
+                for (int win = 0; win < 3; win++) {
+                  for (int j = 0; j < win_len; j++) {
+                    requantize_short_III(gr, ch, scalefac_scale, subblock_gain, global_gain, scalefac_s, is, i, sfb, win);
+                    i++;
+                  }
+                }
+              }
+            }
+          } else {
 
             int sfb = 0;
             int next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb + 1];
-            for (int i = 0; i < 36; i++) {
+            for (int i = 0; i < count1[ch * 2 + gr]; i++) {
               if (i == next_sfb) {
                 sfb++;
                 next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb + 1];
               }
               requantize_long_III(gr, ch, scalefac_scale, preflag, global_gain, scalefac_l, is, i, sfb);
             }
-
-            sfb = 3;
-            next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] * 3;
-            int win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] -
-                    SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
-
-            for (int i = 36; i < count1[ch * 2 + gr]; ) {
-
-              if (i == next_sfb) {
-                sfb++;
-                next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] * 3;
-                win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] -
-                        SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
-              }
-
-              for (int win = 0; win < 3; win++) {
-                for (int j = 0; j < win_len; j++) {
-                  requantize_short_III(gr, ch, scalefac_scale, subblock_gain, global_gain, scalefac_s, is, i, sfb, win);
-                  i++;
-                }
-              }
-            }
-          } else {
-
-            int sfb = 0;
-            int next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] * 3;
-            int win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] -
-                    SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
-
-            for (int i = 0; i < count1[ch * 2 + gr]; ) {
-
-              if (i == next_sfb) {
-                sfb++;
-                next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] * 3;
-                win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] -
-                        SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
-              }
-
-              for (int win = 0; win < 3; win++) {
-                for (int j = 0; j < win_len; j++) {
-                  requantize_short_III(gr, ch, scalefac_scale, subblock_gain, global_gain, scalefac_s, is, i, sfb, win);
-                  i++;
-                }
-              }
-            }
-          }
-        } else {
-
-          int sfb = 0;
-          int next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb + 1];
-          for (int i = 0; i < count1[ch * 2 + gr]; i++) {
-            if (i == next_sfb) {
-              sfb++;
-              next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb + 1];
-            }
-            requantize_long_III(gr, ch, scalefac_scale, preflag, global_gain, scalefac_l, is, i, sfb);
           }
         }
 
-        outer:
-        while (true) {
+        if ((stereo == 2) && (mode == 1) && (modeExtension != 0)) {
+          boolean msStereo = (modeExtension & 0x2) != 0;
+          boolean iStereo = (modeExtension & 0x1) != 0;
+          int max_pos = Math.max(count1[0 * 2 + gr], count1[1 * 2 + gr]);
 
+          if (!iStereo) {
+            ms_stereo_III(is, gr, 0, max_pos);
+          } else if ((win_switch_flag[0 * 2 + gr] == 1) &&
+                  (block_type[0 * 2 + gr] == 2)) {
+
+            int firstShortSfb = (mixed_block_flag[0 * 2 + gr] != 0) ? 3 : 0;
+            int[] isStartSfb = new int[3];
+            for (int win = 0; win < 3; win++) {
+              isStartSfb[win] = firstShortSfb;
+              for (int sfb = 12; sfb >= firstShortSfb; sfb--) {
+                int win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1]
+                        - SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
+                int sfb_start = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb] * 3 + win_len * win;
+                int sfb_stop = sfb_start + win_len;
+                boolean hasNonZero = false;
+                for (int i = sfb_start; i < sfb_stop; i++) {
+                  if (is[1 * 2 * 576 + gr * 576 + i] != 0.0f) {
+                    hasNonZero = true;
+                    break;
+                  }
+                }
+                if (hasNonZero) {
+                  isStartSfb[win] = sfb + 1;
+                  break;
+                }
+              }
+            }
+
+            if (mixed_block_flag[0 * 2 + gr] != 0) {
+              boolean allShortZero = isStartSfb[0] == 3 && isStartSfb[1] == 3 && isStartSfb[2] == 3;
+              int longZeroStart = 36;
+              if (allShortZero) {
+                while (longZeroStart > 0 && is[1 * 2 * 576 + gr * 576 + longZeroStart - 1] == 0.0f) {
+                  longZeroStart--;
+                }
+              }
+              int longMaxPos = Math.min(max_pos, 36);
+              for (int sfb = 0; sfb < 8; sfb++) {
+                stereo_long_III(is, scalefac_l, gr, sfb, samplingFrequency, longZeroStart, longMaxPos, msStereo);
+              }
+            }
+
+            for (int sfb = firstShortSfb; sfb < 13; sfb++) {
+              if (SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb] * 3 >= max_pos) {
+                break;
+              }
+              stereo_short_III(is, scalefac_s, gr, sfb, samplingFrequency, isStartSfb, msStereo);
+            }
+          } else {
+            int zeroPartStart = count1[1 * 2 + gr];
+            while (zeroPartStart > 0 && is[1 * 2 * 576 + gr * 576 + zeroPartStart - 1] == 0.0f) {
+              zeroPartStart--;
+            }
+            for (int sfb = 0; sfb < 22; sfb++) {
+              if (SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb] >= max_pos) {
+                break;
+              }
+              stereo_long_III(is, scalefac_l, gr, sfb, samplingFrequency, zeroPartStart, max_pos, msStereo);
+            }
+          }
+        }
+
+        for (int ch = 0; ch < stereo; ch++) {
           if ((win_switch_flag[ch * 2 + gr] == 1) &&
                   (block_type[ch * 2 + gr] == 2)) {
 
+            int reorderLimit = (stereo == 2 && mode == 1 && modeExtension != 0)
+                    ? Math.max(count1[0 * 2 + gr], count1[1 * 2 + gr])
+                    : count1[ch * 2 + gr];
             float[] re = new float[576];
 
             int i = 0;
             int sfb = 0;
-            int next_sfb;
-            int win_len;
-
             if (mixed_block_flag[ch * 2 + gr] != 0) {
               sfb = 3;
               i = 36;
             }
-            next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] * 3;
-            win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] -
+            int next_sfb = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] * 3;
+            int win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] -
                     SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
 
+            boolean brokeEarly = false;
             for (; i < 576; ) {
 
               if (i == next_sfb) {
@@ -885,8 +1004,9 @@ final class Decoder {
                           re[j];
                 }
 
-                if (i >= count1[ch * 2 + gr]) {
-                  break outer;
+                if (i >= reorderLimit) {
+                  brokeEarly = true;
+                  break;
                 }
 
                 sfb++;
@@ -903,73 +1023,9 @@ final class Decoder {
               }
             }
 
-            for (int j = 0; j < 3 * win_len; j++) {
-              is[ch * 2 * 576 + gr * 576 + 3 * (SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + 12]) + j] = re[j];
-            }
-          }
-          break;
-        }
-      }
-
-      if ((mode == 1) && (modeExtension != 0)) {
-
-        if ((modeExtension & 0x2) != 0) {
-
-          int max_pos;
-          if (count1[0 * 2 + gr] > count1[1 * 2 + gr]) {
-            max_pos = count1[0 * 2 + gr];
-          } else {
-            max_pos = count1[1 * 2 + gr];
-          }
-
-          for (int i = 0; i < max_pos; i++) {
-            float left = (is[0 * 2 * 576 + gr * 576 + i] + is[1 * 2 * 576 + gr * 576 + i])
-                    * (INV_SQUARE_2);
-            float right = (is[0 * 2 * 576 + gr * 576 + i] - is[1 * 2 * 576 + gr * 576 + i])
-                    * (INV_SQUARE_2);
-            is[0 * 2 * 576 + gr * 576 + i] = left;
-            is[1 * 2 * 576 + gr * 576 + i] = right;
-          }
-        }
-
-        if ((modeExtension & 0x1) != 0) {
-
-          if ((win_switch_flag[0 * 2 + gr] == 1) &&
-                  (block_type[0 * 2 + gr] == 2)) {
-
-            if (mixed_block_flag[0 * 2 + gr] != 0) {
-
-              for (int sfb = 0; sfb < 8; sfb++) {
-
-                if (SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb] >= count1[1 * 2 + gr]) {
-                  stereo_long_III(is, scalefac_l, gr, sfb, samplingFrequency);
-                }
-              }
-
-              for (int sfb = 3; sfb < 12; sfb++) {
-
-                if (SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb] * 3 >= count1[1 * 2 + gr]) {
-
-                  stereo_short_III(is, scalefac_s, gr, sfb, samplingFrequency);
-                }
-              }
-            } else {
-
-              for (int sfb = 0; sfb < 12; sfb++) {
-
-                if (SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb] * 3 >= count1[1 * 2 + gr]) {
-
-                  stereo_short_III(is, scalefac_s, gr, sfb, samplingFrequency);
-                }
-              }
-            }
-          } else {
-
-            for (int sfb = 0; sfb < 21; sfb++) {
-
-              if (SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb] >= count1[1 * 2 + gr]) {
-
-                stereo_long_III(is, scalefac_l, gr, sfb, samplingFrequency);
+            if (!brokeEarly) {
+              for (int j = 0; j < 3 * win_len; j++) {
+                is[ch * 2 * 576 + gr * 576 + 3 * (SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + 12]) + j] = re[j];
               }
             }
           }
@@ -1111,59 +1167,70 @@ final class Decoder {
     }
   }
 
-  private static void stereo_short_III(float[] is, int[] scalefac_s, int gr, int sfb, int samplingFrequency) {
-    int win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] - SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
-
-    for (int win = 0; win < 3; win++) {
-
-      int is_pos;
-
-      if ((is_pos = scalefac_s[0 * 2 * 12 * 3 + gr * 12 * 3 + sfb * 3 + win]) != 7) {
-
-        int sfb_start = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb] * 3 + win_len * win;
-        int sfb_stop = sfb_start + win_len;
-
-        float is_ratio_l;
-        float is_ratio_r;
-
-        if (is_pos == 6) {
-          is_ratio_l = 1.0f;
-          is_ratio_r = 0.0f;
-        } else {
-          is_ratio_l = IS_RATIOS_LAYER_III[is_pos] / (1.0f + IS_RATIOS_LAYER_III[is_pos]);
-          is_ratio_r = 1.0f / (1.0f + IS_RATIOS_LAYER_III[is_pos]);
-        }
-
-        for (int i = sfb_start; i < sfb_stop; i++) {
-          is[0 * 2 * 576 + gr * 576 + i] *= is_ratio_l;
-          is[1 * 2 * 576 + gr * 576 + i] *= is_ratio_r;
-        }
-      }
+  private static void ms_stereo_III(float[] is, int gr, int start, int stop) {
+    int ch0Base = 0 * 2 * 576 + gr * 576;
+    int ch1Base = 1 * 2 * 576 + gr * 576;
+    for (int i = start; i < stop; i++) {
+      float left = (is[ch0Base + i] + is[ch1Base + i]) * INV_SQUARE_2;
+      float right = (is[ch0Base + i] - is[ch1Base + i]) * INV_SQUARE_2;
+      is[ch0Base + i] = left;
+      is[ch1Base + i] = right;
     }
   }
 
-  private static void stereo_long_III(float[] is, int[] scalefac_l, int gr, int sfb, int samplingFrequency) {
-    int is_pos;
-    if ((is_pos = scalefac_l[0 * 2 * 21 + gr * 21 + sfb]) != 7) {
-
-      int sfb_start = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb];
-      int sfb_stop = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb + 1];
-
+  private static void apply_is_band_III(float[] is, int gr, int sfb_start, int sfb_stop, int is_pos, boolean msStereo) {
+    if (is_pos >= 0 && is_pos < 7) {
       float is_ratio_l;
       float is_ratio_r;
-
       if (is_pos == 6) {
         is_ratio_l = 1.0f;
         is_ratio_r = 0.0f;
       } else {
-        is_ratio_l = IS_RATIOS_LAYER_III[is_pos] / (1.0f + IS_RATIOS_LAYER_III[is_pos]);
-        is_ratio_r = 1.0f / (1.0f + IS_RATIOS_LAYER_III[is_pos]);
+        float ratio = IS_RATIOS_LAYER_III[is_pos];
+        is_ratio_l = ratio / (1.0f + ratio);
+        is_ratio_r = 1.0f / (1.0f + ratio);
       }
 
+      int ch0Base = 0 * 2 * 576 + gr * 576;
+      int ch1Base = 1 * 2 * 576 + gr * 576;
       for (int i = sfb_start; i < sfb_stop; i++) {
-        is[0 * 2 * 576 + gr * 576 + i] *= is_ratio_l;
-        is[1 * 2 * 576 + gr * 576 + i] *= is_ratio_r;
+        float sample = is[ch0Base + i];
+        is[ch0Base + i] = sample * is_ratio_l;
+        is[ch1Base + i] = sample * is_ratio_r;
       }
+    } else if (msStereo) {
+      ms_stereo_III(is, gr, sfb_start, sfb_stop);
+    }
+  }
+
+  private static void stereo_short_III(float[] is, int[] scalefac_s, int gr, int sfb, int samplingFrequency, int[] isStartSfb, boolean msStereo) {
+    int win_len = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb + 1] - SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb];
+    int bandBase = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 23 + sfb] * 3;
+
+    for (int win = 0; win < 3; win++) {
+      int sfb_start = bandBase + win_len * win;
+      int sfb_stop = sfb_start + win_len;
+      if (sfb < 12 && sfb >= isStartSfb[win]) {
+        int is_pos = scalefac_s[1 * 2 * 12 * 3 + gr * 12 * 3 + sfb * 3 + win];
+        apply_is_band_III(is, gr, sfb_start, sfb_stop, is_pos, msStereo);
+      } else if (msStereo) {
+        ms_stereo_III(is, gr, sfb_start, sfb_stop);
+      }
+    }
+  }
+
+  private static void stereo_long_III(float[] is, int[] scalefac_l, int gr, int sfb, int samplingFrequency, int zeroPartStart, int maxPos, boolean msStereo) {
+    int sfb_start = SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb];
+    if (sfb_start >= maxPos) {
+      return;
+    }
+    int sfb_stop = Math.min(SCALEFACTOR_BAND_INDICES_LAYER_III[samplingFrequency * (23 + 14) + 0 + sfb + 1], maxPos);
+
+    if (sfb < 21 && sfb_start >= zeroPartStart) {
+      int is_pos = scalefac_l[1 * 2 * 21 + gr * 21 + sfb];
+      apply_is_band_III(is, gr, sfb_start, sfb_stop, is_pos, msStereo);
+    } else if (msStereo) {
+      ms_stereo_III(is, gr, sfb_start, sfb_stop);
     }
   }
 
@@ -1308,6 +1375,14 @@ final class Decoder {
     }
   }
 
+  private static int readScalefactor(Buffer buffer) throws IOException {
+    int sf = read(buffer, 6);
+    if (sf >= SCALEFACTORS.length) {
+      throw new IOException("Invalid MPEG scalefactor index: " + sf);
+    }
+    return sf;
+  }
+
   private static float[] samples_I(Buffer buffer, int stereo, int bound) throws IOException {
     if (bound < 0) {
       bound = 32;
@@ -1318,23 +1393,31 @@ final class Decoder {
     float[] sampleDecoded = new float[stereo * 32 * 12];
     for (int sb = 0; sb < bound; sb++) {
       for (int ch = 0; ch < stereo; ch++) {
-        allocationChannel[ch * bound + sb] = read(buffer, 4);
+        int alloc = read(buffer, 4);
+        if (alloc == 15) {
+          throw new IOException("Invalid Layer I bit allocation: 15");
+        }
+        allocationChannel[ch * bound + sb] = alloc;
       }
     }
     for (int sb = bound; sb < 32; sb++) {
-      allocation[sb - bound] = read(buffer, 4);
+      int alloc = read(buffer, 4);
+      if (alloc == 15) {
+        throw new IOException("Invalid Layer I bit allocation: 15");
+      }
+      allocation[sb - bound] = alloc;
     }
     for (int sb = 0; sb < bound; sb++) {
       for (int ch = 0; ch < stereo; ch++) {
         if (allocationChannel[ch * bound + sb] != 0) {
-          scalefactorChannel[ch * 32 + sb] = read(buffer, 6);
+          scalefactorChannel[ch * 32 + sb] = readScalefactor(buffer);
         }
       }
     }
     for (int sb = bound; sb < 32; sb++) {
       for (int ch = 0; ch < stereo; ch++) {
         if (allocation[sb - bound] != 0) {
-          scalefactorChannel[ch * 32 + sb] = read(buffer, 6);
+          scalefactorChannel[ch * 32 + sb] = readScalefactor(buffer);
         }
       }
     }
@@ -1356,7 +1439,7 @@ final class Decoder {
         }
       }
       for (int sb = bound; sb < 32; sb++) {
-        int n = allocationChannel[sb - bound];
+        int n = allocation[sb - bound];
         if (n == 0) {
           sampleDecoded[0 * 32 * 12 + sb * 12 + s] = sampleDecoded[1 * 32 * 12 + sb * 12 + s] = 0;
         } else {
@@ -1376,16 +1459,17 @@ final class Decoder {
   }
 
   private static float[] samples_II(Buffer buffer, int stereo, int bound, int bitrate, int frequency) throws IOException {
+    int bitratePerChannel = bitrate / stereo;
     int sbIndex = 0;
-    if (frequency != 48000 && (bitrate >= 96000 || bitrate == 0)) {
+    if (frequency != 48000 && (bitratePerChannel >= 96000 || bitratePerChannel == 0)) {
       sbIndex = 1;
-    } else if (frequency != 32000 && (bitrate > 0 && bitrate <= 48000)) {
+    } else if (frequency != 32000 && (bitratePerChannel > 0 && bitratePerChannel <= 48000)) {
       sbIndex = 2;
-    } else if (frequency == 32000 && (bitrate > 0 && bitrate <= 48000)) {
+    } else if (frequency == 32000 && (bitratePerChannel > 0 && bitratePerChannel <= 48000)) {
       sbIndex = 3;
     }
     int sbLimit = SB_LIMIT[sbIndex];
-    if (bound < 0) {
+    if (bound < 0 || bound > sbLimit) {
       bound = sbLimit;
     }
     int[] allocation = new int[sbLimit - bound];
@@ -1420,17 +1504,17 @@ final class Decoder {
         if (allocationChannel[ch * bound + sb] != 0) {
           int offset = ch * sbLimit * 3 + sb * 3;
           if (scfsi[ch * sbLimit + sb] == 0) {
-            scalefactorChannel[offset + 0] = read(buffer, 6);
-            scalefactorChannel[offset + 1] = read(buffer, 6);
-            scalefactorChannel[offset + 2] = read(buffer, 6);
+            scalefactorChannel[offset + 0] = readScalefactor(buffer);
+            scalefactorChannel[offset + 1] = readScalefactor(buffer);
+            scalefactorChannel[offset + 2] = readScalefactor(buffer);
           } else if (scfsi[ch * sbLimit + sb] == 1) {
-            scalefactorChannel[offset + 0] = scalefactorChannel[offset + 1] = read(buffer, 6);
-            scalefactorChannel[offset + 2] = read(buffer, 6);
+            scalefactorChannel[offset + 0] = scalefactorChannel[offset + 1] = readScalefactor(buffer);
+            scalefactorChannel[offset + 2] = readScalefactor(buffer);
           } else if (scfsi[ch * sbLimit + sb] == 2) {
-            scalefactorChannel[offset + 0] = scalefactorChannel[offset + 1] = scalefactorChannel[offset + 2] = read(buffer, 6);
+            scalefactorChannel[offset + 0] = scalefactorChannel[offset + 1] = scalefactorChannel[offset + 2] = readScalefactor(buffer);
           } else if (scfsi[ch * sbLimit + sb] == 3) {
-            scalefactorChannel[offset + 0] = read(buffer, 6);
-            scalefactorChannel[offset + 1] = scalefactorChannel[offset + 2] = read(buffer, 6);
+            scalefactorChannel[offset + 0] = readScalefactor(buffer);
+            scalefactorChannel[offset + 1] = scalefactorChannel[offset + 2] = readScalefactor(buffer);
           }
         }
       }
@@ -1440,17 +1524,17 @@ final class Decoder {
         if (allocation[sb - bound] != 0) {
           int offset = ch * sbLimit * 3 + sb * 3;
           if (scfsi[ch * sbLimit + sb] == 0) {
-            scalefactorChannel[offset + 0] = read(buffer, 6);
-            scalefactorChannel[offset + 1] = read(buffer, 6);
-            scalefactorChannel[offset + 2] = read(buffer, 6);
+            scalefactorChannel[offset + 0] = readScalefactor(buffer);
+            scalefactorChannel[offset + 1] = readScalefactor(buffer);
+            scalefactorChannel[offset + 2] = readScalefactor(buffer);
           } else if (scfsi[ch * sbLimit + sb] == 1) {
-            scalefactorChannel[offset + 0] = scalefactorChannel[offset + 1] = read(buffer, 6);
-            scalefactorChannel[offset + 2] = read(buffer, 6);
+            scalefactorChannel[offset + 0] = scalefactorChannel[offset + 1] = readScalefactor(buffer);
+            scalefactorChannel[offset + 2] = readScalefactor(buffer);
           } else if (scfsi[ch * sbLimit + sb] == 2) {
-            scalefactorChannel[offset + 0] = scalefactorChannel[offset + 1] = scalefactorChannel[offset + 2] = read(buffer, 6);
+            scalefactorChannel[offset + 0] = scalefactorChannel[offset + 1] = scalefactorChannel[offset + 2] = readScalefactor(buffer);
           } else if (scfsi[ch * sbLimit + sb] == 3) {
-            scalefactorChannel[offset + 0] = read(buffer, 6);
-            scalefactorChannel[offset + 1] = scalefactorChannel[offset + 2] = read(buffer, 6);
+            scalefactorChannel[offset + 0] = readScalefactor(buffer);
+            scalefactorChannel[offset + 1] = scalefactorChannel[offset + 2] = readScalefactor(buffer);
           }
         }
       }
@@ -1568,8 +1652,10 @@ final class Decoder {
         }
       }
     }
-    if(soundData.samplesBuffer == null)
-      soundData.samplesBuffer = new byte[size * 32 * stereo * 2];
+    int requiredLength = size * 32 * stereo * 2;
+    if (soundData.samplesBuffer == null || soundData.samplesBuffer.length != requiredLength) {
+      soundData.samplesBuffer = new byte[requiredLength];
+    }
     for (int i = 0; i < size * 32 * stereo; i++) {
       int sample = (int) (pcm[i] * 32768);
       if (sample >= 32768) {
@@ -1584,11 +1670,14 @@ final class Decoder {
 
   private static int read(MainDataReader reader, int bits) {
     int number = 0;
+    int limit = Math.min(reader.top, reader.array.length);
     while (bits > 0) {
       int advance = Integer.min(bits, 8 - reader.current);
       bits -= advance;
       reader.current += advance;
-      number |= ((reader.array[reader.index] >>> (8 - reader.current)) & (0xFF >>> (8 - advance))) << bits;
+      if (reader.index >= 0 && reader.index < limit) {
+        number |= ((reader.array[reader.index] >>> (8 - reader.current)) & (0xFF >>> (8 - advance))) << bits;
+      }
       if (reader.current == 8) {
         reader.current = 0;
         reader.index++;
@@ -1600,12 +1689,12 @@ final class Decoder {
   private static int read(Buffer buffer, int bits) throws IOException {
     int number = 0;
     while (bits > 0) {
+      if (buffer.lastByte == -1) {
+        throw new EOFException("Unexpected EOF reached in MPEG data");
+      }
       int advance = Integer.min(bits, 8 - buffer.current);
       bits -= advance;
       buffer.current += advance;
-      if (bits != 0 && buffer.lastByte == -1) {
-        throw new EOFException("Unexpected EOF reached in MPEG data");
-      }
       number |= ((buffer.lastByte >>> (8 - buffer.current)) & (0xFF >>> (8 - advance))) << bits;
       if (buffer.current == 8) {
         buffer.current = 0;
@@ -1620,6 +1709,9 @@ final class Decoder {
     {
       throw new IllegalStateException("buffer current is " + buffer.current);
     }
+    if (length < 0) {
+      throw new IOException("Invalid MPEG frame length: " + length);
+    }
     if (length == 0) {
       return;
     }
@@ -1629,7 +1721,11 @@ final class Decoder {
     array[offset] = (byte) buffer.lastByte;
     int read = 1;
     while (read < length) {
-      read += buffer.in.read(array, offset + read, length - read);
+      int n = buffer.in.read(array, offset + read, length - read);
+      if (n < 0) {
+        throw new EOFException("Unexpected EOF reached in MPEG data");
+      }
+      read += n;
     }
     buffer.lastByte = buffer.in.read();
   }
@@ -1660,6 +1756,7 @@ final class Decoder {
 
     int frequency = -1;
     int stereo = -1;
+    private int layer = -1;
 
     private int[] synthOffset;
     private float[] synthBuffer;

@@ -12,6 +12,13 @@ public abstract class ProtectFontMixin {
     private String nightclient$nickname(String original){return FeatureBridge.protectText(original);}
     @ModifyVariable(method={@@FONT_SEQUENCE_METHODS@@},at=@At("HEAD"),argsOnly=true,ordinal=0)
     private FormattedCharSequence nightclient$nicknameSequence(FormattedCharSequence original){return FeatureBridge.protectText(original);}
-    @ModifyVariable(method="width(Lnet/minecraft/network/chat/FormattedText;)I",at=@At("HEAD"),argsOnly=true,ordinal=0)
-    private FormattedText nightclient$nicknameWidth(FormattedText original){return FeatureBridge.protectText(original);}
+    @ModifyVariable(
+        method={
+            "width(Lnet/minecraft/network/chat/FormattedText;)I",
+            "split(Lnet/minecraft/network/chat/FormattedText;I)Ljava/util/List;",
+            "substrByWidth(Lnet/minecraft/network/chat/FormattedText;I)Lnet/minecraft/network/chat/FormattedText;",
+            "wordWrapHeight(Lnet/minecraft/network/chat/FormattedText;I)I"
+        },
+        at=@At("HEAD"),argsOnly=true,ordinal=0)
+    private FormattedText nightclient$nicknameFormattedText(FormattedText original){return FeatureBridge.protectText(original);}
 }

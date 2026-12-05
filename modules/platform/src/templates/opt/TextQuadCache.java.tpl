@@ -4,11 +4,18 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
+import net.minecraft.network.chat.Style;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.FormattedCharSink;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 @@TEXT_CACHE_EXTRA_IMPORTS@@
@@ -92,6 +99,106 @@ public final class TextQuadCache {
   private static final Entry[] COMP_TABLE = new Entry[CAP];
   private static final int[] COMP_SEEN_HASH = new int[SEEN_CAP];
   private static Font cachedFont;
+  private static int cachedReloadGen = Integer.MIN_VALUE;
+  private static Language cachedLanguage;
+  private static String cachedLanguageCode;
+  private static int cachedFontOptionsMask = -1;
+  private static Object cachedLevel;
+  private static boolean cachedProtectActive;
+  private static String cachedProtectReplacement;
+  private static String cachedUserName;
+
+  private static final class DynamicGlyphChecker implements FormattedCharSink {
+    boolean dynamic;
+
+    void reset() {
+      this.dynamic = false;
+    }
+
+    @Override
+    public boolean accept(int index, Style style, int codePoint) {
+      if (style != null) {
+        if (style.isObfuscated()) {
+          this.dynamic = true;
+          return false;
+        }
+        FontDescription fd = style.getFont();
+        if (fd != FontDescription.DEFAULT
+            && (fd instanceof FontDescription.PlayerSprite
+                || (fd != null
+                    && !(fd instanceof FontDescription.Resource)
+                    && !(fd instanceof FontDescription.AtlasSprite)))) {
+          this.dynamic = true;
+          return false;
+        }
+      }
+      return true;
+    }
+  }
+
+  private static final DynamicGlyphChecker DYNAMIC_CHECKER = new DynamicGlyphChecker();
+
+  private static boolean hasDynamicGlyphs(FormattedCharSequence string) {
+    DYNAMIC_CHECKER.reset();
+    try {
+      string.accept(DYNAMIC_CHECKER);
+    } catch (Throwable ignored) {
+      return true;
+    }
+    return DYNAMIC_CHECKER.dynamic;
+  }
+
+  private static int readFontOptionsMask(Options options) {
+    if (options == null) return 0;
+    int mask = 0;
+    if (options.forceUnicodeFont() != null
+        && Boolean.TRUE.equals(options.forceUnicodeFont().get())) {
+      mask |= 1;
+    }
+    if (options.japaneseGlyphVariants() != null
+        && Boolean.TRUE.equals(options.japaneseGlyphVariants().get())) {
+      mask |= 2;
+    }
+    return mask;
+  }
+
+  private static void ensureValid(Font font) {
+    int reloadGen = WorldFeatureBridge.reloadGeneration();
+    Language lang = Language.getInstance();
+    Minecraft mc = Minecraft.getInstance();
+    Options opts = mc != null ? mc.options : null;
+    int fontOpts = readFontOptionsMask(opts);
+    String langCode = opts != null ? opts.languageCode : null;
+    Object level = mc != null ? mc.level : null;
+    String userName = mc != null && mc.getUser() != null ? mc.getUser().getName() : null;
+    dev.nightclient.runtime.ClientRuntime rt = dev.nightclient.runtime.ClientRuntime.get();
+    boolean protectActive = rt != null
+        && !dev.nightclient.config.FeaturePolicy.isBlocked("protect")
+        && rt.settings().protect != null
+        && rt.settings().protect.enabled
+        && rt.settings().protect.hideNickname;
+    String protectRepl = protectActive ? rt.settings().protect.replacement : null;
+    if (font != cachedFont
+        || reloadGen != cachedReloadGen
+        || lang != cachedLanguage
+        || fontOpts != cachedFontOptionsMask
+        || level != cachedLevel
+        || protectActive != cachedProtectActive
+        || !Objects.equals(langCode, cachedLanguageCode)
+        || !Objects.equals(protectRepl, cachedProtectReplacement)
+        || !Objects.equals(userName, cachedUserName)) {
+      clear();
+      cachedFont = font;
+      cachedReloadGen = reloadGen;
+      cachedLanguage = lang;
+      cachedLanguageCode = langCode;
+      cachedFontOptionsMask = fontOpts;
+      cachedLevel = level;
+      cachedProtectActive = protectActive;
+      cachedProtectReplacement = protectRepl;
+      cachedUserName = userName;
+    }
+  }
 
   public static void clear() {
     Arrays.fill(TABLE, null);
@@ -110,10 +217,7 @@ public final class TextQuadCache {
       Font.DisplayMode displayMode,
       int bgColor) {
     if (font == null || string == null || displayMode == null) return null;
-    if (font != cachedFont) {
-      clear();
-      cachedFont = font;
-    }
+    ensureValid(font);
     int idHash = System.identityHashCode(string);
     int hash = idHash * 31
         ^ Float.floatToRawIntBits(x) * 17
@@ -156,6 +260,7 @@ public final class TextQuadCache {
       return null;
     }
 
+    if (hasDynamicGlyphs(string)) return null;
     Bucket[] buckets = capture(font, string, x, y, color, dropShadow, displayMode, bgColor);
     if (buckets == null) return null;
     Entry created = new Entry(string, null, 0, x, y, color, bgColor, dropShadow, displayMode, buckets);
@@ -179,10 +284,7 @@ public final class TextQuadCache {
       Font.DisplayMode displayMode,
       int bgColor) {
     if (font == null || component == null || displayMode == null) return null;
-    if (font != cachedFont) {
-      clear();
-      cachedFont = font;
-    }
+    ensureValid(font);
     int cHash = component.hashCode();
     int hash = cHash * 31
         ^ Float.floatToRawIntBits(x) * 17
@@ -203,7 +305,7 @@ public final class TextQuadCache {
         && e.bgColor == bgColor
         && e.dropShadow == dropShadow
         && e.displayMode == displayMode
-        && (e.component == component || component.equals(e.component))) {
+        && component.equals(e.component)) {
       return e;
     }
     int slot2 = (slot + 1) & MASK;
@@ -216,7 +318,7 @@ public final class TextQuadCache {
         && e2.bgColor == bgColor
         && e2.dropShadow == dropShadow
         && e2.displayMode == displayMode
-        && (e2.component == component || component.equals(e2.component))) {
+        && component.equals(e2.component)) {
       return e2;
     }
 
@@ -228,9 +330,10 @@ public final class TextQuadCache {
     }
 
     FormattedCharSequence seq = component.getVisualOrderText();
+    if (seq == null || hasDynamicGlyphs(seq)) return null;
     Bucket[] buckets = capture(font, seq, x, y, color, dropShadow, displayMode, bgColor);
     if (buckets == null) return null;
-    Entry created = new Entry(seq, component, cHash, x, y, color, bgColor, dropShadow, displayMode, buckets);
+    Entry created = new Entry(seq, component.copy(), cHash, x, y, color, bgColor, dropShadow, displayMode, buckets);
     if (e == null) {
       COMP_TABLE[slot] = created;
     } else if (e2 == null) {
@@ -392,12 +495,12 @@ public final class TextQuadCache {
 
     CaptureConsumer select(RenderType rt) {
       flushPending();
-      if (active != null && active.rt == rt) {
+      if (active != null && (active.rt == rt || active.rt.equals(rt))) {
         return this;
       }
       for (int i = 0; i < buckets.size(); i++) {
         CaptureBucket b = buckets.get(i);
-        if (b.rt == rt) {
+        if (b.rt == rt || b.rt.equals(rt)) {
           active = b;
           return this;
         }

@@ -374,15 +374,19 @@ public final class LegacyUiRenderer {
   }
 
   public static void drawTexture(float[] vertices, int texture, float[] rect) {
-    if (vertices.length == 0) return;
-    capacity(vertices.length);
-    upload.put(vertices).flip();
+    drawTexture(vertices, vertices.length, texture, rect);
+  }
+
+  public static void drawTexture(float[] vertices, int length, int texture, float[] rect) {
+    if (length == 0) return;
+    capacity(length);
+    upload.put(vertices, 0, length).flip();
     clip(rect);
     GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
     GL20.glUniform1i(texturedUniform, 3);
     try {
       uploadVbo();
-      GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, vertices.length / 8);
+      GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, length / 8);
     } finally {
       GL11.glBindTexture(GL11.GL_TEXTURE_2D, font);
       GL20.glUniform1i(texturedUniform, 0);
@@ -495,30 +499,39 @@ public final class LegacyUiRenderer {
             + " texCoord;out vec4 vertexColor;void"
             + " main(){gl_Position=vec4(Position.x/Screen.x*2.0-1.0,1.0-Position.y/"
               + "Screen.y*2.0,0.0,1.0);texCoord=UV;vertexColor=Color;}");
-    int fs = shader(GL20.GL_FRAGMENT_SHADER,
-        "#version 150\n" + roundedCoverage() + "\n"
-            + "in vec2 texCoord;in vec4 vertexColor;uniform sampler2D Font;uniform sampler2D"
-            + " ItemAfter;uniform int Textured;uniform float ItemAlpha;out vec4 fragColor;void"
-            + (" main(){fragColor=vertexColor;if(Textured==1)fragColor.a*=texture(Font,texCoord).a;"
-               + "else")
-            + (" if(Textured==2)fragColor=mix(texture(Font,texCoord),texture(ItemAfter,texCoord),"
-               + "ItemAlpha);else")
-            + " if(Textured==3)fragColor=texture(Font,texCoord)*vertexColor;else"
-            + " if(Textured==4)fragColor=nightRoundedSurface(texCoord,vertexColor);}");
-    program = GL20.glCreateProgram();
-    GL20.glAttachShader(program, vs);
-    GL20.glAttachShader(program, fs);
-    GL20.glBindAttribLocation(program, 0, "Position");
-    GL20.glBindAttribLocation(program, 1, "UV");
-    GL20.glBindAttribLocation(program, 2, "Color");
-    GL30.glBindFragDataLocation(program, 0, "fragColor");
-    GL20.glLinkProgram(program);
-    GL20.glDeleteShader(vs);
-    GL20.glDeleteShader(fs);
-    if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == 0) {
-      String log = GL20.glGetProgramInfoLog(program);
-      dispose();
-      throw new IllegalStateException("NightClient GUI pipeline: " + log);
+    int fs = 0;
+    int nextProgram = 0;
+    try {
+      fs = shader(GL20.GL_FRAGMENT_SHADER,
+          "#version 150\n" + roundedCoverage() + "\n"
+              + "in vec2 texCoord;in vec4 vertexColor;uniform sampler2D Font;uniform sampler2D"
+              + " ItemAfter;uniform int Textured;uniform float ItemAlpha;out vec4 fragColor;void"
+              + (" main(){fragColor=vertexColor;if(Textured==1)fragColor.a*=texture(Font,texCoord).a;"
+                 + "else")
+              + (" if(Textured==2)fragColor=mix(texture(Font,texCoord),texture(ItemAfter,texCoord),"
+                 + "ItemAlpha);else")
+              + " if(Textured==3)fragColor=texture(Font,texCoord)*vertexColor;else"
+              + " if(Textured==4)fragColor=nightRoundedSurface(texCoord,vertexColor);}");
+      nextProgram = GL20.glCreateProgram();
+      GL20.glAttachShader(nextProgram, vs);
+      GL20.glAttachShader(nextProgram, fs);
+      GL20.glBindAttribLocation(nextProgram, 0, "Position");
+      GL20.glBindAttribLocation(nextProgram, 1, "UV");
+      GL20.glBindAttribLocation(nextProgram, 2, "Color");
+      GL30.glBindFragDataLocation(nextProgram, 0, "fragColor");
+      GL20.glLinkProgram(nextProgram);
+      if (GL20.glGetProgrami(nextProgram, GL20.GL_LINK_STATUS) == 0) {
+        String log = GL20.glGetProgramInfoLog(nextProgram);
+        GL20.glDeleteProgram(nextProgram);
+        nextProgram = 0;
+        throw new IllegalStateException("NightClient GUI pipeline: " + log);
+      }
+      program = nextProgram;
+      nextProgram = 0;
+    } finally {
+      GL20.glDeleteShader(vs);
+      if (fs != 0) GL20.glDeleteShader(fs);
+      if (nextProgram != 0) GL20.glDeleteProgram(nextProgram);
     }
     screenUniform = GL20.glGetUniformLocation(program, "Screen");
     texturedUniform = GL20.glGetUniformLocation(program, "Textured");

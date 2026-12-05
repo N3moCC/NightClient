@@ -15,6 +15,7 @@ import dev.nightclient.config.CommandLayoutFix;
 import dev.nightclient.config.ConfigStore;
 import dev.nightclient.config.DisplayProtection;
 import dev.nightclient.config.FeaturePolicy;
+import dev.nightclient.config.NametagLayout;
 import dev.nightclient.config.Settings;
 import dev.nightclient.config.Waypoint;
 import dev.nightclient.i18n.I18n;
@@ -22,12 +23,12 @@ import dev.nightclient.renderer.SurfacePainter;
 import dev.nightclient.renderer.WorldRibbon;
 import dev.nightclient.renderer.map.MinimapRenderer;
 import dev.nightclient.renderer.map.RegionCacheManager;
+import dev.nightclient.runtime.feature.ClientFeature;
+import dev.nightclient.runtime.feature.FeatureRegistry;
 import dev.nightclient.ui.FeatureHudRenderer;
 import dev.nightclient.ui.HudRenderer;
-import dev.nightclient.ui.MapSettingsController;
 import dev.nightclient.ui.MenuController;
 import dev.nightclient.ui.UiActions;
-import dev.nightclient.ui.WaypointsScreenController;
 import dev.nightclient.ui.WorldMapController;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -52,6 +53,9 @@ public final class ClientRuntime implements UiActions {
   private final dev.nightclient.ui.music.MusicHudRenderer musicHud =
       new dev.nightclient.ui.music.MusicHudRenderer();
   private double lastChatChromeTime = -10.0;
+  private boolean chatCopyToastRenderedInHud;
+  private double lastHudChatToastTime = -10.0;
+  private Object musicHudChatOwner;
   private final CustomAudioPlayer customAudio = new CustomAudioPlayer();
   private final java.util.concurrent.atomic.AtomicBoolean audioPickerBusy =
       new java.util.concurrent.atomic.AtomicBoolean();
@@ -61,8 +65,7 @@ public final class ClientRuntime implements UiActions {
       new dev.nightclient.ui.AccountOverlayRenderer();
   private final RegionCacheManager mapCache;
   private final WorldMapController worldMap;
-  private final MapSettingsController mapSettings;
-  private final WaypointsScreenController waypointsMenu;
+  private final FeatureRegistry features = new FeatureRegistry();
   private volatile boolean mapEnlargeHeld;
   private volatile boolean mapEnlargeToggled;
   private float mapEnlargeProgress;
@@ -94,13 +97,13 @@ public final class ClientRuntime implements UiActions {
       hudLocalPlayerRead, hudGameVersionRead, hudPingRead, hudFpsRead, hudCameraViewRead;
   private WorldRibbon.View hudCameraView;
   private final double[] projScratch = new double[5];
-  private ProjectedHealth[] healthProjectionScratch = new ProjectedHealth[0];
   private dev.nightclient.ui.skin.UiCatalog moduleCatalog;
   private boolean viewmodelEditing;
   private String ownNickname = "";
   private final DamageIndicators damageIndicators = new DamageIndicators();
-  private final ExplosionRingLogic.ServerExplosionLearner explosionLearner =
-      new ExplosionRingLogic.ServerExplosionLearner();
+  private final dev.nightclient.renderer.holiday.HolidayDecorRenderer hudHolidayDecor =
+      new dev.nightclient.renderer.holiday.HolidayDecorRenderer();
+  private final List<float[]> hudDecorBoxes = new java.util.ArrayList<float[]>(16);
   private final EffectAlertLogic effectAlertLogic = new EffectAlertLogic();
   private final TapeMouseLogic tapeMouseLogic = new TapeMouseLogic();
   private volatile SoundControlLogic.MentionToast latestMentionToast = null;
@@ -122,9 +125,11 @@ public final class ClientRuntime implements UiActions {
   private boolean zoomHeld;
   private float zoomTarget = 1, zoomCurrent = 1, effectiveFov = 70;
   private double zoomUpdatedAt;
-  private String undo;
+  private Settings undo;
   private final java.util.concurrent.atomic.AtomicLong settingsRevision =
       new java.util.concurrent.atomic.AtomicLong(1L);
+  private long preparedSettingsRevision = -1L;
+  private long preparedPolicyRevision = -1L;
   private long pendingConfigSaveAt;
 
   @Override
@@ -220,109 +225,178 @@ public final class ClientRuntime implements UiActions {
         clearCurrentWorldMapCache();
       }
     });
-    this.mapSettings = new MapSettingsController(settings, new MapSettingsController.Host() {
-      @Override
-      public RegionCacheManager mapCache() {
-        return mapCache;
-      }
-
-      @Override
-      public String keyBindingLabel(String id) {
-        return ClientRuntime.this.keyBindingLabel(id);
-      }
-
-      @Override
-      public void setKeyBinding(String id, String nativeKeyName) {
-        ClientRuntime.this.setKeyBinding(id, nativeKeyName);
-      }
-
-      @Override
-      public void clearCurrentWorldCache() {
-        clearCurrentWorldMapCache();
-      }
-
-      @Override
-      public void clearAllMapCache() {
-        ClientRuntime.this.clearAllMapCache();
-      }
-
-      @Override
-      public void openWorldMap() {
-        platform.openWorldMap();
-      }
-
-      @Override
-      public void openWaypointsMenu() {
-        platform.openWaypointsMenu();
-      }
-
-      @Override
-      public void openHudEditor() {
-        platform.openHudEditor();
-      }
-
-      @Override
-      public void checkpoint() {
-        ClientRuntime.this.checkpoint();
-      }
-
-      @Override
-      public void changed() {
-        ClientRuntime.this.changed();
-      }
-
-      @Override
-      public void close() {
-        platform.closeMapSettings();
-      }
-    });
-    this.waypointsMenu = new WaypointsScreenController(settings, new WaypointsScreenController.Host() {
-      @Override
-      public double[] playerPosition() {
-        return platform.playerPosition();
-      }
-
-      @Override
-      public String currentDimension() {
-        return ClientRuntime.this.currentDimension();
-      }
-
-      @Override
-      public String currentWorldId() {
-        return ClientRuntime.this.currentWorldId();
-      }
-
-      @Override
-      public String currentWorldLabel() {
-        return ClientRuntime.this.currentWorldLabel();
-      }
-
-      @Override
-      public void teleportTo(int x, int y, int z) {
-        platform.sendCommandToServer("tp " + x + " " + y + " " + z);
-      }
-
-      @Override
-      public void clipboard(String value) {
-        ClientRuntime.this.clipboard(value);
-      }
-
-      @Override
-      public void checkpoint() {
-        ClientRuntime.this.checkpoint();
-      }
-
-      @Override
-      public void changed() {
-        ClientRuntime.this.changed();
-      }
-
-      @Override
-      public void close() {
-        platform.closeWaypointsMenu();
-      }
-    });
+    registerCoreFeatures();
     prepareSettings();
+  }
+
+  public FeatureRegistry features() {
+    return features;
+  }
+
+  private void registerCoreFeatures() {
+    features.register(new ClientFeature() {
+      @Override
+      public String id() {
+        return "hwhelper";
+      }
+
+      @Override
+      public void onClientTick(Settings s, long nowMs, boolean active) {
+        hwhelper.tick();
+        if (active && !FeaturePolicy.isBlocked("hwhelper.timers")
+            && s.hwhelper != null && s.hwhelper.enabled && s.hwhelper.timers != null
+            && s.hwhelper.timers.enabled) {
+          double[] pos = platform.playerPosition();
+          double px = pos != null && pos.length >= 3 ? pos[0] : 0.0;
+          double py = pos != null && pos.length >= 3 ? pos[1] : 0.0;
+          double pz = pos != null && pos.length >= 3 ? pos[2] : 0.0;
+          hwhelper.timerTracker().syncPersonalEffects(
+              platform.potions(0f), platform.cooldowns(0f), px, py, pz, s.hwhelper.timers, nowMs);
+        }
+      }
+
+      @Override
+      public void onDisconnect() {
+        hwhelper.timerTracker().clear();
+        hwhelper.explosiveThingCooldown().clear();
+      }
+
+      @Override
+      public void onShutdown() {
+        hwhelper.shutdown();
+      }
+    });
+
+    features.register(new ClientFeature() {
+      @Override
+      public String id() {
+        return "cosmetics";
+      }
+
+      @Override
+      public void onClientTick(Settings s, long nowMs, boolean active) {
+        cosmetics.tick();
+      }
+
+      @Override
+      public void onShutdown() {
+        cosmetics.shutdown();
+      }
+    });
+
+    features.register(new ClientFeature() {
+      @Override
+      public String id() {
+        return "effectAlert";
+      }
+
+      @Override
+      public void onClientTick(Settings s, long nowMs, boolean active) {
+        if (!active) return;
+        if (!FeaturePolicy.isBlocked("effectAlert")
+            && s.effectAlert != null && s.effectAlert.enabled) {
+          effectAlertLogic.update(s.effectAlert, platform.potions(0f), nowMs);
+          List<EffectAlertLogic.SoundCue> cues = effectAlertLogic.drainSounds();
+          for (int i = 0; i < cues.size(); i++) {
+            EffectAlertLogic.SoundCue cue = cues.get(i);
+            platform.playClientSound(cue.soundId, cue.volume, cue.pitch);
+          }
+        } else {
+          effectAlertLogic.clear();
+        }
+      }
+
+      @Override
+      public void onDisconnect() {
+        effectAlertLogic.clear();
+      }
+    });
+
+    features.register(new ClientFeature() {
+      @Override
+      public String id() {
+        return "tapeMouse";
+      }
+
+      @Override
+      public void onDisconnect() {
+        tapeMouseLogic.reset();
+      }
+    });
+
+    features.register(new ClientFeature() {
+      @Override
+      public String id() {
+        return "damageSplash";
+      }
+
+      @Override
+      public void onDisconnect() {
+        damageIndicators.clear();
+      }
+    });
+
+    features.register(new ClientFeature() {
+      @Override
+      public String id() {
+        return "soundControl";
+      }
+
+      @Override
+      public void onDisconnect() {
+        latestMentionToast = null;
+      }
+
+      @Override
+      public void onShutdown() {
+        customAudio.shutdown();
+      }
+    });
+
+    features.register(new ClientFeature() {
+      @Override
+      public String id() {
+        return "accounts";
+      }
+
+      @Override
+      public void onShutdown() {
+        accounts.shutdown();
+      }
+    });
+
+    if (musicPlayer != null) {
+      features.register(new ClientFeature() {
+        @Override
+        public String id() {
+          return "musicPlayer";
+        }
+
+        @Override
+        public void onShutdown() {
+          musicPlayer.shutdown();
+        }
+      });
+    }
+
+    if (discordRpc != null) {
+      features.register(new ClientFeature() {
+        @Override
+        public String id() {
+          return "discordRpc";
+        }
+
+        @Override
+        public void onClientTick(Settings s, long nowMs, boolean active) {
+          discordRpc.tick(nowMs);
+        }
+
+        @Override
+        public void onShutdown() {
+          discordRpc.shutdown();
+        }
+      });
+    }
   }
 
   private static void validateBundledThemes() {
@@ -519,6 +593,7 @@ public final class ClientRuntime implements UiActions {
       new java.util.HashMap<String, Double>();
 
   private boolean hudWidgetPresented(HudFrame frame, String id) {
+    if (FeaturePolicy.isWidgetBlocked(id)) return false;
     double time = nowSeconds();
     if (hudWidgetVisible(frame, id)) {
       hudLastVisible.put(id, time);
@@ -529,8 +604,15 @@ public final class ClientRuntime implements UiActions {
         && time - last < hudSkin.hudExitDuration() / Math.max(.1f, settings.menu.animationSpeed);
   }
 
+  private boolean musicHudVisible() {
+    return dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER
+        && !FeaturePolicy.isBlocked("musicPlayer")
+        && settings.music != null && settings.music.enabled
+        && (!settings.music.hideWhenIdle || musicSnapshot().isActive());
+  }
+
   public boolean shouldRenderHud() {
-    if (menu.isEditor()) return false;
+    if (menu.isEditor() || chatHud.ownsHudPass()) return false;
     if (settings.damageSplash.enabled
         && damageIndicators.visible(nowSeconds(), settings.damageSplash.duration))
       return true;
@@ -539,12 +621,11 @@ public final class ClientRuntime implements UiActions {
         && settings.waypoints.points != null && !settings.waypoints.points.isEmpty()) {
       return true;
     }
-    if (settings.playerHealth != null && settings.playerHealth.enabled) return true;
-    if (settings.totemCounter != null && settings.totemCounter.enabled) return true;
-    if (TabPingLogic.isWorldActive(settings.playerPing)) return true;
-    if (settings.explosionRing != null && settings.explosionRing.enabled
-        && settings.explosionRing.showDamageBadge && !platform.explosionBadges(0f).isEmpty())
+    if (settings.nametags != null && settings.nametags.enabled
+        && (settings.nametags.showHealth || settings.nametags.showTotems
+            || TabPingLogic.isWorldActive(settings.nametags))) {
       return true;
+    }
     if (settings.safeCtLeave != null && settings.safeCtLeave.enabled && settings.safeCtLeave.isExtended()) {
       CombatTagDetector.CombatStatus ct = platform.combatStatus();
       if (ct != null && ((settings.safeCtLeave.showBanner && ct.active)
@@ -564,6 +645,19 @@ public final class ClientRuntime implements UiActions {
         && settings.tapeMouse.showHudIndicator) {
       return true;
     }
+    if (!FeaturePolicy.isBlocked("replay") && settings.replay != null) {
+      ReplayStatusView rStatus = platform.replayStatus();
+      if (rStatus != null) {
+        if (settings.replay.enabled && settings.replay.showHudIndicator
+            && (rStatus.running || rStatus.saving || !rStatus.lastError.isEmpty())) {
+          return true;
+        }
+        if (settings.replay.showToast && !rStatus.toastMessage.isEmpty()
+            && rStatus.toastAgeSeconds < 3.6f) {
+          return true;
+        }
+      }
+    }
     if (settings.hwhelper != null && settings.hwhelper.enabled) {
       if (settings.hwhelper.events != null && settings.hwhelper.events.enabled
           && settings.hwhelper.events.showHud && !hwhelper.filteredEvents().isEmpty()) {
@@ -576,7 +670,8 @@ public final class ClientRuntime implements UiActions {
       }
     }
     SoundControlLogic.MentionToast mt = latestMentionToast;
-    if (mt != null && (System.nanoTime() - mt.createdNanos) < 3_200_000_000L) return true;
+    if (!FeaturePolicy.isBlocked("soundControl") && mt != null
+        && (System.nanoTime() - mt.createdNanos) < 3_200_000_000L) return true;
     HudFrame frame = visibilityFrame();
     return hudWidgetPresented(frame, "cooldowns") || hudWidgetPresented(frame, "inventory")
         || hudWidgetPresented(frame, "tnt") || hudWidgetPresented(frame, "crosshair")
@@ -584,10 +679,11 @@ public final class ClientRuntime implements UiActions {
         || hudWidgetPresented(frame, "food") || hudWidgetPresented(frame, "target")
         || hudWidgetPresented(frame, "scoreboard") || hudWidgetPresented(frame, "keystrokes")
         || hudWidgetPresented(frame, "coordinates") || hudWidgetPresented(frame, "ping")
-        || hudWidgetPresented(frame, "fps");
+        || hudWidgetPresented(frame, "fps") || musicHudVisible();
   }
 
   private boolean hudWidgetVisible(HudFrame frame, String id) {
+    if (FeaturePolicy.isWidgetBlocked(id)) return false;
     if ("cooldowns".equals(id))
       return settings.hud.enabled && (!settings.hud.hideWhenEmpty || !frame.cooldowns().isEmpty());
     if ("inventory".equals(id)) return settings.inventory.enabled;
@@ -606,7 +702,15 @@ public final class ClientRuntime implements UiActions {
     if ("coordinates".equals(id)) return settings.coordinates.enabled;
     if ("ping".equals(id)) return settings.ping.enabled;
     if ("fps".equals(id)) return settings.fps.enabled;
+    if ("music".equals(id)) return musicHudVisible();
+    if ("effectAlert".equals(id)) return effectAlertHudActive();
     return "target".equals(id) && settings.target.enabled && frame.target() != null;
+  }
+
+  public boolean effectAlertHudActive() {
+    return !FeaturePolicy.isBlocked("effectAlert")
+        && settings.effectAlert != null && settings.effectAlert.enabled
+        && !effectAlertLogic.hudAlerts().isEmpty();
   }
 
   private boolean hudBackdropWidgetActive(HudFrame frame, String id) {
@@ -633,24 +737,8 @@ public final class ClientRuntime implements UiActions {
     return worldMap;
   }
 
-  public MapSettingsController mapSettings() {
-    return mapSettings;
-  }
-
-  public WaypointsScreenController waypointsMenu() {
-    return waypointsMenu;
-  }
-
   public void renderWorldMap(Canvas canvas, int width, int height, float mouseX, float mouseY) {
     worldMap.render(canvas, width, height, mouseX, mouseY, nowSeconds());
-  }
-
-  public void renderMapSettings(Canvas canvas, int width, int height, float mouseX, float mouseY) {
-    mapSettings.render(canvas, width, height, mouseX, mouseY, nowSeconds());
-  }
-
-  public void renderWaypointsMenu(Canvas canvas, int width, int height, float mouseX, float mouseY) {
-    waypointsMenu.render(canvas, width, height, mouseX, mouseY, nowSeconds());
   }
 
   public void updateMapEnlargeKey(boolean held, boolean toggledClick) {
@@ -691,7 +779,9 @@ public final class ClientRuntime implements UiActions {
   private void onFeaturePolicyChanged() {
     if (musicPlayer != null) musicPlayer.syncPolicyAndSettings();
     if (discordRpc != null) discordRpc.syncNow();
-    if (FeaturePolicy.isBlocked("tapeMouse")) tapeMouseLogic.reset();
+    if (FeaturePolicy.isBlocked("tapeMouse") && !tapeMouseLogic.isHolding()) {
+      tapeMouseLogic.reset();
+    }
     if (FeaturePolicy.isBlocked("zoom")) {
       zoomHeld = false;
       zoomCurrent = zoomTarget = 1;
@@ -720,41 +810,20 @@ public final class ClientRuntime implements UiActions {
       task.run();
     }
     flushPendingConfigSave(false);
-    prepareSettings();
+    if (preparedSettingsRevision != settingsRevision.get()
+        || preparedPolicyRevision != FeaturePolicy.revision()) {
+      prepareSettings();
+    }
     ownNickname = platform.ownNickname();
-    hwhelper.tick();
-    cosmetics.tick();
     mapCache.syncSettings(settings);
     long nowMs = System.currentTimeMillis();
     liteApi.tick(nowMs);
-    if (discordRpc != null) discordRpc.tick(nowMs);
-    if (worldActive) {
-      if (!FeaturePolicy.isBlocked("effectAlert")
-          && settings.effectAlert != null && settings.effectAlert.enabled) {
-        effectAlertLogic.update(settings.effectAlert, platform.potions(0f), nowMs);
-        List<EffectAlertLogic.SoundCue> cues = effectAlertLogic.drainSounds();
-        for (int i = 0; i < cues.size(); i++) {
-          EffectAlertLogic.SoundCue cue = cues.get(i);
-          platform.playClientSound(cue.soundId, cue.volume, cue.pitch);
-        }
-      } else {
-        effectAlertLogic.clear();
-      }
-      if (!FeaturePolicy.isBlocked("hwhelper.timers")
-          && settings.hwhelper != null && settings.hwhelper.enabled && settings.hwhelper.timers != null
-          && settings.hwhelper.timers.enabled) {
-        double[] pos = platform.playerPosition();
-        double px = pos != null && pos.length >= 3 ? pos[0] : 0.0;
-        double py = pos != null && pos.length >= 3 ? pos[1] : 0.0;
-        double pz = pos != null && pos.length >= 3 ? pos[2] : 0.0;
-        hwhelper.timerTracker().syncPersonalEffects(
-            platform.potions(0f), platform.cooldowns(0f), px, py, pz, settings.hwhelper.timers,
-            nowMs);
-      }
-    }
+    features.tickClient(settings, nowMs, worldActive);
   }
 
   private void prepareSettings() {
+    preparedSettingsRevision = settingsRevision.get();
+    preparedPolicyRevision = FeaturePolicy.revision();
     preparedSaturation = !FeaturePolicy.isBlocked("saturation") && settings.saturation.enabled
         ? settings.saturation.strength
         : 1;
@@ -771,6 +840,9 @@ public final class ClientRuntime implements UiActions {
     if (discordRpc != null) discordRpc.setWorldActive(value);
     if (!value) {
       chatHud.close();
+      musicHudChatOwner = null;
+      chatCopyToastRenderedInHud = false;
+      lastHudChatToastTime = -10.0;
       hudLastVisible.clear();
       hudDocument = null;
       hudSkin = null;
@@ -782,15 +854,8 @@ public final class ClientRuntime implements UiActions {
       potions = Collections.emptyList();
       vitals = VitalsView.EMPTY;
       target = null;
-      damageIndicators.clear();
-      effectAlertLogic.clear();
-      tapeMouseLogic.reset();
-      hwhelper.timerTracker().clear();
-      hwhelper.explosiveThingCooldown().clear();
-      latestMentionToast = null;
+      features.notifyDisconnect();
       worldMap.onClose();
-      mapSettings.onClose();
-      waypointsMenu.onClose();
       mapEnlargeHeld = false;
       mapEnlargeToggled = false;
       mapEnlargeProgress = 0f;
@@ -821,7 +886,7 @@ public final class ClientRuntime implements UiActions {
   }
 
   public void renderHud(Canvas canvas, int width, int height, float partialTick) {
-    if (menu.isEditor()) return;
+    if (menu.isEditor() || chatHud.ownsHudPass()) return;
     HudFrame frame = preparedHudFrame(partialTick, width, height);
     hudWidth = width;
     hudHeight = height;
@@ -846,11 +911,7 @@ public final class ClientRuntime implements UiActions {
         dev.nightclient.ui.ExtendedHudRenderer.renderFood(canvas, settings, vitals, width, height);
       if (!FeaturePolicy.isBlocked("waypoints"))
         renderWaypoints(canvas, width, height);
-      renderPlayerHealth(canvas, width, height, partialTick);
-      java.util.Set<Integer> totemEntityIds =
-          renderTotemCounters(canvas, width, height, partialTick, time);
-      renderPlayerPings(canvas, width, height, partialTick, time, totemEntityIds);
-      renderExplosionBadges(canvas, width, height, partialTick);
+      renderNametagOverlays(canvas, width, height, partialTick, time);
       if (!FeaturePolicy.isBlocked("damageSplash") && settings.damageSplash.enabled)
         damageIndicators.render(
             canvas, settings, hudCameraView(width, height), width, height, time);
@@ -892,423 +953,473 @@ public final class ClientRuntime implements UiActions {
         mapEnlargeLastTime = time;
       }
       renderSafeCtBanner(canvas, width, height, time);
-      renderChatCopyToast(canvas, width, height);
+      chatCopyToastRenderedInHud = false;
+      if (time - lastChatChromeTime > 0.12 && renderChatCopyToast(canvas, width, height)) {
+        chatCopyToastRenderedInHud = true;
+        lastHudChatToastTime = time;
+      }
       renderEffectAlertsHud(canvas, width, height, time);
       renderHwTimersHud(canvas, width, height, time);
       renderHwEventsHud(canvas, width, height);
       renderTapeMouseHud(canvas, width, height, time);
+      renderReplayHud(canvas, width, height, time);
       renderMentionToastHud(canvas, width, height);
       if (time - lastChatChromeTime > 0.12) {
         musicHud.renderLive(canvas, settings, this, width, height, time, false, -1f, -1f);
       }
+      renderHolidayHudDecor(canvas, width, height, time);
     } finally {
       invalidateHudFrame();
     }
   }
 
-  private void renderPlayerHealth(
-      Canvas canvas, int width, int height, float partialTick) {
-    Settings.PlayerHealth cfg = settings.playerHealth;
-    if (FeaturePolicy.isBlocked("playerHealth") || cfg == null || !cfg.enabled || canvas == null || width <= 0 || height <= 0) return;
-    List<PlayerHealthView> views = platform.playerHealths(partialTick);
-    if (views == null || views.isEmpty()) return;
+  private void renderNametagOverlays(
+      Canvas canvas, int width, int height, float partialTick, double time) {
+    Settings.Nametags cfg = settings.nametags;
+    if (FeaturePolicy.isBlocked("nametags") || cfg == null || !cfg.enabled
+        || canvas == null || width <= 0 || height <= 0) {
+      return;
+    }
+    boolean wantHealth = cfg.showHealth && !FeaturePolicy.isBlocked("nametags.health");
+    boolean wantTotems = cfg.showTotems && !FeaturePolicy.isBlocked("nametags.totems");
+    boolean wantPing = TabPingLogic.isWorldActive(cfg);
+    if (!wantHealth && !wantTotems && !wantPing) return;
+
+    List<PlayerHealthView> healthViews =
+        wantHealth ? platform.playerHealths(partialTick) : Collections.<PlayerHealthView>emptyList();
+    List<TotemCounterView> totemViews =
+        wantTotems ? platform.totemCounters(partialTick) : Collections.<TotemCounterView>emptyList();
+    List<PlayerPingView> pingViews =
+        wantPing ? platform.playerPings(partialTick) : Collections.<PlayerPingView>emptyList();
+
+    boolean hasHealth = healthViews != null && !healthViews.isEmpty();
+    boolean hasTotems = totemViews != null && !totemViews.isEmpty();
+    boolean hasPings = pingViews != null && !pingViews.isEmpty();
+    if (!hasHealth && !hasTotems && !hasPings) return;
+
     WorldRibbon.View view = hudCameraView(width, height);
     if (view == null) return;
-    ProjectedHealth[] visible = healthProjectionScratch;
-    if (visible == null) {
-      visible = new ProjectedHealth[views.size()];
-    } else if (visible.length < views.size()) {
-      visible = Arrays.copyOf(visible, Math.max(views.size(), visible.length * 2));
-    }
-    healthProjectionScratch = null;
-    try {
-      int count = projectPlayerHealth(views, width, height, cfg, view, visible);
-      if (count == 0) return;
-      Arrays.sort(visible, 0, count, ProjectedHealth.BY_DEPTH);
-      drawProjectedHealth(canvas, width, height, cfg, visible, count);
-    } finally {
-      for (int i = 0; i < visible.length && visible[i] != null && visible[i].entry != null; i++) {
-        visible[i].entry = null;
+
+    final class NametagBundle {
+      final int entityId;
+      double x, y, z;
+      float bbHeight;
+      PlayerHealthView health;
+      TotemCounterView totem;
+      PlayerPingView ping;
+      float sx, sy, s, alpha;
+      double depth;
+      NametagLayout.Placed placedHealth;
+      NametagLayout.Placed placedTotem;
+      NametagLayout.Placed placedPing;
+
+      NametagBundle(int entityId, double x, double y, double z, float bbHeight) {
+        this.entityId = entityId;
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        this.bbHeight = bbHeight;
       }
-      healthProjectionScratch = visible;
     }
-  }
 
-  private static final class ProjectedHealth {
-    static final Comparator<ProjectedHealth> BY_DEPTH = (a, b) -> Double.compare(b.depth, a.depth);
-    PlayerHealthView entry;
-    float sx, sy, s, alpha;
-    double depth;
-  }
+    java.util.LinkedHashMap<Integer, NametagBundle> byEntity =
+        new java.util.LinkedHashMap<Integer, NametagBundle>();
+    if (hasHealth) {
+      for (int i = 0; i < healthViews.size(); i++) {
+        PlayerHealthView ph = healthViews.get(i);
+        if (ph == null) continue;
+        NametagBundle b = byEntity.get(ph.entityId);
+        if (b == null) {
+          b = new NametagBundle(ph.entityId, ph.x, ph.y, ph.z, ph.bbHeight);
+          byEntity.put(ph.entityId, b);
+        }
+        b.health = ph;
+      }
+    }
+    if (hasTotems) {
+      for (int i = 0; i < totemViews.size(); i++) {
+        TotemCounterView tc = totemViews.get(i);
+        if (tc == null || (tc.pops <= 0 && !cfg.totemShowZero)) continue;
+        NametagBundle b = byEntity.get(tc.entityId);
+        if (b == null) {
+          b = new NametagBundle(tc.entityId, tc.x, tc.y, tc.z, tc.bbHeight);
+          byEntity.put(tc.entityId, b);
+        }
+        b.totem = tc;
+      }
+    }
+    if (hasPings) {
+      for (int i = 0; i < pingViews.size(); i++) {
+        PlayerPingView pv = pingViews.get(i);
+        if (pv == null) continue;
+        NametagBundle b = byEntity.get(pv.entityId);
+        if (b == null) {
+          b = new NametagBundle(pv.entityId, pv.x, pv.y, pv.z, pv.bbHeight);
+          byEntity.put(pv.entityId, b);
+        }
+        b.ping = pv;
+      }
+    }
+    if (byEntity.isEmpty()) return;
 
-  private int projectPlayerHealth(List<PlayerHealthView> views, int width, int height,
-      Settings.PlayerHealth cfg, WorldRibbon.View view, ProjectedHealth[] visible) {
-    int count = 0;
-    boolean hearts = "hearts".equals(cfg.style);
+    List<NametagBundle> visible = new ArrayList<NametagBundle>(byEntity.size());
     double[] point = projScratch;
     float fadeStart = Math.max(4f, cfg.maxDistance * .75f);
     double fovRad = Math.toRadians(Math.max(20f, Math.min(130f, effectiveFov)));
     float fovScale = (float) (Math.tan(Math.toRadians(35.0)) / Math.max(.12, Math.tan(fovRad * .5)));
     float uiScale = (height / 540f) * cfg.scale;
-    for (int i = 0; i < views.size(); i++) {
-      PlayerHealthView ph = views.get(i);
-      double wy = ph.y + ph.bbHeight + .32 + cfg.height;
-      view.project(ph.x, wy, ph.z, point);
+    boolean heartsStyle = "hearts".equals(cfg.healthStyle);
+    boolean anyHearts = false;
+
+    for (NametagBundle b : byEntity.values()) {
+      double wy = b.y + b.bbHeight + .50 + cfg.height;
+      view.project(b.x, wy, b.z, point);
       if (point[2] <= .15 || !Double.isFinite(point[0]) || !Double.isFinite(point[1])) continue;
-      double dist = view.distance(ph.x, wy, ph.z);
+      double dist = view.distance(b.x, wy, b.z);
       float alpha = dist <= fadeStart ? 1f
                                       : Math.max(0f,
                                           Math.min(1f,
                                               (float) ((cfg.maxDistance - dist)
                                                   / Math.max(1f, cfg.maxDistance - fadeStart))));
       if (alpha <= .04f) continue;
-      float perspective = (float) Math.max(.30, Math.min(1.30, (7.5 / Math.max(3.2, dist)) * fovScale));
+      float perspective = (float) Math.max(.30, Math.min(6.0, (7.5 / Math.max(1.0, dist)) * fovScale));
       float s = Math.max(.28f, uiScale * perspective);
-      float sx = (float) point[0], sy = (float) point[1];
-      if (hearts) {
-        if (sy < -1f || sy > height + 33f * s + 1f) continue;
-        if (ph.health <= 40f && (!cfg.showAbsorption || ph.absorption <= 40f)
-            && (sx < -42f * s - 1f || sx > width + 42f * s + 1f)) continue;
-      }
-      ProjectedHealth projected = visible[count];
-      if (projected == null) visible[count] = projected = new ProjectedHealth();
-      projected.entry = ph;
-      projected.sx = sx;
-      projected.sy = sy;
-      projected.s = s;
-      projected.alpha = alpha;
-      projected.depth = point[2];
-      count++;
-    }
-    return count;
-  }
+      b.sx = (float) point[0];
+      b.sy = (float) point[1];
+      b.s = s;
+      b.alpha = alpha;
+      b.depth = point[2];
 
-  private void drawProjectedHealth(Canvas canvas, int width, int height, Settings.PlayerHealth cfg,
-      ProjectedHealth[] visible, int count) {
-    if ("hearts".equals(cfg.style)) {
+      List<NametagLayout.Item> items = new ArrayList<NametagLayout.Item>(3);
+      if (b.health != null) {
+        float[] dim = measureNametagHealth(canvas, cfg, b.health, s);
+        items.add(new NametagLayout.Item(
+            NametagLayout.HEALTH, cfg.healthZone, cfg.healthOrder, dim[0], dim[1]));
+      }
+      if (b.totem != null) {
+        float[] dim = measureNametagTotem(canvas, b.totem, s);
+        items.add(new NametagLayout.Item(
+            NametagLayout.TOTEMS, cfg.totemsZone, cfg.totemsOrder, dim[0], dim[1]));
+      }
+      if (b.ping != null) {
+        float[] dim = measureNametagPing(canvas, cfg, b.ping, s);
+        items.add(new NametagLayout.Item(
+            NametagLayout.PING, cfg.pingZone, cfg.pingOrder, dim[0], dim[1]));
+      }
+      if (items.isEmpty()) continue;
+
+      List<NametagLayout.Placed> placed =
+          NametagLayout.compute(54f * s, 12f * s, cfg.gapX * s, cfg.gapY * s, items);
+      for (int p = 0; p < placed.size(); p++) {
+        NametagLayout.Placed pl = placed.get(p);
+        if (NametagLayout.HEALTH.equals(pl.id)) {
+          b.placedHealth = pl;
+          if (heartsStyle) anyHearts = true;
+        } else if (NametagLayout.TOTEMS.equals(pl.id)) {
+          b.placedTotem = pl;
+        } else if (NametagLayout.PING.equals(pl.id)) {
+          b.placedPing = pl;
+        }
+      }
+      visible.add(b);
+    }
+    if (visible.isEmpty()) return;
+
+    Collections.sort(visible, new Comparator<NametagBundle>() {
+      @Override
+      public int compare(NametagBundle a, NametagBundle b) {
+        return Double.compare(b.depth, a.depth);
+      }
+    });
+
+    if (anyHearts) {
       canvas.beginAnalyticBatch();
       try {
-        for (int i = 0; i < count; i++) {
-          ProjectedHealth item = visible[i];
-          PlayerHealthView ph = item.entry;
-          boolean hasAbs = cfg.showAbsorption && ph.absorption > .05f;
-          renderPlayerHealthHearts(canvas, width, height, item.sx, item.sy, item.s, item.alpha, ph, hasAbs);
+        for (int i = 0; i < visible.size(); i++) {
+          NametagBundle b = visible.get(i);
+          if (b.health == null || b.placedHealth == null) continue;
+          boolean hasAbs = b.health.absorption > .05f;
+          float cx = b.sx + b.placedHealth.centerX();
+          float bottomY = b.sy + b.placedHealth.y + b.placedHealth.height;
+          renderPlayerHealthHearts(canvas, width, height, cx, bottomY, b.s, b.alpha, b.health, hasAbs);
         }
       } finally {
         canvas.endAnalyticBatch();
       }
-      return;
     }
-    for (int i = 0; i < count; i++) {
-      ProjectedHealth item = visible[i];
-      PlayerHealthView ph = item.entry;
-      float s = item.s, a = item.alpha;
-      boolean hasAbs = cfg.showAbsorption && ph.absorption > .05f;
-      boolean hasEnch = cfg.showEnchanted && ph.enchanted;
-      String hpText = formatHpValue(ph.health);
-      String absText = hasAbs ? " +" + formatHpValue(ph.absorption) : "";
-      float font = 7.2f * s;
-      float absFont = 6.4f * s;
-      float hpW = canvas.textWidthFamily("studio-sans-medium", hpText, font, true, 0);
-      float absW = hasAbs ? canvas.textWidthFamily("studio-sans-medium", absText, absFont, true, 0) : 0f;
-      float iconSize = 5.6f * s;
-      float iconGap = 2.4f * s;
-      float readoutW = iconSize + iconGap + hpW + absW;
-      float barW = Math.max(46f * s, readoutW + 6f * s);
-      float barH = Math.max(2.2f, 4.4f * s);
-      float rowGap = 2.0f * s;
-      float totalH = font + rowGap + barH;
-      float barX = item.sx - barW * .5f;
-      float topY = item.sy - totalH;
-      if (barX + barW < 0 || barX > width || topY + totalH < 0 || topY > height) continue;
 
-      float hpRatio = Math.max(0f, Math.min(1f, ph.health / Math.max(1f, ph.maxHealth)));
-      int hpLeft = hpRatio < .32f ? 0xffef4444 : hpRatio < .65f ? 0xfff59e0b : 0xff10b981;
-      int hpRight = hpRatio < .32f ? 0xfffb7185 : hpRatio < .65f ? 0xfffde047 : 0xff4ade80;
-      int hpTextColor = hpRatio < .32f ? 0xfffecdd3 : 0xfff8fafc;
-
-      float readoutX = item.sx - readoutW * .5f;
-      float heartY = topY + (font - iconSize) * .5f + .3f * s;
-      if (hasEnch) {
-        drawVectorHeart(canvas, readoutX, heartY, iconSize, 2,
-            0xffc084fc, 0xff9333ea, 0xfff5d0fe, 0xff231d26, a);
-      } else {
-        int heartBright = ph.invisible ? 0xff38bdf8 : hpRight;
-        int heartShade = ph.invisible ? 0xff0284c7 : hpLeft;
-        drawVectorHeart(canvas, readoutX, heartY, iconSize, 2,
-            heartBright, heartShade, 0xffffffff, 0xff231d26, a);
+    for (int i = 0; i < visible.size(); i++) {
+      NametagBundle b = visible.get(i);
+      if (!heartsStyle && b.health != null && b.placedHealth != null) {
+        drawNametagHealthPill(canvas, width, height, cfg, b.health,
+            b.sx + b.placedHealth.centerX(), b.sy + b.placedHealth.y + b.placedHealth.height,
+            b.s, b.alpha);
       }
-
-      float textX = readoutX + iconSize + iconGap;
-      float shadowOff = Math.max(.5f, .65f * s);
-      canvas.textFamily("studio-sans-medium", hpText, textX + shadowOff, topY + shadowOff, font,
-          Colors.alpha(0xb805070b, a), true, 0);
-      canvas.textFamily("studio-sans-medium", hpText, textX, topY, font,
-          Colors.alpha(hpTextColor, a), true, 0);
-      if (hasAbs) {
-        float absX = textX + hpW;
-        float absY = topY + (font - absFont) * .65f;
-        canvas.textFamily("studio-sans-medium", absText, absX + shadowOff, absY + shadowOff, absFont,
-            Colors.alpha(0xb805070b, a), true, 0);
-        canvas.textFamily("studio-sans-medium", absText, absX, absY, absFont,
-            Colors.alpha(0xfffde047, a), true, 0);
+      if (b.totem != null && b.placedTotem != null) {
+        drawNametagTotemPill(canvas, width, height, b.totem,
+            b.sx + b.placedTotem.centerX(), b.sy + b.placedTotem.centerY(), b.s, b.alpha, time);
       }
-
-      float barY = topY + font + rowGap;
-      float pad = Math.max(.6f, .85f * s);
-      float outerR = (barH + pad * 2) * .5f;
-      int rim = ph.invisible ? 0x9038bdf8 : 0x38ffffff;
-      canvas.roundedRect(barX - pad, barY - pad, barW + pad * 2, barH + pad * 2, outerR,
-          Colors.alpha(0xc4070a10, a));
-      canvas.strokeRoundedRect(barX - pad, barY - pad, barW + pad * 2, barH + pad * 2, outerR,
-          Math.max(.55f, .65f * s), Colors.alpha(rim, a));
-
-      float barR = barH * .5f;
-      canvas.roundedRect(barX, barY, barW, barH, barR, Colors.alpha(0x22ffffff, a));
-      float absRatio = hasAbs ? Math.max(0f, Math.min(1f, ph.absorption / Math.max(1f, ph.maxHealth))) : 0f;
-      float totalUnits = Math.max(1f, hpRatio + absRatio);
-      float hpFrac = hpRatio / totalUnits;
-      float fillW = barW * hpFrac;
-      if (ph.health > .01f && fillW > .5f) {
-        float drawHpW = Math.max(barH, fillW);
-        canvas.gradientRoundedRect(barX, barY, drawHpW, barH, barR,
-            Colors.alpha(hpLeft, a), Colors.alpha(hpRight, a));
-        if (barH >= 3f) {
-          canvas.roundedRect(barX + barR * .5f, barY + .45f * s, Math.max(0f, drawHpW - barR),
-              Math.max(.6f, barH * .26f), barR * .3f, Colors.alpha(0x36ffffff, a));
-        }
-      }
-      if (hasAbs) {
-        float absFrac = absRatio / totalUnits;
-        float absWBar = Math.min(barW, Math.max(barH, barW * absFrac));
-        float absXBar = Math.min(barX + barW - absWBar, barX + fillW);
-        canvas.gradientRoundedRect(absXBar, barY, absWBar, barH, barR,
-            Colors.alpha(0xfff59e0b, a * .95f), Colors.alpha(0xfffde047, a * .95f));
+      if (b.ping != null && b.placedPing != null) {
+        drawNametagPing(canvas, width, height, cfg, b.ping,
+            b.sx + b.placedPing.centerX(), b.sy + b.placedPing.centerY(), b.s, b.alpha);
       }
     }
   }
 
-  private java.util.Set<Integer> renderTotemCounters(
-      Canvas canvas, int width, int height, float partialTick, double time) {
-    Settings.TotemCounter cfg = settings.totemCounter;
-    if (FeaturePolicy.isBlocked("totemCounter") || cfg == null || !cfg.enabled || canvas == null || width <= 0 || height <= 0)
-      return Collections.emptySet();
-    List<TotemCounterView> views = platform.totemCounters(partialTick);
-    if (views == null || views.isEmpty()) return Collections.emptySet();
-    WorldRibbon.View view = hudCameraView(width, height);
-    if (view == null) return Collections.emptySet();
-    final class ProjectedTotem {
-      final TotemCounterView entry;
-      final float sx, sy, s, alpha;
-      final double depth;
-      ProjectedTotem(
-          TotemCounterView entry, float sx, float sy, float s, float alpha, double depth) {
-        this.entry = entry;
-        this.sx = sx;
-        this.sy = sy;
-        this.s = s;
-        this.alpha = alpha;
-        this.depth = depth;
-      }
+  private static float[] measureNametagHealth(
+      Canvas canvas, Settings.Nametags cfg, PlayerHealthView ph, float s) {
+    boolean hasAbs = ph.absorption > .05f;
+    if ("hearts".equals(cfg.healthStyle)) {
+      int baseContainers = Math.max(1, Math.min(20, (int) Math.ceil(ph.maxHealth / 2f)));
+      int absContainers = hasAbs ? Math.max(1, Math.min(20, (int) Math.ceil(ph.absorption / 2f))) : 0;
+      int cols = 10;
+      int baseRows = (baseContainers + cols - 1) / cols;
+      int absRows = absContainers > 0 ? (absContainers + cols - 1) / cols : 0;
+      int maxRowCount = Math.min(cols, Math.max(baseContainers, absContainers));
+      float hs = 7.0f * s;
+      float hStep = hs + 1.15f * s;
+      float rowGap = 1.5f * s;
+      String overflowText = ph.health > 40f || (hasAbs && ph.absorption > 40f)
+          ? " " + formatHpValue(ph.health + (hasAbs ? ph.absorption : 0f))
+          : "";
+      float overflowW = overflowText.isEmpty()
+          ? 0f
+          : canvas.textWidthFamily("studio-sans-medium", overflowText, 6.6f * s, true, 0);
+      float heartsW = maxRowCount * hStep - 1.15f * s;
+      int totalRows = baseRows + absRows;
+      float totalH = totalRows * hs + Math.max(0, totalRows - 1) * rowGap;
+      return new float[] {heartsW + overflowW, totalH};
     }
-    List<ProjectedTotem> visible = new ArrayList<ProjectedTotem>(views.size());
-    double[] point = projScratch;
-    float fadeStart = Math.max(4f, cfg.maxDistance * .75f);
-    double fovRad = Math.toRadians(Math.max(20f, Math.min(130f, effectiveFov)));
-    float fovScale = (float) (Math.tan(Math.toRadians(35.0)) / Math.max(.12, Math.tan(fovRad * .5)));
-    float uiScale = (height / 540f) * cfg.scale;
-    for (int i = 0; i < views.size(); i++) {
-      TotemCounterView tc = views.get(i);
-      if (tc == null || (tc.pops <= 0 && !cfg.showZero)) continue;
-      double wy = tc.y + tc.bbHeight + .25 + cfg.height;
-      view.project(tc.x, wy, tc.z, point);
-      if (point[2] <= .15 || !Double.isFinite(point[0]) || !Double.isFinite(point[1])) continue;
-      double dist = view.distance(tc.x, wy, tc.z);
-      float alpha = dist <= fadeStart ? 1f
-                                      : Math.max(0f,
-                                          Math.min(1f,
-                                              (float) ((cfg.maxDistance - dist)
-                                                  / Math.max(1f, cfg.maxDistance - fadeStart))));
-      if (alpha <= .04f) continue;
-      float perspective = (float) Math.max(.32, Math.min(1.25, (7.5 / Math.max(3.2, dist)) * fovScale));
-      float s = Math.max(.30f, uiScale * perspective);
-      visible.add(new ProjectedTotem(tc, (float) point[0], (float) point[1], s, alpha, point[2]));
-    }
-    if (visible.isEmpty()) return Collections.emptySet();
-    java.util.Set<Integer> renderedIds = new java.util.HashSet<Integer>(visible.size());
-    Collections.sort(visible, new Comparator<ProjectedTotem>() {
-      @Override
-      public int compare(ProjectedTotem a, ProjectedTotem b) {
-        return Double.compare(b.depth, a.depth);
-      }
-    });
-    for (int i = 0; i < visible.size(); i++) {
-      ProjectedTotem item = visible.get(i);
-      TotemCounterView tc = item.entry;
-      float s = item.s, a = item.alpha;
-      float recent = Math.max(0f, 1f - tc.sincePopSeconds / 1.4f);
-      float popBoost = 1f + .12f * recent * (float) Math.sin(recent * Math.PI);
-      float bs = s * popBoost;
-
-      String label = "\u00d7" + tc.pops;
-      float font = 6.8f * bs;
-      float iconSize = 8.4f * bs;
-      float textW = canvas.textWidthFamily("studio-sans-medium", label, font, true, 0);
-      float padX = 3.6f * bs;
-      float padY = 1.9f * bs;
-      float gap = 2.0f * bs;
-      float pillW = padX * 2 + iconSize + gap + textW;
-      float pillH = Math.max(iconSize, font) + padY * 2;
-      float px = item.sx - pillW * .5f;
-      float py = item.sy - pillH * .5f;
-      if (px + pillW < 0 || px > width || py + pillH < 0 || py > height) continue;
-
-      int accentColor = tc.pops <= 0 ? 0xff94a3b8
-          : tc.pops <= 2             ? 0xfffde047
-          : tc.pops <= 5             ? 0xfffb923c
-                                     : 0xfff87171;
-      float radius = pillH * .5f;
-      if (recent > .05f) {
-        canvas.roundedRect(px - 1.5f * bs, py - 1.5f * bs, pillW + 3f * bs, pillH + 3f * bs,
-            radius + 1.5f * bs, Colors.alpha(accentColor, a * recent * .32f));
-      }
-      int bgColor = tc.invisible ? 0xcc071220 : 0xcc090d14;
-      int rimColor = recent > .05f
-          ? Colors.mix(0x88facc15, 0xfffef08a, (float) (.5 + .5 * Math.sin(time * 9.0)))
-          : tc.pops > 0 ? Colors.alpha(accentColor, .58f) : 0x38ffffff;
-      canvas.roundedRect(px, py, pillW, pillH, radius, Colors.alpha(bgColor, a));
-      canvas.strokeRoundedRect(
-          px, py, pillW, pillH, radius, Math.max(.55f, .65f * bs), Colors.alpha(rimColor, a));
-
-      float iconX = px + padX;
-      float iconY = py + (pillH - iconSize) * .5f;
-      canvas.item("minecraft:totem_of_undying", iconX, iconY, iconSize, a);
-
-      float tx = iconX + iconSize + gap;
-      float ty = py + (pillH - font) * .5f;
-      float shadowOff = Math.max(.45f, .55f * bs);
-      canvas.textFamily("studio-sans-medium", label, tx + shadowOff, ty + shadowOff, font,
-          Colors.alpha(0xb805070b, a), true, 0);
-      canvas.textFamily(
-          "studio-sans-medium", label, tx, ty, font, Colors.alpha(accentColor, a), true, 0);
-      renderedIds.add(tc.entityId);
-    }
-    return renderedIds;
+    String hpText = formatHpValue(ph.health);
+    String absText = hasAbs ? " +" + formatHpValue(ph.absorption) : "";
+    float font = 7.2f * s;
+    float absFont = 6.4f * s;
+    float hpW = canvas.textWidthFamily("studio-sans-medium", hpText, font, true, 0);
+    float absW = hasAbs ? canvas.textWidthFamily("studio-sans-medium", absText, absFont, true, 0) : 0f;
+    float readoutW = 5.6f * s + 2.4f * s + hpW + absW;
+    float barW = Math.max(46f * s, readoutW + 6f * s);
+    float barH = Math.max(2.2f, 4.4f * s);
+    return new float[] {barW, font + 2.0f * s + barH};
   }
 
-  private void renderPlayerPings(Canvas canvas, int width, int height, float partialTick,
-      double time, java.util.Set<Integer> totemEntityIds) {
-    Settings.PlayerPing cfg = settings.playerPing;
-    if (FeaturePolicy.isBlocked("playerPing") || !TabPingLogic.isWorldActive(cfg) || canvas == null || width <= 0 || height <= 0) return;
-    List<PlayerPingView> views = platform.playerPings(partialTick);
-    if (views == null || views.isEmpty()) return;
-    WorldRibbon.View view = hudCameraView(width, height);
-    if (view == null) return;
-    final class ProjectedPing {
-      final PlayerPingView entry;
-      final float sx, sy, s, alpha;
-      final double depth;
-      ProjectedPing(
-          PlayerPingView entry, float sx, float sy, float s, float alpha, double depth) {
-        this.entry = entry;
-        this.sx = sx;
-        this.sy = sy;
-        this.s = s;
-        this.alpha = alpha;
-        this.depth = depth;
-      }
+  private static float[] measureNametagTotem(Canvas canvas, TotemCounterView tc, float s) {
+    float recent = Math.max(0f, 1f - tc.sincePopSeconds / 1.4f);
+    float popBoost = 1f + .12f * recent * (float) Math.sin(recent * Math.PI);
+    float bs = s * popBoost;
+    String label = "\u00d7" + tc.pops;
+    float font = 6.8f * bs;
+    float iconSize = 8.4f * bs;
+    float textW = canvas.textWidthFamily("studio-sans-medium", label, font, true, 0);
+    float padX = 3.6f * bs;
+    float padY = 1.9f * bs;
+    float gap = 2.0f * bs;
+    return new float[] {padX * 2 + iconSize + gap + textW, Math.max(iconSize, font) + padY * 2};
+  }
+
+  private static float[] measureNametagPing(
+      Canvas canvas, Settings.Nametags cfg, PlayerPingView pv, float s) {
+    String label = TabPingLogic.formatLabel(pv.pingMs);
+    float font = 6.4f * s;
+    float textW = canvas.textWidthFamily("studio-sans-medium", label, font, true, 0);
+    if ("text".equals(cfg.pingStyle)) {
+      return new float[] {textW, font};
     }
-    List<ProjectedPing> visible = new ArrayList<ProjectedPing>(views.size());
-    double[] point = projScratch;
-    float fadeStart = Math.max(4f, cfg.maxDistance * .75f);
-    double fovRad = Math.toRadians(Math.max(20f, Math.min(130f, effectiveFov)));
-    float fovScale = (float) (Math.tan(Math.toRadians(35.0)) / Math.max(.12, Math.tan(fovRad * .5)));
-    float uiScale = (height / 540f) * cfg.scale;
-    for (int i = 0; i < views.size(); i++) {
-      PlayerPingView pv = views.get(i);
-      if (pv == null) continue;
-      double wy = pv.y + pv.bbHeight + .25 + cfg.height;
-      view.project(pv.x, wy, pv.z, point);
-      if (point[2] <= .15 || !Double.isFinite(point[0]) || !Double.isFinite(point[1])) continue;
-      double dist = view.distance(pv.x, wy, pv.z);
-      float alpha = dist <= fadeStart ? 1f
-                                      : Math.max(0f,
-                                          Math.min(1f,
-                                              (float) ((cfg.maxDistance - dist)
-                                                  / Math.max(1f, cfg.maxDistance - fadeStart))));
-      if (alpha <= .04f) continue;
-      float perspective = (float) Math.max(.30, Math.min(1.25, (7.5 / Math.max(3.2, dist)) * fovScale));
-      float s = Math.max(.28f, uiScale * perspective);
-      float sy = (float) point[1];
-      if (totemEntityIds != null && totemEntityIds.contains(pv.entityId)
-          && Math.abs(cfg.height - (settings.totemCounter == null ? 0f : settings.totemCounter.height)) < 0.22f) {
-        sy += 13.5f * s;
-      }
-      visible.add(new ProjectedPing(pv, (float) point[0], sy, s, alpha, point[2]));
+    float barsW = 5.4f * s;
+    float barsH = 5.4f * s;
+    float gap = 2.4f * s;
+    float padX = 3.6f * s;
+    float padY = 1.8f * s;
+    return new float[] {padX * 2 + barsW + gap + textW, Math.max(barsH, font) + padY * 2};
+  }
+
+  private static void drawNametagHealthPill(Canvas canvas, int width, int height,
+      Settings.Nametags cfg, PlayerHealthView ph, float centerX, float bottomY, float s, float a) {
+    boolean hasAbs = ph.absorption > .05f;
+    boolean hasEnch = ph.enchanted;
+    String hpText = formatHpValue(ph.health);
+    String absText = hasAbs ? " +" + formatHpValue(ph.absorption) : "";
+    float font = 7.2f * s;
+    float absFont = 6.4f * s;
+    float hpW = canvas.textWidthFamily("studio-sans-medium", hpText, font, true, 0);
+    float absW = hasAbs ? canvas.textWidthFamily("studio-sans-medium", absText, absFont, true, 0) : 0f;
+    float iconSize = 5.6f * s;
+    float iconGap = 2.4f * s;
+    float readoutW = iconSize + iconGap + hpW + absW;
+    float barW = Math.max(46f * s, readoutW + 6f * s);
+    float barH = Math.max(2.2f, 4.4f * s);
+    float rowGap = 2.0f * s;
+    float totalH = font + rowGap + barH;
+    float barX = centerX - barW * .5f;
+    float topY = bottomY - totalH;
+    if (barX + barW < 0 || barX > width || topY + totalH < 0 || topY > height) return;
+
+    float hpRatio = Math.max(0f, Math.min(1f, ph.health / Math.max(1f, ph.maxHealth)));
+    int hpLeft = hpRatio < .32f ? 0xffef4444 : hpRatio < .65f ? 0xfff59e0b : 0xff10b981;
+    int hpRight = hpRatio < .32f ? 0xfffb7185 : hpRatio < .65f ? 0xfffde047 : 0xff4ade80;
+    int hpTextColor = hpRatio < .32f ? 0xfffecdd3 : 0xfff8fafc;
+
+    float readoutX = centerX - readoutW * .5f;
+    float heartY = topY + (font - iconSize) * .5f + .3f * s;
+    if (hasEnch) {
+      drawVectorHeart(canvas, readoutX, heartY, iconSize, 2,
+          0xffc084fc, 0xff9333ea, 0xfff5d0fe, 0xff231d26, a);
+    } else {
+      int heartBright = ph.invisible ? 0xff38bdf8 : hpRight;
+      int heartShade = ph.invisible ? 0xff0284c7 : hpLeft;
+      drawVectorHeart(canvas, readoutX, heartY, iconSize, 2,
+          heartBright, heartShade, 0xffffffff, 0xff231d26, a);
     }
-    if (visible.isEmpty()) return;
-    Collections.sort(visible, new Comparator<ProjectedPing>() {
-      @Override
-      public int compare(ProjectedPing a, ProjectedPing b) {
-        return Double.compare(b.depth, a.depth);
-      }
-    });
-    for (int i = 0; i < visible.size(); i++) {
-      ProjectedPing item = visible.get(i);
-      PlayerPingView pv = item.entry;
-      float s = item.s, a = item.alpha;
-      int ping = pv.pingMs;
-      int pingColor = TabPingLogic.colorFor(ping, cfg.colored);
-      String label = TabPingLogic.formatLabel(ping);
-      float font = 6.4f * s;
-      float textW = canvas.textWidthFamily("studio-sans-medium", label, font, true, 0);
-      float shadowOff = Math.max(.45f, .55f * s);
-      if ("text".equals(cfg.style)) {
-        float tx = item.sx - textW * .5f;
-        float ty = item.sy - font * .5f;
-        if (tx + textW < 0 || tx > width || ty + font < 0 || ty > height) continue;
-        canvas.textFamily("studio-sans-medium", label, tx + shadowOff, ty + shadowOff, font,
-            Colors.alpha(0xc805070b, a), true, 0);
-        canvas.textFamily(
-            "studio-sans-medium", label, tx, ty, font, Colors.alpha(pingColor, a), true, 0);
-        continue;
-      }
-      int barsLit = ping < 60 ? 3 : ping < 140 ? 2 : 1;
-      float barsW = 5.4f * s;
-      float barsH = 5.4f * s;
-      float gap = 2.4f * s;
-      float padX = 3.6f * s;
-      float padY = 1.8f * s;
-      float pillW = padX * 2 + barsW + gap + textW;
-      float pillH = Math.max(barsH, font) + padY * 2;
-      float px = item.sx - pillW * .5f;
-      float py = item.sy - pillH * .5f;
-      if (px + pillW < 0 || px > width || py + pillH < 0 || py > height) continue;
 
-      float radius = pillH * .5f;
-      int bgColor = pv.invisible ? 0xcc071220 : 0xc8090d14;
-      int rimColor = cfg.colored ? Colors.alpha(pingColor, .48f) : 0x38ffffff;
-      canvas.roundedRect(px, py, pillW, pillH, radius, Colors.alpha(bgColor, a));
-      canvas.strokeRoundedRect(
-          px, py, pillW, pillH, radius, Math.max(.5f, .6f * s), Colors.alpha(rimColor, a));
-
-      float bx = px + padX;
-      float baseY = py + (pillH + barsH) * .5f;
-      float bw = 1.25f * s;
-      float bStep = 2.05f * s;
-      for (int b = 0; b < 3; b++) {
-        float bh = barsH * (0.42f + 0.29f * b);
-        int col = b < barsLit ? Colors.alpha(pingColor, a) : Colors.alpha(0x4094a3b8, a);
-        canvas.roundedRect(bx + b * bStep, baseY - bh, bw, bh, bw * .4f, col);
-      }
-
-      float tx = bx + barsW + gap;
-      float ty = py + (pillH - font) * .5f;
-      canvas.textFamily("studio-sans-medium", label, tx + shadowOff, ty + shadowOff, font,
+    float textX = readoutX + iconSize + iconGap;
+    float shadowOff = Math.max(.5f, .65f * s);
+    canvas.textFamily("studio-sans-medium", hpText, textX + shadowOff, topY + shadowOff, font,
+        Colors.alpha(0xb805070b, a), true, 0);
+    canvas.textFamily("studio-sans-medium", hpText, textX, topY, font,
+        Colors.alpha(hpTextColor, a), true, 0);
+    if (hasAbs) {
+      float absX = textX + hpW;
+      float absY = topY + (font - absFont) * .65f;
+      canvas.textFamily("studio-sans-medium", absText, absX + shadowOff, absY + shadowOff, absFont,
           Colors.alpha(0xb805070b, a), true, 0);
+      canvas.textFamily("studio-sans-medium", absText, absX, absY, absFont,
+          Colors.alpha(0xfffde047, a), true, 0);
+    }
+
+    float barY = topY + font + rowGap;
+    float pad = Math.max(.6f, .85f * s);
+    float outerR = (barH + pad * 2) * .5f;
+    int rim = ph.invisible ? 0x9038bdf8 : 0x38ffffff;
+    canvas.roundedRect(barX - pad, barY - pad, barW + pad * 2, barH + pad * 2, outerR,
+        Colors.alpha(0xc4070a10, a));
+    canvas.strokeRoundedRect(barX - pad, barY - pad, barW + pad * 2, barH + pad * 2, outerR,
+        Math.max(.55f, .65f * s), Colors.alpha(rim, a));
+
+    float barR = barH * .5f;
+    canvas.roundedRect(barX, barY, barW, barH, barR, Colors.alpha(0x22ffffff, a));
+    float absRatio = hasAbs ? Math.max(0f, Math.min(1f, ph.absorption / Math.max(1f, ph.maxHealth))) : 0f;
+    float totalUnits = Math.max(1f, hpRatio + absRatio);
+    float hpFrac = hpRatio / totalUnits;
+    float fillW = barW * hpFrac;
+    if (ph.health > .01f && fillW > .5f) {
+      float drawHpW = Math.max(barH, fillW);
+      canvas.gradientRoundedRect(barX, barY, drawHpW, barH, barR,
+          Colors.alpha(hpLeft, a), Colors.alpha(hpRight, a));
+      if (barH >= 3f) {
+        canvas.roundedRect(barX + barR * .5f, barY + .45f * s, Math.max(0f, drawHpW - barR),
+            Math.max(.6f, barH * .26f), barR * .3f, Colors.alpha(0x36ffffff, a));
+      }
+    }
+    if (hasAbs) {
+      float absFrac = absRatio / totalUnits;
+      float absWBar = Math.min(barW, Math.max(barH, barW * absFrac));
+      float absXBar = Math.min(barX + barW - absWBar, barX + fillW);
+      canvas.gradientRoundedRect(absXBar, barY, absWBar, barH, barR,
+          Colors.alpha(0xfff59e0b, a * .95f), Colors.alpha(0xfffde047, a * .95f));
+    }
+  }
+
+  private static void drawNametagTotemPill(Canvas canvas, int width, int height,
+      TotemCounterView tc, float centerX, float centerY, float s, float a, double time) {
+    float recent = Math.max(0f, 1f - tc.sincePopSeconds / 1.4f);
+    float popBoost = 1f + .12f * recent * (float) Math.sin(recent * Math.PI);
+    float bs = s * popBoost;
+
+    String label = "\u00d7" + tc.pops;
+    float font = 6.8f * bs;
+    float iconSize = 8.4f * bs;
+    float textW = canvas.textWidthFamily("studio-sans-medium", label, font, true, 0);
+    float padX = 3.6f * bs;
+    float padY = 1.9f * bs;
+    float gap = 2.0f * bs;
+    float pillW = padX * 2 + iconSize + gap + textW;
+    float pillH = Math.max(iconSize, font) + padY * 2;
+    float px = centerX - pillW * .5f;
+    float py = centerY - pillH * .5f;
+    if (px + pillW < 0 || px > width || py + pillH < 0 || py > height) return;
+
+    int accentColor = tc.pops <= 0 ? 0xff94a3b8
+        : tc.pops <= 2             ? 0xfffde047
+        : tc.pops <= 5             ? 0xfffb923c
+                                   : 0xfff87171;
+    float radius = pillH * .5f;
+    if (recent > .05f) {
+      canvas.roundedRect(px - 1.5f * bs, py - 1.5f * bs, pillW + 3f * bs, pillH + 3f * bs,
+          radius + 1.5f * bs, Colors.alpha(accentColor, a * recent * .32f));
+    }
+    int bgColor = tc.invisible ? 0xcc071220 : 0xcc090d14;
+    int rimColor = recent > .05f
+        ? Colors.mix(0x88facc15, 0xfffef08a, (float) (.5 + .5 * Math.sin(time * 9.0)))
+        : tc.pops > 0 ? Colors.alpha(accentColor, .58f) : 0x38ffffff;
+    canvas.roundedRect(px, py, pillW, pillH, radius, Colors.alpha(bgColor, a));
+    canvas.strokeRoundedRect(
+        px, py, pillW, pillH, radius, Math.max(.55f, .65f * bs), Colors.alpha(rimColor, a));
+
+    float iconX = px + padX;
+    float iconY = py + (pillH - iconSize) * .5f;
+    canvas.item("minecraft:totem_of_undying", iconX, iconY, iconSize, a);
+
+    float tx = iconX + iconSize + gap;
+    float ty = py + (pillH - font) * .5f;
+    float shadowOff = Math.max(.45f, .55f * bs);
+    canvas.textFamily("studio-sans-medium", label, tx + shadowOff, ty + shadowOff, font,
+        Colors.alpha(0xb805070b, a), true, 0);
+    canvas.textFamily(
+        "studio-sans-medium", label, tx, ty, font, Colors.alpha(accentColor, a), true, 0);
+  }
+
+  private static void drawNametagPing(Canvas canvas, int width, int height, Settings.Nametags cfg,
+      PlayerPingView pv, float centerX, float centerY, float s, float a) {
+    int ping = pv.pingMs;
+    int pingColor = TabPingLogic.colorFor(ping, cfg.pingColored);
+    String label = TabPingLogic.formatLabel(ping);
+    float font = 6.4f * s;
+    float textW = canvas.textWidthFamily("studio-sans-medium", label, font, true, 0);
+    float shadowOff = Math.max(.45f, .55f * s);
+    if ("text".equals(cfg.pingStyle)) {
+      float tx = centerX - textW * .5f;
+      float ty = centerY - font * .5f;
+      if (tx + textW < 0 || tx > width || ty + font < 0 || ty > height) return;
+      canvas.textFamily("studio-sans-medium", label, tx + shadowOff, ty + shadowOff, font,
+          Colors.alpha(0xc805070b, a), true, 0);
       canvas.textFamily(
           "studio-sans-medium", label, tx, ty, font, Colors.alpha(pingColor, a), true, 0);
+      return;
     }
+    int barsLit = ping < 60 ? 3 : ping < 140 ? 2 : 1;
+    float barsW = 5.4f * s;
+    float barsH = 5.4f * s;
+    float gap = 2.4f * s;
+    float padX = 3.6f * s;
+    float padY = 1.8f * s;
+    float pillW = padX * 2 + barsW + gap + textW;
+    float pillH = Math.max(barsH, font) + padY * 2;
+    float px = centerX - pillW * .5f;
+    float py = centerY - pillH * .5f;
+    if (px + pillW < 0 || px > width || py + pillH < 0 || py > height) return;
+
+    float radius = pillH * .5f;
+    int bgColor = pv.invisible ? 0xcc071220 : 0xc8090d14;
+    int rimColor = cfg.pingColored ? Colors.alpha(pingColor, .48f) : 0x38ffffff;
+    canvas.roundedRect(px, py, pillW, pillH, radius, Colors.alpha(bgColor, a));
+    canvas.strokeRoundedRect(
+        px, py, pillW, pillH, radius, Math.max(.5f, .6f * s), Colors.alpha(rimColor, a));
+
+    float bx = px + padX;
+    float baseY = py + (pillH + barsH) * .5f;
+    float bw = 1.25f * s;
+    float bStep = 2.05f * s;
+    for (int b = 0; b < 3; b++) {
+      float bh = barsH * (0.42f + 0.29f * b);
+      int col = b < barsLit ? Colors.alpha(pingColor, a) : Colors.alpha(0x4094a3b8, a);
+      canvas.roundedRect(bx + b * bStep, baseY - bh, bw, bh, bw * .4f, col);
+    }
+
+    float tx = bx + barsW + gap;
+    float ty = py + (pillH - font) * .5f;
+    canvas.textFamily("studio-sans-medium", label, tx + shadowOff, ty + shadowOff, font,
+        Colors.alpha(0xb805070b, a), true, 0);
+    canvas.textFamily(
+        "studio-sans-medium", label, tx, ty, font, Colors.alpha(pingColor, a), true, 0);
   }
 
   private void renderSafeCtBanner(Canvas canvas, int width, int height, double time) {
@@ -1398,15 +1509,15 @@ public final class ClientRuntime implements UiActions {
     }
   }
 
-  private void renderChatCopyToast(Canvas canvas, int width, int height) {
+  private boolean renderChatCopyToast(Canvas canvas, int width, int height) {
     Settings.BetterChat cfg = settings.betterChat;
-    if (cfg == null || !cfg.enabled || canvas == null || width <= 0 || height <= 0) return;
+    if (cfg == null || !cfg.enabled || canvas == null || width <= 0 || height <= 0) return false;
     BetterChatLogic.ChatToastStatus toast = platform.chatToast();
-    if (toast == null || toast.message.isEmpty() || toast.ageSeconds >= 2.1f) return;
+    if (toast == null || toast.message.isEmpty() || toast.ageSeconds >= 2.1f) return false;
     float alpha = toast.ageSeconds < 0.16f
         ? toast.ageSeconds / 0.16f
         : toast.ageSeconds > 1.6f ? Math.max(0f, (2.1f - toast.ageSeconds) / 0.5f) : 1f;
-    if (alpha <= 0.02f) return;
+    if (alpha <= 0.02f) return false;
     float font = 7.0f;
     float textW = canvas.textWidthFamily("studio-sans-medium", toast.message, font, true, 0);
     float iconSize = 8.5f;
@@ -1427,6 +1538,7 @@ public final class ClientRuntime implements UiActions {
         py + (pillH - iconSize) * .5f, iconSize, Colors.alpha(accent, alpha), 1.3f);
     canvas.textFamily("studio-sans-medium", toast.message, px + padX + iconSize + gap,
         py + (pillH - font) * .5f, font, Colors.alpha(0xfff1f5f9, alpha), true, 0);
+    return true;
   }
 
   public void renderBetterChatBackdrop(
@@ -1451,10 +1563,6 @@ public final class ClientRuntime implements UiActions {
     int borderRgb = settings.theme != null ? (settings.theme.border & 0x00ffffff) : 0xffffff;
     float borderAlpha = Math.min(0.28f, bgOpacity * 0.42f + 0.06f) * alpha;
     canvas.strokeRoundedRect(x, y, w, h, radius, 0.75f, Colors.alpha(0xff000000 | borderRgb, borderAlpha));
-  }
-
-  public ExplosionRingLogic.ServerExplosionLearner explosionLearner() {
-    return explosionLearner;
   }
 
   public EffectAlertLogic effectAlertLogic() {
@@ -1508,7 +1616,7 @@ public final class ClientRuntime implements UiActions {
     if (plain.isEmpty()) plain = SoundControlLogic.stripFormatting(formatted);
     hwhelper.observeChatLine(plain);
     Settings.SoundControl sc = settings.soundControl;
-    if (sc != null && sc.enabled && sc.chatMention) {
+    if (!FeaturePolicy.isBlocked("soundControl") && sc != null && sc.enabled && sc.chatMention) {
       String nick = platform.ownNickname();
       if (nick != null && !nick.isEmpty()) ownNickname = nick;
       if (isRecentOutgoingEcho(plain, ownNickname)) return;
@@ -1583,9 +1691,11 @@ public final class ClientRuntime implements UiActions {
     String lang = I18n.language(settings.language);
     float s = Math.max(0.65f, Math.min(2.0f, cfg.scale));
     float pulse = (float) (0.70 + 0.30 * Math.sin(time * 9.0));
-    float cx = width * cfg.anchorX + cfg.offsetX;
-    float baseY = height * cfg.anchorY + cfg.offsetY;
-    float curY = baseY;
+    float fs = 7.4f * s;
+    float padX = 9.0f * s;
+    float padY = 4.5f * s;
+    float pillH = fs + padY * 2f;
+    float curY = cfg.anchorY * (height - pillH) + cfg.offsetY;
 
     for (int i = 0; i < alerts.size() && i < 4; i++) {
       EffectAlertLogic.HudAlert a = alerts.get(i);
@@ -1599,13 +1709,9 @@ public final class ClientRuntime implements UiActions {
                     "value", String.format(java.util.Locale.ROOT, "%.1f", a.remainingSeconds)));
       String text = a.name + amp + " · " + status;
 
-      float fs = 7.4f * s;
       float tw = canvas.textWidthFamily("studio-sans-medium", text, fs, true, 0f);
-      float padX = 9.0f * s;
-      float padY = 4.5f * s;
       float pillW = tw + padX * 2f;
-      float pillH = fs + padY * 2f;
-      float px = Math.max(6f, Math.min(width - pillW - 6f, cx - pillW * 0.5f));
+      float px = Math.max(6f, Math.min(width - pillW - 6f, cfg.anchorX * (width - pillW) + cfg.offsetX));
       float py = Math.max(6f, Math.min(height - pillH - 6f, curY));
 
       int accent = a.expired ? 0xFFEF4444 : a.color;
@@ -1796,72 +1902,6 @@ public final class ClientRuntime implements UiActions {
     }
   }
 
-  private void renderExplosionBadges(Canvas canvas, int width, int height, float partialTick) {
-    Settings.ExplosionRing cfg = settings.explosionRing;
-    if (FeaturePolicy.isBlocked("explosionRing") || cfg == null || !cfg.enabled || !cfg.showDamageBadge || canvas == null || width <= 0
-        || height <= 0)
-      return;
-    List<ExplosionRingLogic.HazardBadge> badges = platform.explosionBadges(partialTick);
-    if (badges == null || badges.isEmpty()) return;
-    WorldRibbon.View view = hudCameraView(width, height);
-    if (view == null) return;
-    String lang = I18n.language(settings.language);
-    double[] point = projScratch;
-    for (int i = 0; i < badges.size(); i++) {
-      ExplosionRingLogic.HazardBadge b = badges.get(i);
-      if (b == null) continue;
-      view.project(b.x, b.y, b.z, point);
-      if (Double.isNaN(point[0]) || Double.isNaN(point[1])) continue;
-      double depth = point[2];
-      if (depth < 0.5 || depth > cfg.maxDistance) continue;
-      float sx = (float) point[0];
-      float sy = (float) point[1];
-      if (sx < -60 || sx > width + 60 || sy < -30 || sy > height + 30) continue;
-
-      StringBuilder text = new StringBuilder();
-      String localizedBadgeLabel = ExplosionRingLogic.localizeLabel(b.label, lang);
-      if (!localizedBadgeLabel.isEmpty()) text.append(localizedBadgeLabel);
-      if (b.fuseSeconds >= 0f) {
-        if (text.length() > 0) text.append(" · ");
-        text.append(I18n.format(lang, "units.duration.seconds",
-            Collections.<String, Object>singletonMap(
-                "value", String.format(java.util.Locale.ROOT, "%.1f", b.fuseSeconds))));
-      }
-      if (b.lethal) {
-        if (text.length() > 0) text.append(" · ");
-        text.append(I18n.text(lang, "explosionRing.hud.lethal"));
-      } else if (b.estimatedDamage >= 0.5f) {
-        if (text.length() > 0) text.append(" · ");
-        text.append(String.format(java.util.Locale.ROOT, "-%.1f♥", b.estimatedDamage * 0.5f));
-      } else if (b.learned) {
-        if (text.length() > 0) text.append(" · ");
-        text.append("R").append(Math.round(b.radius));
-      }
-      String label = text.toString();
-      if (label.isEmpty()) continue;
-
-      float distFade = depth > cfg.maxDistance * 0.78f
-          ? Math.max(0f, 1f - (float) ((depth - cfg.maxDistance * 0.78f) / (cfg.maxDistance * 0.22f)))
-          : 1f;
-      if (distFade <= 0.04f) continue;
-
-      float fontSize = 6.8f;
-      float tw = canvas.textWidthFamily("studio-sans-medium", label, fontSize, true, 0);
-      float padX = 5.5f;
-      float padY = 2.8f;
-      float pillW = tw + padX * 2f;
-      float pillH = fontSize + padY * 2f;
-      float px = sx - pillW * 0.5f;
-      float py = sy - pillH - 4f;
-      float r = pillH * 0.5f;
-      int bg = Colors.mix(0xd40a0d14, b.color, b.lethal ? 0.26f : 0.14f);
-      canvas.roundedRect(px, py, pillW, pillH, r, Colors.alpha(bg, distFade));
-      canvas.strokeRoundedRect(px, py, pillW, pillH, r, 0.8f, Colors.alpha(b.color, distFade * 0.85f));
-      canvas.textFamily("studio-sans-medium", label, px + padX, py + padY - 0.2f, fontSize,
-          Colors.alpha(b.lethal ? 0xffffe4ea : 0xfff3f6fc, distFade), true, 0);
-    }
-  }
-
   private static void renderPlayerHealthHearts(Canvas canvas, int width, int height, float sx,
       float sy, float s, float a, PlayerHealthView ph, boolean hasAbs) {
     int baseContainers = Math.max(1, Math.min(20, (int) Math.ceil(ph.maxHealth / 2f)));
@@ -1995,12 +2035,17 @@ public final class ClientRuntime implements UiActions {
     return chatHud.editing();
   }
 
+  public boolean isChatHudOwningHud() {
+    return chatHud.ownsHudPass();
+  }
+
+  public void chatHudOpened(Object owner) {
+    chatHud.opened(owner);
+  }
+
   public boolean chatHudUsesBackdrop() {
     if (chatHud.usesBackdrop()) return true;
-    if (!chatHud.editing() && dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER
-        && !FeaturePolicy.isBlocked("musicPlayer")
-        && settings.music != null && settings.music.enabled
-        && (!settings.music.hideWhenIdle || musicSnapshot().isActive())
+    if (!chatHud.ownsHudPass() && musicHudVisible()
         && dev.nightclient.renderer.SurfacePainter.usesBackdrop(settings.styleTheme("music"))) {
       return true;
     }
@@ -2009,7 +2054,8 @@ public final class ClientRuntime implements UiActions {
 
   public void renderChatHudEditor(
       Object owner, Canvas canvas, int width, int height, float mouseX, float mouseY) {
-    if (chatHud.editing()) {
+    chatHud.opened(owner);
+    if (chatHud.ownsHudPass()) {
       tnts = platform.tnts(0, width, height);
     }
     chatHud.renderEditor(owner, canvas, width, height, mouseX, mouseY, nowSeconds());
@@ -2019,18 +2065,32 @@ public final class ClientRuntime implements UiActions {
       Object owner, Canvas canvas, int width, int height, float mouseX, float mouseY) {
     double now = nowSeconds();
     lastChatChromeTime = now;
+    chatHud.opened(owner);
+    if (chatHud.ownsHudPass() && !chatHud.inlineRenderedThisFrame()) {
+      tnts = platform.tnts(0, width, height);
+    }
     chatHud.renderChrome(owner, canvas, width, height, mouseX, mouseY, now);
-    if (!chatHud.editing() && !"music".equals(menu.inlineChatSelected())) {
+    boolean musicInteractive = !chatHud.ownsHudPass();
+    musicHudChatOwner = musicInteractive ? owner : null;
+    if (musicInteractive) {
       musicHud.renderLive(canvas, settings, this, width, height, now, true, mouseX, mouseY);
     }
-    renderChatCopyToast(canvas, width, height);
+    boolean renderedInHud = chatCopyToastRenderedInHud && (now - lastHudChatToastTime) < 0.12;
+    chatCopyToastRenderedInHud = false;
+    if (!renderedInHud) {
+      renderChatCopyToast(canvas, width, height);
+    }
   }
 
   public boolean chatHudMouseClicked(Object owner, double x, double y, int button) {
-    if (!chatHud.editing() && musicHud.handleChatClick((float) x, (float) y, button, this)) {
+    if (owner != null && musicHudChatOwner == owner && !chatHud.ownsHudPass()
+        && musicHudVisible()
+        && musicHud.handleChatClick((float) x, (float) y, button, this)) {
       return true;
     }
-    return chatHud.mouseClicked(owner, x, y, button);
+    boolean handled = chatHud.mouseClicked(owner, x, y, button);
+    if (menu.consumeOpenMenuRequest()) platform.openMenu();
+    return handled;
   }
 
   public boolean chatHudMouseDragged(
@@ -2060,6 +2120,7 @@ public final class ClientRuntime implements UiActions {
   }
 
   public void chatHudClosed(Object owner) {
+    if (musicHudChatOwner == owner) musicHudChatOwner = null;
     chatHud.close(owner);
   }
 
@@ -2126,6 +2187,16 @@ public final class ClientRuntime implements UiActions {
   }
 
   @Override
+  public void renameProfile(String oldName, String newName) {
+    store.renameProfile(oldName, newName);
+  }
+
+  @Override
+  public java.util.Map<String, Object> profileMetadata(String name) {
+    return store.profileMetadata(name);
+  }
+
+  @Override
   public String exportProfile() {
     return store.encode(settings);
   }
@@ -2164,9 +2235,9 @@ public final class ClientRuntime implements UiActions {
   @Override
   public void undo() {
     if (undo == null) return;
-    String previous = undo;
+    Settings previous = undo;
     undo = null;
-    replace(store.decode(previous));
+    replace(previous);
   }
 
   @Override
@@ -2174,9 +2245,17 @@ public final class ClientRuntime implements UiActions {
     return undo != null;
   }
 
+  private Settings snapshotSettings() {
+    try {
+      return store.copy(settings);
+    } catch (IllegalArgumentException tooLarge) {
+      return null;
+    }
+  }
+
   @Override
   public void checkpoint() {
-    undo = store.encode(settings);
+    undo = snapshotSettings();
   }
 
   private void replace(Settings next) {
@@ -2204,7 +2283,7 @@ public final class ClientRuntime implements UiActions {
     settings.hitColor = next.hitColor;
     settings.hitbox = next.hitbox;
     settings.waypoints = next.waypoints;
-    settings.lowFire = next.lowFire;
+    settings.fullBright = next.fullBright;
     settings.itemPhysics = next.itemPhysics;
     settings.viewmodel = next.viewmodel;
     settings.aspectRatio = next.aspectRatio;
@@ -2217,16 +2296,15 @@ public final class ClientRuntime implements UiActions {
     settings.ping = next.ping;
     settings.fps = next.fps;
     settings.hwhelper = next.hwhelper;
-    settings.playerHealth = next.playerHealth;
-    settings.totemCounter = next.totemCounter;
-    settings.playerPing = next.playerPing;
+    settings.nametags = next.nametags;
     settings.safeCtLeave = next.safeCtLeave;
     settings.betterChat = next.betterChat;
-    settings.worldTime = next.worldTime;
     settings.customSky = next.customSky;
     settings.blockOverlay = next.blockOverlay;
     settings.enchantGlint = next.enchantGlint;
-    settings.explosionRing = next.explosionRing;
+    settings.targetEsp = next.targetEsp;
+    settings.replay = next.replay;
+    settings.holidayDecor = next.holidayDecor;
     settings.tooltips = next.tooltips;
     settings.minimap = next.minimap;
     settings.worldMap = next.worldMap;
@@ -2234,6 +2312,7 @@ public final class ClientRuntime implements UiActions {
     settings.wavyCapes = next.wavyCapes;
     settings.accountSwitcher = next.accountSwitcher;
     settings.music = next.music;
+    settings.discordRpc = next.discordRpc;
     settings.soundControl = next.soundControl;
     settings.effectAlert = next.effectAlert;
     settings.tapeMouse = next.tapeMouse;
@@ -2248,18 +2327,12 @@ public final class ClientRuntime implements UiActions {
 
   public void shutdown() {
     flushPendingConfigSave(true);
-    hwhelper.shutdown();
-    cosmetics.shutdown();
-    accounts.shutdown();
-    if (musicPlayer != null) musicPlayer.shutdown();
-    if (discordRpc != null) discordRpc.shutdown();
-    customAudio.shutdown();
+    features.shutdownAll();
     chatHud.close();
     worldMap.onClose();
-    mapSettings.onClose();
-    waypointsMenu.onClose();
     mapCache.shutdown();
     menu.onClose();
+    flushPendingConfigSave(true);
     store.close();
   }
 
@@ -2333,7 +2406,7 @@ public final class ClientRuntime implements UiActions {
 
   @Override
   public boolean waypointAddHere() {
-    String before = store.encode(settings);
+    Settings before = snapshotSettings();
     if (!platform.waypointAddHere()) return false;
     if (settings.waypoints != null) settings.waypoints.enabled = true;
     undo = before;
@@ -2409,6 +2482,95 @@ public final class ClientRuntime implements UiActions {
     waypointFeedback(I18n.text(settings.language, "worldMap.cache_cleared_all"));
   }
 
+  @Override
+  public void saveReplayNow() {
+    if (FeaturePolicy.isBlocked("replay")) return;
+    platform.replaySaveNow("manual");
+  }
+
+  @Override
+  public void openReplayFolder() {
+    if (FeaturePolicy.isBlocked("replay")) return;
+    platform.replayOpenFolder();
+  }
+
+  private void renderHolidayHudDecor(Canvas canvas, int width, int height, double time) {
+    if (FeaturePolicy.isBlocked("holidayDecor")
+        || settings.holidayDecor == null
+        || !settings.holidayDecor.appliesToHud()
+        || canvas == null
+        || width <= 0
+        || height <= 0) {
+      return;
+    }
+    hudDecorBoxes.clear();
+    if (hudSkin != null) {
+      hudSkin.collectHudDecorBoxes(hudDecorBoxes);
+    }
+    if (!FeaturePolicy.isBlocked("minimap")
+        && settings.minimap != null
+        && settings.minimap.enabled
+        && !worldMap.isOpen()
+        && !"circle".equals(settings.minimap.shape)) {
+      float[] mb = MinimapRenderer.computeBounds(settings, width, height, mapEnlargeProgress);
+      if (mb != null && mb.length >= 4 && mb[2] > 28f && mb[3] > 20f) {
+        float mRad = settings.theme != null ? Math.min(12f, Math.max(0f, settings.theme.radius)) : 8f;
+        hudDecorBoxes.add(new float[] {mb[0], mb[1], mb[2], mb[3], mRad});
+      }
+    }
+    hudHolidayDecor.renderHudDecor(canvas, settings, hudDecorBoxes, time);
+  }
+
+  private void renderReplayHud(Canvas canvas, int width, int height, double time) {
+    Settings.Replay cfg = settings.replay;
+    if (FeaturePolicy.isBlocked("replay") || cfg == null || canvas == null || width <= 0 || height <= 0) {
+      return;
+    }
+    ReplayStatusView st = platform.replayStatus();
+    if (st == null) return;
+
+    // 1. Minimalist recording status dot (top-right corner, toggleable via replay.showHudIndicator)
+    if (cfg.enabled && cfg.showHudIndicator && (st.running || st.saving)) {
+      float cx = Math.max(10f, width - 13f);
+      float cy = 13f;
+      float pulse = 0.5f + 0.5f * (float) Math.sin(time * (st.saving ? 8.5 : 2.8));
+      int dotColor = st.saving ? 0xff38bdf8 : 0xffff3b4e;
+      canvas.circle(cx, cy, 5.2f + 1.1f * pulse, Colors.alpha(dotColor, 0.12f + 0.14f * pulse));
+      canvas.circle(cx, cy, 4.1f, 0x88080c12);
+      canvas.circle(cx, cy, 3.1f, Colors.alpha(dotColor, 0.82f + 0.18f * pulse));
+      canvas.circle(cx - 0.8f, cy - 0.8f, 0.85f, 0x55ffffff);
+    }
+
+    // 2. Save confirmation / error toast banner (bottom-center)
+    if (cfg.showToast && !st.toastMessage.isEmpty() && st.toastAgeSeconds < 3.5f) {
+      float age = st.toastAgeSeconds;
+      float alpha = age < 0.18f
+          ? age / 0.18f
+          : age > 2.95f ? Math.max(0f, (3.5f - age) / 0.55f) : 1f;
+      if (alpha > 0.02f) {
+        String text = st.toastMessage;
+        float font = 7.1f;
+        float tw = canvas.textWidthFamily("studio-sans-medium", text, font, true, 0);
+        float iconSz = 8.8f;
+        float padX = 9.0f;
+        float padY = 4.8f;
+        float gap = 5.5f;
+        float pillW = Math.min(width - 24f, padX * 2f + iconSz + gap + tw);
+        float pillH = Math.max(iconSz, font) + padY * 2f;
+        float px = (width - pillW) * 0.5f;
+        float py = Math.max(12f, height - pillH - 54f);
+        float rad = pillH * 0.5f;
+        int accent = st.toastError ? 0xfff87171 : 0xff34d399;
+        canvas.roundedRect(px, py, pillW, pillH, rad, Colors.alpha(0xe00b1019, alpha));
+        canvas.strokeRoundedRect(px, py, pillW, pillH, rad, 0.9f, Colors.alpha(accent, alpha * 0.78f));
+        dev.nightclient.renderer.Icons.draw(canvas, st.toastError ? "camera" : "check",
+            px + padX, py + (pillH - iconSz) * 0.5f, iconSz, Colors.alpha(accent, alpha), 1.35f);
+        canvas.textFamily("studio-sans-medium", text, px + padX + iconSz + gap,
+            py + (pillH - font) * 0.5f, font, Colors.alpha(0xfff8fafc, alpha), true, 0);
+      }
+    }
+  }
+
   private boolean addWaypoint(boolean added) {
     if (!added) return false;
     if (settings.waypoints != null) settings.waypoints.enabled = true;
@@ -2442,7 +2604,8 @@ public final class ClientRuntime implements UiActions {
   public TargetView target() {
     HudFrame frame = renderingHudFrame();
     TargetView value = frame == null ? platform.target(0) : frame.target();
-    if (value != null && value.name != null && !value.name.isEmpty()) {
+    if (!FeaturePolicy.isBlocked("protect") && value != null && value.name != null
+        && !value.name.isEmpty()) {
       String masked = FormattedNicknameProtection.mask(
           value.name, ownNickname, settings.protect, settings.theme.text);
       if (masked != value.name) {
@@ -2510,6 +2673,7 @@ public final class ClientRuntime implements UiActions {
     String clean = key == null || key.isEmpty() ? "key.keyboard.unknown" : key;
     if ("tapeMouseKey".equals(id)) {
       if (settings.tapeMouse == null) settings.tapeMouse = new Settings.TapeMouse();
+      if (java.util.Objects.equals(settings.tapeMouse.customKey, clean)) return true;
       checkpoint();
       settings.tapeMouse.customKey = clean;
       changed();
@@ -2543,15 +2707,25 @@ public final class ClientRuntime implements UiActions {
 
   @Override
   public void setKeyBinding(String id, String nativeKeyName) {
+    if (id == null) return;
     if (setSettingsRawKey(id, nativeKeyName)) return;
     if (id.startsWith("module:")) {
       String module = id.substring(7);
       if (module.matches("[a-zA-Z][a-zA-Z0-9_-]{0,63}")) {
+        String normalized = nativeKeyName == null || nativeKeyName.isEmpty()
+            || "key.keyboard.unknown".equals(nativeKeyName)
+            ? null
+            : nativeKeyName;
+        String current = settings.moduleBindings.get(module);
+        if (java.util.Objects.equals(current, normalized)
+            && (normalized != null || !settings.moduleBindings.containsKey(module))) {
+          return;
+        }
         checkpoint();
-        if ("key.keyboard.unknown".equals(nativeKeyName))
+        if (normalized == null)
           settings.moduleBindings.remove(module);
         else
-          settings.moduleBindings.put(module, nativeKeyName);
+          settings.moduleBindings.put(module, normalized);
         changed();
       }
     } else
@@ -2564,7 +2738,9 @@ public final class ClientRuntime implements UiActions {
     dev.nightclient.ui.skin.UiCatalog.Module module = moduleCatalog.module(id);
     if (module == null || !module.id.equals(id)) return;
     checkpoint();
-    if (moduleCatalog.toggleModule(id)) changed();
+    if (moduleCatalog.toggleModule(id)) {
+      changed();
+    }
   }
 
   private boolean commandFixEnabled() {
@@ -3062,7 +3238,7 @@ public final class ClientRuntime implements UiActions {
   public TargetView localPlayer() {
     if (hudFrameRendering && hudLocalPlayerRead) return hudLocalPlayer;
     TargetView player = platform.localPlayer(0);
-    if (player != null) {
+    if (!FeaturePolicy.isBlocked("protect") && player != null) {
       String name = DisplayProtection.maskNickname(player.name, player.name, settings.protect);
       if (!java.util.Objects.equals(name, player.name))
         player = new TargetView(player.entityId, player.uuid, name, player.health, player.maxHealth,
@@ -3606,13 +3782,20 @@ public final class ClientRuntime implements UiActions {
 
   @Override
   public java.util.Map<String, Object> scoreboard() {
-    if (!hudFrameRendering)
-      return FormattedNicknameProtection.scoreboard(
-          platform.scoreboard(), ownNickname, settings.protect, settings.theme.text);
+    if (!hudFrameRendering) {
+      java.util.Map<String, Object> raw = platform.scoreboard();
+      return FeaturePolicy.isBlocked("protect")
+          ? raw
+          : FormattedNicknameProtection.scoreboard(
+                raw, ownNickname, settings.protect, settings.theme.text);
+    }
     if (!hudScoreboardRead) {
       hudScoreboardRead = true;
-      hudScoreboard = FormattedNicknameProtection.scoreboard(
-          platform.scoreboard(), ownNickname, settings.protect, settings.theme.text);
+      java.util.Map<String, Object> raw = platform.scoreboard();
+      hudScoreboard = FeaturePolicy.isBlocked("protect")
+          ? raw
+          : FormattedNicknameProtection.scoreboard(
+                raw, ownNickname, settings.protect, settings.theme.text);
     }
     return hudScoreboard;
   }
@@ -3661,10 +3844,10 @@ public final class ClientRuntime implements UiActions {
     String lang = I18n.language(settings.language);
     int shown = hwhelper.filteredEvents().size();
     int total = hwhelper.allEvents().size();
-    if (hwhelper.isEventsLoading() && total == 0) {
+    if (hwhelper.isEventsLoading() && (total == 0 || hwhelper.lastEventsFetchMs() == 0L)) {
       return I18n.text(lang, "hwEvents.summary.loading");
     }
-    if (hwhelper.lastEventsFetchMs() == 0L) {
+    if (hwhelper.lastEventsFetchMs() == 0L && total == 0) {
       return I18n.text(lang, "hwEvents.summary.waiting");
     }
     java.util.Map<String, Object> args = new java.util.LinkedHashMap<String, Object>(4);
@@ -3836,6 +4019,10 @@ public final class ClientRuntime implements UiActions {
     if (view == null) return;
 
     String currentDim = platform.currentDimension();
+    String currentDimShort = (currentDim != null && currentDim.startsWith("minecraft:"))
+        ? currentDim.substring(10)
+        : currentDim;
+    boolean hasCurrentDim = currentDimShort != null && !currentDimShort.isEmpty();
     String currentWorld = Waypoint.normalizeWorld(currentWorldId());
     double[] out = projScratch;
     float cx = width * 0.5f;
@@ -3847,13 +4034,14 @@ public final class ClientRuntime implements UiActions {
       Waypoint wp = points.get(i);
       if (wp == null || !wp.visible) continue;
       if (wp.death && !settings.waypoints.deathPoints) continue;
-      if (!wp.matchesWorld(currentWorld)) continue;
-      if (wp.dimension != null && !wp.dimension.isEmpty() && currentDim != null
-          && !currentDim.isEmpty()) {
-        String a =
-            wp.dimension.startsWith("minecraft:") ? wp.dimension.substring(10) : wp.dimension;
-        String b = currentDim.startsWith("minecraft:") ? currentDim.substring(10) : currentDim;
-        if (!a.equalsIgnoreCase(b)) continue;
+      if (!wp.matchesNormalizedWorld(currentWorld)) continue;
+      if (hasCurrentDim && wp.dimension != null && !wp.dimension.isEmpty()) {
+        int off = wp.dimension.startsWith("minecraft:") ? 10 : 0;
+        int len = wp.dimension.length() - off;
+        if (len != currentDimShort.length()
+            || !wp.dimension.regionMatches(true, off, currentDimShort, 0, len)) {
+          continue;
+        }
       }
 
       double dist = view.distance(wp.x, wp.y, wp.z);
@@ -3967,9 +4155,33 @@ public final class ClientRuntime implements UiActions {
     int mutedColor = theme != null ? Colors.alpha(theme.muted, alpha * .9f)
                                    : Colors.alpha(textBaseColor, alpha * .72f);
 
+    int caretFill = fill;
+    int caretBorder = borderColor;
+    float caretBorderWidth = 1.0f;
+    boolean drawCaretFill = (caretFill >>> 24) != 0;
+    boolean drawCaretBorder = (caretBorder >>> 24) != 0;
     if (theme != null) {
       SurfacePainter.panel(
           canvas, theme, capsuleLeft, capsuleTop, totalW, capsuleH, fill, capsuleR, true);
+      float rawOpacity = theme.tintOpacity >= 0 ? theme.tintOpacity : theme.backgroundOpacity;
+      float opacity = Float.isFinite(rawOpacity) ? Math.max(0f, Math.min(1f, rawOpacity)) : 0f;
+      float matOpacity = Float.isFinite(theme.surfaceOpacity)
+          ? Math.max(0f, Math.min(1f, theme.surfaceOpacity))
+          : 0f;
+      float surfaceAlpha = ((fill >>> 24) / 255f) * matOpacity;
+      float combinedAlpha = surfaceAlpha * opacity;
+      boolean sampled = SurfacePainter.usesBackdrop(theme);
+      boolean composed = theme.glassMix >= 0;
+      float tint = composed
+          ? (sampled ? dev.nightclient.renderer.GlassBlend.tintOpacity(combinedAlpha, theme.glassMix)
+                     : dev.nightclient.renderer.GlassBlend.alpha(combinedAlpha, theme.glassMix))
+          : combinedAlpha;
+      int tintAlpha = Math.round(tint * 255f);
+      drawCaretFill = tintAlpha > 0;
+      caretFill = (tintAlpha << 24) | (fill & 0xffffff);
+      caretBorderWidth = Float.isFinite(theme.borderWidth) ? theme.borderWidth : 0f;
+      caretBorder = Colors.alpha(borderColor, opacity);
+      drawCaretBorder = caretBorderWidth > 0f && opacity > 0f && (caretBorder >>> 24) != 0;
     } else {
       canvas.backdrop(capsuleLeft, capsuleTop, totalW, capsuleH, capsuleR, 10.0f, 3, 0.75f * alpha);
       canvas.roundedRect(capsuleLeft, capsuleTop, totalW, capsuleH, capsuleR, fill);
@@ -3977,12 +4189,16 @@ public final class ClientRuntime implements UiActions {
           capsuleLeft, capsuleTop, totalW, capsuleH, capsuleR, 1.0f, borderColor);
     }
 
-    canvas.fillTriangle(screenX - caretW, capsuleBottom, screenX + caretW, capsuleBottom, screenX,
-        capsuleBottom + caretH, fill);
-    canvas.line(
-        screenX - caretW, capsuleBottom, screenX, capsuleBottom + caretH, 1.0f, borderColor);
-    canvas.line(
-        screenX + caretW, capsuleBottom, screenX, capsuleBottom + caretH, 1.0f, borderColor);
+    if (drawCaretFill) {
+      canvas.fillTriangle(screenX - caretW, capsuleBottom, screenX + caretW, capsuleBottom, screenX,
+          capsuleBottom + caretH, caretFill);
+    }
+    if (drawCaretBorder) {
+      canvas.line(screenX - caretW, capsuleBottom, screenX, capsuleBottom + caretH,
+          caretBorderWidth, caretBorder);
+      canvas.line(screenX + caretW, capsuleBottom, screenX, capsuleBottom + caretH,
+          caretBorderWidth, caretBorder);
+    }
 
     int pinColor = Colors.alpha(accent, alpha * .86f);
     int pinRing = Colors.alpha(accent, alpha * .32f);

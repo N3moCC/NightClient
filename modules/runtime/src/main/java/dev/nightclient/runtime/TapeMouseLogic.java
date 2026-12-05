@@ -11,6 +11,8 @@ public final class TapeMouseLogic {
   private final Random rng = new Random();
   private int cooldownTicks = 0;
   private boolean holding = false;
+  private String heldAction = null;
+  private String heldCustomKey = null;
 
   public static final class CommandOutcome {
     public final boolean intercepted;
@@ -40,16 +42,30 @@ public final class TapeMouseLogic {
   public void reset() {
     cooldownTicks = 0;
     holding = false;
+    heldAction = null;
+    heldCustomKey = null;
   }
 
   public boolean isHolding() {
     return holding;
   }
 
+  private static boolean isBuiltInAction(String action) {
+    return "attack".equals(action)
+        || "use".equals(action)
+        || "forward".equals(action)
+        || "jump".equals(action)
+        || "sneak".equals(action)
+        || "sprint".equals(action)
+        || "drop".equals(action);
+  }
+
   public TickStep step(Settings.TapeMouse cfg, boolean inWorld, boolean screenOpen, boolean tookDamage) {
     if (cfg == null || !cfg.enabled || !inWorld || FeaturePolicy.isBlocked("tapeMouse")) {
       boolean rel = holding;
       holding = false;
+      heldAction = null;
+      heldCustomKey = null;
       cooldownTicks = 0;
       return rel ? new TickStep(false, false, true) : TickStep.IDLE;
     }
@@ -58,6 +74,8 @@ public final class TapeMouseLogic {
       cfg.enabled = false;
       boolean rel = holding;
       holding = false;
+      heldAction = null;
+      heldCustomKey = null;
       cooldownTicks = 0;
       return rel ? new TickStep(false, false, true) : TickStep.IDLE;
     }
@@ -65,17 +83,29 @@ public final class TapeMouseLogic {
     if (cfg.pauseInScreens && screenOpen) {
       boolean rel = holding;
       holding = false;
+      heldAction = null;
+      heldCustomKey = null;
       return rel ? new TickStep(false, false, true) : TickStep.IDLE;
     }
 
     if (cfg.delayTicks <= 0) {
+      String curAction = cfg.action == null ? "" : cfg.action;
+      String curCustomKey = isBuiltInAction(curAction)
+          ? ""
+          : (cfg.customKey == null ? "" : cfg.customKey.toLowerCase(Locale.ROOT));
+      boolean targetChanged =
+          holding && (!curAction.equals(heldAction) || !curCustomKey.equals(heldCustomKey));
       holding = true;
+      heldAction = curAction;
+      heldCustomKey = curCustomKey;
       cooldownTicks = 0;
-      return new TickStep(true, false, false);
+      return new TickStep(true, false, targetChanged);
     }
 
     boolean rel = holding;
     holding = false;
+    heldAction = null;
+    heldCustomKey = null;
     if (cooldownTicks > 0) {
       cooldownTicks--;
       return rel ? new TickStep(false, false, true) : TickStep.IDLE;
@@ -130,7 +160,17 @@ public final class TapeMouseLogic {
       return new CommandOutcome(true, false, help);
     }
 
-    Integer directDelay = tryParseInt(arg1);
+    if ("hold".equals(arg1) || "зажать".equals(arg1)) {
+      cfg.delayTicks = 0;
+      cfg.enabled = true;
+      return new CommandOutcome(true, true,
+          I18n.format(lang, "tapeMouse.msg.active",
+              Collections.<String, Object>singletonMap("badge", formatBadgeText(cfg, lang))));
+    }
+
+    boolean singleDigitKey =
+        arg1.length() == 1 && arg1.charAt(0) >= '0' && arg1.charAt(0) <= '9';
+    Integer directDelay = (parts.length == 2 || !singleDigitKey) ? tryParseInt(arg1) : null;
     if (directDelay != null) {
       cfg.delayTicks = Math.max(0, Math.min(1200, directDelay.intValue()));
       cfg.enabled = true;

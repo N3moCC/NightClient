@@ -22,8 +22,15 @@ def resource_assets():
             for path in root.rglob('*'):
                 if path.is_file():
                     name = path.relative_to(root).as_posix()
+                    if name.startswith('natives/'):
+                        continue
                     if re.fullmatch(r'[a-z0-9/._-]+', name):
                         assets.add(name)
+    theme_dir = ROOT / 'themes/default'
+    if theme_dir.exists():
+        for path in theme_dir.glob('*.nc'):
+            if path.is_file() and re.fullmatch(r'[a-z0-9._-]+', path.name):
+                assets.add('skins/' + path.name)
     return sorted(assets)
 
 def generate(version, output):

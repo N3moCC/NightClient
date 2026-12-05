@@ -80,26 +80,26 @@ class PlayerHealthAndTweaksyTest {
   }
 
   @Test
-  void settingsValidationClampsPlayerHealthAndInitializesTweaksyNametags() {
+  void settingsValidationClampsNametagsAndInitializesHitboxInvisibleArmored() {
     Settings settings = new Settings();
-    settings.playerHealth.style = "unknown";
-    settings.playerHealth.height = 9f;
-    settings.playerHealth.scale = .1f;
-    settings.playerHealth.maxDistance = 500;
-    settings.tweaksy.ownNametag = null;
-    settings.tweaksy.invisibleArmorNametag = null;
+    settings.nametags.healthStyle = "unknown";
+    settings.nametags.pingStyle = "unknown";
+    settings.nametags.height = 9f;
+    settings.nametags.scale = .1f;
+    settings.nametags.maxDistance = 500;
+    settings.nametags.healthZone = "invalid";
 
     settings.validate();
 
-    assertEquals("pill", settings.playerHealth.style);
-    assertEquals(1.5f, settings.playerHealth.height, .001f);
-    assertEquals(.6f, settings.playerHealth.scale, .001f);
-    assertEquals(128, settings.playerHealth.maxDistance);
-    assertNotNull(settings.tweaksy.ownNametag);
-    assertNotNull(settings.tweaksy.invisibleArmorNametag);
-    assertTrue(settings.tweaksy.ownNametag.enabled);
-    assertTrue(settings.tweaksy.invisibleArmorNametag.enabled);
-    assertTrue(settings.tweaksy.invisibleArmorNametag.hitbox);
+    assertEquals("hearts", settings.nametags.healthStyle);
+    assertEquals("text", settings.nametags.pingStyle);
+    assertEquals(1.2f, settings.nametags.height, .001f);
+    assertEquals(.5f, settings.nametags.scale, .001f);
+    assertEquals(128, settings.nametags.maxDistance);
+    assertEquals(dev.nightclient.config.NametagLayout.ZONE_TOP, settings.nametags.healthZone);
+    assertTrue(settings.nametags.ownNametag);
+    assertTrue(settings.nametags.invisibleArmorNametag);
+    assertTrue(settings.hitbox.invisibleArmored);
   }
 
   @Test
@@ -124,11 +124,12 @@ class PlayerHealthAndTweaksyTest {
       s.ping.enabled = false;
       s.fps.enabled = false;
       s.minimap.enabled = false;
-      s.playerHealth.enabled = true;
-      s.playerHealth.style = "pill";
-      s.playerHealth.showAbsorption = true;
-      s.playerHealth.showEnchanted = true;
-      s.playerHealth.showInvisible = true;
+      s.nametags.enabled = true;
+      s.nametags.showHealth = true;
+      s.nametags.showTotems = false;
+      s.nametags.showPing = false;
+      s.nametags.healthStyle = "pill";
+      s.nametags.showInvisible = true;
       runtime.changed();
 
       assertTrue(runtime.shouldRenderHud(),
@@ -180,15 +181,15 @@ class PlayerHealthAndTweaksyTest {
       s.ping.enabled = false;
       s.fps.enabled = false;
       s.minimap.enabled = false;
-      s.playerPing.enabled = false;
       s.safeCtLeave.enabled = false;
-      s.playerHealth.enabled = true;
-      s.playerHealth.style = "hearts";
-      s.playerHealth.showAbsorption = true;
-      s.playerHealth.showEnchanted = true;
+      s.nametags.enabled = true;
+      s.nametags.showHealth = true;
+      s.nametags.showTotems = false;
+      s.nametags.showPing = false;
+      s.nametags.healthStyle = "hearts";
       runtime.changed();
 
-      assertEquals("hearts", s.playerHealth.style);
+      assertEquals("hearts", s.nametags.healthStyle);
 
       final int[] triangles = new int[1];
       final int[] roundedRects = new int[1];
@@ -239,8 +240,11 @@ class PlayerHealthAndTweaksyTest {
     List<PlayerHealthView> views = new ArrayList<>(List.of(left, right, far));
     ClientRuntime runtime = createRuntime(views);
     try {
-      runtime.settings().playerHealth.enabled = true;
-      runtime.settings().playerHealth.style = "pill";
+      runtime.settings().nametags.enabled = true;
+      runtime.settings().nametags.showHealth = true;
+      runtime.settings().nametags.showTotems = false;
+      runtime.settings().nametags.showPing = false;
+      runtime.settings().nametags.healthStyle = "pill";
       List<String> labels = new ArrayList<>();
       Canvas canvas = (Canvas) Proxy.newProxyInstance(
           getClass().getClassLoader(), new Class<?>[] {Canvas.class}, (p, m, a) -> {
@@ -285,22 +289,24 @@ class PlayerHealthAndTweaksyTest {
       s.coordinates.enabled = false;
       s.ping.enabled = false;
       s.fps.enabled = false;
-      s.playerHealth.enabled = false;
-      s.totemCounter.enabled = true;
-      s.totemCounter.showZero = false;
-      s.totemCounter.height = 5f;
-      s.totemCounter.scale = 0.2f;
-      s.totemCounter.maxDistance = 300;
+      s.nametags.enabled = true;
+      s.nametags.showHealth = false;
+      s.nametags.showPing = false;
+      s.nametags.showTotems = true;
+      s.nametags.totemShowZero = false;
+      s.nametags.height = 5f;
+      s.nametags.scale = 0.2f;
+      s.nametags.maxDistance = 300;
       s.validate();
-      assertEquals(0.8f, s.totemCounter.height, 0.001f);
-      assertEquals(0.6f, s.totemCounter.scale, 0.001f);
-      assertEquals(128, s.totemCounter.maxDistance);
-      s.totemCounter.height = 0f;
-      s.totemCounter.scale = 1f;
+      assertEquals(1.2f, s.nametags.height, 0.001f);
+      assertEquals(0.5f, s.nametags.scale, 0.001f);
+      assertEquals(128, s.nametags.maxDistance);
+      s.nametags.height = 0f;
+      s.nametags.scale = 1f;
       runtime.changed();
 
       assertTrue(runtime.shouldRenderHud(),
-          "Enabled totemCounter must keep HUD pass active independently");
+          "Enabled nametags totems must keep HUD pass active independently");
 
       final List<String> labels = new ArrayList<String>();
       final List<String> items = new ArrayList<String>();
@@ -323,7 +329,7 @@ class PlayerHealthAndTweaksyTest {
       assertTrue(items.contains("minecraft:totem_of_undying"), "Totem item icon rendered");
 
       labels.clear();
-      s.totemCounter.showZero = true;
+      s.nametags.totemShowZero = true;
       runtime.changed();
       runtime.prepareHudFrame(0f, 1280, 720);
       runtime.renderHud(canvas, 1280, 720, 0f);
@@ -331,5 +337,127 @@ class PlayerHealthAndTweaksyTest {
     } finally {
       runtime.close();
     }
+  }
+
+  @Test
+  void nametagOverlayKeepsCloseRangePerspectiveAndAppliesCustomSpacing() throws Exception {
+    // Camera is at (0, 64, 0) looking along +Z; place players at y = 61.7 so wy = 64.0 (screen center)
+    List<PlayerHealthView> closeList = Collections.singletonList(
+        new PlayerHealthView(1, 0, 61.7, 2.5, 1.8f, 18f, 20f, 0f, false, false));
+    List<PlayerHealthView> midList = Collections.singletonList(
+        new PlayerHealthView(1, 0, 61.7, 7.5, 1.8f, 18f, 20f, 0f, false, false));
+
+    final float[] closePillW = new float[1];
+    final float[] closePillYDefault = new float[1];
+    final float[] closePillYWideGap = new float[1];
+    final float[] midPillW = new float[1];
+
+    ClientRuntime closeRt = createRuntime(closeList);
+    try {
+      Settings s = closeRt.settings();
+      s.hud.enabled = false;
+      s.skin.enabled = false;
+      s.inventory.enabled = false;
+      s.tnt.enabled = false;
+      s.armor.enabled = false;
+      s.potions.enabled = false;
+      s.food.enabled = false;
+      s.target.enabled = false;
+      s.scoreboard.enabled = false;
+      s.keystrokes.enabled = false;
+      s.coordinates.enabled = false;
+      s.ping.enabled = false;
+      s.fps.enabled = false;
+      s.minimap.enabled = false;
+      s.safeCtLeave.enabled = false;
+      s.nametags.enabled = true;
+      s.nametags.showHealth = true;
+      s.nametags.showTotems = false;
+      s.nametags.showPing = false;
+      s.nametags.healthStyle = "pill";
+      s.nametags.gapY = 3.0f;
+      closeRt.changed();
+
+      Canvas captureDefault = (Canvas) Proxy.newProxyInstance(
+          getClass().getClassLoader(), new Class<?>[] {Canvas.class}, (p, m, a) -> {
+            if ("roundedRect".equals(m.getName()) && closePillW[0] == 0f) {
+              closePillYDefault[0] = (Float) a[1];
+              closePillW[0] = (Float) a[2];
+            }
+            if (m.getReturnType() == float.class) {
+              return m.getName().startsWith("textWidth") ? 20f : 0f;
+            }
+            if (m.getReturnType() == boolean.class) return false;
+            return null;
+          });
+      closeRt.prepareHudFrame(0f, 1280, 720);
+      closeRt.renderHud(captureDefault, 1280, 720, 0f);
+
+      s.nametags.gapY = 12.0f;
+      closeRt.changed();
+      Canvas captureWide = (Canvas) Proxy.newProxyInstance(
+          getClass().getClassLoader(), new Class<?>[] {Canvas.class}, (p, m, a) -> {
+            if ("roundedRect".equals(m.getName()) && closePillYWideGap[0] == 0f) {
+              closePillYWideGap[0] = (Float) a[1];
+            }
+            if (m.getReturnType() == float.class) {
+              return m.getName().startsWith("textWidth") ? 20f : 0f;
+            }
+            if (m.getReturnType() == boolean.class) return false;
+            return null;
+          });
+      closeRt.prepareHudFrame(0f, 1280, 720);
+      closeRt.renderHud(captureWide, 1280, 720, 0f);
+    } finally {
+      closeRt.close();
+    }
+
+    ClientRuntime midRt = createRuntime(midList);
+    try {
+      Settings s = midRt.settings();
+      s.hud.enabled = false;
+      s.skin.enabled = false;
+      s.inventory.enabled = false;
+      s.tnt.enabled = false;
+      s.armor.enabled = false;
+      s.potions.enabled = false;
+      s.food.enabled = false;
+      s.target.enabled = false;
+      s.scoreboard.enabled = false;
+      s.keystrokes.enabled = false;
+      s.coordinates.enabled = false;
+      s.ping.enabled = false;
+      s.fps.enabled = false;
+      s.minimap.enabled = false;
+      s.safeCtLeave.enabled = false;
+      s.nametags.enabled = true;
+      s.nametags.showHealth = true;
+      s.nametags.showTotems = false;
+      s.nametags.showPing = false;
+      s.nametags.healthStyle = "pill";
+      midRt.changed();
+
+      Canvas captureMid = (Canvas) Proxy.newProxyInstance(
+          getClass().getClassLoader(), new Class<?>[] {Canvas.class}, (p, m, a) -> {
+            if ("roundedRect".equals(m.getName()) && midPillW[0] == 0f) {
+              midPillW[0] = (Float) a[2];
+            }
+            if (m.getReturnType() == float.class) {
+              return m.getName().startsWith("textWidth") ? 20f : 0f;
+            }
+            if (m.getReturnType() == boolean.class) return false;
+            return null;
+          });
+      midRt.prepareHudFrame(0f, 1280, 720);
+      midRt.renderHud(captureMid, 1280, 720, 0f);
+    } finally {
+      midRt.close();
+    }
+
+    assertTrue(midPillW[0] > 0f && closePillW[0] > 0f);
+    assertTrue(closePillW[0] > midPillW[0] * 1.8f,
+        "Close-range nametag must keep growing proportionally instead of capping at 1.3x");
+    assertTrue(closePillYWideGap[0] < closePillYDefault[0] - 10f,
+        "Increasing gapY must move the above-nametag health pill higher");
   }
 }

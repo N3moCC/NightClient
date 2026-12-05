@@ -97,16 +97,18 @@ public final class DefaultSkins {
   }
 
   private static void arm(int[] p, int u, int v, int width) {
-    int sleeveEnd = v + 9;
+    int frontV = v + 4;
+    int sleeveEnd = frontV + 9;
     int local = u + 4;
     fill(p, local, sleeveEnd, width, 3, SKIN);
     fill(p, local, sleeveEnd, width, 1, SKIN_SHADE);
     fill(p, u, sleeveEnd, 4, 3, SKIN);
     fill(p, u + 4 + width, sleeveEnd, 4, 3, SKIN);
     fill(p, u + 8 + width, sleeveEnd, width, 3, SKIN);
-    fill(p, u, v + 6, 4, 1, JACKET_HI);
-    fill(p, u + 4 + width, v + 6, 4, 1, JACKET_HI);
-    fill(p, u + 8 + width, v + 6, width, 1, JACKET_HI);
+    fill(p, u + 4 + width, v, width, 4, SKIN);
+    fill(p, u, frontV + 6, 4, 1, JACKET_HI);
+    fill(p, u + 4 + width, frontV + 6, 4, 1, JACKET_HI);
+    fill(p, u + 8 + width, frontV + 6, width, 1, JACKET_HI);
   }
 
   private static void legs(int[] p, int u, int v) {

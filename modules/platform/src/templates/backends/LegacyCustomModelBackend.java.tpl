@@ -25,7 +25,7 @@ import org.lwjgl.opengl.GL33;
 
 public final class CustomModelBackend {
   private static final int UBO_SLOT = 6;
-  private static final int MAX_CACHED_MESHES = 16;
+  private static final int MAX_CACHED_MESHES = 40;
 
   private static final class GpuMesh {
     int meshId;
@@ -104,7 +104,18 @@ public final class CustomModelBackend {
     try {
       Minecraft mc = Minecraft.getInstance();
       if (mc == null || mc.level == null) return;
-      renderQueue(CustomModelBridge.HAND_DRAWS, count, CustomModelBridge.HAND_PROJ, -1, 0, 0, false);
+      RenderTarget target = mc.getMainRenderTarget();
+      if (target == null || target.width <= 1 || target.height <= 1) return;
+      int mainFbo = @@CM_MAIN_FBO@@;
+      if (mainFbo <= 0) return;
+      renderQueue(
+          CustomModelBridge.HAND_DRAWS,
+          count,
+          CustomModelBridge.HAND_PROJ,
+          mainFbo,
+          target.width,
+          target.height,
+          true);
     } finally {
       CustomModelBridge.endHandPass();
     }
@@ -154,6 +165,9 @@ public final class CustomModelBackend {
       GL30.glBindBufferBase(GL31.GL_UNIFORM_BUFFER, UBO_SLOT, uboId);
       GL13.glActiveTexture(GL13.GL_TEXTURE0);
 
+      int lastVao = 0;
+      int lastTex = 0;
+      int lastCull = -1;
       for (int pass = 0; pass < 3; pass++) {
         boolean isAdditive = pass == CosmeticModelMesh.BLEND_ADDITIVE;
         if (pass == CosmeticModelMesh.BLEND_OPAQUE) {
@@ -189,19 +203,27 @@ public final class CustomModelBackend {
           UBO_BYTES.position(0);
           UBO_BYTES.limit(CustomModelBridge.UBO_STRIDE);
           GL15.glBindBuffer(GL31.GL_UNIFORM_BUFFER, uboId);
+          GL15.glBufferData(GL31.GL_UNIFORM_BUFFER, CustomModelBridge.UBO_STRIDE, GL15.GL_STREAM_DRAW);
           GL15.glBufferSubData(GL31.GL_UNIFORM_BUFFER, 0L, UBO_BYTES);
 
-          GL30.glBindVertexArray(gpu.vao);
-          GL11.glBindTexture(GL11.GL_TEXTURE_2D, gpu.texId);
+          if (gpu.vao != lastVao) {
+            GL30.glBindVertexArray(gpu.vao);
+            lastVao = gpu.vao;
+          }
+          if (gpu.texId != lastTex) {
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, gpu.texId);
+            lastTex = gpu.texId;
+          }
 
           CosmeticModelMesh.SubMesh[] subs = mesh.subMeshes;
           for (int s = 0; s < subs.length; s++) {
             CosmeticModelMesh.SubMesh sub = subs[s];
             if (sub.boneId != cmd.boneId || sub.blendMode != pass || sub.indexCount <= 0) continue;
-            if (pass == CosmeticModelMesh.BLEND_OPAQUE && !sub.doubleSided) {
-              GL11.glEnable(GL11.GL_CULL_FACE);
-            } else {
-              GL11.glDisable(GL11.GL_CULL_FACE);
+            int wantCull = (pass == CosmeticModelMesh.BLEND_OPAQUE && !sub.doubleSided) ? 1 : 0;
+            if (wantCull != lastCull) {
+              if (wantCull == 1) GL11.glEnable(GL11.GL_CULL_FACE);
+              else GL11.glDisable(GL11.GL_CULL_FACE);
+              lastCull = wantCull;
             }
             GL11.glDrawElements(
                 GL11.GL_TRIANGLES, sub.indexCount, GL11.GL_UNSIGNED_INT, sub.firstIndex * 4L);
@@ -267,7 +289,7 @@ public final class CustomModelBackend {
     GL20.glVertexAttribPointer(5, 3, GL11.GL_BYTE, true, stride, 32L);
     GL30.glBindVertexArray(0);
 
-    int texId = uploadArgbTexture(mesh.texturePixels, mesh.textureWidth, mesh.textureHeight);
+    int texId = uploadArgbTexture(mesh.texturePixels, mesh.textureWidth, mesh.textureHeight, mesh.clampTexture);
     slot.meshId = mesh.meshId;
     slot.vao = vao;
     slot.vbo = vbo;
@@ -277,7 +299,7 @@ public final class CustomModelBackend {
     return slot;
   }
 
-  private static int uploadArgbTexture(int[] argb, int w, int h) {
+  private static int uploadArgbTexture(int[] argb, int w, int h, boolean clamp) {
     int tex = GL11.glGenTextures();
     GL13.glActiveTexture(GL13.GL_TEXTURE0);
     GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
@@ -314,10 +336,16 @@ public final class CustomModelBackend {
       GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, prevRow);
       GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, prevUnpack);
     }
-    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+    int wrap = clamp ? GL13.GL_CLAMP_TO_EDGE : GL11.GL_REPEAT;
+    if (rw > 1 || rh > 1) {
+      GL30.glGenerateMipmap(GL11.GL_TEXTURE_2D);
+      GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR_MIPMAP_LINEAR);
+    } else {
+      GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+    }
     GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
-    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL11.GL_REPEAT);
-    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL11.GL_REPEAT);
+    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, wrap);
+    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, wrap);
     return tex;
   }
 

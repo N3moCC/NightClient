@@ -87,10 +87,10 @@ final class HudAutoLayout {
         ys.add(bottom);
         for (Box other : placed) {
           float pairGap = pairGap(box, other, gap);
-          xs.add(clamp(other.x - box.width - pairGap, margin, right));
-          xs.add(clamp(other.x + other.width + pairGap, margin, right));
-          ys.add(clamp(other.y - box.height - pairGap, margin, bottom));
-          ys.add(clamp(other.y + other.height + pairGap, margin, bottom));
+          xs.add(clamp((float) ((double) other.x - box.width - pairGap), margin, right));
+          xs.add(clamp((float) ((double) other.x + other.width + pairGap), margin, right));
+          ys.add(clamp((float) ((double) other.y - box.height - pairGap), margin, bottom));
+          ys.add(clamp((float) ((double) other.y + other.height + pairGap), margin, bottom));
         }
         double bestOverlap = Double.POSITIVE_INFINITY, bestDistance = Double.POSITIVE_INFINITY;
         for (float y : ys)
@@ -161,10 +161,10 @@ final class HudAutoLayout {
     ys.add(bottom);
     for (Box other : placed) {
       float pairGap = pairGap(box, other, gap);
-      xs.add(clamp(other.x - box.width - pairGap, margin, right));
-      xs.add(clamp(other.x + other.width + pairGap, margin, right));
-      ys.add(clamp(other.y - box.height - pairGap, margin, bottom));
-      ys.add(clamp(other.y + other.height + pairGap, margin, bottom));
+      xs.add(clamp((float) ((double) other.x - box.width - pairGap), margin, right));
+      xs.add(clamp((float) ((double) other.x + other.width + pairGap), margin, right));
+      ys.add(clamp((float) ((double) other.y - box.height - pairGap), margin, bottom));
+      ys.add(clamp((float) ((double) other.y + other.height + pairGap), margin, bottom));
     }
     List<Candidate> candidates = new ArrayList<Candidate>();
     for (float y : ys)
@@ -197,15 +197,22 @@ final class HudAutoLayout {
     double overlap = 0;
     for (Box other : placed) {
       float pairGap = pairGap(box, other, gap);
-      float w = Math.max(0,
-          Math.min(x + box.width, other.x + other.width + pairGap)
-              - Math.max(x, other.x - pairGap));
-      float h = Math.max(0,
-          Math.min(y + box.height, other.y + other.height + pairGap)
-              - Math.max(y, other.y - pairGap));
+      double w = axisOverlap(x, box.width, other.x, other.width, pairGap);
+      if (w <= 0) continue;
+      double h = axisOverlap(y, box.height, other.y, other.height, pairGap);
+      if (h <= 0) continue;
       overlap += w * h;
     }
     return overlap;
+  }
+  private static double axisOverlap(
+      float pos, float size, float otherPos, float otherSize, float pairGap) {
+    double raw = Math.min((double) pos + size, (double) otherPos + otherSize + pairGap)
+        - Math.max((double) pos, (double) otherPos - pairGap);
+    if (raw <= 0) return 0;
+    float scale = Math.max(1f, Math.max(Math.abs(pos) + Math.abs(size),
+        Math.abs(otherPos) + Math.abs(otherSize) + Math.abs(pairGap)));
+    return raw <= Math.ulp(scale) * 4.0 ? 0 : raw;
   }
   private static float clamp(float value, float min, float max) {
     return Math.max(min, Math.min(max, value));

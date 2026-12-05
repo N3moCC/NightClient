@@ -1,22 +1,19 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
-import zipfile
-import shutil
-from types import SimpleNamespace
-import datetime
-import argparse, json, re
-import math
 import xml.etree.ElementTree as ET
+import zipfile
 import zlib
-import pathlib
+
 _TOOLS_DIR = Path(__file__).resolve().parent
 for _sub in ('generators', 'matrix', 'checks'):
     _p = str(_TOOLS_DIR / _sub)
@@ -391,6 +388,9 @@ def account_switcher_capability(classes):
 def music_player_capability(classes):
     return bool_capability(classes, 'MUSIC_PLAYER')
 
+def instant_replay_capability(classes):
+    return bool_capability(classes, 'INSTANT_REPLAY')
+
 def assemble(args):
     official_capes = getattr(args, 'official_capes', True)
     include_native = getattr(args, 'include_native', True)
@@ -450,6 +450,8 @@ def assemble(args):
         fail('Canonical shared JARs have a mismatched ACCOUNT_SWITCHER capability; rebuild with matching -PaccountSwitcher.')
     if music_player_capability(common) != official_capes:
         fail('Canonical shared JARs have a mismatched MUSIC_PLAYER capability; rebuild with matching -PmusicPlayer.')
+    if instant_replay_capability(common) != include_native:
+        fail('Canonical shared JARs have a mismatched INSTANT_REPLAY capability; rebuild with matching -PincludeNative.')
     sc_client_cls = common.get('dev/nightclient/runtime/music/SoundCloudClient.class')
     audio_engine_cls = common.get('dev/nightclient/runtime/music/MusicAudioEngine.class')
     if official_capes:
@@ -505,6 +507,8 @@ def assemble(args):
                 fail(f'Wrong ACCOUNT_SWITCHER build flag in adapter: {mc}')
             if music_player_capability(source) != official_capes:
                 fail(f'Wrong MUSIC_PLAYER build flag in adapter: {mc}')
+            if instant_replay_capability(source) != include_native:
+                fail(f'Wrong INSTANT_REPLAY build flag in adapter: {mc}')
             if mixins['package'] != 'dev.nightclient.platform.mixin':
                 fail(f'Unexpected source mixin package: {mc}')
             compatibility = 'JAVA_' + str(target['java'])
@@ -647,6 +651,7 @@ def main_assemble_universal():
                     and profiler_capability(core_classes) == args.dev_render_profiler
                     and account_switcher_capability(core_classes) == official_capes
                     and music_player_capability(core_classes) == official_capes
+                    and instant_replay_capability(core_classes) == include_native
                     and has_sc == official_capes):
                 core_profile_ok = any('textures.minecraft.net' in s for s in utf8_constants(cat_cls)) == official_capes
         if not core_profile_ok or any((not j.is_file() or j.stat().st_mtime < latest_src) for j in required_jars):
@@ -659,6 +664,7 @@ def main_assemble_universal():
                  '-PofficialCapes=' + ('true' if official_capes else 'false'),
                  '-PaccountSwitcher=' + ('true' if official_capes else 'false'),
                  '-PmusicPlayer=' + ('true' if official_capes else 'false'),
+                 '-PincludeNative=' + ('true' if include_native else 'false'),
                  '-PdevRenderProfiler=' + str(args.dev_render_profiler).lower(),
                  ':api:jar', ':core:jar', ':renderer:jar', ':ui:jar', ':runtime:jar', ':universal:jar', '--offline'],
                 cwd=ROOT,
@@ -666,541 +672,15 @@ def main_assemble_universal():
                 check=True,
             )
     assemble(args)
-GAME_PREFIXES = ('net/minecraft/', 'com/mojang/blaze3d/', 'com/mojang/renderpearl/', 'org/lwjgl/')
-
-def argument_types(descriptor):
-    result = []
-    pos = 1
-    while descriptor[pos] != ')':
-        start = pos
-        while descriptor[pos] == '[':
-            pos += 1
-        pos = descriptor.index(';', pos) + 1 if descriptor[pos] == 'L' else pos + 1
-        result.append(descriptor[start:pos])
-    return result
-
-class Reader:
-
-    def __init__(self, data):
-        self.data = data
-        self.pos = 0
-
-    def take(self, count):
-        value = self.data[self.pos:self.pos + count]
-        if len(value) != count:
-            raise ValueError('Truncated class file')
-        self.pos += count
-        return value
-
-    def u1(self):
-        return self.take(1)[0]
-
-    def u2(self):
-        return struct.unpack('>H', self.take(2))[0]
-
-    def u4(self):
-        return struct.unpack('>I', self.take(4))[0]
-
-class JavaClass:
-
-    def __init__(self, data):
-        reader = Reader(data)
-        if reader.u4() != 3405691582:
-            raise ValueError('Invalid class file')
-        reader.u2()
-        self.major = reader.u2()
-        count = reader.u2()
-        self.cp = [None] * count
-        index = 1
-        while index < count:
-            tag = reader.u1()
-            if tag == 1:
-                value = reader.take(reader.u2()).decode('utf-8', errors='replace')
-            elif tag in (3, 4):
-                value = reader.u4()
-            elif tag in (5, 6):
-                value = reader.take(8)
-            elif tag in (7, 8, 16, 19, 20):
-                value = reader.u2()
-            elif tag in (9, 10, 11, 12, 17, 18):
-                value = (reader.u2(), reader.u2())
-            elif tag == 15:
-                value = (reader.u1(), reader.u2())
-            else:
-                raise ValueError(f'Unknown constant pool tag {tag}')
-            self.cp[index] = (tag, value)
-            index += 2 if tag in (5, 6) else 1
-        self.access = reader.u2()
-        self.name = self.class_name(reader.u2())
-        parent = reader.u2()
-        self.parent = self.class_name(parent) if parent else None
-        self.interfaces = [self.class_name(reader.u2()) for _ in range(reader.u2())]
-        self.fields = self.members(reader)
-        self.methods = self.members(reader)
-        self.attributes = self.attributes_from(reader)
-
-    def utf(self, index):
-        return self.cp[index][1]
-
-    def class_name(self, index):
-        return self.utf(self.cp[index][1])
-
-    def member_ref(self, index):
-        tag, value = self.cp[index]
-        if tag not in (9, 10, 11):
-            return None
-        owner, signature = value
-        name, descriptor = self.cp[signature][1]
-        return (tag, self.class_name(owner), self.utf(name), self.utf(descriptor))
-
-    def attributes_from(self, reader):
-        output = {}
-        for _ in range(reader.u2()):
-            name = self.utf(reader.u2())
-            output[name] = reader.take(reader.u4())
-        return output
-
-    def members(self, reader):
-        output = []
-        for _ in range(reader.u2()):
-            access, name, descriptor = (reader.u2(), self.utf(reader.u2()), self.utf(reader.u2()))
-            output.append({'access': access, 'name': name, 'descriptor': descriptor, 'attributes': self.attributes_from(reader)})
-        return output
-
-    def annotation_value(self, reader):
-        tag = chr(reader.u1())
-        if tag == '@':
-            return self.annotation(reader)
-        if tag == '[':
-            return [self.annotation_value(reader) for _ in range(reader.u2())]
-        if tag == 'e':
-            return {'enum': self.utf(reader.u2()), 'value': self.utf(reader.u2())}
-        return self.utf(reader.u2())
-
-    def annotation(self, reader):
-        value = {'annotation': self.utf(reader.u2())}
-        for _ in range(reader.u2()):
-            key = self.utf(reader.u2())
-            value[key] = self.annotation_value(reader)
-        return value
-
-    def annotations(self, attributes):
-        output = []
-        for key in ['RuntimeVisibleAnnotations', 'RuntimeInvisibleAnnotations']:
-            if key in attributes:
-                reader = Reader(attributes[key])
-                output.extend((self.annotation(reader) for _ in range(reader.u2())))
-        return output
-
-    def code_refs(self, method):
-        return [instruction['reference'] for instruction in self.member_instructions(method)]
-
-    def member_instructions(self, method):
-        attribute = method['attributes'].get('Code')
-        if not attribute:
-            return []
-        reader = Reader(attribute)
-        reader.u2()
-        reader.u2()
-        code = reader.take(reader.u4())
-        output = []
-        pos = 0
-        while pos < len(code):
-            op = code[pos]
-            if 178 <= op <= 185:
-                ref = self.member_ref(struct.unpack('>H', code[pos + 1:pos + 3])[0])
-                if ref:
-                    output.append({'opcode': op, 'offset': pos, 'reference': ref})
-            size = 1
-            if op in (16, 18, 188, 169) or 21 <= op <= 25 or 54 <= op <= 58:
-                size = 2
-            elif op in (17, 19, 20, 132, 187, 189, 192, 193, 198, 199) or 153 <= op <= 168 or 178 <= op <= 184:
-                size = 3
-            elif op == 197:
-                size = 4
-            elif op in (185, 186, 200, 201):
-                size = 5
-            elif op == 196:
-                size = 6 if code[pos + 1] == 132 else 4
-            elif op in (170, 171):
-                start = pos + 1
-                while start % 4:
-                    start += 1
-                if op == 170:
-                    low, high = struct.unpack('>ii', code[start + 4:start + 12])
-                    size = start - pos + 12 + 4 * (high - low + 1)
-                else:
-                    pairs = struct.unpack('>i', code[start + 4:start + 8])[0]
-                    size = start - pos + 8 + 8 * pairs
-            pos += size
-        return output
-
-class Classpath:
-
-    def __init__(self, paths, own):
-        self.paths = []
-        self.cache = dict(own)
-        java_home = os.environ.get('JAVA_HOME')
-        self.javap = str(Path(java_home) / 'bin/javap') if java_home else shutil.which('javap')
-        for path in paths:
-            path = Path(path)
-            if path.is_dir():
-                self.paths.append(path)
-            elif path.is_file() and path.suffix in ('.jar', '.jmod'):
-                self.paths.append(zipfile.ZipFile(path))
-
-    def get(self, name):
-        if name in self.cache:
-            return self.cache[name]
-        data = None
-        filename = name + '.class'
-        for path in self.paths:
-            if isinstance(path, Path):
-                file = path / filename
-                if file.is_file():
-                    data = file.read_bytes()
-                    break
-            else:
-                try:
-                    data = path.read(filename)
-                    break
-                except KeyError:
-                    if str(path.filename).endswith('.jmod'):
-                        try:
-                            data = path.read('classes/' + filename)
-                            break
-                        except KeyError:
-                            pass
-        self.cache[name] = JavaClass(data) if data else self.jdk_class(name)
-        return self.cache[name]
-
-    def jdk_class(self, name):
-        if not name.startswith('java/') or not self.javap:
-            return None
-        result = subprocess.run([self.javap, '-p', '-s', name.replace('/', '.')], capture_output=True, text=True)
-        if result.returncode:
-            return None
-        fields, methods = ([], [])
-        parent = None if name == 'java/lang/Object' else 'java/lang/Object'
-        interfaces = []
-        previous = ''
-        for line in result.stdout.splitlines():
-            stripped = line.strip()
-            if stripped.endswith('{') and (' class ' in stripped or ' interface ' in stripped):
-                header = stripped
-                while re.search('<[^<>]*>', header):
-                    header = re.sub('<[^<>]*>', '', header)
-                match = re.search('extends\\s+([\\w.$]+)', header)
-                if match:
-                    parent = match.group(1).replace('.', '/')
-            elif stripped.startswith('descriptor:'):
-                descriptor = stripped.split(':', 1)[1].strip()
-                if '(' in previous:
-                    member = previous.split('(', 1)[0].split()[-1]
-                    if member == name.replace('/', '.'):
-                        member = '<init>'
-                    methods.append({'name': member, 'descriptor': descriptor, 'attributes': {}})
-                elif previous.endswith(';') and previous != 'static {};':
-                    fields.append({'name': previous[:-1].split()[-1], 'descriptor': descriptor})
-            previous = stripped or previous
-        return SimpleNamespace(name=name, parent=parent, interfaces=interfaces, fields=fields, methods=methods)
-
-    def find_member(self, owner, name, descriptor, field=False):
-        queue = [owner]
-        visited = set()
-        while queue:
-            current = queue.pop()
-            if current in visited:
-                continue
-            visited.add(current)
-            cls = self.get(current)
-            if not cls:
-                continue
-            for member in cls.fields if field else cls.methods:
-                if member['name'] == name and (descriptor is None or member['descriptor'] == descriptor):
-                    return (cls, member)
-            if cls.parent:
-                queue.append(cls.parent)
-            queue.extend(cls.interfaces)
-        return None
-
-def mixin_audit(cls, resolver, errors):
-    mixin = next((a for a in cls.annotations(cls.attributes) if a['annotation'] == 'Lorg/spongepowered/asm/mixin/Mixin;'), None)
-    if not mixin:
-        return 0
-    targets = [x[1:-1] for x in mixin.get('value', [])]
-    targets += [x.replace('.', '/') for x in mixin.get('targets', [])]
-    count = 0
-    for target in targets:
-        target_class = resolver.get(target)
-        if not target_class:
-            errors.append(f'{cls.name}: missing Mixin target {target}')
-            continue
-        if getattr(cls, 'access', 0) & 512 and (not getattr(target_class, 'access', 0) & 512):
-            for method in cls.methods:
-                if method['access'] & 4096:
-                    continue
-                annotations = cls.annotations(method['attributes'])
-                if not any((a['annotation'].endswith(('/Accessor;', '/Invoker;')) for a in annotations)):
-                    errors.append(f"{cls.name}: interface mixin is not a pure accessor for class target {target}; unannotated method {method['name']}{method['descriptor']}")
-        for field in cls.fields:
-            for annotation in cls.annotations(field['attributes']):
-                if not annotation['annotation'].endswith('/Shadow;'):
-                    continue
-                prefix = annotation.get('prefix', 'shadow$')
-                name = field['name'][len(prefix):] if field['name'].startswith(prefix) else field['name']
-                candidates = [name] + annotation.get('aliases', [])
-                found = next((resolver.find_member(target, candidate, field['descriptor'], field=True) for candidate in candidates if resolver.find_member(target, candidate, field['descriptor'], field=True)), None)
-                if not found:
-                    errors.append(f"{cls.name}: shadow field/type mismatch {target}.{name}{field['descriptor']}")
-                elif field['access'] & 8 != found[1]['access'] & 8:
-                    errors.append(f'{cls.name}: shadow field static modifier mismatch {target}.{name}')
-                else:
-                    count += 1
-        for method in cls.methods:
-            for annotation in cls.annotations(method['attributes']):
-                kind = annotation['annotation']
-                if kind.endswith('/Shadow;'):
-                    prefix = annotation.get('prefix', 'shadow$')
-                    name = method['name'][len(prefix):] if method['name'].startswith(prefix) else method['name']
-                    found = resolver.find_member(target, name, method['descriptor'])
-                    if not found:
-                        errors.append(f"{cls.name}: shadow method/type mismatch {target}.{name}{method['descriptor']}")
-                    elif method['access'] & 8 != found[1]['access'] & 8:
-                        errors.append(f'{cls.name}: shadow method static modifier mismatch {target}.{name}')
-                    else:
-                        count += 1
-                elif kind.endswith('/Accessor;'):
-                    field_name = annotation.get('value')
-                    if not field_name:
-                        errors.append(f'{cls.name}: accessor must name its exact target field')
-                        continue
-                    found = resolver.find_member(target, field_name, None, field=True)
-                    arguments = argument_types(method['descriptor'])
-                    returned = method['descriptor'].split(')', 1)[1]
-                    descriptor = returned if not arguments and returned != 'V' else arguments[0] if len(arguments) == 1 and returned == 'V' else None
-                    if not found or found[1]['descriptor'] != descriptor:
-                        errors.append(f'{cls.name}: accessor field/type mismatch {target}.{field_name}')
-                    elif method['access'] & 8 != found[1]['access'] & 8:
-                        errors.append(f'{cls.name}: accessor static modifier mismatch {target}.{field_name}')
-                    else:
-                        count += 1
-                elif kind.endswith('/Invoker;'):
-                    name = annotation.get('value')
-                    if not name:
-                        errors.append(f'{cls.name}: invoker must name its exact target method')
-                        continue
-                    found = resolver.find_member(target, name, method['descriptor'])
-                    if not found:
-                        errors.append(f"{cls.name}: invoker method/type mismatch {target}.{name}{method['descriptor']}")
-                    elif method['access'] & 8 != found[1]['access'] & 8:
-                        errors.append(f'{cls.name}: invoker static modifier mismatch {target}.{name}')
-                    else:
-                        count += 1
-                elif kind.endswith(('/Inject;', '/ModifyVariable;', '/Redirect;', '/ModifyArg;', '/ModifyArgs;')):
-                    selectors = annotation.get('method', [])
-                    if isinstance(selectors, str):
-                        selectors = [selectors]
-                    methods = []
-                    for selector in selectors:
-                        name = selector.split('(', 1)[0]
-                        descriptor = selector[len(name):] or None
-                        selected = [m for m in target_class.methods if m['name'] == name and (descriptor is None or m['descriptor'] == descriptor)]
-                        if not selected:
-                            errors.append(f'{cls.name}: injection method missing {target}.{selector}')
-                        methods.extend(selected)
-                    ats = annotation.get('at', [])
-                    if isinstance(ats, dict):
-                        ats = [ats]
-                    for at in ats:
-                        invoke = at.get('target', '')
-                        if at.get('value') == 'INVOKE' and invoke:
-                            match = re.fullmatch('L([^;]+);([^()]+)(\\(.*)', invoke)
-                            if not match:
-                                errors.append(f'{cls.name}: unsupported invoke selector {invoke}')
-                                continue
-                            owner, name, descriptor = match.groups()
-                            hits = sum((1 for method_target in methods for ref in target_class.code_refs(method_target) if ref[1:] == (owner, name, descriptor)))
-                            if hits == 0:
-                                errors.append(f'{cls.name}: invoke absent inside injection method: {invoke}')
-                            else:
-                                count += 1
-                            if kind.endswith('/ModifyArg;'):
-                                args = argument_types(method['descriptor'])
-                                returned = method['descriptor'].split(')', 1)[1]
-                                invoked = argument_types(descriptor)
-                                index = annotation.get('index', -1)
-                                if len(args) != 1 or args[0] != returned or (index >= 0 and (index >= len(invoked) or invoked[index] != returned)) or (index < 0 and invoked.count(returned) != 1):
-                                    errors.append(f'{cls.name}: ModifyArg handler type/index mismatch: {invoke}')
-                            elif kind.endswith('/ModifyArgs;'):
-                                args = argument_types(method['descriptor'])
-                                returned = method['descriptor'].split(')', 1)[1]
-                                if not args or args[0] != 'Lorg/spongepowered/asm/mixin/injection/invoke/arg/Args;' or returned != 'V':
-                                    errors.append(f'{cls.name}: ModifyArgs handler descriptor mismatch: {invoke}')
-                            if kind.endswith('/Redirect;'):
-                                handler_args = argument_types(method['descriptor'])
-                                handler_return = method['descriptor'].split(')', 1)[1]
-                                for target_method in methods:
-                                    for instruction in target_class.member_instructions(target_method):
-                                        if instruction['reference'][1:] != (owner, name, descriptor):
-                                            continue
-                                        expected = argument_types(descriptor)
-                                        if instruction['opcode'] != 184:
-                                            expected = [f'L{owner};'] + expected
-                                        result_type = descriptor.split(')', 1)[1]
-                                        if handler_args[:len(expected)] != expected or handler_return != result_type:
-                                            errors.append(f'{cls.name}: invoke redirect handler descriptor mismatch: {invoke}')
-                        elif at.get('value') == 'FIELD' and invoke:
-                            match = re.fullmatch('L([^;]+);([^:]+):(.+)', invoke)
-                            if not match:
-                                errors.append(f'{cls.name}: unsupported field selector {invoke}')
-                                continue
-                            owner, name, descriptor = match.groups()
-                            opcode = at.get('opcode', -1)
-                            if not resolver.find_member(owner, name, descriptor, field=True):
-                                errors.append(f'{cls.name}: unavailable injection field: {invoke}')
-                            for target_method in methods:
-                                instructions = target_class.member_instructions(target_method)
-                                hits = [instruction for instruction in instructions if instruction['reference'][1:] == (owner, name, descriptor) and (opcode == -1 or instruction['opcode'] == opcode)]
-                                ordinal = at.get('ordinal', -1)
-                                if not hits or (ordinal >= 0 and ordinal >= len(hits)):
-                                    errors.append(f'{cls.name}: field access/opcode/ordinal absent in target: {invoke}')
-                                else:
-                                    count += 1
-                                if kind.endswith('/Redirect;') and hits:
-                                    handler_args = argument_types(method['descriptor'])
-                                    handler_return = method['descriptor'].split(')', 1)[1]
-                                    for instruction in hits:
-                                        operation = instruction['opcode']
-                                        expected_args = [f'L{owner};'] if operation in (180, 181) else []
-                                        if operation in (179, 181):
-                                            expected_args.append(descriptor)
-                                        expected_return = descriptor if operation in (178, 180) else 'V'
-                                        if handler_return != expected_return or handler_args[:len(expected_args)] != expected_args:
-                                            errors.append(f'{cls.name}: field redirect handler descriptor mismatch: {invoke}')
-                                    required = annotation.get('require', -1)
-                                    if required > 0 and len(hits) < required:
-                                        errors.append(f'{cls.name}: field redirect has fewer sites than require={required}: {invoke}')
-                                if cls.name.endswith('/SaturationMixin') and name == 'hideGui':
-                                    if len(hits) != 1 or opcode != 180:
-                                        errors.append(f'{cls.name}: Saturation requires one exact GETFIELD hideGui before HUD branching')
-                                        continue
-                                    point = hits[0]['offset']
-                                    before = [instruction for instruction in instructions if instruction['reference'][2] in ('renderLevel', 'renderConfusionOverlay') or instruction['reference'][1:3] == ('net/minecraft/client/renderer/PostChain', 'process')]
-                                    after = [instruction for instruction in instructions if instruction['reference'][2] == 'renderItemActivationAnimation' or instruction['reference'][1:3] == ('net/minecraft/client/gui/Gui', 'render')]
-                                    if not before or not after or any((i['offset'] >= point for i in before)) or any((i['offset'] <= point for i in after)):
-                                        errors.append(f'{cls.name}: colour pass must follow world/post effects and precede item animation/HUD')
-                    if methods:
-                        count += len(methods)
-                    if kind.endswith('/Inject;') and 'locals' not in annotation:
-                        handler_args = argument_types(method['descriptor'])
-                        callbacks = [i for i, argument in enumerate(handler_args) if argument in ('Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;', 'Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfoReturnable;')]
-                        if len(callbacks) != 1 or callbacks[0] != len(handler_args) - 1:
-                            errors.append(f'{cls.name}: injection handler must end with its callback parameter')
-                        else:
-                            captured = handler_args[:-1]
-                            for target_method in methods:
-                                if captured and captured != argument_types(target_method['descriptor']):
-                                    errors.append(f"{cls.name}: captured injection arguments do not match {target}.{target_method['name']}{target_method['descriptor']}")
-                    if kind.endswith('/ModifyVariable;') and annotation.get('argsOnly'):
-                        arguments = argument_types(method['descriptor'])
-                        variable_type = arguments[0] if arguments else None
-                        return_type = method['descriptor'].split(')', 1)[1]
-                        ordinal = annotation.get('ordinal', -1)
-                        if variable_type != return_type:
-                            errors.append(f'{cls.name}: ModifyVariable handler input/output type mismatch')
-                        for target_method in methods:
-                            matches = argument_types(target_method['descriptor']).count(variable_type)
-                            if not matches or (ordinal >= 0 and ordinal >= matches):
-                                errors.append(f"{cls.name}: ModifyVariable argument type/ordinal absent: {target}.{target_method['name']}{target_method['descriptor']}")
-    return count
-
-def version_audit(version, dev_render_profiler=False):
-    reports = ROOT / ('build/compatibility-dev' if dev_render_profiler else 'build/compatibility')
-    info_file = reports / version / 'classpath.json'
-    if not info_file.is_file():
-        raise ValueError('Build the version with :mcVERSION:writeAuditClasspath first.')
-    info = json.loads(info_file.read_text())
-    errors = []
-    with zipfile.ZipFile(info['devJar']) as jar:
-        own = {name[:-6]: JavaClass(jar.read(name)) for name in jar.namelist() if name.endswith('.class')}
-    classpath = list(info['classpath'])
-    java_home = os.environ.get('JAVA_HOME')
-    if java_home:
-        java_base = Path(java_home) / 'jmods/java.base.jmod'
-        if java_base.is_file():
-            classpath.append(str(java_base))
-    resolver = Classpath(classpath, own)
-    checked_refs = 0
-    checked_hooks = 0
-    seen = set()
-    for cls in own.values():
-        checked_hooks += mixin_audit(cls, resolver, errors)
-        for index, entry in enumerate(cls.cp):
-            if not entry or entry[0] not in (9, 10, 11):
-                continue
-            ref = cls.member_ref(index)
-            tag, owner, name, descriptor = ref
-            if not owner.startswith(GAME_PREFIXES) or ref in seen:
-                continue
-            seen.add(ref)
-            checked_refs += 1
-            if not resolver.find_member(owner, name, descriptor, field=tag == 9):
-                errors.append(f'{cls.name}: unavailable API {owner}.{name}{descriptor}')
-    artifact = Path(info['artifact'])
-    with zipfile.ZipFile(artifact) as jar:
-        metadata = json.loads(jar.read('fabric.mod.json'))
-        if metadata.get('id') != 'nightclient' or metadata.get('environment') != 'client':
-            errors.append('Artifact has incorrect mod identity/environment')
-        if metadata.get('depends', {}).get('minecraft') != version:
-            errors.append('Artifact does not declare the exact Minecraft release')
-        for name in jar.namelist():
-            if name.endswith('.class'):
-                cls = JavaClass(jar.read(name))
-                if cls.major > int(info['java']) + 44:
-                    errors.append(f"{name}: bytecode exceeds target Java {info['java']}")
-        for entry in metadata.get('entrypoints', {}).get('client', []):
-            if entry.replace('.', '/') + '.class' not in jar.namelist():
-                errors.append('Missing client entrypoint ' + entry)
-        if 'assets/nightclient/textures/gui/font.png' not in jar.namelist():
-            errors.append('Missing embedded font atlas')
-        shared_function = jar.read('assets/nightclient/shaders/include/saturation.glsl').decode().strip()
-        for dialect in ['scalar', 'ubo', 'vulkan', 'pearl']:
-            vertex = f'assets/nightclient/shaders/core/fullscreen_{dialect}.vsh'
-            fragment = f'assets/nightclient/shaders/core/saturation_{dialect}.fsh'
-            if vertex not in jar.namelist() or fragment not in jar.namelist():
-                errors.append('Missing generated Saturation shader dialect ' + dialect)
-            elif shared_function not in jar.read(fragment).decode():
-                errors.append('Shader dialect does not embed the canonical Saturation function: ' + dialect)
-        mixin_config = json.loads(jar.read('nightclient.mixins.json'))
-        mixin_package = mixin_config.get('package', '')
-        if mixin_package != 'dev.nightclient.platform.mixin':
-            errors.append('Mixin configuration must isolate the dedicated platform.mixin package')
-        declared_mixins = set()
-        for entry in mixin_config.get('client', []) + mixin_config.get('mixins', []):
-            qualified = mixin_package.replace('.', '/') + '/' + entry.replace('.', '/')
-            declared_mixins.add(qualified)
-            filename = qualified + '.class'
-            if filename not in jar.namelist():
-                errors.append('Mixin configuration references a missing class ' + entry)
-            else:
-                packaged_class = JavaClass(jar.read(filename))
-                if not any((annotation['annotation'] == 'Lorg/spongepowered/asm/mixin/Mixin;' for annotation in packaged_class.annotations(packaged_class.attributes))):
-                    errors.append('Mixin configuration references a non-mixin class ' + entry)
-        for name in jar.namelist():
-            if name.startswith(mixin_package.replace('.', '/') + '/') and name.endswith('.class'):
-                qualified = name[:-6]
-                if qualified not in declared_mixins and '$' not in qualified:
-                    errors.append('Ordinary class is inside the reserved Mixin package: ' + name)
-        refmap = mixin_config.get('refmap')
-        if refmap and refmap not in jar.namelist():
-            errors.append('Mixin config references a missing refmap')
-    result = {'minecraft': version, 'compiledArtifact': str(artifact), 'artifactSha256': hashlib.sha256(artifact.read_bytes()).hexdigest(), 'namedApiReferencesChecked': checked_refs, 'mixinChecks': checked_hooks, 'errors': errors, 'passed': not errors, 'runtime': 'not_run', 'scope': 'Static JVM API, injection/accessor targets, invoke sites, packaging and Java bytecode.'}
-    (info_file.parent / 'audit.json').write_text(json.dumps(result, indent=2) + '\n')
-    print(f'{version}: {checked_refs} API references; {checked_hooks} Mixin checks; ' + ('PASS (runtime not run)' if not errors else 'FAIL'))
-    for error in errors:
-        print(error, file=sys.stderr)
-    return errors
+from audit_compatibility import (
+    GAME_PREFIXES,
+    argument_types,
+    Reader,
+    JavaClass,
+    Classpath,
+    mixin_audit,
+    version_audit,
+)
 
 def main_audit_compatibility():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1212,33 +692,7 @@ def main_audit_compatibility():
     errors = version_audit(args.version, args.dev_render_profiler)
     raise SystemExit(1 if errors else 0)
 
-def now():
-    return datetime.datetime.now(datetime.timezone.utc).isoformat()
-
-def source_fingerprint(official_capes=True, dev_render_profiler=False, include_native=True):
-    from build_matrix import source_fingerprint as matrix_fingerprint
-    return matrix_fingerprint(official_capes, dev_render_profiler, include_native)
-
-def write_summary(reports, versions):
-    rows = []
-    for version in versions:
-        result = reports / version / 'result.json'
-        rows.append(json.loads(result.read_text()) if result.exists() else {'minecraft': version, 'compiled': False, 'apiAudit': 'not_run', 'runtime': 'not_run', 'opengl': 'not_run', 'vulkan': 'not_run'})
-    output = reports / 'matrix.json'
-    temporary = output.with_suffix('.json.tmp')
-    temporary.write_text(json.dumps(rows, indent=2) + '\n')
-    temporary.replace(output)
-    return output
-
-def find_java_home(requested):
-    candidates = [requested, os.environ.get('JAVA_HOME')]
-    java = shutil.which('java')
-    if java:
-        candidates.append(str(Path(java).resolve().parents[1]))
-    for candidate in candidates:
-        if candidate and (Path(candidate) / 'bin/java').is_file():
-            return str(Path(candidate).resolve())
-    raise SystemExit('JDK 25 is required. Set JAVA_HOME or pass --java-home /path/to/jdk-25.')
+from build_matrix import now, source_fingerprint, write_summary, find_java_home
 
 def main_build_matrix():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1363,22 +817,42 @@ def main_build_matrix():
     raise SystemExit(1 if failures else 2 if paused else 3 if stale else 0)
 
 def stage_local_natives():
+    import platform
     native_root = ROOT / 'native/nightclient-native/target'
     dest_root = ROOT / 'modules/platform/src/main/resources/assets/nightclient/natives'
+    host_sys = platform.system().lower()
+    host_arch = platform.machine().lower()
+    arch_tag = 'x64' if host_arch in ('x86_64', 'amd64') else 'arm64' if host_arch in ('aarch64', 'arm64') else None
     candidates = [
-        (native_root / 'release/libnightclient_native.so', dest_root / 'linux-x64/libnightclient_native.so'),
         (native_root / 'x86_64-unknown-linux-gnu/release/libnightclient_native.so', dest_root / 'linux-x64/libnightclient_native.so'),
+        (native_root / 'aarch64-unknown-linux-gnu/release/libnightclient_native.so', dest_root / 'linux-arm64/libnightclient_native.so'),
         (native_root / 'x86_64-pc-windows-msvc/release/nightclient_native.dll', dest_root / 'windows-x64/nightclient_native.dll'),
         (native_root / 'x86_64-pc-windows-gnu/release/nightclient_native.dll', dest_root / 'windows-x64/nightclient_native.dll'),
         (native_root / 'aarch64-apple-darwin/release/libnightclient_native.dylib', dest_root / 'macos-arm64/libnightclient_native.dylib'),
         (native_root / 'x86_64-apple-darwin/release/libnightclient_native.dylib', dest_root / 'macos-x64/libnightclient_native.dylib'),
     ]
+    if arch_tag:
+        if host_sys == 'linux':
+            candidates.append((native_root / 'release/libnightclient_native.so', dest_root / f'linux-{arch_tag}/libnightclient_native.so'))
+        elif host_sys == 'windows':
+            candidates.append((native_root / 'release/nightclient_native.dll', dest_root / f'windows-{arch_tag}/nightclient_native.dll'))
+        elif host_sys == 'darwin':
+            candidates.append((native_root / 'release/libnightclient_native.dylib', dest_root / f'macos-{arch_tag}/libnightclient_native.dylib'))
+    by_dst = {}
     for src, dst in candidates:
-        if not src.is_file():
-            continue
-        if not dst.is_file() or src.stat().st_mtime > dst.stat().st_mtime or src.stat().st_size != dst.stat().st_size:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+        if src.is_file():
+            by_dst.setdefault(dst, []).append(src)
+    for dst, sources in by_dst.items():
+        src = max(sources, key=lambda p: p.stat().st_mtime_ns)
+        src_stat = src.stat()
+        if dst.is_file():
+            dst_stat = dst.stat()
+            if src_stat.st_mtime_ns < dst_stat.st_mtime_ns:
+                continue
+            if src_stat.st_mtime_ns == dst_stat.st_mtime_ns and src_stat.st_size == dst_stat.st_size:
+                continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
 
 def main_build_universal():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1424,23 +898,13 @@ def main_build_universal():
     if args.dev_render_profiler:
         assemble_cmd.append('--dev-render-profiler')
     subprocess.run(assemble_cmd, cwd=ROOT, env=env, check=True)
-BACKDROP_FUNCTION = 'vec4 ncKawaseSample(sampler2D image, vec2 uv, vec2 step, float up) {\n    if(up < 0.5) {\n        vec4 value=texture(image,uv)*4.0;\n        value+=texture(image,uv+vec2(-step.x,-step.y));\n        value+=texture(image,uv+vec2( step.x,-step.y));\n        value+=texture(image,uv+vec2(-step.x, step.y));\n        value+=texture(image,uv+vec2( step.x, step.y));\n        return value/8.0;\n    }\n    vec4 value=texture(image,uv+vec2(-2.0*step.x,0.0));\n    value+=texture(image,uv+vec2( 2.0*step.x,0.0));\n    value+=texture(image,uv+vec2(0.0,-2.0*step.y));\n    value+=texture(image,uv+vec2(0.0, 2.0*step.y));\n    value+=texture(image,uv+vec2(-step.x,-step.y))*2.0;\n    value+=texture(image,uv+vec2( step.x,-step.y))*2.0;\n    value+=texture(image,uv+vec2(-step.x, step.y))*2.0;\n    value+=texture(image,uv+vec2( step.x, step.y))*2.0;\n    return value/12.0;\n}\nvec4 ncKawase(sampler2D image, vec2 uv, vec2 step, float up, float samples) {\n    if(samples < 2.0) return ncKawaseSample(image,uv,step,up);\n    vec2 texel=1.0/vec2(textureSize(image,0));\n    vec4 value=vec4(0.0);\n    if(samples < 5.0) {\n        for(int y=0;y<2;y++) for(int x=0;x<2;x++)\n            value+=ncKawaseSample(image,uv+(vec2(x,y)-vec2(0.5))*0.5*texel,step,up);\n        return value/4.0;\n    }\n    for(int y=0;y<3;y++) for(int x=0;x<3;x++)\n        value+=ncKawaseSample(image,uv+(vec2(x,y)-vec2(1.0))/3.0*texel,step,up);\n    return value/9.0;\n}\n'
+from generate_backdrop_assets import FUNCTION as BACKDROP_FUNCTION, generate_backdrop_assets
 
 def main_generate_backdrop_assets():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=ROOT / 'modules/renderer/build/generated/resources')
     args = parser.parse_args()
-    base = args.output / 'assets/nightclient/shaders'
-    (base / 'core').mkdir(parents=True, exist_ok=True)
-    (base / 'include').mkdir(parents=True, exist_ok=True)
-    (base / 'include/backdrop.glsl').write_text(BACKDROP_FUNCTION)
-    for dialect in ['ubo', 'vulkan', 'pearl']:
-        version = '330' if dialect in ('vulkan', 'pearl') else '150'
-        explicit = 'layout(location = 0) ' if dialect == 'pearl' else ''
-        extension = '#extension GL_ARB_separate_shader_objects : enable\n' if dialect == 'pearl' else ''
-        shader = f'#version {version}\n{extension}uniform sampler2D InSampler;\nlayout(std140) uniform NightBlurConfig {{ vec2 BlurStep; float Upsample; float KernelSamples; }};\n{explicit}in vec2 texCoord;\n{explicit}out vec4 fragColor;\n{BACKDROP_FUNCTION}\nvoid main() {{ fragColor=vec4(ncKawase(InSampler,texCoord,BlurStep,Upsample,KernelSamples).rgb,1.0); }}\n'
-        (base / f'core/backdrop_{dialect}.fsh').write_text(shader)
-    print('Generated bounded integrated Dual-Kawase kernel and three native blur dialects')
+    generate_backdrop_assets(args.output)
 
 def source(version):
     from generate_backdrops import source as generated
@@ -1448,139 +912,7 @@ def source(version):
 
 TEMPLATES = ROOT / 'modules/platform/src/templates'
 
-def write(output, name, source, bridge=False):
-    p = Path(output) / 'dev/nightclient/platform' / ('' if bridge else 'mixin') / (name + '.java')
-    p.parent.mkdir(parents=True, exist_ok=True)
-    if not p.exists() or p.read_text() != source:
-        p.write_text(source)
-
-def mixin(name, owner, body, imports=''):
-    return 'package dev.nightclient.platform.mixin;\nimport dev.nightclient.platform.CameraFeatureBridge;\nimport org.spongepowered.asm.mixin.Mixin;\nimport org.spongepowered.asm.mixin.injection.*;\nimport org.spongepowered.asm.mixin.injection.callback.*;\n' + imports + '\n@Mixin(' + owner + '.class) public abstract class ' + name + ' {\n' + body + '\n}\n'
-
-def signature(args):
-    return ','.join((t.replace('$', '.') + ' a' + str(i) for i, t in enumerate(args)))
-
-def calls(args):
-    return ','.join(('a' + str(i) for i in range(len(args))))
-
-def generate_camera_features(version, output):
-    profiles = json.loads((ROOT / 'modules/platform/compatibility/camera-features.json').read_text())
-    p = profiles[version]
-    v = tuple(map(int, version.split('.')))
-    bridge = json.loads((ROOT / 'modules/platform/compatibility/bridges.json').read_text())[version]
-    native = v >= (1, 21, 5)
-    views = v >= (1, 21, 6)
-    sdl = version == '26.3'
-    camera_native = v >= (26, 1)
-    deferred = (1, 21, 9) <= v <= (26, 1)
-    tex = 'com.mojang.renderpearl.api.textures' if sdl else 'com.mojang.blaze3d.textures'
-    buf = 'com.mojang.renderpearl.api.buffers' if sdl else 'com.mojang.blaze3d.buffers'
-    category = 'KeyMapping.Category.register(GameBridge.identifier("nightclient:camera"))' if bridge['keyMappingCategory'] == 'Category' else '"key.categories.nightclient"'
-    values = {'FREELOOK_KEY': 'new KeyMapping("key.nightclient.freelook",InputConstants.KEY_LALT,' + category + ')', 'SCREEN': 'mc.gui.screen()' if v >= (26, 2) else 'mc.screen', 'HIDDEN': 'mc.gui.hud.isHidden()' if v >= (26, 2) else 'mc.options.hideGui', 'MAIN_ARM_SIGN': '(Minecraft.getInstance().player.getMainArm()==HumanoidArm.RIGHT?1:-1)', 'OFF_ARM_SIGN': '(Minecraft.getInstance().player.getMainArm()==HumanoidArm.RIGHT?-1:1)', 'ROTATE': ''.join(('if(' + n + '!=0)pose.mulPose(com.mojang.math.Axis.' + axis + 'P.rotationDegrees(' + n + '));' for n, axis in [('x', 'X'), ('y', 'Y'), ('z', 'Z')])), 'MAIN_TARGET': 'mc.gameRenderer.mainRenderTarget()' if v >= (26, 2) else 'mc.getMainRenderTarget()', 'IMPORTS': '', 'DEPTH_PICK': '', 'PROJECTION_IMPORT': 'import dev.nightclient.platform.mixin.ViewmodelCachedProjectionAccessor;' if (1, 21, 6) <= v < (26, 1) else ''}
-    projection_setup = ''
-    if v >= (26, 1):
-        projection = '((ViewmodelGameRendererAccessor)(Object)Minecraft.getInstance().gameRenderer).nightclient$hudProjection().getMatrix(new org.joml.Matrix4f())'
-    elif v >= (1, 21, 6):
-        projection_setup = 'ViewmodelCachedProjectionAccessor cachedProjection=(ViewmodelCachedProjectionAccessor)(Object)((ViewmodelGameRendererAccessor)(Object)Minecraft.getInstance().gameRenderer).nightclient$hudProjection();'
-        projection = 'cachedProjection.nightclient$matrix(cachedProjection.nightclient$width(),cachedProjection.nightclient$height(),cachedProjection.nightclient$fov())'
-    else:
-        projection = 'RenderSystem.getProjectionMatrix()'
-    modelview = 'RenderSystem.getModelViewStack()'
-    values['PROJECT_HAND'] = projection_setup + 'new org.joml.Matrix4f(' + projection + ').mul(' + modelview + ').mul(pose.last().pose()).get(matrix);'
-    cap = p['capture']
-    args = signature(cap['args'])
-    argnames = calls(cap['args'])
-    accessor = 'package dev.nightclient.platform.mixin;\nimport net.minecraft.client.renderer.GameRenderer;\nimport org.spongepowered.asm.mixin.Mixin;\nimport org.spongepowered.asm.mixin.gen.Accessor;\nimport org.spongepowered.asm.mixin.gen.Invoker;\n@Mixin(GameRenderer.class) public interface ViewmodelGameRendererAccessor {\n @Invoker("renderItemInHand") void nightclient$replay(' + args + ');\n'
-    if v <= (26, 1):
-        accessor += ' @Accessor("renderBuffers") net.minecraft.client.renderer.RenderBuffers nightclient$buffers();\n'
-    if deferred:
-        accessor += ' @Accessor("featureRenderDispatcher") net.minecraft.client.renderer.feature.FeatureRenderDispatcher nightclient$features();\n'
-    if v >= (26, 1):
-        accessor += ' @Accessor("hudProjection") net.minecraft.client.renderer.Projection nightclient$hudProjection();\n'
-    elif v >= (1, 21, 6):
-        accessor += ' @Accessor("hud3dProjectionMatrixBuffer") net.minecraft.client.renderer.CachedPerspectiveProjectionMatrixBuffer nightclient$hudProjection();\n'
-    accessor += '}\n'
-    write(output, 'ViewmodelGameRendererAccessor', accessor)
-    if (1, 21, 6) <= v < (26, 1):
-        write(output, 'ViewmodelCachedProjectionAccessor', 'package dev.nightclient.platform.mixin;\nimport net.minecraft.client.renderer.CachedPerspectiveProjectionMatrixBuffer;\nimport org.spongepowered.asm.mixin.Mixin;\nimport org.spongepowered.asm.mixin.gen.Accessor;\nimport org.spongepowered.asm.mixin.gen.Invoker;\n@Mixin(CachedPerspectiveProjectionMatrixBuffer.class) public interface ViewmodelCachedProjectionAccessor {\n @Accessor("width") int nightclient$width();\n @Accessor("height") int nightclient$height();\n @Accessor("fov") float nightclient$fov();\n @Invoker("createProjectionMatrix") org.joml.Matrix4f nightclient$matrix(int width,int height,float fov);\n}\n')
-    else:
-        stale = Path(output) / 'dev/nightclient/platform/mixin/ViewmodelCachedProjectionAccessor.java'
-        if stale.exists():
-            stale.unlink()
-    target = 'package dev.nightclient.platform.mixin;\nimport com.mojang.blaze3d.pipeline.RenderTarget;\nimport org.spongepowered.asm.mixin.Mixin;\nimport org.spongepowered.asm.mixin.gen.Accessor;\n@Mixin(RenderTarget.class) public interface ViewmodelTargetAccessor {\n'
-    if native:
-        for name, t in [('colorTexture', tex + '.GpuTexture'), ('depthTexture', tex + '.GpuTexture')] + ([('colorTextureView', tex + '.GpuTextureView'), ('depthTextureView', tex + '.GpuTextureView')] if views else []):
-            target += ' @Accessor("' + name + '") void nightclient$' + name + '(' + t + ' value);\n'
-    else:
-        for name in ['colorTextureId', 'depthBufferId']:
-            target += ' @Accessor("' + name + '") int nightclient$' + name + '();\n @Accessor("' + name + '") void nightclient$' + name + '(int value);\n'
-    target += '}\n'
-    write(output, 'ViewmodelTargetAccessor', target)
-    if native:
-        values['IMPORTS'] = 'import ' + tex + '.GpuTexture;\n' + ('import ' + tex + '.GpuTextureView;\n' if views else '') + 'import ' + buf + '.GpuBuffer;\n'
-        values['TARGET_CREATE'] = 'new com.mojang.blaze3d.pipeline.TextureTarget("NightClient actual hand silhouette",main.width,main.height,' + ('main.getColorTexture().getFormat(),main.getDepthTexture()==null?null:main.getDepthTexture().getFormat()' if sdl else 'true' + (',main.getColorTexture().getFormat()' if v >= (26, 2) else '')) + ')'
-        values['BEFORE_CAPTURE'] = ('((ViewmodelGameRendererAccessor)(Object)renderer).nightclient$features().renderAllFeatures();' if deferred else '') + ('((ViewmodelGameRendererAccessor)(Object)renderer).nightclient$buffers().bufferSource().endBatch();' if v <= (26, 1) else '') + '\n        final ViewmodelTargetAccessor attachments=(ViewmodelTargetAccessor)(Object)main;\n        final GpuTexture originalColor=main.getColorTexture(),originalDepth=main.getDepthTexture();\n' + ('final GpuTextureView originalColorView=main.getColorTextureView(),originalDepthView=main.getDepthTextureView();' if views else '') + ('final GpuTextureView previousColorOverride=RenderSystem.outputColorTextureOverride,previousDepthOverride=RenderSystem.outputDepthTextureOverride;' if views and (not sdl) else '')
-        values['TARGET_BIND'] = 'attachments.nightclient$colorTexture(maskTarget.getColorTexture());attachments.nightclient$depthTexture(maskTarget.getDepthTexture());' + ('attachments.nightclient$colorTextureView(maskTarget.getColorTextureView());attachments.nightclient$depthTextureView(maskTarget.getDepthTextureView());' if views else '') + ('RenderSystem.outputColorTextureOverride=maskTarget.getColorTextureView();RenderSystem.outputDepthTextureOverride=maskTarget.getDepthTextureView();' if views and (not sdl) else '')
-        values['RESTORE_TARGET'] = 'attachments.nightclient$colorTexture(originalColor);attachments.nightclient$depthTexture(originalDepth);' + ('attachments.nightclient$colorTextureView(originalColorView);attachments.nightclient$depthTextureView(originalDepthView);' if views else '') + ('RenderSystem.outputColorTextureOverride=previousColorOverride;RenderSystem.outputDepthTextureOverride=previousDepthOverride;' if views and (not sdl) else '')
-        values['CLEAR_TARGET'] = 'if(hand==0)RenderSystem.getDevice().createCommandEncoder().clearColorAndDepthTextures(maskTarget.getColorTexture(),' + ('new org.joml.Vector4f(0)' if v >= (26, 2) else '0') + ',maskTarget.getDepthTexture(),' + ('RenderSystem.DEFAULT_DEPTH_CLEAR_VALUE' if v >= (26, 2) else '1') + ');else RenderSystem.getDevice().createCommandEncoder().clearColorTexture(maskTarget.getColorTexture(),' + ('new org.joml.Vector4f(0)' if v >= (26, 2) else '0') + ');'
-        values['FLUSH_HAND'] = ('((ViewmodelGameRendererAccessor)(Object)renderer).nightclient$features().renderAllFeatures();' if deferred else '') + ('((ViewmodelGameRendererAccessor)(Object)renderer).nightclient$buffers().bufferSource().endBatch();' if v <= (26, 1) else '')
-        mapped = 'encoder.readBuffer(buffer)' if version == '1.21.5' else 'buffer.map(true,false)' if v >= (26, 2) else 'encoder.mapBuffer(buffer,true,false)'
-        values['READ_MASK'] = 'private static void readMask(RenderTarget target,int logicalWidth,int logicalHeight,java.util.function.Consumer<PickMask> consumer){\n        final int width=target.width,height=target.height;\n        final GpuBuffer buffer=RenderSystem.getDevice().createBuffer(()->"NightClient hand-alpha readback",@@BUFFER_USAGE@@,width*height*4);\n        var encoder=RenderSystem.getDevice().createCommandEncoder();\n        try{\n            encoder.copyTextureToBuffer(target.getColorTexture(),buffer,0,()->{\n                PickMask mask=null;\n                try(var mapped=' + mapped + '){mask=PickMask.fromRgba(mapped.data(),width,height,logicalWidth,logicalHeight,true);}\n                finally{buffer.close();consumer.accept(mask);}\n            },0);\n        }catch(RuntimeException ex){buffer.close();throw ex;}\n    }'
-        values['READ_MASK'] = values['READ_MASK'].replace('@@BUFFER_USAGE@@', 'com.mojang.blaze3d.buffers.BufferType.PIXEL_PACK,com.mojang.blaze3d.buffers.BufferUsage.STREAM_READ' if version == '1.21.5' else 'GpuBuffer.USAGE_MAP_READ|GpuBuffer.USAGE_COPY_DST')
-        if sdl:
-            values['ROTATE'] = ''.join(('if(' + n + '!=0)pose.rotateDegrees(com.mojang.math.Axis.' + axis + 'P,' + n + ');' for n, axis in [('x', 'X'), ('y', 'Y'), ('z', 'Z')]))
-            values['DEPTH_PICK'] = 'public static GpuTextureView depthForPick(GpuTextureView original){return capturing&&maskTarget!=null?maskTarget.getDepthTextureView():original;}'
-            argnames = 'a0,a1,CameraFeatureBridge.depthForPick(a2)'
-    else:
-        values['IMPORTS'] = 'import org.lwjgl.opengl.GL11;\nimport org.lwjgl.opengl.GL21;\nimport org.lwjgl.opengl.GL30;\nimport org.lwjgl.BufferUtils;\nimport java.nio.ByteBuffer;\nimport java.nio.IntBuffer;\nimport java.nio.FloatBuffer;\n'
-        values['TARGET_CREATE'] = 'new com.mojang.blaze3d.pipeline.TextureTarget(main.width,main.height,true)'
-        values['BEFORE_CAPTURE'] = '((ViewmodelGameRendererAccessor)(Object)renderer).nightclient$buffers().bufferSource().endBatch();\n        final int drawFbo=GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING),readFbo=GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);\n        legacyViewportBuf.clear();GL11.glGetIntegerv(GL11.GL_VIEWPORT,legacyViewportBuf);\n        legacyClearBuf.clear();GL11.glGetFloatv(GL11.GL_COLOR_CLEAR_VALUE,legacyClearBuf);\n        final boolean scissor=GL11.glIsEnabled(GL11.GL_SCISSOR_TEST),depthMask=GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);\n        legacyScissorBuf.clear();GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX,legacyScissorBuf);\n        legacyColorMaskBuf.clear();GL11.glGetBooleanv(GL11.GL_COLOR_WRITEMASK,legacyColorMaskBuf);\n        final double depthClear=GL11.glGetDouble(GL11.GL_DEPTH_CLEAR_VALUE);\n        final ViewmodelTargetAccessor attachments=(ViewmodelTargetAccessor)(Object)main;\n        final int originalFbo=main.frameBufferId,originalColor=attachments.nightclient$colorTextureId(),originalDepth=attachments.nightclient$depthBufferId();'
-        values['CLEAR_TARGET'] = 'maskTarget.bindWrite(true);RenderSystem.disableScissor();RenderSystem.colorMask(true,true,true,true);RenderSystem.depthMask(true);RenderSystem.clearColor(0,0,0,0);GL11.glClearDepth(1);GL11.glClear(GL11.GL_COLOR_BUFFER_BIT|(hand==0?GL11.GL_DEPTH_BUFFER_BIT:0));'
-        values['TARGET_BIND'] = 'main.frameBufferId=maskTarget.frameBufferId;attachments.nightclient$colorTextureId(maskTarget.getColorTextureId());attachments.nightclient$depthBufferId(maskTarget.getDepthTextureId());'
-        values['FLUSH_HAND'] = '((ViewmodelGameRendererAccessor)(Object)renderer).nightclient$buffers().bufferSource().endBatch();'
-        values['RESTORE_TARGET'] = 'main.frameBufferId=originalFbo;attachments.nightclient$colorTextureId(originalColor);attachments.nightclient$depthBufferId(originalDepth);\n            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER,drawFbo);GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER,readFbo);GL11.glViewport(legacyViewportBuf.get(0),legacyViewportBuf.get(1),legacyViewportBuf.get(2),legacyViewportBuf.get(3));\n            RenderSystem.colorMask(legacyColorMaskBuf.get(0)!=0,legacyColorMaskBuf.get(1)!=0,legacyColorMaskBuf.get(2)!=0,legacyColorMaskBuf.get(3)!=0);RenderSystem.depthMask(depthMask);GL11.glClearDepth(depthClear);if(scissor)RenderSystem.enableScissor(legacyScissorBuf.get(0),legacyScissorBuf.get(1),legacyScissorBuf.get(2),legacyScissorBuf.get(3));else RenderSystem.disableScissor();RenderSystem.clearColor(legacyClearBuf.get(0),legacyClearBuf.get(1),legacyClearBuf.get(2),legacyClearBuf.get(3));'
-        values['READ_MASK'] = 'private static final IntBuffer legacyViewportBuf=BufferUtils.createIntBuffer(4),legacyScissorBuf=BufferUtils.createIntBuffer(4);\n    private static final FloatBuffer legacyClearBuf=BufferUtils.createFloatBuffer(4);\n    private static final ByteBuffer legacyColorMaskBuf=BufferUtils.createByteBuffer(4);\n    private static ByteBuffer legacyPixelsBuf;\n    private static void readMask(RenderTarget target,int logicalWidth,int logicalHeight,java.util.function.Consumer<PickMask> consumer){\n        int readFbo=GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING),alignment=GL11.glGetInteger(GL11.GL_PACK_ALIGNMENT),pbo=GL11.glGetInteger(GL21.GL_PIXEL_PACK_BUFFER_BINDING);\n        int needed=target.width*target.height*4;\n        if(legacyPixelsBuf==null||legacyPixelsBuf.capacity()<needed)legacyPixelsBuf=BufferUtils.createByteBuffer(needed);\n        legacyPixelsBuf.clear();legacyPixelsBuf.limit(needed);\n        try{GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER,target.frameBufferId);GL30.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER,0);GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT,1);GL11.glReadPixels(0,0,target.width,target.height,GL11.GL_RGBA,GL11.GL_UNSIGNED_BYTE,legacyPixelsBuf);consumer.accept(PickMask.fromRgba(legacyPixelsBuf,target.width,target.height,logicalWidth,logicalHeight,true));}\n        finally{GL30.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER,pbo);GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT,alignment);GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER,readFbo);}\n    }'
-    source = (TEMPLATES / 'CameraFeatureBridge.java.tpl').read_text()
-    for k, value in values.items():
-        source = source.replace('@@' + k + '@@', value)
-    if re.search('@@[A-Z_]+@@', source):
-        raise ValueError('Unresolved camera template ' + version)
-    write(output, 'CameraFeatureBridge', source, True)
-    write(output, 'ViewmodelOutlineBackend', outline_source(version), True)
-    write(output, 'ViewmodelCaptureMixin', mixin('ViewmodelCaptureMixin', 'net.minecraft.client.renderer.GameRenderer', ' @Inject(method="' + cap['selector'] + '",at=@At("HEAD")) private void nightclient$capture(' + args + ',CallbackInfo ci){CameraFeatureBridge.capture((net.minecraft.client.renderer.GameRenderer)(Object)this,()->((ViewmodelGameRendererAccessor)(Object)this).nightclient$replay(' + argnames + '));}'))
-    hand = p['hand']
-    ha = hand['args']
-    sig = signature(ha)
-    pose = 'a' + str(ha.index('com.mojang.blaze3d.vertex.PoseStack'))
-    interaction = 'a' + str(ha.index('net.minecraft.world.InteractionHand'))
-    body = ' private boolean nightclient$transformed;\n @Inject(method="' + hand['selector'] + '",at=@At("HEAD"),cancellable=true) private void nightclient$transform(' + sig + ',CallbackInfo ci){nightclient$transformed=false;if(CameraFeatureBridge.skipHand(' + interaction + ')){ci.cancel();return;}nightclient$transformed=CameraFeatureBridge.beginHand(' + pose + ',' + interaction + ');}\n @Inject(method="' + hand['selector'] + '",at=@At("RETURN")) private void nightclient$restore(' + sig + ',CallbackInfo ci){CameraFeatureBridge.endHand(' + pose + ',nightclient$transformed);nightclient$transformed=false;}\n @ModifyVariable(method="' + hand['selector'] + '",at=@At("HEAD"),argsOnly=true,ordinal=3) private float nightclient$equip(float value){return CameraFeatureBridge.equip(value);}\n @Inject(method="' + p['attack']['selector'] + '",at=@At("HEAD"),cancellable=true) private void nightclient$swing(com.mojang.blaze3d.vertex.PoseStack pose,net.minecraft.world.entity.HumanoidArm arm,float progress,CallbackInfo ci){if(CameraFeatureBridge.customSwing(pose,arm,progress))ci.cancel();}'
-    write(output, 'ViewmodelHandMixin', mixin('ViewmodelHandMixin', p['handOwner'], body))
-    cam = p['camera']
-    sel = cam['selector']
-    body = ' @Inject(method="' + sel + '",at=@At("HEAD")) private void nightclient$camera(CallbackInfo ci){CameraFeatureBridge.cameraFrame();}\n'
-    for name, outname in [('getViewYRot', 'Yaw'), ('getViewXRot', 'Pitch')]:
-        body += ' @Redirect(method="' + sel + '",at=@At(value="INVOKE",target="Lnet/minecraft/world/entity/Entity;' + name + '(F)F")) private float nightclient$' + outname + '(net.minecraft.world.entity.Entity entity,float partial){return CameraFeatureBridge.camera' + outname + '(entity,entity.' + name + '(partial));}\n'
-    write(output, 'CameraMixin', mixin('CameraMixin', 'net.minecraft.client.Camera', body))
-    sel = p['mouse']['selector']
-    write(output, 'FreelookMouseMixin', mixin('FreelookMouseMixin', 'net.minecraft.client.MouseHandler', ' @Redirect(method="' + sel + '",at=@At(value="INVOKE",target="Lnet/minecraft/client/player/LocalPlayer;turn(DD)V")) private void nightclient$turn(net.minecraft.client.player.LocalPlayer player,double yaw,double pitch){if(!CameraFeatureBridge.interceptTurn(player,yaw,pitch))player.turn(yaw,pitch);}'))
-    if camera_native:
-        body = ' @ModifyArgs(method="setupPerspective(FFFFF)V",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/Projection;setupPerspective(FFFFF)V")) private void nightclient$aspect(org.spongepowered.asm.mixin.injection.invoke.arg.Args args){float width=args.get(3),height=args.get(4);args.set(3,CameraFeatureBridge.aspect(width/Math.max(1f,height))*height);}'
-        body += ' @ModifyArg(method="createProjectionMatrixForCulling",at=@At(value="INVOKE",target="Lorg/joml/Matrix4f;perspective(FFFFZ)Lorg/joml/Matrix4f;"),index=1) private float nightclient$cullingAspect(float original){return CameraFeatureBridge.aspect(original);}'
-        owner = 'net.minecraft.client.Camera'
-    else:
-        owner = 'net.minecraft.client.renderer.GameRenderer'
-        target = 'Lorg/joml/Matrix4f;perspective(FFFF)Lorg/joml/Matrix4f;'
-        body = ' @ModifyArg(method="getProjectionMatrix",at=@At(value="INVOKE",target="' + target + '"),index=1) private float nightclient$aspect(float original){return CameraFeatureBridge.aspect(original);}'
-    write(output, 'AspectRatioMixin', mixin('AspectRatioMixin', owner, body))
-    duration = 'getModifiedSwingDuration(Lnet/minecraft/world/item/component/SwingAnimation;)I' if sdl else 'getCurrentSwingDuration()I'
-    write(output, 'SwingDurationMixin', mixin('SwingDurationMixin', 'net.minecraft.world.entity.LivingEntity', ' @Inject(method="' + duration + '",at=@At("RETURN"),cancellable=true) private void nightclient$duration(CallbackInfoReturnable<Integer> cir){cir.setReturnValue(CameraFeatureBridge.swingDuration((net.minecraft.world.entity.Entity)(Object)this,cir.getReturnValue()));}'))
-    screen = p['screenEffect']
-    if screen:
-        write(output, 'ViewmodelScreenEffectMixin', mixin('ViewmodelScreenEffectMixin', 'net.minecraft.client.renderer.ScreenEffectRenderer', ' @Inject(method="' + screen['selector'] + '",at=@At("HEAD"),cancellable=true) private ' + ('static ' if screen['static'] else '') + 'void nightclient$mask(CallbackInfo ci){if(CameraFeatureBridge.capturing())ci.cancel();}'))
-    else:
-        stale = Path(output) / 'dev/nightclient/platform/mixin/ViewmodelScreenEffectMixin.java'
-        if stale.exists():
-            stale.unlink()
+from generate_camera_features import generate_camera_features, write, mixin, signature, calls
 
 def main_generate_camera_features():
     parser = argparse.ArgumentParser()
@@ -1591,8 +923,8 @@ def main_generate_camera_features():
 
 def generate_features(version, output):
     output = Path(output)
-    profiles = json.loads((ROOT / 'modules/platform/compatibility/features.json').read_text())
-    bridges = json.loads((ROOT / 'modules/platform/compatibility/bridges.json').read_text())
+    profiles = json.loads((ROOT / 'modules/platform/compatibility/features.json').read_text(encoding='utf-8'))
+    bridges = json.loads((ROOT / 'modules/platform/compatibility/bridges.json').read_text(encoding='utf-8'))
     if version not in profiles or version not in bridges:
         raise ValueError('Minecraft release is outside the verified feature matrix: ' + version)
     p, bridge = (profiles[version], bridges[version])
@@ -1608,7 +940,7 @@ def generate_features(version, output):
     imports = 'import ' + context_import + ';\nimport net.minecraft.resources.' + identifier + ';'
     values['IDENTIFIER'] = identifier
     values['CONTEXT'] = context
-    values['CROSSHAIR_RESOURCE'] = 'minecraft:hud/crosshair' if numeric >= (1, 20, 2) else 'minecraft:textures/gui/icons.png'
+    values['CROSSHAIR_RESOURCE'] = 'minecraft:hud/crosshair'
     if numeric >= (1, 21, 6):
         imports += '\nimport net.minecraft.client.renderer.RenderPipelines;'
         values['CROSSHAIR_PUSH'] = 'graphics.pose().pushMatrix();graphics.pose().translate(x,y);graphics.pose().scale(size/15,size/15);'
@@ -1617,47 +949,20 @@ def generate_features(version, output):
         values['CROSSHAIR_STATE_RESTORE'] = ''
         values['CROSSHAIR_DRAW'] = 'int channel=Math.max(0,Math.min(255,Math.round(opacity*255)));int tint=channel*0x01010101;graphics.blitSprite(RenderPipelines.CROSSHAIR,CROSSHAIR,0,0,15,15,tint);'
     else:
-        imports += '\nimport com.mojang.blaze3d.systems.RenderSystem;'
+        imports += '\nimport com.mojang.blaze3d.systems.RenderSystem;\nimport net.minecraft.client.renderer.RenderType;'
         values['CROSSHAIR_PUSH'] = 'graphics.pose().pushPose();graphics.pose().translate(x,y,0);graphics.pose().scale(size/15,size/15,1);' if context == 'GuiGraphics' else 'graphics.pushPose();graphics.translate(x,y,0);graphics.scale(size/15,size/15,1);'
         values['CROSSHAIR_POP'] = 'graphics.pose().popPose();' if context == 'GuiGraphics' else 'graphics.popPose();'
-        capture = 'LegacyUiRenderer.State before=new LegacyUiRenderer.State();'
-        if numeric == (1, 16, 5):
-            capture += 'float[] oldColor=new float[4];org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_CURRENT_COLOR,oldColor);'
-            color = 'RenderSystem.color4f(opacity,opacity,opacity,opacity);'
-            restore = 'RenderSystem.color4f(oldColor[0],oldColor[1],oldColor[2],oldColor[3]);RenderSystem.bindTexture(before.texture0);'
-        else:
-            capture += 'float[] oldColor=RenderSystem.getShaderColor().clone();'
-            color = 'RenderSystem.setShaderColor(opacity,opacity,opacity,opacity);'
-            restore = 'RenderSystem.setShaderColor(oldColor[0],oldColor[1],oldColor[2],oldColor[3]);'
-            if numeric < (1, 21, 2):
-                capture += 'final net.minecraft.client.renderer.ShaderInstance oldShader=RenderSystem.getShader();int oldTexture=RenderSystem.getShaderTexture(0);'
-                restore += 'RenderSystem.setShader(()->oldShader);RenderSystem.setShaderTexture(0,oldTexture);'
+        capture = 'LegacyUiRenderer.State before=new LegacyUiRenderer.State();float[] oldColor=RenderSystem.getShaderColor().clone();'
+        color = 'RenderSystem.setShaderColor(opacity,opacity,opacity,opacity);'
+        restore = 'RenderSystem.setShaderColor(oldColor[0],oldColor[1],oldColor[2],oldColor[3]);'
         values['CROSSHAIR_STATE_CAPTURE'] = capture
-        blend_sync = ''
-        if (1, 21, 2) <= numeric <= (1, 21, 5):
-            gl_pkg = 'com.mojang.blaze3d.opengl' if numeric == (1, 21, 5) else 'com.mojang.blaze3d.platform'
-            blend_sync = f'boolean _bl=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_BLEND);int _sr=org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_SRC_RGB),_dr=org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_DST_RGB),_sa=org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_SRC_ALPHA),_da=org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_DST_ALPHA);{gl_pkg}.GlStateManager._enableBlend();{gl_pkg}.GlStateManager._disableBlend();if(_bl){gl_pkg}.GlStateManager._enableBlend();{gl_pkg}.GlStateManager._blendFuncSeparate(org.lwjgl.opengl.GL11.GL_ONE,org.lwjgl.opengl.GL11.GL_ZERO,org.lwjgl.opengl.GL11.GL_ONE,org.lwjgl.opengl.GL11.GL_ZERO);{gl_pkg}.GlStateManager._blendFuncSeparate(_sr,_dr,_sa,_da);'
+        gl_pkg = 'com.mojang.blaze3d.opengl' if numeric == (1, 21, 5) else 'com.mojang.blaze3d.platform'
+        blend_sync = f'boolean _bl=org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_BLEND);int _sr=org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_SRC_RGB),_dr=org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_DST_RGB),_sa=org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_SRC_ALPHA),_da=org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL14.GL_BLEND_DST_ALPHA);{gl_pkg}.GlStateManager._enableBlend();{gl_pkg}.GlStateManager._disableBlend();if(_bl){gl_pkg}.GlStateManager._enableBlend();{gl_pkg}.GlStateManager._blendFuncSeparate(org.lwjgl.opengl.GL11.GL_ONE,org.lwjgl.opengl.GL11.GL_ZERO,org.lwjgl.opengl.GL11.GL_ONE,org.lwjgl.opengl.GL11.GL_ZERO);{gl_pkg}.GlStateManager._blendFuncSeparate(_sr,_dr,_sa,_da);'
         values['CROSSHAIR_STATE_RESTORE'] = restore + 'before.restore();' + blend_sync
-        if numeric >= (1, 21, 2):
-            imports += '\nimport net.minecraft.client.renderer.RenderType;'
-            draw = color + 'graphics.blitSprite(RenderType::crosshair,CROSSHAIR,0,0,15,15);graphics.flush();'
-        else:
-            blend = 'org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_BLEND);org.lwjgl.opengl.GL14.glBlendFuncSeparate(org.lwjgl.opengl.GL11.GL_ONE_MINUS_DST_COLOR,org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_COLOR,org.lwjgl.opengl.GL11.GL_ONE,org.lwjgl.opengl.GL11.GL_ZERO);'
-            if numeric >= (1, 20, 2):
-                draw = color + blend + 'graphics.blitSprite(CROSSHAIR,0,0,15,15);graphics.flush();'
-            elif context == 'GuiGraphics':
-                draw = color + blend + 'graphics.blit(CROSSHAIR,0,0,0f,0f,15,15,256,256);graphics.flush();'
-            else:
-                imports += '\nimport net.minecraft.client.gui.GuiComponent;'
-                setup = 'mc.getTextureManager().bind(CROSSHAIR);RenderSystem.enableTexture();' if numeric == (1, 16, 5) else 'RenderSystem.setShader(net.minecraft.client.renderer.GameRenderer::getPositionTexShader);RenderSystem.setShaderTexture(0,CROSSHAIR);'
-                draw = setup + color + blend + 'GuiComponent.blit(graphics,0,0,0f,0f,15,15,256,256);'
-        values['CROSSHAIR_DRAW'] = draw
+        values['CROSSHAIR_DRAW'] = color + 'graphics.blitSprite(RenderType::crosshair,CROSSHAIR,0,0,15,15);graphics.flush();'
     values['CROSSHAIR_IMPORTS'] = imports
-    values['TNT_FROZEN_GUARD'] = (
-        ' || (mc.level != null && !mc.level.tickRateManager().runsNormally())'
-        if numeric >= (1, 20, 3) else ''
-    )
-    values['TNT_FUSE_KEY_ID'] = 'id' if numeric >= (1, 20, 5) else 'getId'
+    values['TNT_FROZEN_GUARD'] = ' || (mc.level != null && !mc.level.tickRateManager().runsNormally())'
+    values['TNT_FUSE_KEY_ID'] = 'id'
     event_input = numeric >= (1, 21, 9)
     chat_render = bridge['screenMethod']
     context_desc = 'com/mojang/blaze3d/vertex/PoseStack' if context == 'PoseStack' else 'net/minecraft/client/gui/' + context
@@ -1699,15 +1004,15 @@ def generate_features(version, output):
         files.append('PasswordImeMixin')
     package_root = output / 'dev/nightclient/platform'
     for name in files:
-        source = (TEMPLATES / (name + '.java.tpl')).read_text()
+        source = (TEMPLATES / (name + '.java.tpl')).read_text(encoding='utf-8')
         for key, value in values.items():
             source = source.replace('@@' + key + '@@', value)
         if re.search('@@[A-Z_]+@@', source):
             raise ValueError('Unresolved feature template: ' + name + ': ' + version)
         target = package_root / (name + '.java' if name in ('FeatureBridge', 'CrosshairBridge') else 'mixin/' + name + '.java')
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists() or target.read_text() != source:
-            target.write_text(source)
+        if not target.exists() or target.read_text(encoding='utf-8') != source:
+            target.write_text(source, encoding='utf-8')
     for name in ('TntProjectionMixin', 'NativeGameRendererFeatureAccessor'):
         stale = package_root / 'mixin' / (name + '.java')
         if stale.exists():
@@ -1725,7 +1030,7 @@ def main_generate_features():
     generate_features(args.version, args.output)
 
 def points(path):
-    tokens = re.findall('[MLHVQCZ]|-?(?:\\d*\\.\\d+|\\d+)(?:[eE][-+]?\\d+)?', path)
+    tokens = re.findall(r'-?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?|[A-Za-z]', path)
     at = 0
     x = y = 0.0
     shapes = []
@@ -1736,6 +1041,8 @@ def points(path):
         count = {'M': 2, 'L': 2, 'H': 1, 'V': 1, 'Q': 4, 'C': 6, 'Z': 0}.get(cmd)
         if count is None:
             raise ValueError('Only explicit absolute SVG commands are accepted: ' + cmd)
+        if at + count > len(tokens):
+            raise ValueError('Truncated SVG command arguments: ' + cmd)
         data = list(map(float, tokens[at:at + count]))
         at += count
         if cmd == 'M':
@@ -1764,6 +1071,8 @@ def points(path):
                     y = s * s * s * ay + 3 * s * s * t * data[1] + 3 * s * t * t * data[3] + t * t * t * data[5]
                 current.append((x, y))
         else:
+            if not current:
+                raise ValueError('SVG close-path command requires an active subpath')
             current.append(current[0])
             x, y = current[0]
     if current:
@@ -1780,6 +1089,8 @@ def triangles(shape):
     for point in polygon:
         if not clean or abs(point[0] - clean[-1][0]) + abs(point[1] - clean[-1][1]) > 1e-07:
             clean.append(point)
+    if len(clean) > 1 and abs(clean[0][0] - clean[-1][0]) + abs(clean[0][1] - clean[-1][1]) <= 1e-07:
+        clean.pop()
     polygon = clean
     if len(polygon) < 3:
         raise ValueError('A filled SVG path needs at least three distinct points')
@@ -1799,7 +1110,7 @@ def triangles(shape):
             a, c = (indices[i - 1], indices[(i + 1) % len(indices)])
             if cross(polygon[a], polygon[b], polygon[c]) <= 1e-07:
                 continue
-            if any((cross(polygon[a], polygon[b], polygon[p]) > 1e-07 and cross(polygon[b], polygon[c], polygon[p]) > 1e-07 and (cross(polygon[c], polygon[a], polygon[p]) > 1e-07) for p in indices if p not in (a, b, c))):
+            if any((cross(polygon[a], polygon[b], polygon[p]) >= -1e-07 and cross(polygon[b], polygon[c], polygon[p]) >= -1e-07 and (cross(polygon[c], polygon[a], polygon[p]) >= -1e-07) for p in indices if p not in (a, b, c))):
                 continue
             result.extend((v for point in (polygon[a], polygon[b], polygon[c]) for v in point))
             del indices[i]
@@ -1823,9 +1134,9 @@ def chunk(name, data):
 def main_generate_platform():
     parser = argparse.ArgumentParser()
     parser.add_argument('--version', required=True)
-    parser.add_argument('--output', type=pathlib.Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    profiles = json.loads((ROOT / 'modules/platform/compatibility/bridges.json').read_text())
+    profiles = json.loads((ROOT / 'modules/platform/compatibility/bridges.json').read_text(encoding='utf-8'))
     if args.version not in profiles:
         parser.error('Minecraft release is outside the verified support matrix')
     v = args.version
@@ -1837,10 +1148,10 @@ def main_generate_platform():
     context = p['screenContext']
     context_import = 'com.mojang.blaze3d.vertex.PoseStack' if context == 'PoseStack' else 'net.minecraft.client.gui.' + context
     identifier = p['identifierType']
-    registry = 'BuiltInRegistries.ITEM' if version >= (1, 19, 3) else 'Registry.ITEM'
+    registry = 'BuiltInRegistries.ITEM'
     registry_import = 'net.minecraft.core.registries.BuiltInRegistries'
-    identifier_parse = identifier + '.parse(id)' if version >= (1, 21) else 'new ' + identifier + '(id)'
-    parse_category = identifier + '.parse("nightclient:visuals")' if version >= (1, 21) else 'new ' + identifier + '("nightclient:visuals")'
+    identifier_parse = identifier + '.parse(id)'
+    parse_category = identifier + '.parse("nightclient:visuals")'
     category = 'KeyMapping.Category.register(' + parse_category + ')' if p['keyMappingCategory'] == 'Category' else '"key.categories.nightclient"'
     default_key = 'InputConstants.KEY_RSHIFT'
     game_imports = 'import ' + registry_import + ';\nimport ' + context_import + ';'
@@ -1870,7 +1181,7 @@ def main_generate_platform():
         remember_item = 'Minecraft mc=Minecraft.getInstance();if(mc==null||mc.player==null)return;Object key=mc.player.getCooldowns().getCooldownGroup(stack);if(key!=null)rememberedItems.put(key,new ItemInfo(itemId(stack.getItem()),stack.getHoverName().getString()));'
         remember_inv = 'if(lastRememberTick!=state.nightclient$tickCount()){\n            lastRememberTick=state.nightclient$tickCount();\n            Inventory inv=mc.player.getInventory();\n            for(int slot=0;slot<inv.getContainerSize();slot++){\n                ItemStack st=inv.getItem(slot);if(st.isEmpty())continue;\n                Object grp=nativeCooldowns.getCooldownGroup(st);\n                if(grp!=null)rememberedItems.put(grp,new ItemInfo(itemId(st.getItem()),st.getHoverName().getString()));\n            }\n            ItemStack off=mc.player.getOffhandItem();\n            if(!off.isEmpty()){Object grp=nativeCooldowns.getCooldownGroup(off);if(grp!=null)rememberedItems.put(grp,new ItemInfo(itemId(off.getItem()),off.getHoverName().getString()));}\n        }'
         scan_groups = 'if(previousCooldownTick!=state.nightclient$tickCount()){\n            previousCooldownTick=state.nightclient$tickCount();\n            Inventory inventory=mc.player.getInventory();\n            for(int slot=0;slot<inventory.getContainerSize();slot++){\n                ItemStack stack=inventory.getItem(slot);if(stack.isEmpty())continue;\n                Object group=nativeCooldowns.getCooldownGroup(stack);if(!active.containsKey(group))continue;\n                String itemId=itemId(stack.getItem()),name=stack.getHoverName().getString();\n                ItemInfo cached=groupItems.get(group);\n                if(cached==null || !cached.id.equals(itemId) || !cached.name.equals(name))groupItems.put(group,new ItemInfo(itemId,name));\n            }\n            ItemStack off=mc.player.getOffhandItem();\n            if(!off.isEmpty()){Object group=nativeCooldowns.getCooldownGroup(off);if(active.containsKey(group))groupItems.put(group,new ItemInfo(itemId(off.getItem()),off.getHoverName().getString()));}\n            groupItems.keySet().retainAll(active.keySet());\n        }'
-        cooldown_key = 'String id=entry.getKey().toString();ItemInfo info=groupItems.get(entry.getKey());\n            if(info==null)info=rememberedItems.get(entry.getKey());\n            if(info==null){Item item=itemForId(id);if(item!=null && item!=Items.AIR)info=new ItemInfo(itemId(item),itemName(item));}\n            String lowerKey=id.toLowerCase(java.util.Locale.ROOT);boolean fireFallback=lowerKey.contains("fire_charge")||lowerKey.contains("firecharge")||(lowerKey.contains("explosive")&&!lowerKey.contains("trap"))||lowerKey.contains("shtuch");\n            String name=info==null?(fireFallback?"Взрывная штучка":id):info.name,icon=info==null?(fireFallback?"minecraft:fire_charge":null):info.id;'
+        cooldown_key = 'String id=entry.getKey().toString();ItemInfo info=groupItems.get(entry.getKey());\n            if(info==null)info=rememberedItems.get(entry.getKey());\n            if(info==null){Item item=itemForId(id);if(item!=null && item!=Items.AIR)info=new ItemInfo(itemId(item),itemName(item));}\n            String lowerKey=id.toLowerCase(java.util.Locale.ROOT);boolean fireFallback=lowerKey.contains("fire_charge")||lowerKey.contains("firecharge")||(lowerKey.contains("explosive")&&!lowerKey.contains("trap"))||lowerKey.contains("shtuch");\n            ClientRuntime cdRt=ClientRuntime.get();String cdLang=cdRt!=null?cdRt.settings().language:"en";\n            String name=info==null?(fireFallback?dev.nightclient.i18n.I18n.text(cdLang,"hwhelper.item.explosiveThing"):id):info.name,icon=info==null?(fireFallback?"minecraft:fire_charge":null):info.id;'
     else:
         remember_item = 'Item item=stack.getItem();rememberedItems.put(item,new ItemInfo(itemId(item),stack.getHoverName().getString()));'
         remember_inv = 'if(lastRememberTick!=state.nightclient$tickCount()){\n            lastRememberTick=state.nightclient$tickCount();\n            Inventory inv=mc.player.getInventory();\n            for(int slot=0;slot<inv.getContainerSize();slot++){\n                ItemStack st=inv.getItem(slot);if(st.isEmpty())continue;\n                Item it=st.getItem();rememberedItems.put(it,new ItemInfo(itemId(it),st.getHoverName().getString()));\n            }\n            ItemStack off=mc.player.getOffhandItem();\n            if(!off.isEmpty()){Item it=off.getItem();rememberedItems.put(it,new ItemInfo(itemId(it),off.getHoverName().getString()));}\n        }'
@@ -1894,6 +1205,7 @@ def main_generate_platform():
         'MAP_SETTINGS_KEY_CONSTRUCTION': 'new KeyMapping("key.nightclient.mapSettings",' + ('InputConstants.KEY_Y' if sdl else 'GLFW.GLFW_KEY_Y') + ',keyCategory)',
         'MAP_ENLARGE_KEY_CONSTRUCTION': 'new KeyMapping("key.nightclient.mapEnlarge",' + ('InputConstants.KEY_Z' if sdl else 'GLFW.GLFW_KEY_Z') + ',keyCategory)',
         'WAYPOINTS_MENU_KEY_CONSTRUCTION': 'new KeyMapping("key.nightclient.waypointsMenu",' + ('InputConstants.KEY_U' if sdl else 'GLFW.GLFW_KEY_U') + ',keyCategory)',
+        'REPLAY_KEY_CONSTRUCTION': 'new KeyMapping("key.nightclient.replay",' + ('InputConstants.KEY_F9' if sdl else 'GLFW.GLFW_KEY_F9') + ',keyCategory)',
         'MUSIC_WINDOW_KEY_CONSTRUCTION': 'new KeyMapping("key.nightclient.musicWindow",InputConstants.UNKNOWN.getValue(),keyCategory)',
         'MUSIC_PLAY_PAUSE_KEY_CONSTRUCTION': 'new KeyMapping("key.nightclient.musicPlayPause",InputConstants.UNKNOWN.getValue(),keyCategory)',
         'MUSIC_NEXT_KEY_CONSTRUCTION': 'new KeyMapping("key.nightclient.musicNext",InputConstants.UNKNOWN.getValue(),keyCategory)',
@@ -2019,7 +1331,6 @@ def main_generate_platform():
     map_settings_mouse_matches = 'GameBridge.mapSettingsKey().matchesMouse(event)' if event_inputs else 'GameBridge.mapSettingsKey().matchesMouse(button)'
     waypoints_matches = 'GameBridge.waypointsMenuKey().matches(event)' if event_inputs else 'GameBridge.waypointsMenuKey().matches(keyCode,scanCode)'
     waypoints_mouse_matches = 'GameBridge.waypointsMenuKey().matchesMouse(event)' if event_inputs else 'GameBridge.waypointsMenuKey().matchesMouse(button)'
-    wp_char_method = '@Override public boolean charTyped(CharacterEvent event){ClientRuntime rt=ClientRuntime.get();if(rt==null)return false;boolean handled=rt.waypointsMenu().charTyped(event.codepoint());syncTextFocus();return handled;}' if event_inputs else '@Override public boolean charTyped(char character,int modifiers){\n            ClientRuntime rt=ClientRuntime.get();if(rt==null)return false;\n            if(Character.isHighSurrogate(character)){pendingHighSurrogate=character;return rt.waypointsMenu().isTextFocused();}\n            int codepoint=character;\n            if(Character.isLowSurrogate(character)){if(pendingHighSurrogate==0)return false;codepoint=Character.toCodePoint(pendingHighSurrogate,character);}\n            pendingHighSurrogate=0;boolean handled=rt.waypointsMenu().charTyped(codepoint);syncTextFocus();return handled;\n        }'
     values['MAP_INPUT_METHODS'] = '@Override public boolean keyPressed(@@KEY_SIGNATURE@@){\n        ClientRuntime rt=ClientRuntime.get();if(rt==null)return @@SUPER_KEY@@;\n        if(@@MAP_MATCHES@@){onClose();return true;}\n        if(@@MAP_SETTINGS_MATCHES@@){onClose();GameBridge.openMapSettingsScreen();return true;}\n        if(@@WAYPOINTS_MATCHES@@){onClose();GameBridge.openWaypointsMenuScreen();return true;}\n        boolean handled=rt.worldMap().keyPressed(GameBridge.key(@@NATIVE_KEY@@,@@SHORTCUT@@),GameBridge.modifiers(@@NATIVE_MODS@@));\n        return handled || @@SUPER_KEY@@;\n    }\n    @Override public boolean mouseClicked(@@CLICK_SIG@@){ClientRuntime rt=ClientRuntime.get();if(rt==null)return false;if(@@MAP_MOUSE_MATCHES@@){onClose();return true;}if(@@MAP_SETTINGS_MOUSE_MATCHES@@){onClose();GameBridge.openMapSettingsScreen();return true;}if(@@WAYPOINTS_MOUSE_MATCHES@@){onClose();GameBridge.openWaypointsMenuScreen();return true;}return rt.worldMap().mouseClicked(@@MOUSE_ARGS@@);}\n    @Override public boolean mouseReleased(@@RELEASE_SIG@@){ClientRuntime rt=ClientRuntime.get();return rt!=null&&rt.worldMap().mouseReleased(@@MOUSE_ARGS@@);}\n    @Override public boolean mouseDragged(@@DRAG_SIG@@){ClientRuntime rt=ClientRuntime.get();return rt!=null&&rt.worldMap().mouseDragged(@@MOUSE_ARGS@@,deltaX,deltaY);}\n    @Override public boolean mouseScrolled(@@SCROLL_SIG@@){ClientRuntime rt=ClientRuntime.get();return rt!=null&&rt.worldMap().mouseScrolled(mouseX,mouseY,vertical,GameBridge.scrollModifiers());}'
     scroll_call = 'super.mouseScrolled(mouseX, mouseY, horizontal, vertical)' if p['mouseScrollAxes'] == 2 else 'super.mouseScrolled(mouseX, mouseY, vertical)'
     super_click = 'super.mouseClicked(event, doubleClick)' if event_inputs else 'super.mouseClicked(mouseX, mouseY, button)'
@@ -2069,7 +1380,7 @@ def main_generate_platform():
         '        return ' + scroll_call + ';\n'
         '    }'
     )
-    for key, value in {'KEY_SIGNATURE': key_signature, 'MATCHES': matches, 'MAP_MATCHES': map_matches, 'MAP_MOUSE_MATCHES': map_mouse_matches, 'MAP_SETTINGS_MATCHES': map_settings_matches, 'MAP_SETTINGS_MOUSE_MATCHES': map_settings_mouse_matches, 'WAYPOINTS_MATCHES': waypoints_matches, 'WAYPOINTS_MOUSE_MATCHES': waypoints_mouse_matches, 'MOUSE_MATCHES': mouse_matches, 'NATIVE_KEY': native_key, 'SHORTCUT': shortcut, 'NATIVE_MODS': native_mods, 'SUPER_KEY': super_key, 'CLICK_SIG': mouse_click_sig, 'RELEASE_SIG': mouse_release_sig, 'DRAG_SIG': mouse_drag_sig, 'MOUSE_ARGS': mouse_args, 'SCROLL_SIG': scroll_signature, 'CHAR_METHOD': char_method, 'WP_CHAR_METHOD': wp_char_method, 'BIND_KEY': bind_key, 'BIND_MOUSE': bind_mouse}.items():
+    for key, value in {'KEY_SIGNATURE': key_signature, 'MATCHES': matches, 'MAP_MATCHES': map_matches, 'MAP_MOUSE_MATCHES': map_mouse_matches, 'MAP_SETTINGS_MATCHES': map_settings_matches, 'MAP_SETTINGS_MOUSE_MATCHES': map_settings_mouse_matches, 'WAYPOINTS_MATCHES': waypoints_matches, 'WAYPOINTS_MOUSE_MATCHES': waypoints_mouse_matches, 'MOUSE_MATCHES': mouse_matches, 'NATIVE_KEY': native_key, 'SHORTCUT': shortcut, 'NATIVE_MODS': native_mods, 'SUPER_KEY': super_key, 'CLICK_SIG': mouse_click_sig, 'RELEASE_SIG': mouse_release_sig, 'DRAG_SIG': mouse_drag_sig, 'MOUSE_ARGS': mouse_args, 'SCROLL_SIG': scroll_signature, 'CHAR_METHOD': char_method, 'BIND_KEY': bind_key, 'BIND_MOUSE': bind_mouse}.items():
         values['INPUT_METHODS'] = values['INPUT_METHODS'].replace('@@' + key + '@@', value)
         values['MAP_INPUT_METHODS'] = values['MAP_INPUT_METHODS'].replace('@@' + key + '@@', value)
         values['MAP_SETTINGS_INPUT_METHODS'] = values['MAP_SETTINGS_INPUT_METHODS'].replace('@@' + key + '@@', value)
@@ -2086,102 +1397,63 @@ def main_generate_platform():
     values['SET_SCREEN_CLOSE_PARENT'] = 'mc.gui.setScreen(parent)' if version >= (26, 2) else 'mc.setScreen(parent)'
     values['PARENT_NO_WORLD_BACKGROUND'] = ''
 
-    acc_imports = []
-    acc_methods = []
-    sb_imports = []
-    sb_init_fields = []
-    sb_capture = []
-    sb_apply_offline = []
-    sb_restore = []
-
-    if version <= (1, 17, 1):
-        acc_imports += ['import com.mojang.authlib.minecraft.SocialInteractionsService;',
-                        'import com.mojang.authlib.properties.PropertyMap;']
-        acc_methods += [
-            '@Accessor("socialInteractionsService") SocialInteractionsService nightclient$social();',
-            '@Mutable @Accessor("socialInteractionsService") void nightclient$setSocial(SocialInteractionsService value);',
-            '@Accessor("profileProperties") PropertyMap nightclient$profileProperties();',
-            '@Mutable @Accessor("profileProperties") void nightclient$setProfileProperties(PropertyMap value);',
-        ]
-        sb_imports += ['import com.mojang.authlib.minecraft.OfflineSocialInteractions;',
-                       'import com.mojang.authlib.minecraft.SocialInteractionsService;',
-                       'import com.mojang.authlib.properties.PropertyMap;']
-        sb_init_fields += ['private static SocialInteractionsService initialSocial;',
-                           'private static PropertyMap initialProfileProperties;']
-        sb_capture += ['initialSocial = acc.nightclient$social();',
-                       'initialProfileProperties = acc.nightclient$profileProperties();']
-        sb_apply_offline += ['acc.nightclient$setSocial(new OfflineSocialInteractions());',
-                             'acc.nightclient$setProfileProperties(new PropertyMap());']
-        sb_restore += ['if (initialSocial != null) acc.nightclient$setSocial(initialSocial);',
-                       'if (initialProfileProperties != null) acc.nightclient$setProfileProperties(initialProfileProperties);']
-    else:
-        acc_imports += ['import com.mojang.authlib.minecraft.UserApiService;']
-        acc_methods += [
-            '@Accessor("userApiService") UserApiService nightclient$userApiService();',
-            '@Mutable @Accessor("userApiService") void nightclient$setUserApiService(UserApiService value);',
-        ]
-        sb_imports += ['import com.mojang.authlib.minecraft.UserApiService;']
-        sb_init_fields += ['private static UserApiService initialUserApi;']
-        sb_capture += ['initialUserApi = acc.nightclient$userApiService();']
-        sb_apply_offline += ['acc.nightclient$setUserApiService(UserApiService.OFFLINE);']
-        sb_restore += ['if (initialUserApi != null) acc.nightclient$setUserApiService(initialUserApi);']
-
-        if version >= (1, 19):
-            acc_imports += ['import net.minecraft.client.multiplayer.ProfileKeyPairManager;']
-            acc_methods += [
-                '@Accessor("profileKeyPairManager") ProfileKeyPairManager nightclient$profileKeyPairManager();',
-                '@Mutable @Accessor("profileKeyPairManager") void nightclient$setProfileKeyPairManager(ProfileKeyPairManager value);',
-            ]
-            sb_imports += ['import net.minecraft.client.multiplayer.ProfileKeyPairManager;']
-            sb_init_fields += ['private static ProfileKeyPairManager initialKeyPair;']
-            sb_capture += ['initialKeyPair = acc.nightclient$profileKeyPairManager();']
-            if version >= (1, 19, 3):
-                sb_apply_offline += ['acc.nightclient$setProfileKeyPairManager(ProfileKeyPairManager.EMPTY_KEY_MANAGER);']
-            else:
-                sb_apply_offline += ['acc.nightclient$setProfileKeyPairManager(new ProfileKeyPairManager(UserApiService.OFFLINE, uuid, mc.gameDirectory.toPath()));']
-            sb_restore += ['if (initialKeyPair != null) acc.nightclient$setProfileKeyPairManager(initialKeyPair);']
-
-        if version >= (1, 19, 1):
-            acc_imports += ['import net.minecraft.client.multiplayer.chat.report.ReportingContext;']
-            acc_methods += [
-                '@Accessor("reportingContext") ReportingContext nightclient$reportingContext();',
-                '@Mutable @Accessor("reportingContext") void nightclient$setReportingContext(ReportingContext value);',
-            ]
-            sb_imports += ['import net.minecraft.client.multiplayer.chat.report.ReportEnvironment;',
-                           'import net.minecraft.client.multiplayer.chat.report.ReportingContext;']
-            sb_init_fields += ['private static ReportingContext initialReporting;']
-            sb_capture += ['initialReporting = acc.nightclient$reportingContext();']
-            sb_apply_offline += ['acc.nightclient$setReportingContext(ReportingContext.create(ReportEnvironment.local(), UserApiService.OFFLINE));']
-            sb_restore += ['if (initialReporting != null) acc.nightclient$setReportingContext(initialReporting);']
-
-        pr_pkg = 'com.mojang.authlib.services' if version >= (26, 3) else 'com.mojang.authlib.yggdrasil'
-        acc_imports += ['import java.util.concurrent.CompletableFuture;',
-                        'import ' + pr_pkg + '.ProfileResult;']
-        acc_methods += [
-            '@Accessor("profileFuture") CompletableFuture<ProfileResult> nightclient$profileFuture();',
-            '@Mutable @Accessor("profileFuture") void nightclient$setProfileFuture(CompletableFuture<ProfileResult> value);',
-            '@Accessor("userPropertiesFuture") CompletableFuture<UserApiService.UserProperties> nightclient$userPropertiesFuture();',
-            '@Mutable @Accessor("userPropertiesFuture") void nightclient$setUserPropertiesFuture(CompletableFuture<UserApiService.UserProperties> value);',
-        ]
-        sb_imports += ['import com.mojang.authlib.GameProfile;',
-                       'import java.util.concurrent.CompletableFuture;',
-                       'import ' + pr_pkg + '.ProfileResult;']
-        sb_init_fields += [
-            'private static CompletableFuture<ProfileResult> initialProfileFuture;',
-            'private static CompletableFuture<UserApiService.UserProperties> initialUserPropertiesFuture;',
-        ]
-        sb_capture += [
-            'initialProfileFuture = acc.nightclient$profileFuture();',
-            'initialUserPropertiesFuture = acc.nightclient$userPropertiesFuture();',
-        ]
-        sb_apply_offline += [
-            'acc.nightclient$setProfileFuture(CompletableFuture.completedFuture(new ProfileResult(new GameProfile(uuid, name))));',
-            'acc.nightclient$setUserPropertiesFuture(CompletableFuture.completedFuture(UserApiService.OFFLINE_PROPERTIES));',
-        ]
-        sb_restore += [
-            'if (initialProfileFuture != null) acc.nightclient$setProfileFuture(initialProfileFuture);',
-            'if (initialUserPropertiesFuture != null) acc.nightclient$setUserPropertiesFuture(initialUserPropertiesFuture);',
-        ]
+    pr_pkg = 'com.mojang.authlib.services' if version >= (26, 3) else 'com.mojang.authlib.yggdrasil'
+    acc_imports = [
+        'import com.mojang.authlib.minecraft.UserApiService;',
+        'import net.minecraft.client.multiplayer.ProfileKeyPairManager;',
+        'import net.minecraft.client.multiplayer.chat.report.ReportingContext;',
+        'import java.util.concurrent.CompletableFuture;',
+        'import ' + pr_pkg + '.ProfileResult;',
+    ]
+    acc_methods = [
+        '@Accessor("userApiService") UserApiService nightclient$userApiService();',
+        '@Mutable @Accessor("userApiService") void nightclient$setUserApiService(UserApiService value);',
+        '@Accessor("profileKeyPairManager") ProfileKeyPairManager nightclient$profileKeyPairManager();',
+        '@Mutable @Accessor("profileKeyPairManager") void nightclient$setProfileKeyPairManager(ProfileKeyPairManager value);',
+        '@Accessor("reportingContext") ReportingContext nightclient$reportingContext();',
+        '@Mutable @Accessor("reportingContext") void nightclient$setReportingContext(ReportingContext value);',
+        '@Accessor("profileFuture") CompletableFuture<ProfileResult> nightclient$profileFuture();',
+        '@Mutable @Accessor("profileFuture") void nightclient$setProfileFuture(CompletableFuture<ProfileResult> value);',
+        '@Accessor("userPropertiesFuture") CompletableFuture<UserApiService.UserProperties> nightclient$userPropertiesFuture();',
+        '@Mutable @Accessor("userPropertiesFuture") void nightclient$setUserPropertiesFuture(CompletableFuture<UserApiService.UserProperties> value);',
+    ]
+    sb_imports = [
+        'import com.mojang.authlib.minecraft.UserApiService;',
+        'import net.minecraft.client.multiplayer.ProfileKeyPairManager;',
+        'import net.minecraft.client.multiplayer.chat.report.ReportEnvironment;',
+        'import net.minecraft.client.multiplayer.chat.report.ReportingContext;',
+        'import com.mojang.authlib.GameProfile;',
+        'import java.util.concurrent.CompletableFuture;',
+        'import ' + pr_pkg + '.ProfileResult;',
+    ]
+    sb_init_fields = [
+        'private static UserApiService initialUserApi;',
+        'private static ProfileKeyPairManager initialKeyPair;',
+        'private static ReportingContext initialReporting;',
+        'private static CompletableFuture<ProfileResult> initialProfileFuture;',
+        'private static CompletableFuture<UserApiService.UserProperties> initialUserPropertiesFuture;',
+    ]
+    sb_capture = [
+        'initialUserApi = acc.nightclient$userApiService();',
+        'initialKeyPair = acc.nightclient$profileKeyPairManager();',
+        'initialReporting = acc.nightclient$reportingContext();',
+        'initialProfileFuture = acc.nightclient$profileFuture();',
+        'initialUserPropertiesFuture = acc.nightclient$userPropertiesFuture();',
+    ]
+    sb_apply_offline = [
+        'acc.nightclient$setUserApiService(UserApiService.OFFLINE);',
+        'acc.nightclient$setProfileKeyPairManager(ProfileKeyPairManager.EMPTY_KEY_MANAGER);',
+        'acc.nightclient$setReportingContext(ReportingContext.create(ReportEnvironment.local(), UserApiService.OFFLINE));',
+        'acc.nightclient$setProfileFuture(CompletableFuture.completedFuture(new ProfileResult(new GameProfile(uuid, name))));',
+        'acc.nightclient$setUserPropertiesFuture(CompletableFuture.completedFuture(UserApiService.OFFLINE_PROPERTIES));',
+    ]
+    sb_restore = [
+        'if (initialUserApi != null) acc.nightclient$setUserApiService(initialUserApi);',
+        'if (initialKeyPair != null) acc.nightclient$setProfileKeyPairManager(initialKeyPair);',
+        'if (initialReporting != null) acc.nightclient$setReportingContext(initialReporting);',
+        'if (initialProfileFuture != null) acc.nightclient$setProfileFuture(initialProfileFuture);',
+        'if (initialUserPropertiesFuture != null) acc.nightclient$setUserPropertiesFuture(initialUserPropertiesFuture);',
+    ]
 
     if version <= (1, 21, 8):
         create_offline_user = 'new User(name, uuid, "0", Optional.<String>empty(), Optional.<String>empty(), User.Type.LEGACY)'
@@ -2231,20 +1503,12 @@ def main_generate_platform():
     else:
         values['VANILLA_TEXT_STATIC'] = 'graphics.text(font, text, x, y, color);'
         values['VANILLA_CENTERED_TEXT_STATIC'] = 'graphics.centeredText(font, text, x, y, color);'
-    values['WIDGET_GET_X_BOX'] = 'box.x' if version <= (1, 19, 2) else 'box.getX()'
-    values['WIDGET_GET_Y_BOX'] = 'box.y' if version <= (1, 19, 2) else 'box.getY()'
-    values['WIDGET_GET_X_W'] = 'w.x' if version <= (1, 19, 2) else 'w.getX()'
-    values['WIDGET_GET_Y_W'] = 'w.y' if version <= (1, 19, 2) else 'w.getY()'
-    values['BTN_SET_POS'] = (
-        'nightclient$accountBtn.x = nightclient$classicPlacement.x; nightclient$accountBtn.y = nightclient$classicPlacement.y;'
-        if version <= (1, 19, 2)
-        else 'nightclient$accountBtn.setX(nightclient$classicPlacement.x); nightclient$accountBtn.setY(nightclient$classicPlacement.y);'
-    )
-    values['MIXIN_ADD_WIDGET_INVOKER'] = (
-        '@Invoker("addButton") protected abstract AbstractWidget nightclient$addWidget(AbstractWidget widget);'
-        if version == (1, 16, 5)
-        else '@Invoker("addRenderableWidget") protected abstract GuiEventListener nightclient$addWidget(GuiEventListener widget);'
-    )
+    values['WIDGET_GET_X_BOX'] = 'box.getX()'
+    values['WIDGET_GET_Y_BOX'] = 'box.getY()'
+    values['WIDGET_GET_X_W'] = 'w.getX()'
+    values['WIDGET_GET_Y_W'] = 'w.getY()'
+    values['BTN_SET_POS'] = 'nightclient$accountBtn.setX(nightclient$classicPlacement.x); nightclient$accountBtn.setY(nightclient$classicPlacement.y);'
+    values['MIXIN_ADD_WIDGET_INVOKER'] = '@Invoker("addRenderableWidget") protected abstract GuiEventListener nightclient$addWidget(GuiEventListener widget);'
     if event_inputs:
         values['VANILLA_INPUT_OVERRIDES'] = (
             '@Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {\n'
@@ -2281,7 +1545,7 @@ def main_generate_platform():
             '    }'
         )
 
-    press_const = 'com.mojang.blaze3d.platform.InputConstants.PRESS' if version >= (1, 17) else '1'
+    press_const = 'com.mojang.blaze3d.platform.InputConstants.PRESS'
     mouse_click_body = (
         'if (action != ' + press_const + ' || GameBridge.mouseButton(btn) != 0) return;\n'
         '        Minecraft mc = Minecraft.getInstance();\n'
@@ -2318,24 +1582,21 @@ def main_generate_platform():
         )
 
     files = {'GameBridge.java': 'GameBridge.java.tpl', 'NightScreen.java': 'NightScreen.java.tpl', 'NightVanillaAccountScreen.java': 'NightVanillaAccountScreen.java.tpl', 'NightMapScreen.java': 'NightMapScreen.java.tpl', 'NightMapSettingsScreen.java': 'NightMapSettingsScreen.java.tpl', 'NightWaypointsScreen.java': 'NightWaypointsScreen.java.tpl', 'SessionBridge.java': 'SessionBridge.java.tpl', 'NativeCanvas.java': 'NativeCanvasModern.java.tpl' if modern else 'NativeCanvasLegacy.java.tpl', 'MapTextureBackend.java': 'MapTextureBackendModern.java.tpl' if modern else 'MapTextureBackendLegacy.java.tpl', 'PlayerPreviewSkinReader.java': 'PlayerPreviewSkinReader.java.tpl', 'PlayerPreviewBackend.java': 'PlayerPreviewBackendModern.java.tpl' if modern else 'PlayerPreviewBackendLegacy.java.tpl', 'mixin/HudMixin.java': 'HudMixin.java.tpl', 'mixin/SessionAccessor.java': 'SessionAccessor.java.tpl', 'mixin/ScreenAccountOverlayMixin.java': 'ScreenAccountOverlayMixin.java.tpl', 'mixin/MouseAccountOverlayMixin.java': 'MouseAccountOverlayMixin.java.tpl'}
-    if (1, 17) <= version <= (1, 18, 2):
-        files['mixin/BufferUploaderCacheAccessor.java'] = 'BufferUploaderCacheAccessor.java.tpl'
-    else:
-        stale = args.output / 'dev/nightclient/platform/mixin/BufferUploaderCacheAccessor.java'
-        if stale.exists():
-            stale.unlink()
+    stale = args.output / 'dev/nightclient/platform/mixin/BufferUploaderCacheAccessor.java'
+    if stale.exists():
+        stale.unlink()
     if modern:
         files.update({'GuiMeshState.java': 'GuiMeshState.java.tpl', 'GuiTextureMeshState.java': 'GuiTextureMeshState.java.tpl', 'mixin/GuiStateAccessor.java': 'GuiStateAccessor.java.tpl', 'mixin/ItemOpacityCaptureMixin.java': 'ItemOpacityCaptureMixin.java.tpl', 'mixin/ItemOpacityBlitMixin.java': 'ItemOpacityBlitMixin.java.tpl'})
     for name, template in files.items():
-        source = (TEMPLATES / template).read_text()
+        source = (TEMPLATES / template).read_text(encoding='utf-8')
         for key, value in values.items():
             source = source.replace('@@' + key + '@@', value)
         if re.search('@@[A-Z_]+@@', source):
             raise RuntimeError('Unresolved template token in ' + template)
         target = args.output / 'dev/nightclient/platform' / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists() or target.read_text() != source:
-            target.write_text(source)
+        if not target.exists() or target.read_text(encoding='utf-8') != source:
+            target.write_text(source, encoding='utf-8')
     generate_features(v, args.output)
     generate_world_features(v, args.output)
     generate_optimization_features(v, args.output)
@@ -2418,24 +1679,11 @@ def mixin_source(version):
     begin_method = 'extract' if key >= (26, 1) else 'render'
     if key < (1, 21, 6):
         at = 'value = "FIELD", target = "Lnet/minecraft/client/Options;hideGui:Z", opcode = 180'
+    elif key >= (26, 2):
+        at = 'value = "INVOKE", target = "Lnet/minecraft/client/gui/render/GuiRenderer;render()V", shift = At.Shift.BEFORE'
     else:
-        at = None
-    if key >= (26, 2):
-        target = 'Lnet/minecraft/client/gui/render/GuiRenderer;render()V'
-    elif key >= (1, 21, 6):
-        target = 'Lnet/minecraft/client/gui/render/GuiRenderer;render(Lcom/mojang/blaze3d/buffers/GpuBufferSlice;)V'
-    else:
-        context = 'com/mojang/blaze3d/vertex/PoseStack' if key < (1, 20) else 'net/minecraft/client/gui/GuiGraphics'
-        delta = 'F' if key < (1, 21) else 'Lnet/minecraft/client/DeltaTracker;'
-        target = f'Lnet/minecraft/client/gui/Gui;render(L{context};{delta})V'
-    if at is None:
-        at = f'value = "INVOKE", target = "{target}", shift = At.Shift.BEFORE'
-    handler_args = 'CallbackInfo ci'
-    hidden_hud = ''
-    if key <= (1, 20, 4):
-        handler_args = 'float partialTick, long nanos, boolean renderWorld, CallbackInfo ci'
-        hidden_hud = ' dev.nightclient.platform.GameBridge.renderHiddenHud(partialTick);'
-    return f'package dev.nightclient.platform.mixin;\n\nimport dev.nightclient.platform.SaturationBackend;\nimport dev.nightclient.platform.BackdropBackend;\nimport net.minecraft.client.renderer.GameRenderer;\nimport org.spongepowered.asm.mixin.Mixin;\nimport org.spongepowered.asm.mixin.injection.At;\nimport org.spongepowered.asm.mixin.injection.Inject;\nimport org.spongepowered.asm.mixin.injection.callback.CallbackInfo;\n\n@Mixin(GameRenderer.class)\npublic abstract class SaturationMixin {{\n    @Inject(method = "{begin_method}", at = @At("HEAD"))\n    private void nightclient$beginInterfaceFrame(CallbackInfo ci) {{ BackdropBackend.beginFrame(); dev.nightclient.platform.MapTextureBackend.flushRetired(); dev.nightclient.platform.PlayerPreviewBackend.flushRetired(); }}\n    @Inject(method = "render", at = @At({at}))\n    private void nightclient$gradeBeforeInterface({handler_args}) {{ SaturationBackend.render(); BackdropBackend.capture();{hidden_hud} }}\n}}\n'
+        at = 'value = "INVOKE", target = "Lnet/minecraft/client/gui/render/GuiRenderer;render(Lcom/mojang/blaze3d/buffers/GpuBufferSlice;)V", shift = At.Shift.BEFORE'
+    return f'package dev.nightclient.platform.mixin;\n\nimport dev.nightclient.platform.SaturationBackend;\nimport dev.nightclient.platform.BackdropBackend;\nimport net.minecraft.client.renderer.GameRenderer;\nimport org.spongepowered.asm.mixin.Mixin;\nimport org.spongepowered.asm.mixin.injection.At;\nimport org.spongepowered.asm.mixin.injection.Inject;\nimport org.spongepowered.asm.mixin.injection.callback.CallbackInfo;\n\n@Mixin(GameRenderer.class)\npublic abstract class SaturationMixin {{\n    @Inject(method = "{begin_method}", at = @At("HEAD"))\n    private void nightclient$beginInterfaceFrame(CallbackInfo ci) {{ BackdropBackend.beginFrame(); dev.nightclient.platform.MapTextureBackend.flushRetired(); dev.nightclient.platform.PlayerPreviewBackend.flushRetired(); }}\n    @Inject(method = "render", at = @At({at}))\n    private void nightclient$gradeBeforeInterface(CallbackInfo ci) {{ SaturationBackend.render(); BackdropBackend.capture(); }}\n    @Inject(method = "render", at = @At("TAIL"))\n    private void nightclient$captureReplayFrame(CallbackInfo ci) {{ dev.nightclient.platform.ReplayBridge.onFrameRendered(); }}\n}}\n'
 
 def main_generate_renderers():
     parser = argparse.ArgumentParser()
@@ -2446,14 +1694,14 @@ def main_generate_renderers():
     dest.mkdir(parents=True, exist_ok=True)
     (dest / 'mixin').mkdir(exist_ok=True)
     if version_key(args.version) < (1, 21, 5):
-        source = (ROOT / 'modules/platform/src/templates/backends/LegacySaturationBackend.java.tpl').read_text()
-        shared_math = (ROOT / 'modules/renderer/src/main/resources/assets/nightclient/shaders/include/saturation.glsl').read_text()
+        source = (ROOT / 'modules/platform/src/templates/backends/LegacySaturationBackend.java.tpl').read_text(encoding='utf-8')
+        shared_math = (ROOT / 'modules/renderer/src/main/resources/assets/nightclient/shaders/include/saturation.glsl').read_text(encoding='utf-8')
         source = source.replace('@SHARED_SATURATION@', json.dumps(shared_math))
     else:
         source = native_source(args.version)
-    (dest / 'SaturationBackend.java').write_text(source)
-    (dest / 'BackdropBackend.java').write_text(backdrop_source(args.version))
-    (dest / 'mixin/SaturationMixin.java').write_text(mixin_source(args.version))
+    (dest / 'SaturationBackend.java').write_text(source, encoding='utf-8')
+    (dest / 'BackdropBackend.java').write_text(backdrop_source(args.version), encoding='utf-8')
+    (dest / 'mixin/SaturationMixin.java').write_text(mixin_source(args.version), encoding='utf-8')
 
 from generate_resources import resource_assets, generate as _generate_resources_impl
 
@@ -2465,7 +1713,7 @@ def main_generate_resources():
     _generate_resources_impl(args.version, args.output)
 
 def generate_vanilla_hud(version, output):
-    profile = json.loads((ROOT / 'modules/platform/compatibility/bridges.json').read_text())[version]
+    profile = json.loads((ROOT / 'modules/platform/compatibility/bridges.json').read_text(encoding='utf-8'))[version]
     v = tuple(map(int, version.split('.')))
     context = profile['screenContext']
     context_import = 'com.mojang.blaze3d.vertex.PoseStack' if context == 'PoseStack' else 'net.minecraft.client.gui.' + context
@@ -2474,102 +1722,31 @@ def generate_vanilla_hud(version, output):
     if v >= (1, 21, 6):
         push = 'graphics.pose().pushMatrix();graphics.pose().translate(x,y);graphics.pose().scale(size/9,size/9);'
         pop = 'graphics.pose().popMatrix();'
-    elif context == 'GuiGraphics':
+    else:
         push = 'graphics.pose().pushPose();graphics.pose().translate(x,y,0);graphics.pose().scale(size/9,size/9,1);'
         pop = 'graphics.pose().popPose();'
+    textures = 'private static final ' + identifier + '[] FOOD={GameBridge.identifier("minecraft:hud/food_empty"),GameBridge.identifier("minecraft:hud/food_half"),GameBridge.identifier("minecraft:hud/food_full")};\n    private static final ' + identifier + '[] HUNGER={GameBridge.identifier("minecraft:hud/food_empty_hunger"),GameBridge.identifier("minecraft:hud/food_half_hunger"),GameBridge.identifier("minecraft:hud/food_full_hunger")};'
+    if v >= (1, 21, 6):
+        imports += '\nimport net.minecraft.client.renderer.RenderPipelines;'
+        call = 'graphics.blitSprite(RenderPipelines.GUI_TEXTURED,icons[INDEX],0,0,9,9);'
     else:
-        push = 'graphics.pushPose();graphics.translate(x,y,0);graphics.scale(size/9,size/9,1);'
-        pop = 'graphics.popPose();'
-    if v >= (1, 20, 2):
-        textures = 'private static final ' + identifier + '[] FOOD={GameBridge.identifier("minecraft:hud/food_empty"),GameBridge.identifier("minecraft:hud/food_half"),GameBridge.identifier("minecraft:hud/food_full")};\n    private static final ' + identifier + '[] HUNGER={GameBridge.identifier("minecraft:hud/food_empty_hunger"),GameBridge.identifier("minecraft:hud/food_half_hunger"),GameBridge.identifier("minecraft:hud/food_full_hunger")};'
-        if v >= (1, 21, 6):
-            imports += '\nimport net.minecraft.client.renderer.RenderPipelines;'
-            call = 'graphics.blitSprite(RenderPipelines.GUI_TEXTURED,icons[INDEX],0,0,9,9);'
-        elif v >= (1, 21, 2):
-            imports += '\nimport net.minecraft.client.renderer.RenderType;'
-            call = 'graphics.blitSprite(RenderType::guiTextured,icons[INDEX],0,0,9,9);'
-        else:
-            call = 'graphics.blitSprite(icons[INDEX],0,0,9,9);'
-        draw = identifier + '[] icons=hunger?HUNGER:FOOD;' + call.replace('INDEX', '0')
-        draw += 'if(fill>0){' + call.replace('INDEX', 'fill') + '}'
-        if v < (1, 21, 6):
-            draw += 'graphics.flush();'
-    else:
-        textures = 'private static final ' + identifier + ' ICONS=GameBridge.identifier("minecraft:textures/gui/icons.png");'
-        imports += '\nimport com.mojang.blaze3d.systems.RenderSystem;'
-        if context == 'GuiGraphics':
-            call = 'graphics.blit(ICONS,0,0,(float)UV,27f,9,9,256,256);'
-            setup = ''
-        else:
-            imports += '\nimport net.minecraft.client.gui.GuiComponent;'
-            call = 'GuiComponent.blit(graphics,0,0,(float)UV,27f,9,9,256,256);'
-            if v == (1, 16, 5):
-                setup = 'mc.getTextureManager().bind(ICONS);RenderSystem.enableTexture();RenderSystem.color4f(1,1,1,1);'
-            else:
-                imports += '\nimport net.minecraft.client.renderer.GameRenderer;'
-                setup = 'RenderSystem.setShader(GameRenderer::getPositionTexShader);RenderSystem.setShaderTexture(0,ICONS);RenderSystem.setShaderColor(1,1,1,1);'
-        draw = setup + 'RenderSystem.enableBlend();RenderSystem.defaultBlendFunc();'
-        draw += call.replace('UV', '(hunger?133:16)')
-        draw += 'if(fill>0){int u=(hunger?52:16)+(fill==2?36:45);' + call.replace('UV', 'u') + '}'
-        if context == 'GuiGraphics':
-            draw += 'graphics.flush();'
+        imports += '\nimport net.minecraft.client.renderer.RenderType;'
+        call = 'graphics.blitSprite(RenderType::guiTextured,icons[INDEX],0,0,9,9);'
+    draw = identifier + '[] icons=hunger?HUNGER:FOOD;' + call.replace('INDEX', '0')
+    draw += 'if(fill>0){' + call.replace('INDEX', 'fill') + '}'
+    if v < (1, 21, 6):
+        draw += 'graphics.flush();'
     values = {'CONTEXT': context, 'VANILLA_HUD_IMPORTS': imports, 'VANILLA_HUD_TEXTURES': textures, 'VANILLA_HUD_PUSH': push, 'VANILLA_HUD_POP': pop, 'VANILLA_HUD_DRAW': draw}
-    source = (ROOT / 'modules/platform/src/templates/VanillaHudBridge.java.tpl').read_text()
+    source = (ROOT / 'modules/platform/src/templates/VanillaHudBridge.java.tpl').read_text(encoding='utf-8')
     for key, value in values.items():
         source = source.replace('@@' + key + '@@', value)
     if re.search('@@[A-Z_]+@@', source):
         raise RuntimeError('Unresolved vanilla HUD template')
     target = output / 'dev/nightclient/platform/VanillaHudBridge.java'
     target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.exists() or target.read_text() != source:
-        target.write_text(source)
-VIEWMODEL_FUNCTION = 'float ncHandAlpha(vec2 uv, bool offHand) {\n    if(any(lessThan(uv,vec2(0.0))) || any(greaterThan(uv,vec2(1.0)))) return 0.0;\n    float offAlpha=texture(OffSampler,uv).a;\n    return offHand ? offAlpha : texture(MainSampler,uv).a*(1.0-step(0.0001,offAlpha));\n}\nfloat ncHandOutline(vec2 uv, vec2 pointer, float radius) {\n    if(any(lessThan(pointer,vec2(0.0))) || any(greaterThanEqual(pointer,vec2(1.0)))) return 0.0;\n    bool offHand=texture(OffSampler,pointer).a>0.0001;\n    if(!offHand && texture(MainSampler,pointer).a<=0.0001) return 0.0;\n\n    if(!offHand && texture(OffSampler,uv).a>0.0001) return 0.0;\n    float center=ncHandAlpha(uv,offHand);\n    if(center>0.0001) return 0.0;\n    vec2 texel=1.0/vec2(textureSize(MainSampler,0));\n    float core=0.0,halo=0.0;\n    for(int i=0;i<12;i++) {\n        float angle=float(i)*0.5235987756;\n        vec2 direction=vec2(cos(angle),sin(angle))*texel;\n        core=max(core,ncHandAlpha(uv+direction*radius,offHand));\n        halo+=ncHandAlpha(uv+direction*(radius*3.0),offHand);\n    }\n    return min(0.98,core*0.90+halo*(0.32/12.0));\n}\n'
-
-def outline_source(version):
-    v = tuple(map(int, version.split('.')))
-    if v < (1, 21, 6):
-        source = (ROOT / 'modules/platform/src/templates/LegacyViewmodelOutlineBackend.java.tpl').read_text()
-        imports = ''
-        fbo = 'target.frameBufferId'
-        texture = 'target.getColorTextureId()'
-        if v == (1, 21, 5):
-            imports = 'import com.mojang.blaze3d.opengl.GlDevice;\nimport com.mojang.blaze3d.opengl.GlTexture;\n'
-            fbo = '((GlTexture)target.getColorTexture()).getFbo(((GlDevice)RenderSystem.getDevice()).directStateAccess(),target.getDepthTexture())'
-            texture = '((GlTexture)target.getColorTexture()).glId()'
-        return source.replace('@@SOURCE_IMPORTS@@', imports).replace('@@SOURCE_FBO@@', fbo).replace('@@SOURCE_TEXTURE@@', texture).replace('@@KERNEL@@', json.dumps(VIEWMODEL_FUNCTION))
-    pearl = v >= (26, 3)
-    layouts = v >= (26, 2)
-    color = v >= (26, 1)
-    samplers = v >= (1, 21, 11)
-    vertex = not samplers
-    pipeline = 'com.mojang.renderpearl.api.pipeline' if pearl else 'com.mojang.blaze3d.pipeline'
-    tex = 'com.mojang.renderpearl.api.textures' if pearl else 'com.mojang.blaze3d.textures'
-    buf = 'com.mojang.renderpearl.api.buffers' if pearl else 'com.mojang.blaze3d.buffers'
-    cmd = 'com.mojang.renderpearl.api.commands' if pearl else 'com.mojang.blaze3d.systems'
-    uniform = pipeline if pearl else 'com.mojang.blaze3d.shaders'
-    imports = '\n'.join(('import ' + p + ';' for p in [pipeline + '.RenderPipeline', tex + '.GpuTexture', tex + '.GpuTextureView', tex + '.FilterMode', buf + '.GpuBuffer', cmd + '.CommandEncoder', cmd + '.RenderPass', uniform + '.UniformType']))
-    if not samplers:
-        imports += '\nimport ' + tex + '.AddressMode;'
-    if color:
-        imports += '\nimport ' + pipeline + '.ColorTargetState;'
-    else:
-        imports += '\nimport com.mojang.blaze3d.platform.DepthTestFunction;'
-    if layouts:
-        imports += '\nimport ' + pipeline + '.BindGroupLayout;\nimport ' + (pipeline if pearl else 'com.mojang.blaze3d') + '.PrimitiveTopology;'
-        binding = 'BindGroupLayout.builder()' + ('.withUniform("MainSampler",UniformType.COMBINED_IMAGE_SAMPLER).withUniform("OffSampler",UniformType.COMBINED_IMAGE_SAMPLER)' if pearl else '.withSampler("MainSampler").withSampler("OffSampler")')
-        builder = '.withBindGroupLayout(' + binding + '.withUniform("NightOutlineConfig",UniformType.UNIFORM_BUFFER).build())'
-    else:
-        imports += '\nimport com.mojang.blaze3d.vertex.DefaultVertexFormat;\nimport com.mojang.blaze3d.vertex.VertexFormat;'
-        builder = '.withSampler("MainSampler").withSampler("OffSampler").withUniform("NightOutlineConfig",UniformType.UNIFORM_BUFFER)'
-    builder += ('.withColorTargetState(ColorTargetState.DEFAULT).withDepthStencilState(Optional.empty())' if color else '.withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST).withDepthWrite(false).withoutBlend()') + '.withCull(false)'
-    builder += '.withPrimitiveTopology(PrimitiveTopology.TRIANGLES)' if layouts else '.withVertexFormat(DefaultVertexFormat.EMPTY,VertexFormat.Mode.TRIANGLES)'
-    sampler = lambda name, view: 'pass.setUniform("' + name + '",' + view + ',RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));' if pearl else 'pass.bindTexture("' + name + '",' + view + ',RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));' if samplers else 'pass.bindSampler("' + name + '",' + view + ');'
-    suffix = 'pearl' if pearl else 'vulkan' if layouts else 'ubo'
-    values = {'IMPORTS': imports, 'PIPELINE_BUILDER': builder, 'SUFFIX': suffix, 'PREWARM': 'RenderSystem.getCompiledPipeline(pipeline());' if pearl else 'RenderSystem.getDevice().precompilePipeline(pipeline());', 'PASS_CREATE': 'encoder.createRenderPass(()->"NightClient live hand outline",outline.view,' + ('Optional.empty()' if layouts else 'OptionalInt.empty()') + ')', 'SET_PIPELINE': 'pass.setPipeline(RenderSystem.getCompiledPipeline(pipeline));' if pearl else 'pass.setPipeline(pipeline);', 'SAMPLERS': sampler('MainSampler', 'main.view') + sampler('OffSampler', 'target.getColorTextureView()'), 'DRAW': 'pass.draw(3,1,0,0);' if layouts else 'pass.draw(0,3);', 'TEXTURE_SETTINGS': '' if samplers else 'texture.setAddressMode(AddressMode.CLAMP_TO_EDGE);texture.setTextureFilter(FilterMode.LINEAR,false);', 'MASK_SAMPLER_SETTINGS': '' if samplers else 'target.getColorTexture().setTextureFilter(FilterMode.LINEAR,false);', 'VERTEX_DECL': 'private static GpuBuffer vertex;' if vertex else '', 'VERTEX_CREATE': 'if(vertex==null)vertex=RenderSystem.getDevice().createBuffer(()->"NightClient outline vertex binding",GpuBuffer.USAGE_VERTEX,64);' if vertex else '', 'VERTEX_BIND': 'pass.setVertexBuffer(0,vertex);' if vertex else '', 'VERTEX_CLOSE': 'if(vertex!=null){vertex.close();vertex=null;}' if vertex else ''}
-    source = (ROOT / 'modules/platform/src/templates/NativeViewmodelOutlineBackend.java.tpl').read_text()
-    for k, value in values.items():
-        source = source.replace('@@' + k + '@@', value)
-    return source
+    if not target.exists() or target.read_text(encoding='utf-8') != source:
+        target.write_text(source, encoding='utf-8')
+from generate_viewmodel_outline import FUNCTION as VIEWMODEL_FUNCTION, outline_source
 from generate_world_features import BASE_MIXINS, world_feature_mixins, generate_world_features
 
 OPTIMIZATION_MIXINS = (
@@ -2614,6 +1791,7 @@ OPTIMIZATION_MIXINS = (
     'OptSpriteExpanderFastMixin',
     'OptTextFeatureCacheMixin',
     'OptTextFeatureAccessor',
+    'OptFontSetInvalidateMixin',
     'OptRenderTypeGroupCaptureMixin',
     'OptStaticBeSubmitMixin',
     'OptStaticBeExecuteMixin',
@@ -2630,6 +1808,7 @@ OPTIMIZATION_MIXINS = (
     'OptGlBufferAccessor',
     'OptRenderTypeStateAccessor',
     'OptRenderSetupAccessor',
+    'OptRenderSetupLayeringAccessor',
     'OptNativeModelPartMixin',
     'OptNativeModelBatchMixin',
     'OptNativeNameTagMixin',
@@ -2813,16 +1992,7 @@ def generate_optimization_features(version, output):
     }
   }'''
 
-    if v < (1, 21, 2):
-        bench_imports = 'import net.minecraft.world.level.GameRules;'
-        bench_level_settings = 'new LevelSettings(folder, GameType.CREATIVE, false, Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT)'
-        fresh_tail = ', null' if v >= (1, 20, 3) else ''
-        bench_create_fresh = (
-            'mc.createWorldOpenFlows().createFreshLevel(folder, settings, worldOpts, '
-            'reg -> reg.registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(flat ? WorldPresets.FLAT : WorldPresets.NORMAL).value().createWorldDimensions()'
-            + fresh_tail + ');'
-        )
-    elif v < (1, 21, 11):
+    if v < (1, 21, 11):
         bench_imports = 'import net.minecraft.world.level.GameRules;'
         bench_level_settings = 'new LevelSettings(folder, GameType.CREATIVE, false, Difficulty.PEACEFUL, true, new GameRules(WorldDataConfiguration.DEFAULT.enabledFeatures()), WorldDataConfiguration.DEFAULT)'
         bench_create_fresh = (
@@ -2844,10 +2014,7 @@ def generate_optimization_features(version, output):
             'reg -> reg.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(flat ? WorldPresets.FLAT : WorldPresets.NORMAL).value().createWorldDimensions(), null);'
         )
 
-    if v < (1, 21, 2):
-        state_solid_render = 'state.isSolidRender(level, this.mutablePos.set((secX << 4) | x, (secY << 4) | y, (secZ << 4) | z))'
-    else:
-        state_solid_render = 'state.isSolidRender()'
+    state_solid_render = 'state.isSolidRender()'
 
     if v >= (26, 3):
         ent_sr_method = 'shouldRender(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/culling/Frustum;DDDF)Z'
@@ -2859,8 +2026,12 @@ def generate_optimization_features(version, output):
     if v >= (1, 21, 9):
         be_early_imports = (
             'import dev.nightclient.platform.StaticBeVboCache;\n'
+            'import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;\n'
             'import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;\n'
-            'import net.minecraft.client.renderer.feature.ModelFeatureRenderer;'
+            'import net.minecraft.client.renderer.feature.ModelFeatureRenderer;\n'
+            'import net.minecraft.world.level.block.WallBannerBlock;\n'
+            'import net.minecraft.world.level.block.entity.StructureBlockEntity;\n'
+            'import net.minecraft.world.level.block.entity.TheEndGatewayBlockEntity;'
         )
         be_early_cb = 'import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;'
         be_try_desc = (
@@ -2869,12 +2040,13 @@ def generate_optimization_features(version, output):
             'tryExtractRenderState(Lnet/minecraft/world/level/block/entity/BlockEntity;FLnet/minecraft/client/renderer/feature/ModelFeatureRenderer$CrumblingOverlay;)Lnet/minecraft/client/renderer/blockentity/state/BlockEntityRenderState;'
         )
         be_try_extra = 'boolean flag, ' if v >= (26, 2) else ''
+        be_flag_guard = '    if (flag) return;\n' if v >= (26, 2) else ''
         be_early_body = f'''  @SuppressWarnings("unchecked")
   @Inject(method = "{be_try_desc}", at = @At("HEAD"), cancellable = true)
   private <E extends BlockEntity, S extends BlockEntityRenderState> void nightclient$earlyCullAndCacheBe(
       E be, float partialTick, ModelFeatureRenderer.CrumblingOverlay crumble, {be_try_extra}CallbackInfoReturnable<S> cir) {{
     if (!OptimizationBridge.snapshotActive || be == null) return;
-    if (be instanceof BeaconBlockEntity) return;
+{be_flag_guard}    if (be instanceof BeaconBlockEntity || be instanceof TheEndGatewayBlockEntity || be instanceof StructureBlockEntity) return;
     if (OptimizationBridge.opt047EmptyBeSkip) {{
       if (be instanceof net.minecraft.world.level.block.entity.CampfireBlockEntity) {{
         net.minecraft.core.NonNullList<net.minecraft.world.item.ItemStack> items =
@@ -2897,6 +2069,8 @@ def generate_optimization_features(version, output):
       cir.setReturnValue(null);
       return;
     }}
+    BlockEntityRenderer<?, ?> renderer = ((BlockEntityRenderDispatcher) (Object) this).getRenderer(be);
+    if (renderer == null || renderer.shouldRenderOffScreen() || renderer.getViewDistance() > 64) return;
     BlockPos pos = be.getBlockPos();
     if (pos == null) return;
     double bx = pos.getX() + 0.5;
@@ -2918,11 +2092,20 @@ def generate_optimization_features(version, output):
       Minecraft mc = Minecraft.getInstance();
       if (be.getLevel() == mc.level && OptimizationBridge.isOcclusionWorldCurrent(mc.level)) {{
         long key = 0x2000000000000000L ^ pos.asLong();
+        double minY = pos.getY();
+        double maxY = pos.getY() + 1.0;
+        if (be instanceof BannerBlockEntity) {{
+          if (be.getBlockState() != null && be.getBlockState().getBlock() instanceof WallBannerBlock) {{
+            minY = pos.getY() - 1.0;
+          }} else {{
+            maxY = pos.getY() + 2.0;
+          }}
+        }}
         if (OptimizationBridge.OCCLUSION.isOccluded(
             key,
             OptimizationBridge.camX, OptimizationBridge.camY, OptimizationBridge.camZ,
-            pos.getX(), pos.getY(), pos.getZ(),
-            pos.getX() + 1.0, pos.getY() + 1.0, pos.getZ() + 1.0)) {{
+            pos.getX(), minY, pos.getZ(),
+            pos.getX() + 1.0, maxY, pos.getZ() + 1.0)) {{
           if (BenchmarkDirector.isRecording()) BenchmarkDirector.recorder().addCulledBlockEntity();
           cir.setReturnValue(null);
           return;
@@ -2937,50 +2120,66 @@ def generate_optimization_features(version, output):
     else:
         be_early_imports = (
             'import com.mojang.blaze3d.vertex.PoseStack;\n'
-            'import net.minecraft.client.renderer.MultiBufferSource;'
+            'import net.minecraft.client.renderer.MultiBufferSource;\n'
+            'import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;\n'
+            'import net.minecraft.world.level.block.WallBannerBlock;\n'
+            'import net.minecraft.world.level.block.entity.StructureBlockEntity;\n'
+            'import net.minecraft.world.level.block.entity.TheEndGatewayBlockEntity;'
         )
         be_early_cb = 'import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;'
-        be_early_body = '''  @Inject(
+        be_offscreen_check = 'renderer.shouldRenderOffScreen(be)' if v < (1, 21, 6) else 'renderer.shouldRenderOffScreen()'
+        be_early_body = f'''  @Inject(
       method = "render(Lnet/minecraft/world/level/block/entity/BlockEntity;FLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;)V",
       at = @At("HEAD"),
       cancellable = true)
   private <E extends BlockEntity> void nightclient$legacyOcclusionBe(
-      E be, float partialTick, PoseStack poseStack, MultiBufferSource bufferSource, CallbackInfo ci) {
+      E be, float partialTick, PoseStack poseStack, MultiBufferSource bufferSource, CallbackInfo ci) {{
     if (!OptimizationBridge.snapshotActive || be == null) return;
-    if (be instanceof BeaconBlockEntity) return;
-    if (OptimizationBridge.opt047EmptyBeSkip) {
-      if (be instanceof net.minecraft.world.level.block.entity.CampfireBlockEntity) {
+    if (be instanceof BeaconBlockEntity || be instanceof TheEndGatewayBlockEntity || be instanceof StructureBlockEntity) return;
+    if (OptimizationBridge.opt047EmptyBeSkip) {{
+      if (be instanceof net.minecraft.world.level.block.entity.CampfireBlockEntity) {{
         net.minecraft.core.NonNullList<net.minecraft.world.item.ItemStack> items =
             ((net.minecraft.world.level.block.entity.CampfireBlockEntity) be).getItems();
         boolean anyItem = false;
-        for (int idx = 0; idx < items.size(); idx++) {
-          if (!items.get(idx).isEmpty()) { anyItem = true; break; }
-        }
-        if (!anyItem) {
+        for (int idx = 0; idx < items.size(); idx++) {{
+          if (!items.get(idx).isEmpty()) {{ anyItem = true; break; }}
+        }}
+        if (!anyItem) {{
           ci.cancel();
           return;
-        }
-      } else if (be instanceof net.minecraft.world.level.block.entity.LecternBlockEntity
-          && !((net.minecraft.world.level.block.entity.LecternBlockEntity) be).hasBook()) {
+        }}
+      }} else if (be instanceof net.minecraft.world.level.block.entity.LecternBlockEntity
+          && !((net.minecraft.world.level.block.entity.LecternBlockEntity) be).hasBook()) {{
         ci.cancel();
         return;
-      }
-    }
+      }}
+    }}
     if (!OptimizationBridge.isOptActive(OptimizationFlags.OPT_024_ASYNC_3D_DDA_OCCLUSION)) return;
+    BlockEntityRenderer<E> renderer = ((BlockEntityRenderDispatcher) (Object) this).getRenderer(be);
+    if (renderer == null || {be_offscreen_check} || renderer.getViewDistance() > 64) return;
     Minecraft mc = Minecraft.getInstance();
     if (be.getLevel() != mc.level || !OptimizationBridge.isOcclusionWorldCurrent(mc.level)) return;
     BlockPos pos = be.getBlockPos();
     if (pos == null) return;
     long key = 0x2000000000000000L ^ pos.asLong();
+    double minY = pos.getY();
+    double maxY = pos.getY() + 1.0;
+    if (be instanceof BannerBlockEntity) {{
+      if (be.getBlockState() != null && be.getBlockState().getBlock() instanceof WallBannerBlock) {{
+        minY = pos.getY() - 1.0;
+      }} else {{
+        maxY = pos.getY() + 2.0;
+      }}
+    }}
     if (OptimizationBridge.OCCLUSION.isOccluded(
         key,
         OptimizationBridge.camX, OptimizationBridge.camY, OptimizationBridge.camZ,
-        pos.getX(), pos.getY(), pos.getZ(),
-        pos.getX() + 1.0, pos.getY() + 1.0, pos.getZ() + 1.0)) {
+        pos.getX(), minY, pos.getZ(),
+        pos.getX() + 1.0, maxY, pos.getZ() + 1.0)) {{
       if (BenchmarkDirector.isRecording()) BenchmarkDirector.recorder().addCulledBlockEntity();
       ci.cancel();
-    }
-  }'''
+    }}
+  }}'''
 
     if v >= (26, 1):
         sign_owner = 'AbstractSignRenderer'
@@ -3131,10 +2330,15 @@ def generate_optimization_features(version, output):
             'import java.util.Map;\n'
             'import java.util.OptionalDouble;\n'
             'import java.util.OptionalInt;\n'
+            'import java.util.function.Consumer;\n'
             'import net.minecraft.client.Minecraft;\n'
+            'import net.minecraft.client.renderer.rendertype.LayeringTransform;\n'
+            'import net.minecraft.client.renderer.rendertype.OutputTarget;\n'
             'import net.minecraft.client.renderer.rendertype.RenderSetup;\n'
             'import net.minecraft.client.renderer.rendertype.RenderType;\n'
+            'import net.minecraft.client.renderer.rendertype.TextureTransform;\n'
             'import org.joml.Matrix4f;\n'
+            'import org.joml.Matrix4fStack;\n'
             'import org.joml.Vector3f;\n'
             'import org.joml.Vector4f;'
         )
@@ -3171,35 +2375,53 @@ def generate_optimization_features(version, output):
     GpuBuffer vbo = (GpuBuffer) gpuBuffer;
     if (vbo.isClosed()) return;
     RenderType self = (RenderType) (Object) this;
-    NC_MV.set(RenderSystem.getModelViewMatrix()).translate(tx, ty, tz);
-    GpuBufferSlice dyn = RenderSystem.getDynamicUniforms().writeTransform(NC_MV, NC_COLOR, NC_OFFSET, NC_TEX);
-    Map<String, RenderSetup.TextureAndSampler> textures = this.state.getTextures();
-    RenderSystem.AutoStorageIndexBuffer seq = RenderSystem.getSequentialBuffer(self.mode());
-    GpuBuffer ibo = seq.getBuffer(indexCount);
-    VertexFormat.IndexType itype = seq.type();
-    RenderTarget target = Minecraft.getInstance().getMainRenderTarget();
-    GpuTextureView color = RenderSystem.outputColorTextureOverride != null
-        ? RenderSystem.outputColorTextureOverride : target.getColorTextureView();
-    GpuTextureView depth = target.useDepth
-        ? (RenderSystem.outputDepthTextureOverride != null
-            ? RenderSystem.outputDepthTextureOverride : target.getDepthTextureView())
-        : null;
-    try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-        () -> "NightClient StaticBE", color, OptionalInt.empty(), depth, OptionalDouble.empty())) {
-      pass.setPipeline(self.pipeline());
-      ScissorState scissor = RenderSystem.getScissorStateForRenderTypeDraws();
-      if (scissor.enabled()) {
-        pass.enableScissor(scissor.x(), scissor.y(), scissor.width(), scissor.height());
+    OptRenderSetupAccessor setupAcc = (OptRenderSetupAccessor) (Object) this.state;
+    LayeringTransform layering = ((OptRenderSetupLayeringAccessor) (Object) this.state).nightclient$layeringTransform();
+    Consumer<Matrix4fStack> modifier = layering != null ? layering.getModifier() : null;
+    Matrix4fStack mvStack = RenderSystem.getModelViewStack();
+    if (modifier != null) {
+      mvStack.pushMatrix();
+      modifier.accept(mvStack);
+    }
+    try {
+      NC_MV.set(RenderSystem.getModelViewMatrix()).translate(tx, ty, tz);
+      TextureTransform texTransform = setupAcc.nightclient$textureTransform();
+      Matrix4f texMat = texTransform != null ? texTransform.getMatrix() : NC_TEX;
+      GpuBufferSlice dyn = RenderSystem.getDynamicUniforms().writeTransform(NC_MV, NC_COLOR, NC_OFFSET, texMat);
+      Map<String, RenderSetup.TextureAndSampler> textures = this.state.getTextures();
+      RenderSystem.AutoStorageIndexBuffer seq = RenderSystem.getSequentialBuffer(self.mode());
+      GpuBuffer ibo = seq.getBuffer(indexCount);
+      VertexFormat.IndexType itype = seq.type();
+      OutputTarget outTarget = setupAcc.nightclient$outputTarget();
+      RenderTarget target = outTarget != null ? outTarget.getRenderTarget() : null;
+      if (target == null) target = Minecraft.getInstance().getMainRenderTarget();
+      GpuTextureView color = RenderSystem.outputColorTextureOverride != null
+          ? RenderSystem.outputColorTextureOverride : target.getColorTextureView();
+      GpuTextureView depth = target.useDepth
+          ? (RenderSystem.outputDepthTextureOverride != null
+              ? RenderSystem.outputDepthTextureOverride : target.getDepthTextureView())
+          : null;
+      try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+          () -> "NightClient StaticBE", color, OptionalInt.empty(), depth, OptionalDouble.empty())) {
+        pass.setPipeline(self.pipeline());
+        ScissorState scissor = RenderSystem.getScissorStateForRenderTypeDraws();
+        if (scissor.enabled()) {
+          pass.enableScissor(scissor.x(), scissor.y(), scissor.width(), scissor.height());
+        }
+        RenderSystem.bindDefaultUniforms(pass);
+        pass.setUniform("DynamicTransforms", dyn);
+        pass.setVertexBuffer(0, vbo);
+        for (Map.Entry<String, RenderSetup.TextureAndSampler> entry : textures.entrySet()) {
+          RenderSetup.TextureAndSampler ts = entry.getValue();
+          pass.bindTexture(entry.getKey(), ts.textureView(), ts.sampler());
+        }
+        pass.setIndexBuffer(ibo, itype);
+        pass.drawIndexed(0, 0, indexCount, 1);
       }
-      RenderSystem.bindDefaultUniforms(pass);
-      pass.setUniform("DynamicTransforms", dyn);
-      pass.setVertexBuffer(0, vbo);
-      for (Map.Entry<String, RenderSetup.TextureAndSampler> entry : textures.entrySet()) {
-        RenderSetup.TextureAndSampler ts = entry.getValue();
-        pass.bindTexture(entry.getKey(), ts.textureView(), ts.sampler());
+    } finally {
+      if (modifier != null) {
+        mvStack.popMatrix();
       }
-      pass.setIndexBuffer(ibo, itype);
-      pass.drawIndexed(0, 0, indexCount, 1);
     }
   }'''
 
@@ -3228,13 +2450,17 @@ import net.minecraft.client.renderer.feature.ModelPartFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import {state_pkg}.LevelRenderState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.AbstractSkullBlock;
+import net.minecraft.world.level.block.SkullBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.DecoratedPotBlockEntity;
 import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
 import net.minecraft.world.level.block.entity.LidBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
-import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
+import net.minecraft.world.level.block.entity.SkullBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;'''
 
         static_be_body = '''  private static final int CAP = 16384;
   private static final int MASK = CAP - 1;
@@ -3256,7 +2482,7 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
   private static final long[] BAKED_KEYS = new long[CAP];
   private static final int[] BAKED_STATE_HASH = new int[CAP];
   private static final long[] BAKED_GEN = new long[CAP];
-  private static final long[] BAKED_POS_LIST = new long[8192];
+  private static final long[] BAKED_POS_LIST = new long[CAP];
   private static final BlockPos.MutableBlockPos VERIFY_POS = new BlockPos.MutableBlockPos();
 
   private static long bakedGeneration = 1L;
@@ -3264,12 +2490,16 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
   private static int verifyCursor;
   private static boolean bakedValid;
   private static boolean needsBake;
+  private static boolean pendingInvalidate;
+  private static int skippedThisFrame;
   private static boolean capturing;
   private static boolean armedForDraw;
   private static int unbakedFrameCount;
   private static long lastBakeFrame = -1000L;
+  private static long bakeCooldownUntilFrame = -1L;
   private static ClientLevel bakedLevel;
   private static int bakedSkyDarken = -1;
+  private static int bakedResourceEpoch = -1;
   private static boolean bakedChestsFlag;
   private static boolean bakedSignsFlag;
   private static long lastVerifyTick = Long.MIN_VALUE;
@@ -3277,6 +2507,9 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
   public static boolean bakingSignWoodOnly;
   public static boolean skipCurrentSignWood;
   private static int anchorX, anchorY, anchorZ;
+  private static double drawCamX, drawCamY, drawCamZ;
+  private static double extractCamX, extractCamY, extractCamZ;
+  private static boolean hasExtractCam;
   private static int frameCandidateCount;
 
   private static final ModelFeatureRenderer TEMP_MODEL_RENDERER = new ModelFeatureRenderer();
@@ -3292,9 +2525,19 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
     return bakedValid && bakedSignsFlag && findBakedSlot(posKey) >= 0;
   }
 
-  public static void invalidate() {
+  public static void setExtractCamera(Vec3 pos) {
+    if (pos != null) {
+      extractCamX = pos.x();
+      extractCamY = pos.y();
+      extractCamZ = pos.z();
+      hasExtractCam = true;
+    }
+  }
+
+  private static void clearBakedBuffers() {
     bakedValid = false;
     needsBake = false;
+    pendingInvalidate = false;
     armedForDraw = false;
     bakedListSize = 0;
     verifyCursor = 0;
@@ -3309,28 +2552,68 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
     BATCHES.clear();
   }
 
+  public static void invalidate() {
+    clearBakedBuffers();
+    bakedLevel = null;
+    bakedSkyDarken = -1;
+    bakedResourceEpoch = -1;
+    bakeCooldownUntilFrame = -1L;
+    hasExtractCam = false;
+  }
+
+  private static void deferOrInvalidate() {
+    if (skippedThisFrame == 0 && unbakedFrameCount == 0) {
+      clearBakedBuffers();
+    } else {
+      pendingInvalidate = true;
+    }
+  }
+
+  private static int computeBeHash(BlockEntity be, BlockState bs) {
+    int h = System.identityHashCode(bs);
+    if (be instanceof DecoratedPotBlockEntity) {
+      DecoratedPotBlockEntity pot = (DecoratedPotBlockEntity) be;
+      h = h * 31 + pot.getDecorations().hashCode();
+      h = h * 31 + Long.hashCode(pot.wobbleStartedAtTick);
+      h = h * 31 + (pot.lastWobbleStyle != null ? pot.lastWobbleStyle.ordinal() + 1 : 0);
+    } else if (be instanceof SkullBlockEntity) {
+      h = h * 31 + Float.floatToRawIntBits(((SkullBlockEntity) be).getAnimation(0.0f));
+    }
+    return h;
+  }
+
   public static void beginExtract(ClientLevel level) {
     frameCandidateCount = 0;
     unbakedFrameCount = 0;
+    skippedThisFrame = 0;
     armedForDraw = false;
     boolean active = OptimizationBridge.snapshotActive
         && (OptimizationBridge.isOptActive(OptimizationFlags.OPT_040_STATIC_BE_CHUNK_BAKE)
             || OptimizationBridge.isOptActive(OptimizationFlags.OPT_051_DECORATED_POT_BELL_BAKE));
     if (!active || level == null) {
-      if (bakedValid || !BATCHES.isEmpty()) invalidate();
-      bakedLevel = null;
+      if (bakedValid || !BATCHES.isEmpty() || bakedLevel != null) invalidate();
       return;
+    }
+    if (pendingInvalidate) {
+      clearBakedBuffers();
     }
     boolean chestsOn = OptimizationBridge.isOptActive(OptimizationFlags.OPT_040_STATIC_BE_CHUNK_BAKE);
     boolean signsOn = OptimizationBridge.isOptActive(OptimizationFlags.OPT_051_DECORATED_POT_BELL_BAKE);
     int sky = level.getSkyDarken();
+    int resEpoch = BackdropBackend.resourceEpoch;
     long tick = level.getGameTime();
-    sameTickFastHit = (level == bakedLevel && tick == lastVerifyTick);
+    boolean ticksRunning = level.tickRateManager().runsNormally();
+    sameTickFastHit = (ticksRunning && level == bakedLevel && tick == lastVerifyTick);
     lastVerifyTick = tick;
-    if (level != bakedLevel || sky != bakedSkyDarken || chestsOn != bakedChestsFlag || signsOn != bakedSignsFlag) {
-      invalidate();
+    if (level != bakedLevel || sky != bakedSkyDarken || resEpoch != bakedResourceEpoch
+        || chestsOn != bakedChestsFlag || signsOn != bakedSignsFlag) {
+      if (level != bakedLevel || resEpoch != bakedResourceEpoch) {
+        bakeCooldownUntilFrame = -1L;
+      }
+      clearBakedBuffers();
       bakedLevel = level;
       bakedSkyDarken = sky;
+      bakedResourceEpoch = resEpoch;
       bakedChestsFlag = chestsOn;
       bakedSignsFlag = signsOn;
       sameTickFastHit = false;
@@ -3342,13 +2625,13 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
         long pk = BAKED_POS_LIST[verifyCursor++];
         VERIFY_POS.set(BlockPos.getX(pk), BlockPos.getY(pk), BlockPos.getZ(pk));
         BlockEntity be = level.getBlockEntity(VERIFY_POS);
-        if (be == null || !isEligibleBe(be, chestsOn, signsOn)) {
-          invalidate();
+        if (be == null || !isEligibleBe(be, chestsOn, signsOn) || !isStaticClosed(be, 0.0f, null)) {
+          clearBakedBuffers();
           break;
         }
         int slot = findBakedSlot(pk);
-        if (slot < 0 || BAKED_STATE_HASH[slot] != System.identityHashCode(be.getBlockState())) {
-          invalidate();
+        if (slot < 0 || BAKED_STATE_HASH[slot] != computeBeHash(be, be.getBlockState())) {
+          clearBakedBuffers();
           break;
         }
       }
@@ -3356,11 +2639,25 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
   }
 
   private static boolean isEligibleBe(BlockEntity be, boolean includeChests, boolean includeSigns) {
-    return (includeChests && (be instanceof ChestBlockEntity
-        || be instanceof EnderChestBlockEntity
-        || be instanceof DecoratedPotBlockEntity
-        || be instanceof SkullBlockEntity))
-        || (includeSigns && be instanceof SignBlockEntity);
+    if (includeChests) {
+      if (be instanceof ChestBlockEntity || be instanceof EnderChestBlockEntity) {
+        return true;
+      }
+      if (be instanceof DecoratedPotBlockEntity) {
+        return true;
+      }
+      if (be instanceof SkullBlockEntity) {
+        SkullBlockEntity skull = (SkullBlockEntity) be;
+        if (skull.getOwnerProfile() != null) return false;
+        BlockState bs = be.getBlockState();
+        if (bs != null && bs.getBlock() instanceof AbstractSkullBlock
+            && ((AbstractSkullBlock) bs.getBlock()).getType() == SkullBlock.Types.PLAYER) {
+          return false;
+        }
+        return true;
+      }
+    }
+    return includeSigns && be instanceof SignBlockEntity;
   }
 
   private static boolean isStaticClosed(BlockEntity be, float partialTick, ModelFeatureRenderer.CrumblingOverlay crumble) {
@@ -3368,18 +2665,49 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
     if (be instanceof LidBlockEntity) {
       return ((LidBlockEntity) be).getOpenNess(partialTick) <= 0.0001f;
     }
+    if (be instanceof DecoratedPotBlockEntity) {
+      DecoratedPotBlockEntity pot = (DecoratedPotBlockEntity) be;
+      DecoratedPotBlockEntity.WobbleStyle style = pot.lastWobbleStyle;
+      if (style != null && pot.getLevel() != null) {
+        long elapsed = pot.getLevel().getGameTime() - pot.wobbleStartedAtTick;
+        if (elapsed >= 0L && elapsed <= (long) style.duration) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (be instanceof SkullBlockEntity) {
+      SkullBlockEntity skull = (SkullBlockEntity) be;
+      if (skull.getOwnerProfile() != null) return false;
+      BlockState bs = be.getBlockState();
+      if (bs != null) {
+        if (bs.getBlock() instanceof AbstractSkullBlock
+            && ((AbstractSkullBlock) bs.getBlock()).getType() == SkullBlock.Types.PLAYER) {
+          return false;
+        }
+        if (bs.hasProperty(AbstractSkullBlock.POWERED) && bs.getValue(AbstractSkullBlock.POWERED)) {
+          return false;
+        }
+      }
+      return skull.getAnimation(0.0f) == skull.getAnimation(1.0f);
+    }
     return true;
   }
 
   private static boolean shouldSkipBakedSignText(SignBlockEntity sign, BlockPos pos) {
     if (!OptimizationBridge.opt042SignText) return false;
-    double dx = pos.getX() + 0.5 - OptimizationBridge.camX;
-    double dy = pos.getY() + 0.5 - OptimizationBridge.camY;
-    double dz = pos.getZ() + 0.5 - OptimizationBridge.camZ;
-    if (OptimizationBridge.signTextDistSq > 0.0 && dx * dx + dy * dy + dz * dz > OptimizationBridge.signTextDistSq) {
+    double camX = hasExtractCam ? extractCamX : OptimizationBridge.camX;
+    double camY = hasExtractCam ? extractCamY : OptimizationBridge.camY;
+    double camZ = hasExtractCam ? extractCamZ : OptimizationBridge.camZ;
+    double dx = pos.getX() + 0.5 - camX;
+    double dy = pos.getY() + 0.5 - camY;
+    double dz = pos.getZ() + 0.5 - camZ;
+    double distSq = dx * dx + dy * dy + dz * dz;
+    if (OptimizationBridge.signTextDistSq > 0.0 && distSq > OptimizationBridge.signTextDistSq) {
       return true;
     }
-    net.minecraft.world.level.block.state.BlockState bs = sign.getBlockState();
+    if (distSq <= 2.25) return false;
+    BlockState bs = sign.getBlockState();
     double nx = 0.0, nz = 0.0;
     boolean hasNormal = false;
     if (bs.getBlock() instanceof net.minecraft.world.level.block.StandingSignBlock) {
@@ -3395,18 +2723,14 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
       hasNormal = true;
     }
     if (!hasNormal) return false;
-    double dot = nx * OptimizationBridge.lookX + nz * OptimizationBridge.lookZ;
+    double dot = (dx * nx + dz * nz) / Math.sqrt(distSq);''' + ('''
+    boolean frontVisible = dot <= 0.15 && sign.getText(net.minecraft.world.level.block.entity.SignTextSlot.FRONT).hasMessage(net.minecraft.client.Minecraft.getInstance().isTextFilteringEnabled());
+    boolean backVisible = (-dot) <= 0.15 && sign.getText(net.minecraft.world.level.block.entity.SignTextSlot.BACK).hasMessage(net.minecraft.client.Minecraft.getInstance().isTextFilteringEnabled());'''
+        if v >= (26, 3) else '''
     net.minecraft.client.player.LocalPlayer player = net.minecraft.client.Minecraft.getInstance().player;
-    boolean frontVisible = dot <= 0.15 && ''' + (
-        'sign.getText(net.minecraft.world.level.block.entity.SignTextSlot.FRONT).hasMessage(net.minecraft.client.Minecraft.getInstance().isTextFilteringEnabled());'
-        if v >= (26, 3) else
-        'sign.getFrontText().hasMessage(player);'
-    ) + '''
-    boolean backVisible = (-dot) <= 0.15 && ''' + (
-        'sign.getText(net.minecraft.world.level.block.entity.SignTextSlot.BACK).hasMessage(net.minecraft.client.Minecraft.getInstance().isTextFilteringEnabled());'
-        if v >= (26, 3) else
-        'sign.getBackText().hasMessage(player);'
-    ) + '''
+    if (player == null) return false;
+    boolean frontVisible = dot <= 0.15 && sign.getFrontText().hasMessage(player);
+    boolean backVisible = (-dot) <= 0.15 && sign.getBackText().hasMessage(player);''') + '''
     return !frontVisible && !backVisible;
   }
 
@@ -3419,18 +2743,26 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
     int slot = findBakedSlot(pos.asLong());
     if (slot < 0) return false;
     if (be instanceof SignBlockEntity) {
-      if (!sameTickFastHit && BAKED_STATE_HASH[slot] != System.identityHashCode(be.getBlockState())) {
-        invalidate();
+      if (!sameTickFastHit && BAKED_STATE_HASH[slot] != computeBeHash(be, be.getBlockState())) {
+        deferOrInvalidate();
         return false;
       }
-      return shouldSkipBakedSignText((SignBlockEntity) be, pos);
-    }
-    if (sameTickFastHit) return true;
-    if (BAKED_STATE_HASH[slot] != System.identityHashCode(be.getBlockState())
-        || !isStaticClosed(be, partialTick, null)) {
-      invalidate();
+      if (shouldSkipBakedSignText((SignBlockEntity) be, pos)) {
+        skippedThisFrame++;
+        return true;
+      }
       return false;
     }
+    if (sameTickFastHit) {
+      skippedThisFrame++;
+      return true;
+    }
+    if (BAKED_STATE_HASH[slot] != computeBeHash(be, be.getBlockState())
+        || !isStaticClosed(be, partialTick, null)) {
+      deferOrInvalidate();
+      return false;
+    }
+    skippedThisFrame++;
     return true;
   }
 
@@ -3440,18 +2772,15 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
     boolean chestsOn = OptimizationBridge.isOptActive(OptimizationFlags.OPT_040_STATIC_BE_CHUNK_BAKE);
     boolean signsOn = OptimizationBridge.isOptActive(OptimizationFlags.OPT_051_DECORATED_POT_BELL_BAKE);
     if (!chestsOn && !signsOn) return false;
-    boolean eligible = (chestsOn && (be instanceof ChestBlockEntity || be instanceof EnderChestBlockEntity
-            || be instanceof DecoratedPotBlockEntity || be instanceof SkullBlockEntity))
-        || (signsOn && be instanceof SignBlockEntity);
-    if (!eligible) return false;
+    if (!isEligibleBe(be, chestsOn, signsOn)) return false;
     BlockPos pos = be.getBlockPos();
     if (pos == null) return false;
     long pk = pos.asLong();
-    int stateHash = System.identityHashCode(be.getBlockState());
+    int stateHash = computeBeHash(be, be.getBlockState());
 
     if (!isStaticClosed(be, partialTick, crumble)) {
       if (bakedValid && findBakedSlot(pk) >= 0) {
-        invalidate();
+        deferOrInvalidate();
       }
       return false;
     }
@@ -3462,17 +2791,21 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
       if (slot >= 0) {
         if (BAKED_STATE_HASH[slot] == stateHash) {
           if (be instanceof SignBlockEntity) {
-            return shouldSkipBakedSignText((SignBlockEntity) be, pos);
+            if (shouldSkipBakedSignText((SignBlockEntity) be, pos)) {
+              skippedThisFrame++;
+              return true;
+            }
+            return false;
           }
+          skippedThisFrame++;
           return true;
         }
-        invalidate();
+        deferOrInvalidate();
         return false;
       }
       unbakedFrameCount++;
       if (unbakedFrameCount >= MIN_BAKE_COUNT && OptimizationBridge.frameIndex - lastBakeFrame >= 60L) {
-        invalidate();
-        needsBake = true;
+        pendingInvalidate = true;
       }
       return false;
     }
@@ -3485,8 +2818,29 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
     if (st instanceof ChestRenderState) {
       return chestsOn && ((ChestRenderState) st).open <= 0.0001f;
     }
-    if (st instanceof DecoratedPotRenderState || st instanceof SkullBlockRenderState) {
-      return chestsOn;
+    if (st instanceof DecoratedPotRenderState) {
+      if (!chestsOn) return false;
+      DecoratedPotRenderState pr = (DecoratedPotRenderState) st;
+      if (pr.wobbleStyle != null && pr.wobbleProgress >= 0.0f && pr.wobbleProgress < 1.0f) {
+        return false;
+      }
+      if (bakedLevel != null) {
+        BlockEntity be = bakedLevel.getBlockEntity(st.blockPos);
+        if (be == null || !isStaticClosed(be, 0.0f, null)) return false;
+      }
+      return true;
+    }
+    if (st instanceof SkullBlockRenderState) {
+      if (!chestsOn) return false;
+      SkullBlockRenderState sr = (SkullBlockRenderState) st;
+      if (sr.skullType == SkullBlock.Types.PLAYER) return false;
+      if (bakedLevel != null) {
+        BlockEntity be = bakedLevel.getBlockEntity(st.blockPos);
+        if (be == null || !isEligibleBe(be, true, false) || !isStaticClosed(be, 0.0f, null)) {
+          return false;
+        }
+      }
+      return true;
     }
     return includeSigns && st instanceof SignRenderState;
   }
@@ -3500,7 +2854,18 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
       armedForDraw = false;
       return;
     }
-    if (!bakedValid && needsBake && frameCandidateCount >= MIN_BAKE_COUNT
+    if (levelState != null && levelState.cameraRenderState != null && levelState.cameraRenderState.pos != null) {
+      Vec3 cam = levelState.cameraRenderState.pos;
+      drawCamX = cam.x();
+      drawCamY = cam.y();
+      drawCamZ = cam.z();
+    } else {
+      drawCamX = OptimizationBridge.camX;
+      drawCamY = OptimizationBridge.camY;
+      drawCamZ = OptimizationBridge.camZ;
+    }
+    if (!bakedValid && needsBake && OptimizationBridge.frameIndex >= bakeCooldownUntilFrame
+        && frameCandidateCount >= MIN_BAKE_COUNT
         && levelState != null && levelState.blockEntityRenderStates != null
         && levelState.blockEntityRenderStates.size() >= MIN_BAKE_COUNT) {
       List<BlockEntityRenderState> all = levelState.blockEntityRenderStates;
@@ -3535,23 +2900,23 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
       BlockEntityRenderDispatcher dispatcher,
       LevelRenderState levelState,
       List<BlockEntityRenderState> states) {
-    invalidate();
-    anchorX = (int) Math.floor(OptimizationBridge.camX);
-    anchorY = (int) Math.floor(OptimizationBridge.camY);
-    anchorZ = (int) Math.floor(OptimizationBridge.camZ);
+    clearBakedBuffers();
+    anchorX = (int) Math.floor(drawCamX);
+    anchorY = (int) Math.floor(drawCamY);
+    anchorZ = (int) Math.floor(drawCamZ);
 
     SubmitNodeStorage storage = new SubmitNodeStorage();
     int added = 0;
     for (int i = 0; i < states.size(); i++) {
+      if (bakedListSize >= BAKED_POS_LIST.length) break;
       BlockEntityRenderState st = states.get(i);
       BlockPos pos = st.blockPos;
       if (pos == null) continue;
       long pk = pos.asLong();
-      int stateHash = System.identityHashCode(st.blockState);
+      BlockEntity be = bakedLevel != null ? bakedLevel.getBlockEntity(pos) : null;
+      int stateHash = computeBeHash(be, st.blockState);
       if (!insertBaked(pk, stateHash)) continue;
-      if (bakedListSize < BAKED_POS_LIST.length) {
-        BAKED_POS_LIST[bakedListSize++] = pk;
-      }
+      BAKED_POS_LIST[bakedListSize++] = pk;
       TEMP_POSE.pushPose();
       TEMP_POSE.translate(pos.getX() - anchorX, pos.getY() - anchorY, pos.getZ() - anchorZ);
       boolean isSign = st instanceof SignRenderState;
@@ -3565,7 +2930,8 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
       added++;
     }
     if (added < MIN_BAKE_COUNT) {
-      invalidate();
+      clearBakedBuffers();
+      bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
       return;
     }
 
@@ -3580,13 +2946,19 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
       }
       buf.endBatch();
     } catch (Throwable t) {
-      invalidate();
+      clearBakedBuffers();
+      bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
       return;
     } finally {
       capturing = false;
     }
     storage.endFrame();
-    bakedValid = !BATCHES.isEmpty();
+    if (BATCHES.isEmpty()) {
+      clearBakedBuffers();
+      bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
+      return;
+    }
+    bakedValid = true;
     needsBake = false;
     lastBakeFrame = OptimizationBridge.frameIndex;
   }
@@ -3605,9 +2977,9 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
     if (!armedForDraw) return;
     armedForDraw = false;
     if (!bakedValid || BATCHES.isEmpty()) return;
-    float tx = (float) (anchorX - OptimizationBridge.camX);
-    float ty = (float) (anchorY - OptimizationBridge.camY);
-    float tz = (float) (anchorZ - OptimizationBridge.camZ);
+    float tx = (float) (anchorX - drawCamX);
+    float ty = (float) (anchorY - drawCamY);
+    float tz = (float) (anchorZ - drawCamZ);
     for (int i = 0; i < BATCHES.size(); i++) {
       Batch b = BATCHES.get(i);
       if (b.renderType instanceof RetainedRenderTypeDrawer) {
@@ -3618,7 +2990,7 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
 
   private static boolean insertBaked(long key, int stateHash) {
     int slot = mix(key) & MASK;
-    for (int p = 0; p < 16; p++) {
+    for (int p = 0; p < 64; p++) {
       int idx = (slot + p) & MASK;
       if (BAKED_GEN[idx] != bakedGeneration) {
         BAKED_GEN[idx] = bakedGeneration;
@@ -3633,7 +3005,7 @@ import net.minecraft.world.level.block.entity.SkullBlockEntity;'''
 
   private static int findBakedSlot(long key) {
     int slot = mix(key) & MASK;
-    for (int p = 0; p < 16; p++) {
+    for (int p = 0; p < 64; p++) {
       int idx = (slot + p) & MASK;
       if (BAKED_GEN[idx] != bakedGeneration) return -1;
       if (BAKED_KEYS[idx] == key) return idx;
@@ -3654,6 +3026,7 @@ import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -3664,6 +3037,7 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.ArmorStandRenderState;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.ItemFrameRenderState;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
@@ -3674,10 +3048,14 @@ import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.feature.ModelPartFeatureRenderer;
 import net.minecraft.client.renderer.feature.ShadowFeatureRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import {state_pkg}.LevelRenderState;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityAttachment;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.decoration.ItemFrame;
@@ -3690,7 +3068,8 @@ import net.minecraft.world.phys.Vec3;'''
   private static final int MIN_BAKE_COUNT = 8;
   private static final EquipmentSlot[] ARMOR_SLOTS = {
       EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS,
-      EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND
+      EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
+      EquipmentSlot.BODY, EquipmentSlot.SADDLE
   };
 
   private static final class Batch {
@@ -3705,15 +3084,20 @@ import net.minecraft.world.phys.Vec3;'''
   }
 
   private static final class BakedNameTag {
+    final int entityId;
     final double x, y, z;
     final Component tag;
     final Vec3 attachment;
     final int lightCoords;
     final boolean isDiscrete;
-    BakedNameTag(double x, double y, double z, Component tag, Vec3 attachment, int lightCoords, boolean isDiscrete) {
+    final boolean hoverOnly;
+    BakedNameTag(int entityId, double x, double y, double z, Component tag, Vec3 attachment,
+        int lightCoords, boolean isDiscrete, boolean hoverOnly) {
+      this.entityId = entityId;
       this.x = x; this.y = y; this.z = z;
       this.tag = tag; this.attachment = attachment;
       this.lightCoords = lightCoords; this.isDiscrete = isDiscrete;
+      this.hoverOnly = hoverOnly;
     }
   }
 
@@ -3727,6 +3111,8 @@ import net.minecraft.world.phys.Vec3;'''
   // Per-frame staging of eligible unbaked entities so bakeStates links EntityRenderState -> Entity id/hash
   private static final int[] CAND_IDS = new int[2048];
   private static final int[] CAND_HASH = new int[2048];
+  private static final EntityType<?>[] CAND_TYPE = new EntityType<?>[2048];
+  private static final byte[] CAND_KIND = new byte[2048];
   private static final double[] CAND_X = new double[2048];
   private static final double[] CAND_Y = new double[2048];
   private static final double[] CAND_Z = new double[2048];
@@ -3737,16 +3123,21 @@ import net.minecraft.world.phys.Vec3;'''
   private static int verifyCursor;
   private static boolean bakedValid;
   private static boolean needsBake;
+  private static boolean pendingInvalidate;
+  private static int skippedThisFrame;
   private static boolean capturing;
   private static boolean armedForDraw;
   private static boolean loggedError;
   private static int unbakedFrameCount;
   private static long lastBakeFrame = -1000L;
+  private static long bakeCooldownUntilFrame = -1L;
   private static ClientLevel bakedLevel;
   private static int bakedSkyDarken = -1;
+  private static int bakedResourceEpoch = -1;
   private static long lastVerifyTick = Long.MIN_VALUE;
   private static boolean sameTickFastHit;
   private static int anchorX, anchorY, anchorZ;
+  private static double drawCamX, drawCamY, drawCamZ;
 
   private static final ModelFeatureRenderer TEMP_MODEL = new ModelFeatureRenderer();
   private static final ModelPartFeatureRenderer TEMP_PART = new ModelPartFeatureRenderer();
@@ -3761,9 +3152,10 @@ import net.minecraft.world.phys.Vec3;'''
     return capturing;
   }
 
-  public static void invalidate() {
+  private static void clearBakedBuffers() {
     bakedValid = false;
     needsBake = false;
+    pendingInvalidate = false;
     armedForDraw = false;
     bakedListSize = 0;
     verifyCursor = 0;
@@ -3779,23 +3171,48 @@ import net.minecraft.world.phys.Vec3;'''
     BATCHES.clear();
   }
 
+  public static void invalidate() {
+    clearBakedBuffers();
+    bakedLevel = null;
+    bakedSkyDarken = -1;
+    bakedResourceEpoch = -1;
+    bakeCooldownUntilFrame = -1L;
+  }
+
+  private static void deferOrInvalidate() {
+    if (skippedThisFrame == 0 && unbakedFrameCount == 0) {
+      clearBakedBuffers();
+    } else {
+      pendingInvalidate = true;
+    }
+  }
+
   public static void beginExtract(ClientLevel level) {
     candCount = 0;
     unbakedFrameCount = 0;
+    skippedThisFrame = 0;
     armedForDraw = false;
     if (!OptimizationBridge.opt028StaticEntityBake || level == null) {
-      if (bakedValid || !BATCHES.isEmpty()) invalidate();
-      bakedLevel = null;
+      if (bakedValid || !BATCHES.isEmpty() || bakedLevel != null) invalidate();
       return;
     }
+    if (pendingInvalidate) {
+      clearBakedBuffers();
+    }
     int sky = level.getSkyDarken();
+    int resEpoch = BackdropBackend.resourceEpoch;
     long tick = level.getGameTime();
-    sameTickFastHit = (level == bakedLevel && tick == lastVerifyTick);
+    boolean ticksRunning = level.tickRateManager().runsNormally();
+    sameTickFastHit = (ticksRunning && level == bakedLevel && tick == lastVerifyTick);
     lastVerifyTick = tick;
-    if (level != bakedLevel || sky != bakedSkyDarken) {
-      invalidate();
+    if (level != bakedLevel || sky != bakedSkyDarken || resEpoch != bakedResourceEpoch) {
+      if (level != bakedLevel || resEpoch != bakedResourceEpoch) {
+        bakeCooldownUntilFrame = -1L;
+      }
+      clearBakedBuffers();
       bakedLevel = level;
       bakedSkyDarken = sky;
+      bakedResourceEpoch = resEpoch;
       sameTickFastHit = false;
     } else if (!sameTickFastHit && bakedValid && bakedListSize > 0) {
       int checks = Math.max(8, bakedListSize >> 3);
@@ -3804,12 +3221,12 @@ import net.minecraft.world.phys.Vec3;'''
         int id = BAKED_ID_LIST[verifyCursor++];
         Entity e = level.getEntity(id);
         if (e == null || e.isRemoved() || !isStaticEligible(e)) {
-          invalidate();
+          clearBakedBuffers();
           break;
         }
         int slot = findBakedSlot(id);
         if (slot < 0 || BAKED_HASH[slot] != computeHash(e)) {
-          invalidate();
+          clearBakedBuffers();
           break;
         }
       }
@@ -3818,6 +3235,9 @@ import net.minecraft.world.phys.Vec3;'''
 
   private static boolean isStaticEligible(Entity e) {
     if (e.isCurrentlyGlowing() || e.displayFireAnimation() || e.isPassenger() || e.isVehicle()) {
+      return false;
+    }
+    if (e instanceof Leashable && ((Leashable) e).isLeashed()) {
       return false;
     }
     if (e instanceof ArmorStand) {
@@ -3837,6 +3257,7 @@ import net.minecraft.world.phys.Vec3;'''
       ItemFrame f = (ItemFrame) e;
       if (f.hasFramedMap()) return false;
       ItemStack item = f.getItem();
+      if (f.isInvisible() && item.isEmpty()) return false;
       if (!item.isEmpty() && item.hasFoil()) return false;
       return true;
     }
@@ -3861,11 +3282,29 @@ import net.minecraft.world.phys.Vec3;'''
     return false;
   }
 
+  private static byte entityKind(Entity e) {
+    if (e instanceof ArmorStand) return 1;
+    if (e instanceof ItemFrame) return 2;
+    if (e instanceof Mob) return 3;
+    return 0;
+  }
+
+  private static byte stateKind(EntityRenderState st) {
+    if (st instanceof AvatarRenderState) return 0;
+    if (st instanceof ArmorStandRenderState) return 1;
+    if (st instanceof ItemFrameRenderState) return 2;
+    if (st instanceof LivingEntityRenderState) return 3;
+    return 0;
+  }
+
   private static int computeHash(Entity e) {
     long h = Double.doubleToLongBits(e.getX()) * 31L
         ^ Double.doubleToLongBits(e.getY()) * 131L
         ^ Double.doubleToLongBits(e.getZ()) * 997L;
     int r = (int) (h ^ (h >>> 32));
+    Component customName = e.getCustomName();
+    r = r * 31 + (e.isCustomNameVisible() ? 1 : 0);
+    r = r * 31 + (customName == null ? 0 : customName.hashCode());
     if (e instanceof ArmorStand) {
       ArmorStand as = (ArmorStand) e;
       r = r * 31 + Float.floatToRawIntBits(as.getYRot());
@@ -3888,6 +3327,8 @@ import net.minecraft.world.phys.Vec3;'''
       r = r * 31 + (f.isInvisible() ? 1 : 0);
       ItemStack item = f.getItem();
       r = r * 31 + (item.isEmpty() ? 0 : System.identityHashCode(item.getItem()) ^ item.getCount());
+      Component itemName = item.isEmpty() ? null : item.getCustomName();
+      r = r * 31 + (itemName == null ? 0 : itemName.hashCode());
     } else if (e instanceof Mob) {
       Mob mob = (Mob) e;
       r = r * 31 + Float.floatToRawIntBits(mob.yBodyRot);
@@ -3911,12 +3352,14 @@ import net.minecraft.world.phys.Vec3;'''
       int slot = findBakedSlot(e.getId());
       if (slot >= 0) {
         if (sameTickFastHit && e.getX() == e.xo && e.getY() == e.yo && e.getZ() == e.zo) {
+          skippedThisFrame++;
           return true;
         }
         if (isStaticEligible(e) && BAKED_HASH[slot] == computeHash(e)) {
+          skippedThisFrame++;
           return true;
         }
-        invalidate();
+        deferOrInvalidate();
         return false;
       }
     }
@@ -3931,18 +3374,17 @@ import net.minecraft.world.phys.Vec3;'''
     if (bakedValid) {
       unbakedFrameCount++;
       if (unbakedFrameCount >= MIN_BAKE_COUNT && OptimizationBridge.frameIndex - lastBakeFrame >= 60L) {
-        invalidate();
-        needsBake = true;
-      } else {
-        return false;
+        pendingInvalidate = true;
       }
-    } else {
-      needsBake = true;
+      return false;
     }
+    needsBake = true;
     if (candCount < CAND_IDS.length) {
       int idx = candCount++;
       CAND_IDS[idx] = id;
       CAND_HASH[idx] = hash;
+      CAND_TYPE[idx] = e.getType();
+      CAND_KIND[idx] = entityKind(e);
       CAND_X[idx] = e.getX();
       CAND_Y[idx] = e.getY();
       CAND_Z[idx] = e.getZ();
@@ -3959,7 +3401,18 @@ import net.minecraft.world.phys.Vec3;'''
       armedForDraw = false;
       return;
     }
-    if (!bakedValid && needsBake && candCount >= MIN_BAKE_COUNT
+    if (levelState != null && levelState.cameraRenderState != null && levelState.cameraRenderState.pos != null) {
+      Vec3 cam = levelState.cameraRenderState.pos;
+      drawCamX = cam.x();
+      drawCamY = cam.y();
+      drawCamZ = cam.z();
+    } else {
+      drawCamX = OptimizationBridge.camX;
+      drawCamY = OptimizationBridge.camY;
+      drawCamZ = OptimizationBridge.camZ;
+    }
+    if (!bakedValid && needsBake && OptimizationBridge.frameIndex >= bakeCooldownUntilFrame
+        && candCount >= MIN_BAKE_COUNT
         && levelState != null && levelState.entityRenderStates != null
         && levelState.entityRenderStates.size() >= MIN_BAKE_COUNT) {
       List<EntityRenderState> all = levelState.entityRenderStates;
@@ -3970,30 +3423,63 @@ import net.minecraft.world.phys.Vec3;'''
       for (int i = 0; i < all.size(); i++) {
         EntityRenderState st = all.get(i);
         if (!isEligibleState(st)) continue;
+        byte kind = stateKind(st);
+        if (kind == 0 || st.entityType == null) continue;
         int found = -1;
         for (int j = 0; j < candCount; j++) {
           if (!used[j]
-              && Math.abs(CAND_X[j] - st.x) < 0.05
-              && Math.abs(CAND_Y[j] - st.y) < 0.05
-              && Math.abs(CAND_Z[j] - st.z) < 0.05) {
+              && CAND_KIND[j] == kind
+              && CAND_TYPE[j] == st.entityType
+              && Math.abs(CAND_X[j] - st.x) < 1.0e-3
+              && Math.abs(CAND_Y[j] - st.y) < 1.0e-3
+              && Math.abs(CAND_Z[j] - st.z) < 1.0e-3) {
             found = j;
-            used[j] = true;
             break;
           }
         }
         if (found >= 0) {
+          double cx0 = CAND_X[found], cy0 = CAND_Y[found], cz0 = CAND_Z[found];
+          int sameStates = 0;
+          for (int k = 0; k < all.size(); k++) {
+            EntityRenderState other = all.get(k);
+            if (other != null && other.entityType == st.entityType
+                && Math.abs(other.x - cx0) < 0.05
+                && Math.abs(other.y - cy0) < 0.05
+                && Math.abs(other.z - cz0) < 0.05) {
+              sameStates++;
+            }
+          }
+          int sameCands = 0;
+          for (int k = 0; k < candCount; k++) {
+            if (CAND_KIND[k] == kind && CAND_TYPE[k] == st.entityType
+                && Math.abs(CAND_X[k] - cx0) < 0.05
+                && Math.abs(CAND_Y[k] - cy0) < 0.05
+                && Math.abs(CAND_Z[k] - cz0) < 0.05) {
+              sameCands++;
+            }
+          }
+          if (sameStates != sameCands) {
+            found = -1;
+          }
+        }
+        if (found >= 0) {
+          used[found] = true;
           toBake.add(st);
           matchIdx[matchLen++] = found;
         }
       }
       if (toBake.size() >= MIN_BAKE_COUNT) {
-        bakeStates(dispatcher, levelState, toBake, matchIdx);
+        boolean[] bakedFlags = new boolean[toBake.size()];
+        bakeStates(dispatcher, levelState, toBake, matchIdx, bakedFlags);
         if (bakedValid && !BATCHES.isEmpty()) {
           int write = 0;
           int nextBaked = 0;
           for (int i = 0; i < all.size(); i++) {
             EntityRenderState st = all.get(i);
             if (nextBaked < toBake.size() && st == toBake.get(nextBaked)) {
+              if (!bakedFlags[nextBaked]) {
+                all.set(write++, st);
+              }
               nextBaked++;
             } else {
               all.set(write++, st);
@@ -4005,13 +3491,17 @@ import net.minecraft.world.phys.Vec3;'''
     }
     if (bakedValid && !BATCHES.isEmpty()) {
       armedForDraw = true;
-      if (!NAMETAGS.isEmpty() && levelState != null && levelState.cameraRenderState != null) {
+      if (!NAMETAGS.isEmpty() && Minecraft.renderNames()
+          && levelState != null && levelState.cameraRenderState != null) {
         Vec3 cam = levelState.cameraRenderState.pos;
         double cx = cam.x(), cy = cam.y(), cz = cam.z();
+        Entity picked = dispatcher != null ? dispatcher.crosshairPickEntity : null;
         for (int i = 0; i < NAMETAGS.size(); i++) {
           BakedNameTag nt = NAMETAGS.get(i);
+          if (nt.hoverOnly && (picked == null || picked.getId() != nt.entityId)) continue;
           double dx = nt.x - cx, dy = nt.y - cy, dz = nt.z - cz;
           double distSq = dx * dx + dy * dy + dz * dz;
+          if (distSq > 4096.0) continue;
           if (OptimizationBridge.cullNametag(distSq, true, false, false)) continue;
           pose.pushPose();
           pose.translate(dx, dy, dz);
@@ -4028,13 +3518,15 @@ import net.minecraft.world.phys.Vec3;'''
 
   private static boolean isEligibleState(EntityRenderState st) {
     if (st == null || st.outlineColor != 0 || st.displayFireAnimation) return false;
+    if (st.leashStates != null && !st.leashStates.isEmpty()) return false;
+    if (st instanceof AvatarRenderState) return false;
     if (st instanceof ArmorStandRenderState) {
       ArmorStandRenderState as = (ArmorStandRenderState) st;
       return !as.isInvisible && as.wiggle == 0.0f;
     }
     if (st instanceof ItemFrameRenderState) {
       ItemFrameRenderState f = (ItemFrameRenderState) st;
-      return f.mapId == null;
+      return f.mapId == null && !(f.isInvisible && f.item.isEmpty());
     }
     if (st instanceof LivingEntityRenderState) {
       LivingEntityRenderState le = (LivingEntityRenderState) st;
@@ -4047,28 +3539,51 @@ import net.minecraft.world.phys.Vec3;'''
       EntityRenderDispatcher dispatcher,
       LevelRenderState levelState,
       List<EntityRenderState> states,
-      int[] matchIdx) {
-    invalidate();
-    anchorX = (int) Math.floor(OptimizationBridge.camX);
-    anchorY = (int) Math.floor(OptimizationBridge.camY);
-    anchorZ = (int) Math.floor(OptimizationBridge.camZ);
+      int[] matchIdx,
+      boolean[] bakedFlags) {
+    clearBakedBuffers();
+    anchorX = (int) Math.floor(drawCamX);
+    anchorY = (int) Math.floor(drawCamY);
+    anchorZ = (int) Math.floor(drawCamZ);
 
     SubmitNodeStorage storage = new SubmitNodeStorage();
     int added = 0;
     for (int i = 0; i < states.size(); i++) {
+      if (bakedListSize >= BAKED_ID_LIST.length) break;
       EntityRenderState st = states.get(i);
       int ci = matchIdx[i];
       int id = CAND_IDS[ci];
       int hash = CAND_HASH[ci];
       if (!insertBaked(id, hash)) continue;
-      if (bakedListSize < BAKED_ID_LIST.length) {
-        BAKED_ID_LIST[bakedListSize++] = id;
-      }
+      BAKED_ID_LIST[bakedListSize++] = id;
+      Entity liveEntity = bakedLevel != null ? bakedLevel.getEntity(id) : null;
       Component savedTag = st.nameTag;
-      if (savedTag != null && st.nameTagAttachment != null) {
-        NAMETAGS.add(new BakedNameTag(st.x, st.y, st.z, savedTag, st.nameTagAttachment, st.lightCoords, st.isDiscrete));
-        st.nameTag = null;
+      Component tagToStore = null;
+      Vec3 attachToStore = st.nameTagAttachment;
+      boolean hoverOnly = false;
+      if (liveEntity instanceof ItemFrame) {
+        ItemStack framed = ((ItemFrame) liveEntity).getItem();
+        if (!framed.isEmpty() && framed.getCustomName() != null) {
+          tagToStore = framed.getHoverName();
+          hoverOnly = true;
+        }
+      } else if (liveEntity != null && liveEntity.getCustomName() != null) {
+        tagToStore = savedTag != null ? savedTag : liveEntity.getDisplayName();
+        hoverOnly = !liveEntity.isCustomNameVisible();
+      } else if (savedTag != null) {
+        tagToStore = savedTag;
+        hoverOnly = true;
       }
+      if (tagToStore != null) {
+        if (attachToStore == null && liveEntity != null) {
+          attachToStore = liveEntity.getAttachments().getNullable(EntityAttachment.NAME_TAG, 0, liveEntity.getYRot());
+        }
+        if (attachToStore != null) {
+          NAMETAGS.add(new BakedNameTag(
+              id, st.x, st.y, st.z, tagToStore, attachToStore, st.lightCoords, st.isDiscrete, hoverOnly));
+        }
+      }
+      st.nameTag = null;
       try {
         dispatcher.submit(
             st, levelState.cameraRenderState,
@@ -4077,16 +3592,23 @@ import net.minecraft.world.phys.Vec3;'''
       } finally {
         st.nameTag = savedTag;
       }
+      bakedFlags[i] = true;
       added++;
     }
     if (added < MIN_BAKE_COUNT) {
-      invalidate();
+      clearBakedBuffers();
+      bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
       return;
     }
 
     capturing = true;
+    LinkedHashMap<RenderType, ByteBufferBuilder> fixed = new LinkedHashMap<RenderType, ByteBufferBuilder>();
     try (ByteBufferBuilder shared = new ByteBufferBuilder(262144)) {
-      MultiBufferSource.BufferSource buf = MultiBufferSource.immediate(shared);
+      fixed.put(RenderTypes.glint(), new ByteBufferBuilder(4096));
+      fixed.put(RenderTypes.glintTranslucent(), new ByteBufferBuilder(4096));
+      fixed.put(RenderTypes.entityGlint(), new ByteBufferBuilder(4096));
+      fixed.put(RenderTypes.armorEntityGlint(), new ByteBufferBuilder(4096));
+      MultiBufferSource.BufferSource buf = MultiBufferSource.immediateWithBuffers(fixed, shared);
       var blockRenderer = Minecraft.getInstance().getBlockRenderer();
       for (SubmitNodeCollection col : storage.getSubmitsPerOrder().values()) {
         TEMP_MODEL.render(col, buf, TEMP_OUTLINE, buf);
@@ -4103,13 +3625,25 @@ import net.minecraft.world.phys.Vec3;'''
         System.err.println("[NightClient] StaticEntityVboCache bake failed: " + t);
         t.printStackTrace();
       }
-      invalidate();
+      clearBakedBuffers();
+      bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
       return;
     } finally {
       capturing = false;
+      for (ByteBufferBuilder b : fixed.values()) {
+        try {
+          b.close();
+        } catch (Throwable ignored) {
+        }
+      }
     }
     storage.endFrame();
-    bakedValid = !BATCHES.isEmpty();
+    if (BATCHES.isEmpty()) {
+      clearBakedBuffers();
+      bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
+      return;
+    }
+    bakedValid = true;
     needsBake = false;
     lastBakeFrame = OptimizationBridge.frameIndex;
   }
@@ -4128,9 +3662,9 @@ import net.minecraft.world.phys.Vec3;'''
     if (!armedForDraw) return;
     armedForDraw = false;
     if (!bakedValid || BATCHES.isEmpty()) return;
-    float tx = (float) (anchorX - OptimizationBridge.camX);
-    float ty = (float) (anchorY - OptimizationBridge.camY);
-    float tz = (float) (anchorZ - OptimizationBridge.camZ);
+    float tx = (float) (anchorX - drawCamX);
+    float ty = (float) (anchorY - drawCamY);
+    float tz = (float) (anchorZ - drawCamZ);
     for (int i = 0; i < BATCHES.size(); i++) {
       Batch b = BATCHES.get(i);
       if (b.renderType instanceof RetainedRenderTypeDrawer) {
@@ -4141,7 +3675,7 @@ import net.minecraft.world.phys.Vec3;'''
 
   private static boolean insertBaked(int id, int hash) {
     int slot = mix(id) & MASK;
-    for (int p = 0; p < 16; p++) {
+    for (int p = 0; p < 64; p++) {
       int idx = (slot + p) & MASK;
       if (BAKED_GEN[idx] != bakedGeneration) {
         BAKED_GEN[idx] = bakedGeneration;
@@ -4156,7 +3690,7 @@ import net.minecraft.world.phys.Vec3;'''
 
   private static int findBakedSlot(int id) {
     int slot = mix(id) & MASK;
-    for (int p = 0; p < 16; p++) {
+    for (int p = 0; p < 64; p++) {
       int idx = (slot + p) & MASK;
       if (BAKED_GEN[idx] != bakedGeneration) return -1;
       if (BAKED_IDS[idx] == id) return idx;
@@ -4184,7 +3718,8 @@ import net.minecraft.world.phys.Vec3;'''
             'import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;\n'
             'import net.minecraft.client.renderer.culling.Frustum;\n'
             'import net.minecraft.client.renderer.entity.EntityRenderDispatcher;\n'
-            f'import {state_pkg}.LevelRenderState;'
+            f'import {state_pkg}.LevelRenderState;\n'
+            'import net.minecraft.server.packs.resources.ResourceManager;'
         )
         static_be_level_extra = (
             'import org.spongepowered.asm.mixin.Final;\n'
@@ -4197,8 +3732,33 @@ import net.minecraft.world.phys.Vec3;'''
   @Shadow @Final private BlockEntityRenderDispatcher blockEntityRenderDispatcher;
   @Shadow @Final private EntityRenderDispatcher entityRenderDispatcher;
 
+  @Inject(method = "setLevel(Lnet/minecraft/client/multiplayer/ClientLevel;)V", at = @At("HEAD"))
+  private void nightclient$staticOnSetLevel(ClientLevel newLevel, CallbackInfo ci) {{
+    if (newLevel == null || newLevel != this.level) {{
+      StaticBeVboCache.invalidate();
+      StaticEntityVboCache.invalidate();
+      dev.nightclient.platform.TextQuadCache.clear();
+    }}
+  }}
+
+  @Inject(method = "close()V", at = @At("HEAD"))
+  private void nightclient$staticOnClose(CallbackInfo ci) {{
+    StaticBeVboCache.invalidate();
+    StaticEntityVboCache.invalidate();
+    dev.nightclient.platform.TextQuadCache.clear();
+  }}
+
+  @Inject(method = "onResourceManagerReload(Lnet/minecraft/server/packs/resources/ResourceManager;)V", at = @At("HEAD"))
+  private void nightclient$staticOnResourceReload(ResourceManager manager, CallbackInfo ci) {{
+    StaticBeVboCache.invalidate();
+    StaticEntityVboCache.invalidate();
+    dev.nightclient.platform.TextQuadCache.clear();
+    dev.nightclient.platform.NativeGpuBridge.resetResourceCaches();
+  }}
+
   @Inject(method = "extractVisibleBlockEntities(Lnet/minecraft/client/Camera;FL{state_desc_pkg}/LevelRenderState;)V", at = @At("HEAD"))
   private void nightclient$staticBeBeginExtract(Camera camera, float partialTick, LevelRenderState state, CallbackInfo ci) {{
+    if (camera != null) StaticBeVboCache.setExtractCamera(camera.position());
     StaticBeVboCache.beginExtract(this.level);
   }}
 
@@ -4266,6 +3826,8 @@ import net.minecraft.client.renderer.rendertype.PreparedRenderType;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.AbstractSkullBlock;
+import net.minecraft.world.level.block.SkullBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.DecoratedPotBlockEntity;
@@ -4273,6 +3835,8 @@ import net.minecraft.world.level.block.entity.EnderChestBlockEntity;
 import net.minecraft.world.level.block.entity.LidBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.entity.SkullBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4fStack;'''
 
         static_be_body = '''  private static final int CAP = 16384;
@@ -4294,7 +3858,7 @@ import org.joml.Matrix4fStack;'''
   private static final long[] BAKED_KEYS = new long[CAP];
   private static final int[] BAKED_STATE_HASH = new int[CAP];
   private static final long[] BAKED_GEN = new long[CAP];
-  private static final long[] BAKED_POS_LIST = new long[8192];
+  private static final long[] BAKED_POS_LIST = new long[CAP];
   private static final BlockPos.MutableBlockPos VERIFY_POS = new BlockPos.MutableBlockPos();
 
   private static StagedVertexBuffer bakedVbo;
@@ -4304,13 +3868,18 @@ import org.joml.Matrix4fStack;'''
   private static int verifyCursor;
   private static boolean bakedValid;
   private static boolean needsBake;
+  private static boolean pendingInvalidate;
+  private static int skippedThisFrame;
   private static boolean capturing;
   private static boolean armedSolid;
   private static boolean armedTranslucent;
+  private static int armedOitStages;
   private static int unbakedFrameCount;
   private static long lastBakeFrame = -1000L;
+  private static long bakeCooldownUntilFrame = -1L;
   private static ClientLevel bakedLevel;
   private static int bakedSkyDarken = -1;
+  private static int bakedResourceEpoch = -1;
   private static boolean bakedChestsFlag;
   private static boolean bakedSignsFlag;
   private static long lastVerifyTick = Long.MIN_VALUE;
@@ -4318,6 +3887,9 @@ import org.joml.Matrix4fStack;'''
   public static boolean bakingSignWoodOnly;
   public static boolean skipCurrentSignWood;
   private static int anchorX, anchorY, anchorZ;
+  private static double drawCamX, drawCamY, drawCamZ;
+  private static double extractCamX, extractCamY, extractCamZ;
+  private static boolean hasExtractCam;
   private static int frameCandidateCount;
 
   private static final ModelFeatureRenderer TEMP_MODEL = new ModelFeatureRenderer();
@@ -4331,15 +3903,26 @@ import org.joml.Matrix4fStack;'''
     return capturing;
   }
 
+  public static void setExtractCamera(Vec3 pos) {
+    if (pos != null) {
+      extractCamX = pos.x();
+      extractCamY = pos.y();
+      extractCamZ = pos.z();
+      hasExtractCam = true;
+    }
+  }
+
   public static boolean isBakedSignWood(long posKey) {
     return bakedValid && bakedSignsFlag && findBakedSlot(posKey) >= 0;
   }
 
-  public static void invalidate() {
+  private static void clearBakedBuffers() {
     bakedValid = false;
     needsBake = false;
+    pendingInvalidate = false;
     armedSolid = false;
     armedTranslucent = false;
+    armedOitStages = 0;
     pendingStorage = null;
     bakedListSize = 0;
     verifyCursor = 0;
@@ -4355,9 +3938,39 @@ import org.joml.Matrix4fStack;'''
     }
   }
 
+  public static void invalidate() {
+    clearBakedBuffers();
+    bakedLevel = null;
+    bakedSkyDarken = -1;
+    bakedResourceEpoch = -1;
+    bakeCooldownUntilFrame = -1L;
+    hasExtractCam = false;
+  }
+
+  private static void deferOrInvalidate() {
+    if (skippedThisFrame == 0) {
+      clearBakedBuffers();
+    } else {
+      pendingInvalidate = true;
+    }
+  }
+
+  private static int computeBeHash(BlockEntity be, BlockState bs) {
+    int h = System.identityHashCode(bs);
+    if (be instanceof DecoratedPotBlockEntity) {
+      DecoratedPotBlockEntity pot = (DecoratedPotBlockEntity) be;
+      h = h * 31 + pot.getDecorations().hashCode();
+      h = h * 31 + Long.hashCode(pot.wobbleStartedAtTick);
+      h = h * 31 + (pot.lastWobbleStyle != null ? pot.lastWobbleStyle.ordinal() + 1 : 0);
+    } else if (be instanceof SkullBlockEntity) {
+      h = h * 31 + Float.floatToRawIntBits(((SkullBlockEntity) be).getAnimation(0.0f));
+    }
+    return h;
+  }
+
   private static boolean isChestsActive() {
     return OptimizationBridge.snapshotActive
-        && (OptimizationBridge.opt147StaticVramBatch
+        && (OptimizationBridge.opt147StaticBeVramBatch
             || OptimizationBridge.isOptActive(OptimizationFlags.OPT_040_STATIC_BE_CHUNK_BAKE));
   }
 
@@ -4369,23 +3982,34 @@ import org.joml.Matrix4fStack;'''
   public static void beginExtract(ClientLevel level) {
     frameCandidateCount = 0;
     unbakedFrameCount = 0;
+    skippedThisFrame = 0;
     armedSolid = false;
     armedTranslucent = false;
+    armedOitStages = 0;
     boolean chestsOn = isChestsActive();
     boolean signsOn = isSignsActive();
     if ((!chestsOn && !signsOn) || level == null) {
-      if (bakedValid || bakedVbo != null || pendingStorage != null) invalidate();
-      bakedLevel = null;
+      if (bakedValid || bakedVbo != null || pendingStorage != null || bakedLevel != null) invalidate();
       return;
     }
+    if (pendingInvalidate) {
+      clearBakedBuffers();
+    }
     int sky = level.getSkyDarken();
+    int resEpoch = BackdropBackend.resourceEpoch;
     long tick = level.getGameTime();
-    sameTickFastHit = (level == bakedLevel && tick == lastVerifyTick);
+    boolean ticksRunning = level.tickRateManager().runsNormally();
+    sameTickFastHit = (ticksRunning && level == bakedLevel && tick == lastVerifyTick);
     lastVerifyTick = tick;
-    if (level != bakedLevel || sky != bakedSkyDarken || chestsOn != bakedChestsFlag || signsOn != bakedSignsFlag) {
-      invalidate();
+    if (level != bakedLevel || sky != bakedSkyDarken || resEpoch != bakedResourceEpoch
+        || chestsOn != bakedChestsFlag || signsOn != bakedSignsFlag) {
+      if (level != bakedLevel || resEpoch != bakedResourceEpoch) {
+        bakeCooldownUntilFrame = -1L;
+      }
+      clearBakedBuffers();
       bakedLevel = level;
       bakedSkyDarken = sky;
+      bakedResourceEpoch = resEpoch;
       bakedChestsFlag = chestsOn;
       bakedSignsFlag = signsOn;
       sameTickFastHit = false;
@@ -4396,13 +4020,13 @@ import org.joml.Matrix4fStack;'''
         long pk = BAKED_POS_LIST[verifyCursor++];
         VERIFY_POS.set(BlockPos.getX(pk), BlockPos.getY(pk), BlockPos.getZ(pk));
         BlockEntity be = level.getBlockEntity(VERIFY_POS);
-        if (be == null || !isEligibleBe(be, chestsOn, signsOn)) {
-          invalidate();
+        if (be == null || !isEligibleBe(be, chestsOn, signsOn) || !isStaticClosed(be, 0.0f, null)) {
+          clearBakedBuffers();
           break;
         }
         int slot = findBakedSlot(pk);
-        if (slot < 0 || BAKED_STATE_HASH[slot] != System.identityHashCode(be.getBlockState())) {
-          invalidate();
+        if (slot < 0 || BAKED_STATE_HASH[slot] != computeBeHash(be, be.getBlockState())) {
+          clearBakedBuffers();
           break;
         }
       }
@@ -4410,11 +4034,25 @@ import org.joml.Matrix4fStack;'''
   }
 
   private static boolean isEligibleBe(BlockEntity be, boolean includeChests, boolean includeSigns) {
-    return (includeChests && (be instanceof ChestBlockEntity
-        || be instanceof EnderChestBlockEntity
-        || be instanceof DecoratedPotBlockEntity
-        || be instanceof SkullBlockEntity))
-        || (includeSigns && be instanceof SignBlockEntity);
+    if (includeChests) {
+      if (be instanceof ChestBlockEntity || be instanceof EnderChestBlockEntity) {
+        return true;
+      }
+      if (be instanceof DecoratedPotBlockEntity) {
+        return true;
+      }
+      if (be instanceof SkullBlockEntity) {
+        SkullBlockEntity skull = (SkullBlockEntity) be;
+        if (skull.getOwnerProfile() != null) return false;
+        BlockState bs = be.getBlockState();
+        if (bs != null && bs.getBlock() instanceof AbstractSkullBlock
+            && ((AbstractSkullBlock) bs.getBlock()).getType() == SkullBlock.Types.PLAYER) {
+          return false;
+        }
+        return true;
+      }
+    }
+    return includeSigns && be instanceof SignBlockEntity;
   }
 
   private static boolean isStaticClosed(BlockEntity be, float partialTick, ModelFeatureRenderer.CrumblingOverlay crumble) {
@@ -4422,18 +4060,49 @@ import org.joml.Matrix4fStack;'''
     if (be instanceof LidBlockEntity) {
       return ((LidBlockEntity) be).getOpenNess(partialTick) <= 0.0001f;
     }
+    if (be instanceof DecoratedPotBlockEntity) {
+      DecoratedPotBlockEntity pot = (DecoratedPotBlockEntity) be;
+      DecoratedPotBlockEntity.WobbleStyle style = pot.lastWobbleStyle;
+      if (style != null && pot.getLevel() != null) {
+        long elapsed = pot.getLevel().getGameTime() - pot.wobbleStartedAtTick;
+        if (elapsed >= 0L && elapsed <= (long) style.duration) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (be instanceof SkullBlockEntity) {
+      SkullBlockEntity skull = (SkullBlockEntity) be;
+      if (skull.getOwnerProfile() != null) return false;
+      BlockState bs = be.getBlockState();
+      if (bs != null) {
+        if (bs.getBlock() instanceof AbstractSkullBlock
+            && ((AbstractSkullBlock) bs.getBlock()).getType() == SkullBlock.Types.PLAYER) {
+          return false;
+        }
+        if (bs.hasProperty(AbstractSkullBlock.POWERED) && bs.getValue(AbstractSkullBlock.POWERED)) {
+          return false;
+        }
+      }
+      return skull.getAnimation(0.0f) == skull.getAnimation(1.0f);
+    }
     return true;
   }
 
   private static boolean shouldSkipBakedSignText(SignBlockEntity sign, BlockPos pos) {
     if (!OptimizationBridge.opt042SignText) return false;
-    double dx = pos.getX() + 0.5 - OptimizationBridge.camX;
-    double dy = pos.getY() + 0.5 - OptimizationBridge.camY;
-    double dz = pos.getZ() + 0.5 - OptimizationBridge.camZ;
-    if (OptimizationBridge.signTextDistSq > 0.0 && dx * dx + dy * dy + dz * dz > OptimizationBridge.signTextDistSq) {
+    double camX = hasExtractCam ? extractCamX : OptimizationBridge.camX;
+    double camY = hasExtractCam ? extractCamY : OptimizationBridge.camY;
+    double camZ = hasExtractCam ? extractCamZ : OptimizationBridge.camZ;
+    double dx = pos.getX() + 0.5 - camX;
+    double dy = pos.getY() + 0.5 - camY;
+    double dz = pos.getZ() + 0.5 - camZ;
+    double distSq = dx * dx + dy * dy + dz * dz;
+    if (OptimizationBridge.signTextDistSq > 0.0 && distSq > OptimizationBridge.signTextDistSq) {
       return true;
     }
-    net.minecraft.world.level.block.state.BlockState bs = sign.getBlockState();
+    if (distSq <= 2.25) return false;
+    BlockState bs = sign.getBlockState();
     double nx = 0.0, nz = 0.0;
     boolean hasNormal = false;
     if (bs.getBlock() instanceof net.minecraft.world.level.block.StandingSignBlock) {
@@ -4449,18 +4118,14 @@ import org.joml.Matrix4fStack;'''
       hasNormal = true;
     }
     if (!hasNormal) return false;
-    double dot = nx * OptimizationBridge.lookX + nz * OptimizationBridge.lookZ;
+    double dot = (dx * nx + dz * nz) / Math.sqrt(distSq);''' + ('''
+    boolean frontVisible = dot <= 0.15 && sign.getText(net.minecraft.world.level.block.entity.SignTextSlot.FRONT).hasMessage(net.minecraft.client.Minecraft.getInstance().isTextFilteringEnabled());
+    boolean backVisible = (-dot) <= 0.15 && sign.getText(net.minecraft.world.level.block.entity.SignTextSlot.BACK).hasMessage(net.minecraft.client.Minecraft.getInstance().isTextFilteringEnabled());'''
+        if v >= (26, 3) else '''
     net.minecraft.client.player.LocalPlayer player = net.minecraft.client.Minecraft.getInstance().player;
-    boolean frontVisible = dot <= 0.15 && ''' + (
-        'sign.getText(net.minecraft.world.level.block.entity.SignTextSlot.FRONT).hasMessage(net.minecraft.client.Minecraft.getInstance().isTextFilteringEnabled());'
-        if v >= (26, 3) else
-        'sign.getFrontText().hasMessage(player);'
-    ) + '''
-    boolean backVisible = (-dot) <= 0.15 && ''' + (
-        'sign.getText(net.minecraft.world.level.block.entity.SignTextSlot.BACK).hasMessage(net.minecraft.client.Minecraft.getInstance().isTextFilteringEnabled());'
-        if v >= (26, 3) else
-        'sign.getBackText().hasMessage(player);'
-    ) + '''
+    if (player == null) return false;
+    boolean frontVisible = dot <= 0.15 && sign.getFrontText().hasMessage(player);
+    boolean backVisible = (-dot) <= 0.15 && sign.getBackText().hasMessage(player);''') + '''
     return !frontVisible && !backVisible;
   }
 
@@ -4472,18 +4137,26 @@ import org.joml.Matrix4fStack;'''
     int slot = findBakedSlot(pos.asLong());
     if (slot < 0) return false;
     if (be instanceof SignBlockEntity) {
-      if (!sameTickFastHit && BAKED_STATE_HASH[slot] != System.identityHashCode(be.getBlockState())) {
-        invalidate();
+      if (!sameTickFastHit && BAKED_STATE_HASH[slot] != computeBeHash(be, be.getBlockState())) {
+        deferOrInvalidate();
         return false;
       }
-      return shouldSkipBakedSignText((SignBlockEntity) be, pos);
-    }
-    if (sameTickFastHit) return true;
-    if (BAKED_STATE_HASH[slot] != System.identityHashCode(be.getBlockState())
-        || !isStaticClosed(be, partialTick, null)) {
-      invalidate();
+      if (shouldSkipBakedSignText((SignBlockEntity) be, pos)) {
+        skippedThisFrame++;
+        return true;
+      }
       return false;
     }
+    if (sameTickFastHit) {
+      skippedThisFrame++;
+      return true;
+    }
+    if (BAKED_STATE_HASH[slot] != computeBeHash(be, be.getBlockState())
+        || !isStaticClosed(be, partialTick, null)) {
+      deferOrInvalidate();
+      return false;
+    }
+    skippedThisFrame++;
     return true;
   }
 
@@ -4496,10 +4169,12 @@ import org.joml.Matrix4fStack;'''
     BlockPos pos = be.getBlockPos();
     if (pos == null) return false;
     long pk = pos.asLong();
-    int stateHash = System.identityHashCode(be.getBlockState());
+    int stateHash = computeBeHash(be, be.getBlockState());
 
     if (!isStaticClosed(be, partialTick, crumble)) {
-      if (bakedValid && findBakedSlot(pk) >= 0) invalidate();
+      if (bakedValid && findBakedSlot(pk) >= 0) {
+        deferOrInvalidate();
+      }
       return false;
     }
 
@@ -4509,17 +4184,21 @@ import org.joml.Matrix4fStack;'''
       if (slot >= 0) {
         if (BAKED_STATE_HASH[slot] == stateHash) {
           if (be instanceof SignBlockEntity) {
-            return shouldSkipBakedSignText((SignBlockEntity) be, pos);
+            if (shouldSkipBakedSignText((SignBlockEntity) be, pos)) {
+              skippedThisFrame++;
+              return true;
+            }
+            return false;
           }
+          skippedThisFrame++;
           return true;
         }
-        invalidate();
+        deferOrInvalidate();
         return false;
       }
       unbakedFrameCount++;
       if (unbakedFrameCount >= MIN_BAKE_COUNT && OptimizationBridge.frameIndex - lastBakeFrame >= 60L) {
-        invalidate();
-        needsBake = true;
+        pendingInvalidate = true;
       }
       return false;
     }
@@ -4532,8 +4211,29 @@ import org.joml.Matrix4fStack;'''
     if (st instanceof ChestRenderState) {
       return chestsOn && ((ChestRenderState) st).open <= 0.0001f;
     }
-    if (st instanceof DecoratedPotRenderState || st instanceof SkullBlockRenderState) {
-      return chestsOn;
+    if (st instanceof DecoratedPotRenderState) {
+      if (!chestsOn) return false;
+      DecoratedPotRenderState pr = (DecoratedPotRenderState) st;
+      if (pr.wobbleStyle != null && pr.wobbleProgress >= 0.0f && pr.wobbleProgress < 1.0f) {
+        return false;
+      }
+      if (bakedLevel != null) {
+        BlockEntity be = bakedLevel.getBlockEntity(st.blockPos);
+        if (be == null || !isStaticClosed(be, 0.0f, null)) return false;
+      }
+      return true;
+    }
+    if (st instanceof SkullBlockRenderState) {
+      if (!chestsOn) return false;
+      SkullBlockRenderState sr = (SkullBlockRenderState) st;
+      if (sr.skullType == SkullBlock.Types.PLAYER) return false;
+      if (bakedLevel != null) {
+        BlockEntity be = bakedLevel.getBlockEntity(st.blockPos);
+        if (be == null || !isEligibleBe(be, true, false) || !isStaticClosed(be, 0.0f, null)) {
+          return false;
+        }
+      }
+      return true;
     }
     return includeSigns && st instanceof SignRenderState;
   }
@@ -4544,9 +4244,21 @@ import org.joml.Matrix4fStack;'''
     if (!chestsOn && !signsOn) {
       armedSolid = false;
       armedTranslucent = false;
+      armedOitStages = 0;
       return;
     }
-    if (!bakedValid && needsBake && bakedLevel != null && frameCandidateCount >= MIN_BAKE_COUNT
+    if (levelState != null && levelState.cameraRenderState != null && levelState.cameraRenderState.pos != null) {
+      Vec3 cam = levelState.cameraRenderState.pos;
+      drawCamX = cam.x();
+      drawCamY = cam.y();
+      drawCamZ = cam.z();
+    } else {
+      drawCamX = OptimizationBridge.camX;
+      drawCamY = OptimizationBridge.camY;
+      drawCamZ = OptimizationBridge.camZ;
+    }
+    if (!bakedValid && needsBake && OptimizationBridge.frameIndex >= bakeCooldownUntilFrame
+        && bakedLevel != null && frameCandidateCount >= MIN_BAKE_COUNT
         && levelState != null && levelState.blockEntityRenderStates != null
         && levelState.blockEntityRenderStates.size() >= MIN_BAKE_COUNT) {
       List<BlockEntityRenderState> all = levelState.blockEntityRenderStates;
@@ -4559,23 +4271,16 @@ import org.joml.Matrix4fStack;'''
       }
       if (toBake.size() >= MIN_BAKE_COUNT) {
         preparePendingBake(dispatcher, levelState, toBake);
-        if (pendingStorage != null) {
-          int write = 0;
-          for (int i = 0; i < all.size(); i++) {
-            BlockEntityRenderState st = all.get(i);
-            boolean baked = isEligibleState(st, chestsOn, signsOn)
-                && findBakedSlot(st.blockPos.asLong()) >= 0;
-            if (!baked || st instanceof SignRenderState) {
-              all.set(write++, st);
-            }
-          }
-          while (all.size() > write) all.remove(all.size() - 1);
-        }
       }
     }
     if (bakedValid && !BATCHES.isEmpty()) {
       armedSolid = true;
       armedTranslucent = true;
+      armedOitStages = 0x7;
+    } else {
+      armedSolid = false;
+      armedTranslucent = false;
+      armedOitStages = 0;
     }
   }
 
@@ -4583,23 +4288,24 @@ import org.joml.Matrix4fStack;'''
       BlockEntityRenderDispatcher dispatcher,
       LevelRenderState levelState,
       List<BlockEntityRenderState> states) {
-    invalidate();
-    anchorX = (int) Math.floor(OptimizationBridge.camX);
-    anchorY = (int) Math.floor(OptimizationBridge.camY);
-    anchorZ = (int) Math.floor(OptimizationBridge.camZ);
+    clearBakedBuffers();
+    anchorX = (int) Math.floor(drawCamX);
+    anchorY = (int) Math.floor(drawCamY);
+    anchorZ = (int) Math.floor(drawCamZ);
 
     SubmitNodeStorage storage = new SubmitNodeStorage();
     int added = 0;
     for (int i = 0; i < states.size(); i++) {
+      if (bakedListSize >= BAKED_POS_LIST.length) break;
       BlockEntityRenderState st = states.get(i);
       BlockPos pos = st.blockPos;
       if (pos == null) continue;
       long pk = pos.asLong();
-      int stateHash = System.identityHashCode(bakedLevel.getBlockState(pos));
+      BlockEntity be = bakedLevel != null ? bakedLevel.getBlockEntity(pos) : null;
+      BlockState bs = be != null ? be.getBlockState() : (bakedLevel != null ? bakedLevel.getBlockState(pos) : null);
+      int stateHash = computeBeHash(be, bs);
       if (!insertBaked(pk, stateHash)) continue;
-      if (bakedListSize < BAKED_POS_LIST.length) {
-        BAKED_POS_LIST[bakedListSize++] = pk;
-      }
+      BAKED_POS_LIST[bakedListSize++] = pk;
       TEMP_POSE.pushPose();
       TEMP_POSE.translate(pos.getX() - anchorX, pos.getY() - anchorY, pos.getZ() - anchorZ);
       boolean isSign = st instanceof SignRenderState;
@@ -4613,7 +4319,8 @@ import org.joml.Matrix4fStack;'''
       added++;
     }
     if (added < MIN_BAKE_COUNT) {
-      invalidate();
+      clearBakedBuffers();
+      bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
       return;
     }
     pendingStorage = storage;
@@ -4674,11 +4381,13 @@ import org.joml.Matrix4fStack;'''
       vbo.upload();
       bakedVbo = vbo;
       bakedValid = !BATCHES.isEmpty();
-      armedSolid = bakedValid;
-      armedTranslucent = bakedValid;
+      armedSolid = false;
+      armedTranslucent = false;
+      armedOitStages = 0;
       lastBakeFrame = OptimizationBridge.frameIndex;
       if (!bakedValid) {
-        invalidate();
+        clearBakedBuffers();
+        bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
       }
     } catch (Throwable t) {
       try {
@@ -4686,7 +4395,8 @@ import org.joml.Matrix4fStack;'''
         vbo.close();
       } catch (Throwable ignored) {
       }
-      invalidate();
+      clearBakedBuffers();
+      bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
     } finally {
       capturing = false;
     }
@@ -4700,10 +4410,12 @@ import org.joml.Matrix4fStack;'''
     BATCHES.add(new Batch(rt, draw));
   }
 
-  public static void drawIfArmed(boolean translucentPass''' + (', com.mojang.renderpearl.api.commands.RenderPass pass' if v >= (26, 3) else '') + ''') {
+  public static void drawIfArmed(boolean translucentPass''' + (', com.mojang.renderpearl.api.commands.RenderPass pass' if v >= (26, 3) else '') + ''') {''' + ('''
+    if (!RenderSystem.isRenderingLevel) return;''' if v >= (26, 3) else '') + '''
     if (translucentPass) {
       if (!armedTranslucent) return;
       armedTranslucent = false;
+      armedOitStages = 0;
     } else {
       if (!armedSolid) return;
       armedSolid = false;
@@ -4714,9 +4426,9 @@ import org.joml.Matrix4fStack;'''
       if (BATCHES.get(i).translucent == translucentPass) { any = true; break; }
     }
     if (!any) return;
-    float tx = (float) (anchorX - OptimizationBridge.camX);
-    float ty = (float) (anchorY - OptimizationBridge.camY);
-    float tz = (float) (anchorZ - OptimizationBridge.camZ);
+    float tx = (float) (anchorX - drawCamX);
+    float ty = (float) (anchorY - drawCamY);
+    float tz = (float) (anchorZ - drawCamZ);
     Matrix4fStack mv = RenderSystem.getModelViewStack();
     mv.pushMatrix();
     mv.translate(tx, ty, tz);
@@ -4732,11 +4444,47 @@ import org.joml.Matrix4fStack;'''
     } finally {
       mv.popMatrix();
     }
-  }
+  }''' + ('''
+
+  public static void drawOitIfArmed(
+      net.minecraft.client.renderer.oit.OitStage stage,
+      com.mojang.renderpearl.api.commands.RenderPass pass) {
+    if (!RenderSystem.isRenderingLevel || stage == null || pass == null) return;
+    int bit = 1 << stage.ordinal();
+    if ((armedOitStages & bit) == 0) return;
+    armedOitStages &= ~bit;
+    armedTranslucent = false;
+    if (!bakedValid || bakedVbo == null || BATCHES.isEmpty()) return;
+    boolean any = false;
+    for (int i = 0; i < BATCHES.size(); i++) {
+      if (BATCHES.get(i).translucent) { any = true; break; }
+    }
+    if (!any) return;
+    float tx = (float) (anchorX - drawCamX);
+    float ty = (float) (anchorY - drawCamY);
+    float tz = (float) (anchorZ - drawCamZ);
+    Matrix4fStack mv = RenderSystem.getModelViewStack();
+    mv.pushMatrix();
+    mv.translate(tx, ty, tz);
+    try {
+      for (int i = 0; i < BATCHES.size(); i++) {
+        Batch b = BATCHES.get(i);
+        if (!b.translucent) continue;
+        StagedVertexBuffer.ExecuteInfo info = bakedVbo.getExecuteInfo(b.draw);
+        if (info == null) continue;
+        PreparedRenderType prep = b.renderType.prepare();
+        if (prep.oitPipelineSet() != null) {
+          prep.drawFromBufferOit(info, stage, pass);
+        }
+      }
+    } finally {
+      mv.popMatrix();
+    }
+  }''' if v >= (26, 3) else '') + '''
 
   private static boolean insertBaked(long key, int stateHash) {
     int slot = mix(key) & MASK;
-    for (int p = 0; p < 16; p++) {
+    for (int p = 0; p < 64; p++) {
       int idx = (slot + p) & MASK;
       if (BAKED_GEN[idx] != bakedGeneration) {
         BAKED_GEN[idx] = bakedGeneration;
@@ -4751,7 +4499,7 @@ import org.joml.Matrix4fStack;'''
 
   private static int findBakedSlot(long key) {
     int slot = mix(key) & MASK;
-    for (int p = 0; p < 16; p++) {
+    for (int p = 0; p < 64; p++) {
       int idx = (slot + p) & MASK;
       if (BAKED_GEN[idx] != bakedGeneration) return -1;
       if (BAKED_KEYS[idx] == key) return idx;
@@ -4772,13 +4520,16 @@ import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.StagedVertexBuffer;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.ArmorStandRenderState;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.client.renderer.entity.state.BlockDisplayEntityRenderState;
+import net.minecraft.client.renderer.entity.state.DisplayEntityRenderState;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.entity.state.ItemDisplayEntityRenderState;
 import net.minecraft.client.renderer.entity.state.ItemFrameRenderState;
@@ -4798,7 +4549,10 @@ import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityAttachment;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.decoration.ItemFrame;
@@ -4812,7 +4566,8 @@ import org.joml.Matrix4fStack;'''
   private static final int MIN_BAKE_COUNT = 8;
   private static final EquipmentSlot[] ARMOR_SLOTS = {
       EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS,
-      EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND
+      EquipmentSlot.FEET, EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
+      EquipmentSlot.BODY, EquipmentSlot.SADDLE
   };
 
   private static final class Batch {
@@ -4827,15 +4582,20 @@ import org.joml.Matrix4fStack;'''
   }
 
   private static final class BakedNameTag {
+    final int entityId;
     final double x, y, z;
     final Component tag;
     final Vec3 attachment;
     final int lightCoords;
     final boolean isDiscrete;
-    BakedNameTag(double x, double y, double z, Component tag, Vec3 attachment, int lightCoords, boolean isDiscrete) {
+    final boolean hoverOnly;
+    BakedNameTag(int entityId, double x, double y, double z, Component tag, Vec3 attachment,
+        int lightCoords, boolean isDiscrete, boolean hoverOnly) {
+      this.entityId = entityId;
       this.x = x; this.y = y; this.z = z;
       this.tag = tag; this.attachment = attachment;
       this.lightCoords = lightCoords; this.isDiscrete = isDiscrete;
+      this.hoverOnly = hoverOnly;
     }
   }
 
@@ -4848,6 +4608,8 @@ import org.joml.Matrix4fStack;'''
 
   private static final int[] CAND_IDS = new int[2048];
   private static final int[] CAND_HASH = new int[2048];
+  private static final EntityType<?>[] CAND_TYPE = new EntityType<?>[2048];
+  private static final byte[] CAND_KIND = new byte[2048];
   private static final double[] CAND_X = new double[2048];
   private static final double[] CAND_Y = new double[2048];
   private static final double[] CAND_Z = new double[2048];
@@ -4860,16 +4622,22 @@ import org.joml.Matrix4fStack;'''
   private static int verifyCursor;
   private static boolean bakedValid;
   private static boolean needsBake;
+  private static boolean pendingInvalidate;
+  private static int skippedThisFrame;
   private static boolean capturing;
   private static boolean armedSolid;
   private static boolean armedTranslucent;
+  private static int armedOitStages;
   private static int unbakedFrameCount;
   private static long lastBakeFrame = -1000L;
+  private static long bakeCooldownUntilFrame = -1L;
   private static ClientLevel bakedLevel;
   private static int bakedSkyDarken = -1;
+  private static int bakedResourceEpoch = -1;
   private static long lastVerifyTick = Long.MIN_VALUE;
   private static boolean sameTickFastHit;
   private static int anchorX, anchorY, anchorZ;
+  private static double drawCamX, drawCamY, drawCamZ;
 
   private static final ModelFeatureRenderer TEMP_MODEL = new ModelFeatureRenderer();
   private static final ItemFeatureRenderer TEMP_ITEM = new ItemFeatureRenderer();
@@ -4883,14 +4651,16 @@ import org.joml.Matrix4fStack;'''
   }
 
   private static boolean isActive() {
-    return OptimizationBridge.opt028StaticEntityBake || OptimizationBridge.opt147StaticVramBatch;
+    return OptimizationBridge.opt028StaticEntityBake || OptimizationBridge.opt147StaticEntityVramBatch;
   }
 
-  public static void invalidate() {
+  private static void clearBakedBuffers() {
     bakedValid = false;
     needsBake = false;
+    pendingInvalidate = false;
     armedSolid = false;
     armedTranslucent = false;
+    armedOitStages = 0;
     pendingStorage = null;
     bakedListSize = 0;
     verifyCursor = 0;
@@ -4907,24 +4677,50 @@ import org.joml.Matrix4fStack;'''
     }
   }
 
+  public static void invalidate() {
+    clearBakedBuffers();
+    bakedLevel = null;
+    bakedSkyDarken = -1;
+    bakedResourceEpoch = -1;
+    bakeCooldownUntilFrame = -1L;
+  }
+
+  private static void deferOrInvalidate() {
+    if (skippedThisFrame == 0 && unbakedFrameCount == 0) {
+      clearBakedBuffers();
+    } else {
+      pendingInvalidate = true;
+    }
+  }
+
   public static void beginExtract(ClientLevel level) {
     candCount = 0;
     unbakedFrameCount = 0;
+    skippedThisFrame = 0;
     armedSolid = false;
     armedTranslucent = false;
+    armedOitStages = 0;
     if (!isActive() || level == null) {
-      if (bakedValid || bakedVbo != null || pendingStorage != null) invalidate();
-      bakedLevel = null;
+      if (bakedValid || bakedVbo != null || pendingStorage != null || bakedLevel != null) invalidate();
       return;
     }
+    if (pendingInvalidate) {
+      clearBakedBuffers();
+    }
     int sky = level.getSkyDarken();
+    int resEpoch = BackdropBackend.resourceEpoch;
     long tick = level.getGameTime();
-    sameTickFastHit = (level == bakedLevel && tick == lastVerifyTick);
+    boolean ticksRunning = level.tickRateManager().runsNormally();
+    sameTickFastHit = (ticksRunning && level == bakedLevel && tick == lastVerifyTick);
     lastVerifyTick = tick;
-    if (level != bakedLevel || sky != bakedSkyDarken) {
-      invalidate();
+    if (level != bakedLevel || sky != bakedSkyDarken || resEpoch != bakedResourceEpoch) {
+      if (level != bakedLevel || resEpoch != bakedResourceEpoch) {
+        bakeCooldownUntilFrame = -1L;
+      }
+      clearBakedBuffers();
       bakedLevel = level;
       bakedSkyDarken = sky;
+      bakedResourceEpoch = resEpoch;
       sameTickFastHit = false;
     } else if (!sameTickFastHit && bakedValid && bakedListSize > 0) {
       int checks = Math.max(8, bakedListSize >> 3);
@@ -4933,12 +4729,12 @@ import org.joml.Matrix4fStack;'''
         int id = BAKED_ID_LIST[verifyCursor++];
         Entity e = level.getEntity(id);
         if (e == null || e.isRemoved() || !isStaticEligible(e)) {
-          invalidate();
+          clearBakedBuffers();
           break;
         }
         int slot = findBakedSlot(id);
         if (slot < 0 || BAKED_HASH[slot] != computeHash(e)) {
-          invalidate();
+          clearBakedBuffers();
           break;
         }
       }
@@ -4947,6 +4743,9 @@ import org.joml.Matrix4fStack;'''
 
   private static boolean isStaticEligible(Entity e) {
     if (e.isCurrentlyGlowing() || e.displayFireAnimation() || e.isPassenger() || e.isVehicle()) {
+      return false;
+    }
+    if (e instanceof Leashable && ((Leashable) e).isLeashed()) {
       return false;
     }
     if (e instanceof ArmorStand) {
@@ -4966,6 +4765,7 @@ import org.joml.Matrix4fStack;'''
       ItemFrame f = (ItemFrame) e;
       if (f.hasFramedMap()) return false;
       ItemStack item = f.getItem();
+      if (f.isInvisible() && item.isEmpty()) return false;
       return item.isEmpty() || !item.hasFoil();
     }
     if (e instanceof Display.BlockDisplay || e instanceof Display.ItemDisplay) {
@@ -4995,11 +4795,31 @@ import org.joml.Matrix4fStack;'''
     return false;
   }
 
+  private static byte entityKind(Entity e) {
+    if (e instanceof ArmorStand) return 1;
+    if (e instanceof ItemFrame) return 2;
+    if (e instanceof Display.BlockDisplay || e instanceof Display.ItemDisplay) return 4;
+    if (e instanceof Mob) return 3;
+    return 0;
+  }
+
+  private static byte stateKind(EntityRenderState st) {
+    if (st instanceof AvatarRenderState) return 0;
+    if (st instanceof ArmorStandRenderState) return 1;
+    if (st instanceof ItemFrameRenderState) return 2;
+    if (st instanceof BlockDisplayEntityRenderState || st instanceof ItemDisplayEntityRenderState) return 4;
+    if (st instanceof LivingEntityRenderState) return 3;
+    return 0;
+  }
+
   private static int computeHash(Entity e) {
     long h = Double.doubleToLongBits(e.getX()) * 31L
         ^ Double.doubleToLongBits(e.getY()) * 131L
         ^ Double.doubleToLongBits(e.getZ()) * 997L;
     int r = (int) (h ^ (h >>> 32));
+    Component customName = e.getCustomName();
+    r = r * 31 + (e.isCustomNameVisible() ? 1 : 0);
+    r = r * 31 + (customName == null ? 0 : customName.hashCode());
     if (e instanceof ArmorStand) {
       ArmorStand as = (ArmorStand) e;
       r = r * 31 + Float.floatToRawIntBits(as.getYRot());
@@ -5022,6 +4842,8 @@ import org.joml.Matrix4fStack;'''
       r = r * 31 + (f.isInvisible() ? 1 : 0);
       ItemStack item = f.getItem();
       r = r * 31 + (item.isEmpty() ? 0 : System.identityHashCode(item.getItem()) ^ item.getCount());
+      Component itemName = item.isEmpty() ? null : item.getCustomName();
+      r = r * 31 + (itemName == null ? 0 : itemName.hashCode());
     } else if (e instanceof Display) {
       Display d = (Display) e;
       r = r * 31 + Float.floatToRawIntBits(d.getYRot());
@@ -5051,12 +4873,14 @@ import org.joml.Matrix4fStack;'''
       int slot = findBakedSlot(e.getId());
       if (slot >= 0) {
         if (sameTickFastHit && e.getX() == e.xo && e.getY() == e.yo && e.getZ() == e.zo) {
+          skippedThisFrame++;
           return true;
         }
         if (isStaticEligible(e) && BAKED_HASH[slot] == computeHash(e)) {
+          skippedThisFrame++;
           return true;
         }
-        invalidate();
+        deferOrInvalidate();
         return false;
       }
     }
@@ -5071,18 +4895,17 @@ import org.joml.Matrix4fStack;'''
     if (bakedValid) {
       unbakedFrameCount++;
       if (unbakedFrameCount >= MIN_BAKE_COUNT && OptimizationBridge.frameIndex - lastBakeFrame >= 60L) {
-        invalidate();
-        needsBake = true;
-      } else {
-        return false;
+        pendingInvalidate = true;
       }
-    } else {
-      needsBake = true;
+      return false;
     }
+    needsBake = true;
     if (candCount < CAND_IDS.length) {
       int idx = candCount++;
       CAND_IDS[idx] = id;
       CAND_HASH[idx] = hash;
+      CAND_TYPE[idx] = e.getType();
+      CAND_KIND[idx] = entityKind(e);
       CAND_X[idx] = e.getX();
       CAND_Y[idx] = e.getY();
       CAND_Z[idx] = e.getZ();
@@ -5098,9 +4921,21 @@ import org.joml.Matrix4fStack;'''
     if (!isActive()) {
       armedSolid = false;
       armedTranslucent = false;
+      armedOitStages = 0;
       return;
     }
-    if (!bakedValid && needsBake && candCount >= MIN_BAKE_COUNT
+    if (levelState != null && levelState.cameraRenderState != null && levelState.cameraRenderState.pos != null) {
+      Vec3 cam = levelState.cameraRenderState.pos;
+      drawCamX = cam.x();
+      drawCamY = cam.y();
+      drawCamZ = cam.z();
+    } else {
+      drawCamX = OptimizationBridge.camX;
+      drawCamY = OptimizationBridge.camY;
+      drawCamZ = OptimizationBridge.camZ;
+    }
+    if (!bakedValid && needsBake && OptimizationBridge.frameIndex >= bakeCooldownUntilFrame
+        && candCount >= MIN_BAKE_COUNT
         && levelState != null && levelState.entityRenderStates != null
         && levelState.entityRenderStates.size() >= MIN_BAKE_COUNT) {
       List<EntityRenderState> all = levelState.entityRenderStates;
@@ -5111,77 +4946,105 @@ import org.joml.Matrix4fStack;'''
       for (int i = 0; i < all.size(); i++) {
         EntityRenderState st = all.get(i);
         if (!isEligibleState(st)) continue;
+        byte kind = stateKind(st);
+        if (kind == 0 || st.entityType == null) continue;
         int found = -1;
         for (int j = 0; j < candCount; j++) {
           if (!used[j]
-              && Math.abs(CAND_X[j] - st.x) < 0.05
-              && Math.abs(CAND_Y[j] - st.y) < 0.05
-              && Math.abs(CAND_Z[j] - st.z) < 0.05) {
+              && CAND_KIND[j] == kind
+              && CAND_TYPE[j] == st.entityType
+              && Math.abs(CAND_X[j] - st.x) < 1.0e-3
+              && Math.abs(CAND_Y[j] - st.y) < 1.0e-3
+              && Math.abs(CAND_Z[j] - st.z) < 1.0e-3) {
             found = j;
-            used[j] = true;
             break;
           }
         }
         if (found >= 0) {
+          double cx0 = CAND_X[found], cy0 = CAND_Y[found], cz0 = CAND_Z[found];
+          int sameStates = 0;
+          for (int k = 0; k < all.size(); k++) {
+            EntityRenderState other = all.get(k);
+            if (other != null && other.entityType == st.entityType
+                && Math.abs(other.x - cx0) < 0.05
+                && Math.abs(other.y - cy0) < 0.05
+                && Math.abs(other.z - cz0) < 0.05) {
+              sameStates++;
+            }
+          }
+          int sameCands = 0;
+          for (int k = 0; k < candCount; k++) {
+            if (CAND_KIND[k] == kind && CAND_TYPE[k] == st.entityType
+                && Math.abs(CAND_X[k] - cx0) < 0.05
+                && Math.abs(CAND_Y[k] - cy0) < 0.05
+                && Math.abs(CAND_Z[k] - cz0) < 0.05) {
+              sameCands++;
+            }
+          }
+          if (sameStates != sameCands) {
+            found = -1;
+          }
+        }
+        if (found >= 0) {
+          used[found] = true;
           toBake.add(st);
           matchIdx[matchLen++] = found;
         }
       }
       if (toBake.size() >= MIN_BAKE_COUNT) {
         preparePendingBake(dispatcher, levelState, toBake, matchIdx);
-        if (pendingStorage != null) {
-          int write = 0;
-          int nextBaked = 0;
-          for (int i = 0; i < all.size(); i++) {
-            EntityRenderState st = all.get(i);
-            if (nextBaked < toBake.size() && st == toBake.get(nextBaked)) {
-              nextBaked++;
-            } else {
-              all.set(write++, st);
-            }
-          }
-          while (all.size() > write) all.remove(all.size() - 1);
-        }
       }
     }
-    if ((bakedValid && !BATCHES.isEmpty()) || pendingStorage != null) {
-      if (bakedValid && !BATCHES.isEmpty()) {
-        armedSolid = true;
-        armedTranslucent = true;
-      }
-      if (!NAMETAGS.isEmpty() && levelState != null && levelState.cameraRenderState != null) {
-        Vec3 cam = levelState.cameraRenderState.pos;
-        double cx = cam.x(), cy = cam.y(), cz = cam.z();
-        for (int i = 0; i < NAMETAGS.size(); i++) {
-          BakedNameTag nt = NAMETAGS.get(i);
-          double dx = nt.x - cx, dy = nt.y - cy, dz = nt.z - cz;
-          double distSq = dx * dx + dy * dy + dz * dz;
-          if (OptimizationBridge.cullNametag(distSq, true, false, false)) continue;
-          pose.pushPose();
-          pose.translate(dx, dy, dz);
-          collector.submitNameTag(
-              pose, nt.attachment, 0, nt.tag, !nt.isDiscrete, nt.lightCoords,
-              levelState.cameraRenderState);
-          pose.popPose();
+    if (bakedValid && !BATCHES.isEmpty()) {
+      armedSolid = true;
+      armedTranslucent = true;
+      armedOitStages = 0x7;
+      if (!NAMETAGS.isEmpty() && levelState != null && levelState.cameraRenderState != null
+          && levelState.cameraRenderState.pos != null) {
+        Minecraft mc = Minecraft.getInstance();
+        boolean showNames = mc.gui != null && mc.gui.hud != null && !mc.gui.hud.isHidden();
+        if (showNames) {
+          Vec3 cam = levelState.cameraRenderState.pos;
+          double cx = cam.x(), cy = cam.y(), cz = cam.z();
+          Entity picked = dispatcher != null ? dispatcher.crosshairPickEntity : null;
+          for (int i = 0; i < NAMETAGS.size(); i++) {
+            BakedNameTag nt = NAMETAGS.get(i);
+            if (nt.hoverOnly && (picked == null || picked.getId() != nt.entityId)) continue;
+            double dx = nt.x - cx, dy = nt.y - cy, dz = nt.z - cz;
+            double distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq > 4096.0) continue;
+            if (OptimizationBridge.cullNametag(distSq, true, false, false)) continue;
+            pose.pushPose();
+            pose.translate(dx, dy, dz);
+            collector.submitNameTag(
+                pose, nt.attachment, 0, nt.tag, !nt.isDiscrete, nt.lightCoords,
+                levelState.cameraRenderState);
+            pose.popPose();
+          }
         }
       }
     } else {
       armedSolid = false;
       armedTranslucent = false;
+      armedOitStages = 0;
     }
   }
 
   private static boolean isEligibleState(EntityRenderState st) {
     if (st == null || st.outlineColor != 0 || st.displayFireAnimation) return false;
+    if (st.leashStates != null && !st.leashStates.isEmpty()) return false;
+    if (st instanceof AvatarRenderState) return false;
     if (st instanceof ArmorStandRenderState) {
       ArmorStandRenderState as = (ArmorStandRenderState) st;
       return !as.isInvisible && as.wiggle == 0.0f;
     }
     if (st instanceof ItemFrameRenderState) {
-      return ((ItemFrameRenderState) st).mapId == null;
+      ItemFrameRenderState f = (ItemFrameRenderState) st;
+      return f.mapId == null && !(f.isInvisible && f.item.isEmpty());
     }
     if (st instanceof BlockDisplayEntityRenderState || st instanceof ItemDisplayEntityRenderState) {
-      return true;
+      Display.RenderState rs = ((DisplayEntityRenderState) st).renderState;
+      return rs != null && rs.billboardConstraints() == Display.BillboardConstraints.FIXED;
     }
     if (st instanceof LivingEntityRenderState) {
       LivingEntityRenderState le = (LivingEntityRenderState) st;
@@ -5195,27 +5058,49 @@ import org.joml.Matrix4fStack;'''
       LevelRenderState levelState,
       List<EntityRenderState> states,
       int[] matchIdx) {
-    invalidate();
-    anchorX = (int) Math.floor(OptimizationBridge.camX);
-    anchorY = (int) Math.floor(OptimizationBridge.camY);
-    anchorZ = (int) Math.floor(OptimizationBridge.camZ);
+    clearBakedBuffers();
+    anchorX = (int) Math.floor(drawCamX);
+    anchorY = (int) Math.floor(drawCamY);
+    anchorZ = (int) Math.floor(drawCamZ);
 
     SubmitNodeStorage storage = new SubmitNodeStorage();
     int added = 0;
     for (int i = 0; i < states.size(); i++) {
+      if (bakedListSize >= BAKED_ID_LIST.length) break;
       EntityRenderState st = states.get(i);
       int ci = matchIdx[i];
       int id = CAND_IDS[ci];
       int hash = CAND_HASH[ci];
       if (!insertBaked(id, hash)) continue;
-      if (bakedListSize < BAKED_ID_LIST.length) {
-        BAKED_ID_LIST[bakedListSize++] = id;
-      }
+      BAKED_ID_LIST[bakedListSize++] = id;
+      Entity liveEntity = bakedLevel != null ? bakedLevel.getEntity(id) : null;
       Component savedTag = st.nameTag;
-      if (savedTag != null && st.nameTagAttachment != null) {
-        NAMETAGS.add(new BakedNameTag(st.x, st.y, st.z, savedTag, st.nameTagAttachment, st.lightCoords, st.isDiscrete));
-        st.nameTag = null;
+      Component tagToStore = null;
+      Vec3 attachToStore = st.nameTagAttachment;
+      boolean hoverOnly = false;
+      if (liveEntity instanceof ItemFrame) {
+        ItemStack framed = ((ItemFrame) liveEntity).getItem();
+        if (!framed.isEmpty() && framed.getCustomName() != null) {
+          tagToStore = framed.getHoverName();
+          hoverOnly = true;
+        }
+      } else if (liveEntity != null && liveEntity.getCustomName() != null) {
+        tagToStore = savedTag != null ? savedTag : liveEntity.getDisplayName();
+        hoverOnly = !liveEntity.isCustomNameVisible();
+      } else if (savedTag != null) {
+        tagToStore = savedTag;
+        hoverOnly = true;
       }
+      if (tagToStore != null) {
+        if (attachToStore == null && liveEntity != null) {
+          attachToStore = liveEntity.getAttachments().getNullable(EntityAttachment.NAME_TAG, 0, liveEntity.getYRot());
+        }
+        if (attachToStore != null) {
+          NAMETAGS.add(new BakedNameTag(
+              id, st.x, st.y, st.z, tagToStore, attachToStore, st.lightCoords, st.isDiscrete, hoverOnly));
+        }
+      }
+      st.nameTag = null;
       try {
         dispatcher.submit(
             st, levelState.cameraRenderState,
@@ -5227,7 +5112,8 @@ import org.joml.Matrix4fStack;'''
       added++;
     }
     if (added < MIN_BAKE_COUNT) {
-      invalidate();
+      clearBakedBuffers();
+      bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
       return;
     }
     pendingStorage = storage;
@@ -5288,11 +5174,13 @@ import org.joml.Matrix4fStack;'''
       vbo.upload();
       bakedVbo = vbo;
       bakedValid = !BATCHES.isEmpty();
-      armedSolid = bakedValid;
-      armedTranslucent = bakedValid;
+      armedSolid = false;
+      armedTranslucent = false;
+      armedOitStages = 0;
       lastBakeFrame = OptimizationBridge.frameIndex;
       if (!bakedValid) {
-        invalidate();
+        clearBakedBuffers();
+        bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
       }
     } catch (Throwable t) {
       try {
@@ -5300,7 +5188,8 @@ import org.joml.Matrix4fStack;'''
         vbo.close();
       } catch (Throwable ignored) {
       }
-      invalidate();
+      clearBakedBuffers();
+      bakeCooldownUntilFrame = OptimizationBridge.frameIndex + 120L;
     } finally {
       capturing = false;
     }
@@ -5314,10 +5203,12 @@ import org.joml.Matrix4fStack;'''
     BATCHES.add(new Batch(rt, draw));
   }
 
-  public static void drawIfArmed(boolean translucentPass''' + (', com.mojang.renderpearl.api.commands.RenderPass pass' if v >= (26, 3) else '') + ''') {
+  public static void drawIfArmed(boolean translucentPass''' + (', com.mojang.renderpearl.api.commands.RenderPass pass' if v >= (26, 3) else '') + ''') {''' + ('''
+    if (!RenderSystem.isRenderingLevel) return;''' if v >= (26, 3) else '') + '''
     if (translucentPass) {
       if (!armedTranslucent) return;
       armedTranslucent = false;
+      armedOitStages = 0;
     } else {
       if (!armedSolid) return;
       armedSolid = false;
@@ -5328,9 +5219,9 @@ import org.joml.Matrix4fStack;'''
       if (BATCHES.get(i).translucent == translucentPass) { any = true; break; }
     }
     if (!any) return;
-    float tx = (float) (anchorX - OptimizationBridge.camX);
-    float ty = (float) (anchorY - OptimizationBridge.camY);
-    float tz = (float) (anchorZ - OptimizationBridge.camZ);
+    float tx = (float) (anchorX - drawCamX);
+    float ty = (float) (anchorY - drawCamY);
+    float tz = (float) (anchorZ - drawCamZ);
     Matrix4fStack mv = RenderSystem.getModelViewStack();
     mv.pushMatrix();
     mv.translate(tx, ty, tz);
@@ -5346,11 +5237,47 @@ import org.joml.Matrix4fStack;'''
     } finally {
       mv.popMatrix();
     }
-  }
+  }''' + ('''
+
+  public static void drawOitIfArmed(
+      net.minecraft.client.renderer.oit.OitStage stage,
+      com.mojang.renderpearl.api.commands.RenderPass pass) {
+    if (!RenderSystem.isRenderingLevel || stage == null || pass == null) return;
+    int bit = 1 << stage.ordinal();
+    if ((armedOitStages & bit) == 0) return;
+    armedOitStages &= ~bit;
+    armedTranslucent = false;
+    if (!bakedValid || bakedVbo == null || BATCHES.isEmpty()) return;
+    boolean any = false;
+    for (int i = 0; i < BATCHES.size(); i++) {
+      if (BATCHES.get(i).translucent) { any = true; break; }
+    }
+    if (!any) return;
+    float tx = (float) (anchorX - drawCamX);
+    float ty = (float) (anchorY - drawCamY);
+    float tz = (float) (anchorZ - drawCamZ);
+    Matrix4fStack mv = RenderSystem.getModelViewStack();
+    mv.pushMatrix();
+    mv.translate(tx, ty, tz);
+    try {
+      for (int i = 0; i < BATCHES.size(); i++) {
+        Batch b = BATCHES.get(i);
+        if (!b.translucent) continue;
+        StagedVertexBuffer.ExecuteInfo info = bakedVbo.getExecuteInfo(b.draw);
+        if (info == null) continue;
+        PreparedRenderType prep = b.renderType.prepare();
+        if (prep.oitPipelineSet() != null) {
+          prep.drawFromBufferOit(info, stage, pass);
+        }
+      }
+    } finally {
+      mv.popMatrix();
+    }
+  }''' if v >= (26, 3) else '') + '''
 
   private static boolean insertBaked(int id, int hash) {
     int slot = mix(id) & MASK;
-    for (int p = 0; p < 16; p++) {
+    for (int p = 0; p < 64; p++) {
       int idx = (slot + p) & MASK;
       if (BAKED_GEN[idx] != bakedGeneration) {
         BAKED_GEN[idx] = bakedGeneration;
@@ -5365,7 +5292,7 @@ import org.joml.Matrix4fStack;'''
 
   private static int findBakedSlot(int id) {
     int slot = mix(id) & MASK;
-    for (int p = 0; p < 16; p++) {
+    for (int p = 0; p < 64; p++) {
       int idx = (slot + p) & MASK;
       if (BAKED_GEN[idx] != bakedGeneration) return -1;
       if (BAKED_IDS[idx] == id) return idx;
@@ -5388,7 +5315,8 @@ import org.joml.Matrix4fStack;'''
             'import net.minecraft.client.multiplayer.ClientLevel;\n'
             'import net.minecraft.client.renderer.culling.Frustum;\n'
             'import net.minecraft.client.renderer.extract.LevelExtractor;\n'
-            'import net.minecraft.client.renderer.state.level.LevelRenderState;'
+            'import net.minecraft.client.renderer.state.level.LevelRenderState;\n'
+            'import net.minecraft.server.packs.resources.ResourceManager;'
         )
         static_be_level_extra = (
             'import org.spongepowered.asm.mixin.Shadow;\n'
@@ -5398,8 +5326,25 @@ import org.joml.Matrix4fStack;'''
         )
         static_be_level_body = '''  @Shadow private ClientLevel level;
 
+  @Inject(method = "setLevel(Lnet/minecraft/client/multiplayer/ClientLevel;)V", at = @At("HEAD"))
+  private void nightclient$staticOnSetLevel(ClientLevel newLevel, CallbackInfo ci) {
+    if (newLevel == null || newLevel != this.level) {
+      StaticBeVboCache.invalidate();
+      StaticEntityVboCache.invalidate();
+      dev.nightclient.platform.TextQuadCache.clear();
+    }
+  }
+
+  @Inject(method = "onResourceManagerReload(Lnet/minecraft/server/packs/resources/ResourceManager;)V", at = @At("HEAD"))
+  private void nightclient$staticOnResourceReload(ResourceManager manager, CallbackInfo ci) {
+    StaticBeVboCache.invalidate();
+    StaticEntityVboCache.invalidate();
+    dev.nightclient.platform.TextQuadCache.clear();
+  }
+
   @Inject(method = "extractVisibleBlockEntities(Lnet/minecraft/client/Camera;FLnet/minecraft/client/renderer/state/level/LevelRenderState;)V", at = @At("HEAD"))
   private void nightclient$staticBeBeginExtract(Camera camera, float partialTick, LevelRenderState state, CallbackInfo ci) {
+    if (camera != null) StaticBeVboCache.setExtractCamera(camera.position());
     StaticBeVboCache.beginExtract(this.level);
   }
 
@@ -5453,9 +5398,8 @@ import org.joml.Matrix4fStack;'''
         static_be_feature_extra = ''
         static_be_feature_body = ''
 
-    if v >= (1, 21, 2):
-        leaf_extra_imports = ''
-        leaf_cull_body = '''  @Inject(
+    leaf_extra_imports = ''
+    leaf_cull_body = '''  @Inject(
       method = "shouldRenderFace(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/Direction;)Z",
       at = @At("HEAD"),
       cancellable = true)
@@ -5467,82 +5411,9 @@ import org.joml.Matrix4fStack;'''
       cir.setReturnValue(false);
     }
   }'''
-    else:
-        leaf_extra_imports = (
-            'import net.minecraft.core.BlockPos;\n'
-            'import net.minecraft.world.level.BlockGetter;'
-        )
-        leaf_cull_body = '''  @Inject(
-      method = "shouldRenderFace(Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/Direction;Lnet/minecraft/core/BlockPos;)Z",
-      at = @At("HEAD"),
-      cancellable = true)
-  private static void nightclient$cullInteriorLeaves(
-      BlockState state, BlockGetter level, BlockPos pos, Direction dir, BlockPos neighborPos,
-      CallbackInfoReturnable<Boolean> cir) {
-    if (OptimizationBridge.opt011LeafCull
-        && state.getBlock() instanceof LeavesBlock
-        && level.getBlockState(neighborPos).getBlock() instanceof LeavesBlock) {
-      cir.setReturnValue(false);
-    }
-  }'''
 
-    if v >= (26, 1):
-        nametag_extra_imports = (
-            'import com.mojang.blaze3d.vertex.PoseStack;\n'
-            'import net.minecraft.client.renderer.SubmitNodeCollector;\n'
-            'import net.minecraft.client.renderer.entity.state.EntityRenderState;\n'
-            'import net.minecraft.client.renderer.state.level.CameraRenderState;'
-        )
-        nametag_submit_hook = '''  @Inject(
-      method = "submitNameDisplay(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/level/CameraRenderState;)V",
-      at = @At("HEAD"),
-      cancellable = true)
-  private void nightclient$cullSubmittedNameTag(
-      EntityRenderState state, PoseStack pose, SubmitNodeCollector collector, CameraRenderState cam,
-      CallbackInfo ci) {
-    if (state == null || state.nameTag == null || !OptimizationBridge.nametagCullingActive()) return;
-    if (OptimizationBridge.cullNametag(state.distanceToCameraSq, true, false, state.appearsGlowing())) {
-      ci.cancel();
-    }
-  }'''
-    elif v >= (1, 21, 9):
-        nametag_extra_imports = (
-            'import com.mojang.blaze3d.vertex.PoseStack;\n'
-            'import net.minecraft.client.renderer.SubmitNodeCollector;\n'
-            'import net.minecraft.client.renderer.entity.state.EntityRenderState;\n'
-            'import net.minecraft.client.renderer.state.CameraRenderState;'
-        )
-        nametag_submit_hook = '''  @Inject(
-      method = "submitNameTag(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/client/renderer/state/CameraRenderState;)V",
-      at = @At("HEAD"),
-      cancellable = true)
-  private void nightclient$cullSubmittedNameTag(
-      EntityRenderState state, PoseStack pose, SubmitNodeCollector collector, CameraRenderState cam,
-      CallbackInfo ci) {
-    if (state == null || state.nameTag == null || !OptimizationBridge.nametagCullingActive()) return;
-    if (OptimizationBridge.cullNametag(state.distanceToCameraSq, true, false, state.appearsGlowing())) {
-      ci.cancel();
-    }
-  }'''
-    else:
-        nametag_extra_imports = (
-            'import com.mojang.blaze3d.vertex.PoseStack;\n'
-            'import net.minecraft.client.renderer.MultiBufferSource;\n'
-            'import net.minecraft.client.renderer.entity.state.EntityRenderState;\n'
-            'import net.minecraft.network.chat.Component;'
-        )
-        nametag_submit_hook = '''  @Inject(
-      method = "renderNameTag(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;Lnet/minecraft/network/chat/Component;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
-      at = @At("HEAD"),
-      cancellable = true)
-  private void nightclient$cullRenderedNameTag(
-      EntityRenderState state, Component name, PoseStack pose, MultiBufferSource buf, int light,
-      CallbackInfo ci) {
-    if (state == null || !OptimizationBridge.nametagCullingActive()) return;
-    if (OptimizationBridge.cullNametag(state.distanceToCameraSq, true, false, false)) {
-      ci.cancel();
-    }
-  }'''
+    nametag_extra_imports = ''
+    nametag_submit_hook = ''
 
     has_fast_model_cube = True
     has_fast_bulk_quad = v >= (1, 21, 11) and v < (26, 1)
@@ -5692,7 +5563,7 @@ import org.joml.Matrix4fStack;'''
       cancellable = true)
   private void nightclient$cachedRenderText(
       SubmitNodeCollection collection, MultiBufferSource.BufferSource bufferSource, CallbackInfo ci) {
-    if (!OptimizationBridge.opt144TextDisplayCache && !OptimizationBridge.opt165NativeGpuInstancing) return;
+    if (!OptimizationBridge.opt144TextDisplayCache) return;
     List<SubmitNodeStorage.TextSubmit> submits = collection.getTextSubmits();
     if (submits == null || submits.isEmpty()) return;
     Font font = Minecraft.getInstance().font;
@@ -5750,6 +5621,19 @@ import org.joml.Matrix4fStack;'''
         model_vx, model_vy, model_vz = 'mv.worldX()', 'mv.worldY()', 'mv.worldZ()'
     else:
         model_vx, model_vy, model_vz = 'mv.pos().x() * 0.0625f', 'mv.pos().y() * 0.0625f', 'mv.pos().z() * 0.0625f'
+
+    if v >= (26, 3):
+        fast_bb_mode_shadow = ''
+        fast_bb_quads_check = 'this.primitiveTopology == PrimitiveTopology.QUADS'
+    elif v >= (26, 2):
+        fast_bb_mode_shadow = ''
+        fast_bb_quads_check = 'this.primitiveTopology == PrimitiveTopology.QUADS'
+    elif v >= (26, 1):
+        fast_bb_mode_shadow = ''
+        fast_bb_quads_check = 'this.mode == VertexFormat.Mode.QUADS'
+    else:
+        fast_bb_mode_shadow = '  @Shadow @Final private VertexFormat.Mode mode;'
+        fast_bb_quads_check = 'this.mode == VertexFormat.Mode.QUADS'
 
     if v >= (26, 2):
         fast_bb_format_shadows = '  @Shadow @Final private boolean entityFormat;'
@@ -5922,7 +5806,7 @@ import org.joml.Matrix4fStack;'''
             'import net.minecraft.client.resources.model.geometry.BakedQuad;\n'
             'import org.joml.Vector3f;'
         )
-        fast_bb_bulk_quad_body = ((TEMPLATES / 'opt/ModernBakedQuadWriter.java.tpl').read_text().rstrip()
+        fast_bb_bulk_quad_body = ((TEMPLATES / 'opt/ModernBakedQuadWriter.java.tpl').read_text(encoding='utf-8').rstrip()
             .replace('@@QUAD_ENTITY_FORMAT@@', 'this.entityFormat' if v >= (26, 2)
                      else '(this.fastFormat && this.fullFormat)')
             .replace('@@QUAD_TOPOLOGY_FIELD@@',
@@ -5986,6 +5870,66 @@ import org.joml.Matrix4fStack;'''
     return list;
   }
 
+  @Unique
+  private static void ncClearDrawCaches() {
+    ncClearStaticCaches();
+    NC_SKY_CACHE.clear();
+    for (int i = 0; i < NC_LAYERS.length; i++) {
+      NC_DRAW_GROUPS.get(NC_LAYERS[i]).clear();
+    }
+    for (int i = 0; i < NC_LIST_POOL.size(); i++) {
+      NC_LIST_POOL.get(i).clear();
+    }
+    ncPoolCursor = 0;
+  }
+
+  @Unique
+  private static boolean ncHasDrawCaches() {
+    if (ncCachedWorld != null || ncCachedAtlasView != null || ncCachedInfos != null
+        || !NC_SECTION_INFOS.isEmpty() || ncPoolCursor > 0) {
+      return true;
+    }
+    for (int i = 0; i < NC_LAYERS.length; i++) {
+      if (!NC_DRAW_GROUPS.get(NC_LAYERS[i]).isEmpty()) return true;
+    }
+    for (int i = 0; i < NC_LIST_POOL.size(); i++) {
+      if (!NC_LIST_POOL.get(i).isEmpty()) return true;
+    }
+    return false;
+  }
+
+  @Inject(method = "close()V", at = @At("HEAD"))
+  private void nightclient$clearTerrainDrawCachesOnClose(CallbackInfo ci) {
+    ncClearDrawCaches();
+  }
+
+  @Inject(method = "clearVisibleSections()V", at = @At("HEAD"))
+  private void nightclient$clearTerrainDrawCachesOnClearVisible(CallbackInfo ci) {
+    for (int i = 0; i < NC_LAYERS.length; i++) {
+      NC_DRAW_GROUPS.get(NC_LAYERS[i]).clear();
+    }
+    for (int i = 0; i < NC_LIST_POOL.size(); i++) {
+      NC_LIST_POOL.get(i).clear();
+    }
+    ncPoolCursor = 0;
+    ncClearStaticCaches();
+  }
+
+  @Inject(method = "endFrame()V", at = @At("TAIL"))
+  private void nightclient$clearTerrainDrawCachesOnEndFrame(CallbackInfo ci) {
+    Minecraft mc = Minecraft.getInstance();
+    ClientLevel current = mc != null ? mc.level : null;
+    if (current == null
+        || current != ncCachedWorld
+        || OptimizationBridge.sodiumLoaded
+        || (!OptimizationBridge.opt132HorizonOcclusion
+            && !OptimizationBridge.opt005UndergroundCull)) {
+      if (ncHasDrawCaches()) {
+        ncClearDrawCaches();
+      }
+    }
+  }
+
   @Inject(
       method = "prepareChunkRenders(Lorg/joml/Matrix4fc;)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;",
       at = @At("HEAD"),
@@ -5993,12 +5937,23 @@ import org.joml.Matrix4fStack;'''
   private void nightclient$fastPrepareChunkRenders26(
       Matrix4fc modelView,
       CallbackInfoReturnable<ChunkSectionsToRender> cir) {
-    if (OptimizationBridge.sodiumLoaded) return;
+    if (OptimizationBridge.sodiumLoaded) {
+      if (ncHasDrawCaches()) ncClearDrawCaches();
+      return;
+    }
     final boolean useHorizon = OptimizationBridge.opt132HorizonOcclusion;
     final boolean useUnderground = OptimizationBridge.opt005UndergroundCull;
-    if (!useHorizon && !useUnderground) return;
+    if (!useHorizon && !useUnderground) {
+      if (ncHasDrawCaches()) ncClearDrawCaches();
+      return;
+    }
 
-    final ClientLevel lvl = Minecraft.getInstance().level;
+    Minecraft mc = Minecraft.getInstance();
+    final ClientLevel lvl = mc != null ? mc.level : null;
+    if (lvl == null) {
+      if (ncHasDrawCaches()) ncClearDrawCaches();
+      return;
+    }
     final GpuTextureView atlasView =
         this.textureManager.getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
     final int count = this.visibleSections.size();
@@ -6052,6 +6007,8 @@ import org.joml.Matrix4fStack;'''
     boolean anyFading = false;
     NC_SHARED_MV.set(modelView);
 
+    long lockedBufGen = -1L;
+    boolean cleanSnapshot = false;
     SectionRenderDispatcher dispatcher = this.sectionRenderDispatcher;
     if (dispatcher != null) {
       final long nowMs = Util.getMillis();
@@ -6060,7 +6017,7 @@ import org.joml.Matrix4fStack;'''
       boolean cullUnderground = false;
       double minUndergroundDistSq = 1024.0;
       double underYMargin = 16.0;
-      if (lvl != null && lvl.dimensionType().hasSkyLight()) {
+      if (useUnderground && lvl != null && lvl.dimensionType().hasSkyLight()) {
         LayerLightEventListener sl = lvl.getLightEngine().getLayerListener(LightLayer.SKY);
         if (useHorizon) {
           NC_CAM_BLOCK_POS.set(
@@ -6082,7 +6039,7 @@ import org.joml.Matrix4fStack;'''
 
       dispatcher.lock();
       try {
-        final long lockedBufGen = TerrainFaceBuckets.bufferGen;
+        lockedBufGen = TerrainFaceBuckets.bufferGen;
         for (int si = 0; si < count; si++) {
           SectionRenderDispatcher.RenderSection section = this.visibleSections.get(si);
           BlockPos origin = section.getRenderOrigin();
@@ -6182,25 +6139,36 @@ import org.joml.Matrix4fStack;'''
                 0, vb, ibo, itype, firstIdx, idxCount, baseVertex, uploader));
           }
         }
+        cleanSnapshot = (TerrainFaceBuckets.bufferGen == lockedBufGen);
       } finally {
         dispatcher.unlock();
       }
     }
 
+    for (int i = ncPoolCursor; i < NC_LIST_POOL.size(); i++) {
+      ArrayList<RenderPass.Draw<GpuBufferSlice[]>> tail = NC_LIST_POOL.get(i);
+      if (!tail.isEmpty()) tail.clear();
+    }
+
     DynamicUniforms.ChunkSectionInfo[] infosArr =
         NC_SECTION_INFOS.toArray(new DynamicUniforms.ChunkSectionInfo[0]);
-    ncCachedInfos = infosArr;
-    ncCachedVisGen = visGen;
-    ncCachedBufGen = TerrainFaceBuckets.bufferGen;
-    ncCachedVisCount = count;
-    ncCachedModeBits = modeBits;
-    ncCachedWorld = lvl;
-    ncCachedAtlasView = atlasView;
-    ncCachedMaxIndices = maxIndices;
-    ncCachedAnyFading = anyFading;
-    ncCachedCamCellX = camCellX;
-    ncCachedCamCellY = camCellY;
-    ncCachedCamCellZ = camCellZ;
+    if (cleanSnapshot) {
+      ncCachedInfos = infosArr;
+      ncCachedVisGen = visGen;
+      ncCachedBufGen = lockedBufGen;
+      ncCachedVisCount = count;
+      ncCachedModeBits = modeBits;
+      ncCachedWorld = lvl;
+      ncCachedAtlasView = atlasView;
+      ncCachedMaxIndices = maxIndices;
+      ncCachedAnyFading = anyFading;
+      ncCachedCamCellX = camCellX;
+      ncCachedCamCellY = camCellY;
+      ncCachedCamCellZ = camCellZ;
+    } else {
+      ncCachedInfos = null;
+      ncCachedBufGen = -1L;
+    }
 
     GpuBufferSlice[] slices = RenderSystem.getDynamicUniforms().writeChunkSections(infosArr);
     cir.setReturnValue(new ChunkSectionsToRender(atlasView, NC_DRAW_GROUPS, maxIndices, slices));
@@ -6213,21 +6181,22 @@ import org.joml.Matrix4fStack;'''
         )
         compiled_mesh_extra_body = '''  @Inject(method = "uploadMeshLayer", at = @At("RETURN"))
   private void nightclient$onUploadMeshLayer(CallbackInfo ci) {
-    TerrainFaceBuckets.bufferGen++;
+    TerrainFaceBuckets.bumpBufferGen();
   }
 
   @Inject(method = "uploadLayerIndexBuffer", at = @At("RETURN"))
   private void nightclient$onUploadLayerIndex(CallbackInfo ci) {
-    TerrainFaceBuckets.bufferGen++;
+    TerrainFaceBuckets.bumpBufferGen();
   }
 
   @Inject(method = "close", at = @At("HEAD"))
   private void nightclient$onMeshClose(CallbackInfo ci) {
-    TerrainFaceBuckets.bufferGen++;
+    TerrainFaceBuckets.bumpBufferGen();
   }'''
         terrain_prepare_imports = (
             'import com.mojang.blaze3d.vertex.VertexFormat;\n'
-            'import net.minecraft.client.renderer.chunk.SectionBuffers;'
+            'import net.minecraft.client.renderer.chunk.SectionBuffers;\n'
+            'import net.minecraft.server.packs.resources.ResourceManager;'
         )
         terrain_prepare_body = '''  @Shadow @Final private Minecraft minecraft;
   @Shadow private ClientLevel level;
@@ -6246,6 +6215,67 @@ import org.joml.Matrix4fStack;'''
     return map;
   }
 
+  @Unique
+  private static void ncClearDrawCaches() {
+    ncClearStaticCaches();
+    NC_SKY_CACHE.clear();
+    for (int i = 0; i < NC_LAYERS.length; i++) {
+      NC_DRAWS_PER_LAYER.get(NC_LAYERS[i]).clear();
+    }
+  }
+
+  @Unique
+  private static boolean ncHasDrawCaches() {
+    if (ncCachedWorld != null || ncCachedAtlasView != null || ncCachedInfos != null
+        || !NC_SECTION_INFOS.isEmpty()) {
+      return true;
+    }
+    for (int i = 0; i < NC_LAYERS.length; i++) {
+      if (!NC_DRAWS_PER_LAYER.get(NC_LAYERS[i]).isEmpty()) return true;
+    }
+    return false;
+  }
+
+  @Inject(method = "close()V", at = @At("HEAD"))
+  private void nightclient$clearTerrainDrawCachesOnClose(CallbackInfo ci) {
+    ncClearDrawCaches();
+  }
+
+  @Inject(method = "setLevel(Lnet/minecraft/client/multiplayer/ClientLevel;)V", at = @At("HEAD"))
+  private void nightclient$clearTerrainDrawCachesOnSetLevel(ClientLevel newLevel, CallbackInfo ci) {
+    if (newLevel == null || newLevel != this.level) {
+      ncClearDrawCaches();
+    }
+  }
+
+  @Inject(method = "onResourceManagerReload(Lnet/minecraft/server/packs/resources/ResourceManager;)V", at = @At("HEAD"))
+  private void nightclient$clearTerrainDrawCachesOnReload(ResourceManager manager, CallbackInfo ci) {
+    ncClearDrawCaches();
+  }
+
+  @Inject(method = "clearVisibleSections()V", at = @At("HEAD"))
+  private void nightclient$clearTerrainDrawCachesOnClearVisible(CallbackInfo ci) {
+    for (int i = 0; i < NC_LAYERS.length; i++) {
+      NC_DRAWS_PER_LAYER.get(NC_LAYERS[i]).clear();
+    }
+    ncClearStaticCaches();
+  }
+
+  @Inject(method = "endFrame()V", at = @At("TAIL"))
+  private void nightclient$clearTerrainDrawCachesOnEndFrame(CallbackInfo ci) {
+    Minecraft mc = Minecraft.getInstance();
+    ClientLevel current = mc != null ? mc.level : null;
+    if (current == null
+        || current != ncCachedWorld
+        || OptimizationBridge.sodiumLoaded
+        || (!OptimizationBridge.opt132HorizonOcclusion
+            && !OptimizationBridge.opt005UndergroundCull)) {
+      if (ncHasDrawCaches()) {
+        ncClearDrawCaches();
+      }
+    }
+  }
+
   @Inject(
       method = "prepareChunkRenders(Lorg/joml/Matrix4fc;DDD)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;",
       at = @At("HEAD"),
@@ -6254,11 +6284,20 @@ import org.joml.Matrix4fStack;'''
       Matrix4fc modelView,
       double camX, double camY, double camZ,
       CallbackInfoReturnable<ChunkSectionsToRender> cir) {
-    if (OptimizationBridge.sodiumLoaded) return;
+    if (OptimizationBridge.sodiumLoaded) {
+      if (ncHasDrawCaches()) ncClearDrawCaches();
+      return;
+    }
     final boolean useHorizon = OptimizationBridge.opt132HorizonOcclusion;
     final boolean useUnderground = OptimizationBridge.opt005UndergroundCull;
-    if (!useHorizon && !useUnderground) return;
-    if (this.level == null) return;
+    if (!useHorizon && !useUnderground) {
+      if (ncHasDrawCaches()) ncClearDrawCaches();
+      return;
+    }
+    if (this.level == null) {
+      if (ncHasDrawCaches()) ncClearDrawCaches();
+      return;
+    }
 
     final GpuTextureView atlasView =
         this.minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
@@ -6304,7 +6343,7 @@ import org.joml.Matrix4fStack;'''
     boolean cullUnderground = false;
     double minUndergroundDistSq = 1024.0;
     double underYMargin = 16.0;
-    if (this.level.dimensionType().hasSkyLight()) {
+    if (useUnderground && this.level.dimensionType().hasSkyLight()) {
       LayerLightEventListener sl = this.level.getLightEngine().getLayerListener(LightLayer.SKY);
       if (useHorizon) {
         NC_CAM_BLOCK_POS.set(
@@ -6373,20 +6412,26 @@ import org.joml.Matrix4fStack;'''
       }
     }
 
+    final boolean cleanSnapshot = (TerrainFaceBuckets.bufferGen == bufGen);
     DynamicUniforms.ChunkSectionInfo[] infosArr =
         NC_SECTION_INFOS.toArray(new DynamicUniforms.ChunkSectionInfo[0]);
-    ncCachedInfos = infosArr;
-    ncCachedVisGen = visGen;
-    ncCachedBufGen = TerrainFaceBuckets.bufferGen;
-    ncCachedVisCount = count;
-    ncCachedModeBits = modeBits;
-    ncCachedWorld = this.level;
-    ncCachedAtlasView = atlasView;
-    ncCachedMaxIndices = maxIndices;
-    ncCachedAnyFading = anyFading;
-    ncCachedCamCellX = camCellX;
-    ncCachedCamCellY = camCellY;
-    ncCachedCamCellZ = camCellZ;
+    if (cleanSnapshot) {
+      ncCachedInfos = infosArr;
+      ncCachedVisGen = visGen;
+      ncCachedBufGen = bufGen;
+      ncCachedVisCount = count;
+      ncCachedModeBits = modeBits;
+      ncCachedWorld = this.level;
+      ncCachedAtlasView = atlasView;
+      ncCachedMaxIndices = maxIndices;
+      ncCachedAnyFading = anyFading;
+      ncCachedCamCellX = camCellX;
+      ncCachedCamCellY = camCellY;
+      ncCachedCamCellZ = camCellZ;
+    } else {
+      ncCachedInfos = null;
+      ncCachedBufGen = -1L;
+    }
 
     GpuBufferSlice[] slices = RenderSystem.getDynamicUniforms().writeChunkSections(infosArr);
     cir.setReturnValue(new ChunkSectionsToRender(atlasView, NC_DRAWS_PER_LAYER, maxIndices, slices));
@@ -6478,14 +6523,13 @@ import org.joml.Matrix4fStack;'''
         ),
         'TEXT_CACHE_EXTRA_IMPORTS': text_cache_extra_imports,
         'TEXT_CACHE_CAPTURE_BODY': text_cache_capture_body,
-        'TEXT_CACHE_NATIVE_SUBMIT': (
-            'if (NativeGpuBridge.trySubmitTextBucket(b, pose, lightCoords)) continue;'
-            if v == (1, 21, 11) else ''
-        ),
+        'TEXT_CACHE_NATIVE_SUBMIT': '',
         'TEXT_MIXIN_IMPORTS': text_mixin_imports,
         'TEXT_MIXIN_BODY': text_mixin_body,
         'FAST_BB_INTERFACES': fast_bb_interfaces,
         'FAST_BB_EXTRA_IMPORTS': fast_bb_extra_imports,
+        'FAST_BB_MODE_SHADOW': fast_bb_mode_shadow,
+        'FAST_BB_QUADS_CHECK': fast_bb_quads_check,
         'FAST_BB_FORMAT_SHADOWS': fast_bb_format_shadows,
         'FAST_BB_CUBE_GUARD': fast_bb_cube_guard,
         'FAST_BB_BULK_QUAD_BODY': fast_bb_bulk_quad_body,
@@ -6495,7 +6539,8 @@ import org.joml.Matrix4fStack;'''
             'com.mojang.blaze3d.vertex.VertexFormat'
         ),
         'STATIC_EXEC_EXTRA_IMPORTS': (
-            'import com.mojang.renderpearl.api.commands.RenderPass;'
+            'import com.mojang.renderpearl.api.commands.RenderPass;\n'
+            'import net.minecraft.client.renderer.oit.OitStage;'
             if v >= (26, 3) else ''
         ),
         'STATIC_EXEC_BODY': ('''  @Inject(method = "executeSolid(Lcom/mojang/renderpearl/api/commands/RenderPass;)V", at = @At("TAIL"))
@@ -6508,6 +6553,12 @@ import org.joml.Matrix4fStack;'''
   private void nightclient$drawRetainedStaticTranslucent(RenderPass pass, CallbackInfo ci) {
     StaticBeVboCache.drawIfArmed(true, pass);
     StaticEntityVboCache.drawIfArmed(true, pass);
+  }
+
+  @Inject(method = "executeOit(Lnet/minecraft/client/renderer/oit/OitStage;Lcom/mojang/renderpearl/api/commands/RenderPass;)V", at = @At("TAIL"))
+  private void nightclient$drawRetainedStaticOit(OitStage stage, RenderPass pass, CallbackInfo ci) {
+    StaticBeVboCache.drawOitIfArmed(stage, pass);
+    StaticEntityVboCache.drawOitIfArmed(stage, pass);
   }''' if v >= (26, 3) else '''  @Inject(method = "executeSolid()V", at = @At("TAIL"))
   private void nightclient$drawRetainedStaticSolid(CallbackInfo ci) {
     StaticBeVboCache.drawIfArmed(false);
@@ -6669,10 +6720,6 @@ import org.joml.Matrix4fStack;'''
             ('OptFastModelCubeMixin', 'opt/OptFastModelCubeMixin.java.tpl', False),
             ('OptSpriteExpanderFastMixin', 'opt/OptSpriteExpanderFastMixin.java.tpl', False),
         )
-    elif v >= (1, 20, 5):
-        files += (
-            ('OptPoseNormalAccessor', 'opt/OptPoseNormalAccessor.java.tpl', False),
-        )
     if v < (1, 21, 5):
         files += (
             ('LegacyModelPoseStack', 'opt/LegacyModelPoseStack.java.tpl', True),
@@ -6683,6 +6730,7 @@ import org.joml.Matrix4fStack;'''
         files += (
             ('TextQuadCache', 'opt/TextQuadCache.java.tpl', True),
             ('OptTextFeatureCacheMixin', 'opt/OptTextFeatureCacheMixin.java.tpl', False),
+            ('OptFontSetInvalidateMixin', 'opt/OptFontSetInvalidateMixin.java.tpl', False),
         )
         if v >= (26, 2):
             files += (
@@ -6730,13 +6778,30 @@ import org.joml.Matrix4fStack;'''
             )
     outputs = []
     for name, template, is_bridge in files:
-        source = (TEMPLATES / template).read_text()
+        source = (TEMPLATES / template).read_text(encoding='utf-8')
         for key, value in values.items():
             source = source.replace('@@' + key + '@@', value)
         if re.search('@@[A-Z_]+@@', source):
             raise ValueError('Unresolved optimization template: ' + version + ': ' + name)
         write(output, name, source, bridge=is_bridge)
         outputs.append(name)
+    if v == (1, 21, 11):
+        write(
+            output,
+            'OptRenderSetupLayeringAccessor',
+            'package dev.nightclient.platform.mixin;\n\n'
+            'import net.minecraft.client.renderer.rendertype.LayeringTransform;\n'
+            'import net.minecraft.client.renderer.rendertype.RenderSetup;\n'
+            'import org.spongepowered.asm.mixin.Mixin;\n'
+            'import org.spongepowered.asm.mixin.gen.Accessor;\n\n'
+            '@Mixin(RenderSetup.class)\n'
+            'public interface OptRenderSetupLayeringAccessor {\n'
+            '  @Accessor("layeringTransform")\n'
+            '  LayeringTransform nightclient$layeringTransform();\n'
+            '}\n',
+            bridge=False,
+        )
+        outputs.append('OptRenderSetupLayeringAccessor')
     print('Generated optimization culling mixins for Minecraft ' + version + ': ' + ', '.join(outputs))
 
 def generate_atmosphere_features(version, output):
@@ -6752,19 +6817,13 @@ def generate_atmosphere_features(version, output):
     day_time = 'level.getOverworldClockTime()' if native else 'level.getDayTime()'
     render_dist = 'mc.options.getEffectiveRenderDistance()'
     min_y = 'level.getMinY()'
-    max_y = 'level.getMaxY()'
-    chunk_status = 'net.minecraft.world.level.chunk.status.ChunkStatus'
     block_path = 'BuiltInRegistries.BLOCK.getKey(block).getPath()'
-    entity_path = 'BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath()'
     world_values = {
         'ATMO_WORLD_IMPORTS': world_imports,
         'ATMO_DAY_TIME': day_time,
         'ATMO_RENDER_DISTANCE': render_dist,
         'ATMO_MIN_Y': min_y,
-        'ATMO_MAX_Y': max_y,
-        'ATMO_CHUNK_STATUS': chunk_status,
         'ATMO_BLOCK_KEY_PATH': block_path,
-        'ATMO_ENTITY_KEY_PATH': entity_path,
     }
 
     if native:
@@ -6864,23 +6923,26 @@ def generate_atmosphere_features(version, output):
             '    AtmosphereBackend.captureFrame(cameraState.pos.x, cameraState.pos.y, cameraState.pos.z, cameraState.xRot, cameraState.yRot, sub, vr, pr);'
         )
     if v >= (26, 3):
-        snow_pt_expr = 'net.minecraft.client.Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false)'
+        pt_expr = 'net.minecraft.client.Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false)'
         overlay_call = (
             'if (cameraState != null) WorldOverlayRenderer.render(cameraState.viewRotationMatrix, cameraState.pos, '
-            + snow_pt_expr + ');'
+            + pt_expr + ');'
         )
     elif native:
-        snow_pt_expr = 'deltaTracker.getGameTimeDeltaPartialTick(false)'
+        pt_expr = 'deltaTracker.getGameTimeDeltaPartialTick(false)'
         overlay_call = (
             'if (cameraState != null) WorldOverlayRenderer.render(modelViewMatrix, cameraState.pos, '
-            + snow_pt_expr + ');'
+            + pt_expr + ');'
         )
     else:
         overlay_view = 'frustumMatrix'
-        snow_pt_expr = 'deltaTracker.getGameTimeDeltaPartialTick(false)'
-        overlay_call = f'WorldOverlayRenderer.render({overlay_view}, {cam_pos}, {snow_pt_expr});'
-    capture_call += '\n    AtmosphereWorldBridge.setCapturedPartialTick(' + snow_pt_expr + ');'
-    capture_call += '\n    CustomModelBridge.beginWorldPass(pr);'
+        pt_expr = 'deltaTracker.getGameTimeDeltaPartialTick(false)'
+        overlay_call = f'WorldOverlayRenderer.render({overlay_view}, {cam_pos}, {pt_expr});'
+    capture_call += '\n    AtmosphereWorldBridge.setCapturedPartialTick(' + pt_expr + ');'
+    if v <= (1, 21, 11):
+        capture_call += '\n    CustomModelBridge.beginWorldPass(vr, pr, p.x, p.y, p.z);'
+    else:
+        capture_call += '\n    CustomModelBridge.beginWorldPass(vr, pr, cameraState.pos.x, cameraState.pos.y, cameraState.pos.z);'
 
     if not modern:
         if version == '1.21.5':
@@ -6905,7 +6967,7 @@ def generate_atmosphere_features(version, output):
             main_color = 'target.getColorTextureId()'
             main_depth = 'target.getDepthTextureId()'
             post_restore = ''
-        backend_tpl = (TEMPLATES / 'backends/LegacyAtmosphereBackend.java.tpl').read_text()
+        backend_tpl = (TEMPLATES / 'backends/LegacyAtmosphereBackend.java.tpl').read_text(encoding='utf-8')
         backend_values = {
             'ATMO_LEGACY_IMPORTS': legacy_imports,
             'ATMO_MAIN_FBO': main_fbo,
@@ -6951,8 +7013,6 @@ def generate_atmosphere_features(version, output):
         if layouts:
             imp.append(f'import {pipe_pkg}.BindGroupLayout;')
             imp.append(f'import {prim_pkg}.PrimitiveTopology;')
-            imp.append(f'import {prim_pkg}.IndexType;')
-            imp.append('import com.mojang.blaze3d.vertex.DefaultVertexFormat;')
         else:
             imp.append('import com.mojang.blaze3d.vertex.DefaultVertexFormat;')
             imp.append('import com.mojang.blaze3d.vertex.VertexFormat;')
@@ -6977,25 +7037,24 @@ def generate_atmosphere_features(version, output):
 
         if native:
             state_fs = '.withColorTargetState(ColorTargetState.DEFAULT).withDepthStencilState(Optional.empty())'
+            state_bokeh = (
+                '.withColorTargetState(new ColorTargetState(Optional.empty(), GpuFormat.RGBA16_FLOAT, ColorTargetState.WRITE_ALL)).withDepthStencilState(Optional.empty())'
+                if layouts
+                else state_fs
+            )
+            state_custom_sky = '.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT)).withDepthStencilState(Optional.empty())'
             state_precip_le = '.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT)).withDepthStencilState(new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, false))'
             state_precip_ge = '.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT)).withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false))'
-            state_snow_le = '.withColorTargetState(ColorTargetState.DEFAULT).withDepthStencilState(new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL, true))'
-            state_snow_ge = '.withColorTargetState(ColorTargetState.DEFAULT).withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, true))'
         else:
             state_fs = '.withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST).withDepthWrite(false).withoutBlend()'
+            state_bokeh = state_fs
+            state_custom_sky = '.withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST).withDepthWrite(false).withBlend(BlendFunction.TRANSLUCENT)'
             state_precip = '.withDepthTestFunction(DepthTestFunction.LEQUAL_DEPTH_TEST).withDepthWrite(false).withBlend(BlendFunction.TRANSLUCENT)'
-            state_snow = '.withDepthTestFunction(DepthTestFunction.LEQUAL_DEPTH_TEST).withDepthWrite(true).withoutBlend()'
 
         topo_tail = (
             '.withCull(false).withPrimitiveTopology(PrimitiveTopology.TRIANGLES).build()'
             if layouts
             else '.withCull(false).withVertexFormat(DefaultVertexFormat.EMPTY, VertexFormat.Mode.TRIANGLES).build()'
-        )
-        snow_vfmt = 'DefaultVertexFormat.ENTITY' if native else 'DefaultVertexFormat.NEW_ENTITY'
-        snow_topo_tail = (
-            f'.withCull(true).withVertexBinding(0, {snow_vfmt}).withPrimitiveTopology(PrimitiveTopology.TRIANGLES).build()'
-            if layouts
-            else f'.withCull(true).withVertexFormat({snow_vfmt}, VertexFormat.Mode.TRIANGLES).build()'
         )
 
         def build_pipe_expr(loc_id, vsh_id, fsh_id, s_list, ubo_names, state_expr, tail=topo_tail):
@@ -7011,18 +7070,17 @@ def generate_atmosphere_features(version, output):
 
         fs_vsh = f'nightclient:core/fullscreen_{dialect}'
         build_lines = [
-            'pipeBokehEx = ' + build_pipe_expr('nightclient:pipeline/atmo_bokeh_ex', fs_vsh, f'nightclient:core/atmosphere_bokeh_extract_{dialect}', ['Sampler0', 'Sampler1'], 'NightAtmoBokehExtract', state_fs) + ';',
-            'pipeBokehDisc = ' + build_pipe_expr('nightclient:pipeline/atmo_bokeh_disc', fs_vsh, f'nightclient:core/atmosphere_bokeh_disc_{dialect}', ['Sampler0'], 'NightAtmoBokehDisc', state_fs) + ';',
-            'pipeBokehStreak = ' + build_pipe_expr('nightclient:pipeline/atmo_bokeh_streak', fs_vsh, f'nightclient:core/atmosphere_bokeh_streak_{dialect}', ['Sampler0', 'Sampler1'], 'NightAtmoBokehStreak', state_fs) + ';',
+            'pipeBokehEx = ' + build_pipe_expr('nightclient:pipeline/atmo_bokeh_ex', fs_vsh, f'nightclient:core/atmosphere_bokeh_extract_{dialect}', ['Sampler0', 'Sampler1'], 'NightAtmoBokehExtract', state_bokeh) + ';',
+            'pipeBokehDisc = ' + build_pipe_expr('nightclient:pipeline/atmo_bokeh_disc', fs_vsh, f'nightclient:core/atmosphere_bokeh_disc_{dialect}', ['Sampler0'], 'NightAtmoBokehDisc', state_bokeh) + ';',
+            'pipeBokehStreak = ' + build_pipe_expr('nightclient:pipeline/atmo_bokeh_streak', fs_vsh, f'nightclient:core/atmosphere_bokeh_streak_{dialect}', ['Sampler0', 'Sampler1'], 'NightAtmoBokehStreak', state_bokeh) + ';',
             'pipeDawn = ' + build_pipe_expr('nightclient:pipeline/atmo_dawn', fs_vsh, f'nightclient:core/atmosphere_dawn_{dialect}', ['Sampler0', 'Sampler1'], 'NightAtmoDawn', state_fs) + ';',
-            'pipeCustomSky = ' + build_pipe_expr('nightclient:pipeline/atmo_custom_sky', fs_vsh, f'nightclient:core/atmosphere_custom_sky_{dialect}', ['Sampler0', 'Sampler1', 'Sampler2'], 'NightCustomSky', state_fs) + ';',
+            'pipeCustomSky = ' + build_pipe_expr('nightclient:pipeline/atmo_custom_sky', fs_vsh, f'nightclient:core/atmosphere_custom_sky_{dialect}', ['Sampler0', 'Sampler1', 'Sampler2'], 'NightCustomSky', state_custom_sky) + ';',
             'pipeMotionBlur = ' + build_pipe_expr('nightclient:pipeline/atmo_motion_blur', fs_vsh, f'nightclient:core/atmosphere_motion_blur_{dialect}', ['Sampler0', 'Sampler1'], 'NightMotionBlur', state_fs) + ';',
         ]
-        for idx, mname in enumerate(['snow', 'sakura', 'autumn']):
+        for idx, mname in enumerate(['sakura', 'autumn']):
             build_lines.append(
                 f'pipeMood[{idx}] = ' + build_pipe_expr(f'nightclient:pipeline/atmo_mood_{mname}', fs_vsh, f'nightclient:core/atmosphere_mood_{mname}_{dialect}', ['Sampler0', 'Sampler1', 'Sampler2', 'Sampler3'], 'NightAtmoMood', state_fs) + ';'
             )
-        snow_sh_id = f'nightclient:core/atmosphere_snow_{dialect}'
         if native:
             build_lines.append(
                 'pipePrecipLe = ' + build_pipe_expr('nightclient:pipeline/atmo_precip_le', f'nightclient:core/atmosphere_precip_{dialect}', f'nightclient:core/atmosphere_precip_{dialect}', ['Columns', 'Scene'], 'NightAtmoPrecip', state_precip_le) + ';'
@@ -7030,18 +7088,9 @@ def generate_atmosphere_features(version, output):
             build_lines.append(
                 'pipePrecipGe = ' + build_pipe_expr('nightclient:pipeline/atmo_precip_ge', f'nightclient:core/atmosphere_precip_{dialect}', f'nightclient:core/atmosphere_precip_{dialect}', ['Columns', 'Scene'], 'NightAtmoPrecip', state_precip_ge) + ';'
             )
-            build_lines.append(
-                'pipeSnowLe = ' + build_pipe_expr('nightclient:pipeline/atmo_snow_le', snow_sh_id, snow_sh_id, ['TrampleTex'], ['NightSnowFrame', 'NightSnowChunk'], state_snow_le, snow_topo_tail) + ';'
-            )
-            build_lines.append(
-                'pipeSnowGe = ' + build_pipe_expr('nightclient:pipeline/atmo_snow_ge', snow_sh_id, snow_sh_id, ['TrampleTex'], ['NightSnowFrame', 'NightSnowChunk'], state_snow_ge, snow_topo_tail) + ';'
-            )
         else:
             build_lines.append(
                 'pipePrecip = ' + build_pipe_expr('nightclient:pipeline/atmo_precip', f'nightclient:core/atmosphere_precip_{dialect}', f'nightclient:core/atmosphere_precip_{dialect}', ['Columns', 'Scene'], 'NightAtmoPrecip', state_precip) + ';'
-            )
-            build_lines.append(
-                'pipeSnow = ' + build_pipe_expr('nightclient:pipeline/atmo_snow', snow_sh_id, snow_sh_id, ['TrampleTex'], ['NightSnowFrame', 'NightSnowChunk'], state_snow, snow_topo_tail) + ';'
             )
 
         def bind_tex(name, view_expr, mode):
@@ -7052,34 +7101,19 @@ def generate_atmosphere_features(version, output):
             else:
                 return f'pass.bindSampler("{name}", {view_expr});'
 
-        def bind_tex_repeat(name, view_expr, mode):
-            if pearl:
-                return f'pass.setUniform("{name}", {view_expr}, RenderSystem.getSamplerCache().getRepeat(FilterMode.{mode}));'
-            elif samplers:
-                return f'pass.bindTexture("{name}", {view_expr}, RenderSystem.getSamplerCache().getRepeat(FilterMode.{mode}));'
-            else:
-                return f'pass.bindSampler("{name}", {view_expr});'
-
         set_pipe = lambda p: (f'pass.setPipeline(RenderSystem.getCompiledPipeline({p}));' if pearl else f'pass.setPipeline({p});')
         empty_color = 'Optional.empty()' if layouts else 'OptionalInt.empty()'
 
-        backend_tpl = (TEMPLATES / 'backends/NativeAtmosphereBackend.java.tpl').read_text()
-        if layouts:
-            trample_upload = 'encoder.writeToTexture(trampleTex, TRAMPLE_BYTES, 0, 0, x, y, width, height);'
-        else:
-            trample_data = 'TRAMPLE_BYTES.asIntBuffer()' if v < (1, 21, 9) else 'TRAMPLE_BYTES'
-            trample_upload = f'encoder.writeToTexture(trampleTex, {trample_data}, NativeImage.Format.RGBA, 0, 0, x, y, width, height);'
+        backend_tpl = (TEMPLATES / 'backends/NativeAtmosphereBackend.java.tpl').read_text(encoding='utf-8')
         backend_values = {
             'ATMO_NATIVE_IMPORTS': '\n'.join(imp),
             'ATMO_MAIN_TARGET': 'mc.gameRenderer.mainRenderTarget()' if layouts else 'mc.getMainRenderTarget()',
             'ATMO_RGBA8_FORMAT': 'GpuFormat.RGBA8_UNORM' if layouts else 'TextureFormat.RGBA8',
+            'ATMO_BOKEH_FORMAT': 'GpuFormat.RGBA16_FLOAT' if layouts else 'TextureFormat.RGBA8',
             'ATMO_REVERSED_DEPTH': rev_depth,
             'ATMO_PRECIP_PIPE_DECL': 'private static RenderPipeline pipePrecipLe, pipePrecipGe;' if native else 'private static RenderPipeline pipePrecip;',
             'ATMO_PRECIP_PIPE_EXPR': '((revDepth == 1 || revDepth == 3) ? pipePrecipGe : pipePrecipLe)' if native else 'pipePrecip',
             'ATMO_PRECIP_PIPE_CLOSE': 'pipePrecipLe = pipePrecipGe = null;' if native else 'pipePrecip = null;',
-            'ATMO_SNOW_PIPE_DECL': 'private static RenderPipeline pipeSnowLe, pipeSnowGe;' if native else 'private static RenderPipeline pipeSnow;',
-            'ATMO_SNOW_PIPE_EXPR': '((revDepth == 1 || revDepth == 3) ? pipeSnowGe : pipeSnowLe)' if native else 'pipeSnow',
-            'ATMO_SNOW_PIPE_CLOSE': 'pipeSnowLe = pipeSnowGe = null;' if native else 'pipeSnow = null;',
             'ATMO_VERTEX_DECL': 'private static GpuBuffer dummyVertex;' if needs_vertex else '',
             'ATMO_VERTEX_CREATE': 'if (dummyVertex == null) dummyVertex = RenderSystem.getDevice().createBuffer(() -> "NightClient Atmo Vertex", GpuBuffer.USAGE_VERTEX, 64);' if needs_vertex else '',
             'ATMO_VERTEX_BIND': 'pass.setVertexBuffer(0, dummyVertex);' if needs_vertex else '',
@@ -7097,16 +7131,10 @@ def generate_atmosphere_features(version, output):
             'ATMO_SET_PIPE_MOTION_BLUR': set_pipe('pipeMotionBlur'),
             'ATMO_SET_PIPE_MOOD': set_pipe('moodPipe'),
             'ATMO_SET_PIPE_PRECIP': set_pipe('precipPipe'),
-            'ATMO_SET_PIPE_SNOW': set_pipe('snowPipe'),
             'ATMO_DRAW_FS': 'pass.draw(3, 1, 0, 0);' if layouts else 'pass.draw(0, 3);',
             'ATMO_DRAW_PRECIP': 'pass.draw(plan.precipVertexCount, 1, 0, 0);' if layouts else 'pass.draw(0, plan.precipVertexCount);',
-            'ATMO_SNOW_BIND_VERTEX': 'pass.setVertexBuffer(0, gpu.vbo.slice());' if layouts else 'pass.setVertexBuffer(0, gpu.vbo);',
-            'ATMO_SNOW_BIND_INDEX': 'pass.setIndexBuffer(gpu.ibo, IndexType.INT);' if layouts else 'pass.setIndexBuffer(gpu.ibo, VertexFormat.IndexType.INT);',
-            'ATMO_SNOW_DRAW_INDEXED': 'pass.drawIndexed(drawIdxCount, 1, 0, 0, 0);' if layouts else 'pass.drawIndexed(0, 0, drawIdxCount, 1);',
             'ATMO_DEPTH_FILTER_PREP': '' if samplers else 'mainDepth.setAddressMode(AddressMode.CLAMP_TO_EDGE); mainDepth.setTextureFilter(FilterMode.NEAREST, false);',
             'ATMO_COLUMNS_TEX_SETUP': '' if samplers else 'columnsTex.setAddressMode(AddressMode.CLAMP_TO_EDGE); columnsTex.setTextureFilter(FilterMode.NEAREST, false);',
-            'ATMO_TRAMPLE_UPLOAD': trample_upload,
-            'ATMO_TRAMPLE_TEX_SETUP': '' if samplers else 'trampleTex.setAddressMode(AddressMode.REPEAT); trampleTex.setTextureFilter(FilterMode.LINEAR, false);',
             'ATMO_LINEAR_ZERO_SETUP': '' if samplers else 'zeroTex.setAddressMode(AddressMode.CLAMP_TO_EDGE); zeroTex.setTextureFilter(FilterMode.LINEAR, false);',
             'ATMO_LINEAR_SKY_ATLAS_SETUP': '' if samplers else 'skyAtlasTex.setAddressMode(AddressMode.CLAMP_TO_EDGE); skyAtlasTex.setTextureFilter(FilterMode.LINEAR, false);',
             'ATMO_LINEAR_SCENE_SETUP': '' if samplers else 'sceneCopy.setAddressMode(AddressMode.CLAMP_TO_EDGE); sceneCopy.setTextureFilter(FilterMode.LINEAR, false);',
@@ -7116,27 +7144,106 @@ def generate_atmosphere_features(version, output):
             'ATMO_BIND_BOKEH_STREAK_WIDE': bind_tex('Sampler0', 'qAView', 'LINEAR') + ' ' + bind_tex('Sampler1', 'zeroView', 'LINEAR'),
             'ATMO_BIND_BOKEH_STREAK_FINE': bind_tex('Sampler0', 'qCView', 'LINEAR') + ' ' + bind_tex('Sampler1', 'qBView', 'LINEAR'),
             'ATMO_BIND_DAWN': bind_tex('Sampler0', 'sceneCopyView', 'LINEAR') + ' ' + bind_tex('Sampler1', 'mainDepthView', 'NEAREST'),
-            'ATMO_BIND_CUSTOM_SKY': bind_tex('Sampler0', 'sceneCopyView', 'LINEAR') + ' ' + bind_tex('Sampler1', 'mainDepthView', 'NEAREST') + ' ' + bind_tex('Sampler2', 'skyAtlasView', 'LINEAR'),
+            'ATMO_BIND_CUSTOM_SKY_PASS': bind_tex('Sampler0', 'zeroView', 'LINEAR') + ' ' + bind_tex('Sampler1', 'zeroView', 'NEAREST') + ' ' + bind_tex('Sampler2', 'skyAtlasView', 'LINEAR'),
             'ATMO_BIND_MOTION_BLUR': bind_tex('Sampler0', 'sceneCopyView', 'LINEAR') + ' ' + bind_tex('Sampler1', 'mainDepthView', 'NEAREST'),
             'ATMO_BIND_MOOD': bind_tex('Sampler0', 'sceneCopyView', 'LINEAR') + ' ' + bind_tex('Sampler1', 'mainDepthView', 'NEAREST') + ' ' + bind_tex('Sampler2', 'bokehView', 'LINEAR') + ' ' + bind_tex('Sampler3', 'columnsView', 'NEAREST'),
             'ATMO_BIND_PRECIP': bind_tex('Columns', 'columnsView', 'NEAREST') + ' ' + bind_tex('Scene', 'sceneCopyView', 'LINEAR'),
-            'ATMO_BIND_SNOW': bind_tex_repeat('TrampleTex', 'trampleView', 'LINEAR'),
             'ATMO_BUILD_PIPELINES': '\n    '.join(build_lines),
         }
 
-    world_src = (TEMPLATES / 'AtmosphereWorldBridge.java.tpl').read_text()
+    world_src = (TEMPLATES / 'AtmosphereWorldBridge.java.tpl').read_text(encoding='utf-8')
     for k, val in world_values.items():
         world_src = world_src.replace('@@' + k + '@@', val)
 
-    time_src = (TEMPLATES / 'AtmosphereTimeMixin.java.tpl').read_text().replace('@@ATMO_TIME_INJECTS@@', time_injects)
+    time_src = (TEMPLATES / 'AtmosphereTimeMixin.java.tpl').read_text(encoding='utf-8').replace('@@ATMO_TIME_INJECTS@@', time_injects)
+
+    if v <= (1, 21, 5):
+        sky_desc = 'addSkyPass(Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder;Lnet/minecraft/client/Camera;FLnet/minecraft/client/renderer/FogParameters;)V'
+        sky_args = 'com.mojang.blaze3d.framegraph.FrameGraphBuilder frameGraphBuilder, net.minecraft.client.Camera camera, float partialTick, net.minecraft.client.renderer.FogParameters fogParameters, '
+        sky_shadows = '  @Shadow private boolean doesMobEffectBlockSky(net.minecraft.client.Camera camera) { throw new AssertionError(); }'
+        sky_block_check = (
+            '    net.minecraft.world.level.material.FogType ft = camera.getFluidInCamera();\n'
+            '    if (ft == net.minecraft.world.level.material.FogType.POWDER_SNOW\n'
+            '        || ft == net.minecraft.world.level.material.FogType.LAVA\n'
+            '        || this.doesMobEffectBlockSky(camera)) {\n'
+            '      return;\n'
+            '    }'
+        )
+    elif v <= (1, 21, 8):
+        sky_desc = 'addSkyPass(Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder;Lnet/minecraft/client/Camera;FLcom/mojang/blaze3d/buffers/GpuBufferSlice;)V'
+        sky_args = 'com.mojang.blaze3d.framegraph.FrameGraphBuilder frameGraphBuilder, net.minecraft.client.Camera camera, float partialTick, com.mojang.blaze3d.buffers.GpuBufferSlice fogBuffer, '
+        sky_shadows = '  @Shadow private boolean doesMobEffectBlockSky(net.minecraft.client.Camera camera) { throw new AssertionError(); }'
+        sky_block_check = (
+            '    net.minecraft.world.level.material.FogType ft = camera.getFluidInCamera();\n'
+            '    if (ft == net.minecraft.world.level.material.FogType.POWDER_SNOW\n'
+            '        || ft == net.minecraft.world.level.material.FogType.LAVA\n'
+            '        || this.doesMobEffectBlockSky(camera)) {\n'
+            '      return;\n'
+            '    }'
+        )
+    elif v <= (1, 21, 11):
+        sky_desc = 'addSkyPass(Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder;Lnet/minecraft/client/Camera;Lcom/mojang/blaze3d/buffers/GpuBufferSlice;)V'
+        sky_args = 'com.mojang.blaze3d.framegraph.FrameGraphBuilder frameGraphBuilder, net.minecraft.client.Camera camera, com.mojang.blaze3d.buffers.GpuBufferSlice fogBuffer, '
+        sky_shadows = '  @Shadow private boolean doesMobEffectBlockSky(net.minecraft.client.Camera camera) { throw new AssertionError(); }'
+        sky_block_check = (
+            '    net.minecraft.world.level.material.FogType ft = camera.getFluidInCamera();\n'
+            '    if (ft == net.minecraft.world.level.material.FogType.POWDER_SNOW\n'
+            '        || ft == net.minecraft.world.level.material.FogType.LAVA\n'
+            '        || this.doesMobEffectBlockSky(camera)) {\n'
+            '      return;\n'
+            '    }'
+        )
+    elif v <= (26, 2):
+        sky_desc = 'addSkyPass(Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder;Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/blaze3d/buffers/GpuBufferSlice;)V'
+        sky_args = 'com.mojang.blaze3d.framegraph.FrameGraphBuilder frameGraphBuilder, net.minecraft.client.renderer.state.level.CameraRenderState cameraState, com.mojang.blaze3d.buffers.GpuBufferSlice fogBuffer, '
+        sky_shadows = ''
+        sky_block_check = (
+            '    if (cameraState == null) return;\n'
+            '    net.minecraft.world.level.material.FogType ft = cameraState.fogType;\n'
+            '    if (ft == net.minecraft.world.level.material.FogType.POWDER_SNOW\n'
+            '        || ft == net.minecraft.world.level.material.FogType.LAVA\n'
+            '        || (cameraState.entityRenderState != null && cameraState.entityRenderState.doesMobEffectBlockSky)) {\n'
+            '      return;\n'
+            '    }'
+        )
+    else:
+        sky_desc = 'addSkyPass(Lcom/mojang/blaze3d/framegraph/FrameGraphBuilder;Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;)V'
+        sky_args = 'com.mojang.blaze3d.framegraph.FrameGraphBuilder frameGraphBuilder, net.minecraft.client.renderer.state.level.CameraRenderState cameraState, com.mojang.renderpearl.api.buffers.GpuBufferSlice fogBuffer, '
+        sky_shadows = ''
+        sky_block_check = (
+            '    if (cameraState == null) return;\n'
+            '    net.minecraft.world.level.material.FogType ft = cameraState.fogType;\n'
+            '    if (ft == net.minecraft.world.level.material.FogType.POWDER_SNOW\n'
+            '        || ft == net.minecraft.world.level.material.FogType.LAVA\n'
+            '        || (cameraState.entityRenderState != null && cameraState.entityRenderState.doesMobEffectBlockSky)) {\n'
+            '      return;\n'
+            '    }'
+        )
+
+    sky_pass_inject = (
+        f'  @Inject(method = "{sky_desc}", at = @At("HEAD"), cancellable = true)\n'
+        f'  private void nightclient$renderCustomSkyPass({sky_args}CallbackInfo ci) {{\n'
+        f'{sky_block_check}\n'
+        '    if (this.targets == null || this.targets.main == null || !AtmosphereBackend.shouldRenderCustomSky()) {\n'
+        '      return;\n'
+        '    }\n'
+        '    com.mojang.blaze3d.framegraph.FramePass pass = frameGraphBuilder.addPass("sky");\n'
+        '    this.targets.main = pass.readsAndWrites(this.targets.main);\n'
+        '    com.mojang.blaze3d.resource.ResourceHandle<com.mojang.blaze3d.pipeline.RenderTarget> mainHandle = this.targets.main;\n'
+        '    pass.executes(() -> AtmosphereBackend.renderSkyPass(mainHandle.get()));\n'
+        '    ci.cancel();\n'
+        '  }'
+    )
 
     render_src = (
         (TEMPLATES / 'AtmosphereRenderMixin.java.tpl')
-        .read_text()
+        .read_text(encoding='utf-8')
         .replace('@@ATMO_RENDER_IMPORTS@@', '')
+        .replace('@@ATMO_SKY_PASS_SHADOWS@@', sky_shadows)
         .replace('@@ATMO_RENDER_DESC@@', render_desc)
         .replace('@@ATMO_RENDER_ARGS@@', render_args)
         .replace('@@ATMO_CAPTURE_CALL@@', capture_call)
+        .replace('@@ATMO_SKY_PASS_INJECT@@', sky_pass_inject)
         .replace('@@ATMO_OVERLAY_CALL@@', overlay_call)
     )
 
@@ -7147,9 +7254,10 @@ def generate_atmosphere_features(version, output):
     stale_proj = Path(output) / 'dev/nightclient/platform/mixin/AtmosphereProjectionMixin.java'
     if not native and stale_proj.exists():
         stale_proj.unlink()
+    (Path(output) / 'dev/nightclient/platform/mixin/SnowChunkLightMixin.java').unlink(missing_ok=True)
 
-    cloud_owner = 'net.minecraft.client.renderer.LevelRenderer' if v < (1, 21, 2) else 'net.minecraft.client.renderer.CloudRenderer'
-    cloud_method = 'renderClouds' if v < (1, 21, 2) else 'render'
+    cloud_owner = 'net.minecraft.client.renderer.CloudRenderer'
+    cloud_method = 'render'
     cloud_src = mixin(
         'AtmosphereCloudMixin', cloud_owner,
         f'\n  @Inject(method = "{cloud_method}", at = @At("HEAD"), cancellable = true)\n'
@@ -7239,7 +7347,6 @@ def generate_atmosphere_features(version, output):
         )
     outputs_list = [
         ('AtmosphereWorldBridge', world_src, True),
-        ('SnowChunkLightMixin', (TEMPLATES / 'SnowChunkLightMixin.java.tpl').read_text(), False),
         ('AtmosphereBackend', backend_src, True),
         ('AtmosphereRenderMixin', render_src, False),
         ('AtmosphereTimeMixin', time_src, False),
@@ -7256,7 +7363,7 @@ def generate_atmosphere_features(version, output):
         slice_desc = 'L' + slice_cls.replace('.', '/') + ';'
         proj_src = (
             (TEMPLATES / 'AtmosphereProjectionMixin.java.tpl')
-            .read_text()
+            .read_text(encoding='utf-8')
             .replace('@@ATMO_SLICE_DESC@@', slice_desc)
             .replace('@@ATMO_SLICE_CLASS@@', slice_cls)
         )
@@ -7289,32 +7396,10 @@ def generate_custom_models(version, output):
             'return entityOrState == mc.player '
             '|| (entityOrState instanceof PlayerRenderState && ((PlayerRenderState) entityOrState).id == mc.player.getId());'
         )
-        cm_snow_eval = (
-            'if (entityOrState instanceof net.minecraft.client.renderer.entity.state.HumanoidRenderState) {\n'
-            '      net.minecraft.client.renderer.entity.state.HumanoidRenderState hrs = (net.minecraft.client.renderer.entity.state.HumanoidRenderState) entityOrState;\n'
-            '      entityId = ((SnowEntityTracker.RenderIdentity) hrs).nightclient$snowEntityId();\n'
-            '      isPlayer = hrs instanceof PlayerRenderState;\n'
-            '      hasHelmet = hrs.headEquipment != null && !hrs.headEquipment.isEmpty();\n'
-            '      hasChest = hrs.chestEquipment != null && !hrs.chestEquipment.isEmpty();\n'
-            '      skipTarget = hrs.isInvisible || hrs.isInWater || hrs.displayFireAnimation || hrs.isBaby || hrs.isVisuallySwimming;\n'
-            '      hurtAlpha = hrs.hasRedOverlay ? 0.42f : 0f;\n'
-            '    } else { skipTarget = true; }'
-        )
     else:
         is_local = (
             'return entityOrState == mc.player '
             '|| (entityOrState instanceof AvatarRenderState && ((AvatarRenderState) entityOrState).id == mc.player.getId());'
-        )
-        cm_snow_eval = (
-            'if (entityOrState instanceof net.minecraft.client.renderer.entity.state.HumanoidRenderState) {\n'
-            '      net.minecraft.client.renderer.entity.state.HumanoidRenderState hrs = (net.minecraft.client.renderer.entity.state.HumanoidRenderState) entityOrState;\n'
-            '      entityId = ((SnowEntityTracker.RenderIdentity) hrs).nightclient$snowEntityId();\n'
-            '      isPlayer = hrs instanceof AvatarRenderState;\n'
-            '      hasHelmet = hrs.headEquipment != null && !hrs.headEquipment.isEmpty();\n'
-            '      hasChest = hrs.chestEquipment != null && !hrs.chestEquipment.isEmpty();\n'
-            '      skipTarget = hrs.isInvisible || hrs.isInWater || hrs.displayFireAnimation || hrs.isBaby || hrs.isVisuallySwimming;\n'
-            '      hurtAlpha = hrs.hasRedOverlay ? 0.42f : 0f;\n'
-            '    } else { skipTarget = true; }'
         )
 
     read_pose = 'poseStack.last().pose().get(out);'
@@ -7372,12 +7457,11 @@ def generate_custom_models(version, output):
     cm_set_pixel = 'image.setPixel(x, y, pixel);'
     cm_dyn_args = '() -> label, ' if v >= (1, 21, 5) else ''
 
-    bridge_src = (TEMPLATES / 'CustomModelBridge.java.tpl').read_text()
+    bridge_src = (TEMPLATES / 'CustomModelBridge.java.tpl').read_text(encoding='utf-8')
     for k, val in {
         'CM_BRIDGE_IMPORTS': '\n'.join(bridge_imports),
         'CM_ITEM_PATH_EXPR': item_path_expr,
         'CM_IS_LOCAL_PLAYER': is_local,
-        'CM_SNOW_ENTITY_EVAL': cm_snow_eval,
         'CM_READ_POSE_MATRIX': read_pose,
         'CM_READ_CURRENT_MV': read_mv,
         'CM_READ_HAND_PROJ': read_hand_proj,
@@ -7415,7 +7499,7 @@ def generate_custom_models(version, output):
             legacy_imports = ''
             main_fbo = 'target.frameBufferId'
             post_restore = 'com.mojang.blaze3d.vertex.BufferUploader.invalidate();'
-        backend_src = (TEMPLATES / 'backends/LegacyCustomModelBackend.java.tpl').read_text()
+        backend_src = (TEMPLATES / 'backends/LegacyCustomModelBackend.java.tpl').read_text(encoding='utf-8')
         for k, val in {
             'CM_LEGACY_IMPORTS': legacy_imports,
             'CM_MAIN_FBO': main_fbo,
@@ -7563,13 +7647,13 @@ def generate_custom_models(version, output):
 
         empty_color = 'Optional.empty()' if layouts else 'OptionalInt.empty()'
         if pearl:
-            bind_tex = 'pass.setUniform("Sampler0", gpu.texView, RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR));'
+            bind_tex = 'pass.setUniform("Sampler0", gpu.texView, mesh.clampTexture ? RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR) : RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR));'
         elif samplers:
-            bind_tex = 'pass.bindTexture("Sampler0", gpu.texView, RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR));'
+            bind_tex = 'pass.bindTexture("Sampler0", gpu.texView, mesh.clampTexture ? RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR) : RenderSystem.getSamplerCache().getRepeat(FilterMode.LINEAR));'
         else:
             bind_tex = 'pass.bindSampler("Sampler0", gpu.texView);'
 
-        backend_src = (TEMPLATES / 'backends/NativeCustomModelBackend.java.tpl').read_text()
+        backend_src = (TEMPLATES / 'backends/NativeCustomModelBackend.java.tpl').read_text(encoding='utf-8')
         for k, val in {
             'CM_NATIVE_IMPORTS': '\n'.join(imp),
             'CM_PIPE_DECLS': pipe_decls,
@@ -7607,11 +7691,11 @@ def generate_custom_models(version, output):
                 else 'pass.drawIndexed(0, sub.firstIndex, sub.indexCount, 1);'
             ),
             'CM_RGBA8_FORMAT': 'GpuFormat.RGBA8_UNORM' if layouts else 'TextureFormat.RGBA8',
-            'CM_TEX_SETUP': '' if samplers else 'tex.setAddressMode(AddressMode.REPEAT); tex.setTextureFilter(FilterMode.LINEAR, false);',
+            'CM_TEX_SETUP': '' if samplers else 'tex.setAddressMode(mesh.clampTexture ? AddressMode.CLAMP_TO_EDGE : AddressMode.REPEAT); tex.setTextureFilter(FilterMode.LINEAR, false);',
         }.items():
             backend_src = backend_src.replace('@@' + k + '@@', val)
 
-    cam_profiles = json.loads((ROOT / 'modules/platform/compatibility/camera-features.json').read_text())
+    cam_profiles = json.loads((ROOT / 'modules/platform/compatibility/camera-features.json').read_text(encoding='utf-8'))
     cap = cam_profiles[version]['capture']
     if pearl:
         hand_flush_body = (
@@ -7713,34 +7797,21 @@ def generate_custom_models(version, output):
             'import dev.nightclient.platform.CustomModelBridge;\nimport org.spongepowered.asm.mixin.Shadow;',
         )
     else:
-        if v <= (1, 19, 3):
-            ctx_type = 'net.minecraft.client.renderer.block.model.ItemTransforms.TransformType'
-            ctx_desc = 'Lnet/minecraft/client/renderer/block/model/ItemTransforms$TransformType;'
+        ctx_type = 'net.minecraft.world.item.ItemDisplayContext'
+        ctx_desc = 'Lnet/minecraft/world/item/ItemDisplayContext;'
+        include_3p = False
+        if v <= (1, 21, 4):
             has_left_bool = True
             buf_type = 'net.minecraft.client.renderer.MultiBufferSource'
             buf_desc = 'Lnet/minecraft/client/renderer/MultiBufferSource;'
-            include_3p = True
-        elif v <= (1, 21, 4):
-            ctx_type = 'net.minecraft.world.item.ItemDisplayContext'
-            ctx_desc = 'Lnet/minecraft/world/item/ItemDisplayContext;'
-            has_left_bool = True
-            buf_type = 'net.minecraft.client.renderer.MultiBufferSource'
-            buf_desc = 'Lnet/minecraft/client/renderer/MultiBufferSource;'
-            include_3p = v <= (1, 21, 1)
         elif v <= (1, 21, 8):
-            ctx_type = 'net.minecraft.world.item.ItemDisplayContext'
-            ctx_desc = 'Lnet/minecraft/world/item/ItemDisplayContext;'
             has_left_bool = False
             buf_type = 'net.minecraft.client.renderer.MultiBufferSource'
             buf_desc = 'Lnet/minecraft/client/renderer/MultiBufferSource;'
-            include_3p = False
         else:
-            ctx_type = 'net.minecraft.world.item.ItemDisplayContext'
-            ctx_desc = 'Lnet/minecraft/world/item/ItemDisplayContext;'
             has_left_bool = False
             buf_type = 'net.minecraft.client.renderer.SubmitNodeCollector'
             buf_desc = 'Lnet/minecraft/client/renderer/SubmitNodeCollector;'
-            include_3p = False
 
         fp_sel = (
             'renderItem(Lnet/minecraft/world/entity/LivingEntity;Lnet/minecraft/world/item/ItemStack;'
@@ -7910,15 +7981,92 @@ def generate_custom_models(version, output):
         'import dev.nightclient.platform.CustomModelBridge;',
     )
 
+    replay_main_target = 'mc.gameRenderer.mainRenderTarget()' if v >= (26, 2) else 'mc.getMainRenderTarget()'
+    if pearl:
+        replay_imports = (
+            'import com.mojang.blaze3d.systems.RenderSystem;\n'
+            'import com.mojang.renderpearl.api.buffers.GpuBuffer;\n'
+            'import com.mojang.renderpearl.api.textures.GpuTexture;'
+        )
+        replay_gl_init = ''
+        replay_capture_ready = '(target.getColorTexture() != null)'
+        replay_submit_frame = (
+            'long frameIntervalNs = 1_000_000_000L / Math.max(30, cfg.fps);\n'
+            '    if (asyncReadbacksInFlight < 2 && now - lastAsyncReadbackNanos >= frameIntervalNs) {\n'
+            '      GpuTexture colorTex = target.getColorTexture();\n'
+            '      if (colorTex != null) {\n'
+            '        final int fw = target.width, fh = target.height;\n'
+            '        final int byteLen = fw * fh * 4;\n'
+            '        lastAsyncReadbackNanos = now;\n'
+            '        final GpuBuffer readBuf = RenderSystem.getDevice().createBuffer(\n'
+            '            () -> "NightClient replay readback",\n'
+            '            GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_COPY_DST,\n'
+            '            byteLen);\n'
+            '        asyncReadbacksInFlight++;\n'
+            '        try {\n'
+            '          RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(colorTex, readBuf, 0, () -> {\n'
+            '            try (var mapped = readBuf.map(true, false)) {\n'
+            '              if (sessionRunning && mapped != null) {\n'
+            '                ByteBuffer data = mapped.data();\n'
+            '                long addr = data != null ? NightNative.directBufferAddress(data) : 0L;\n'
+            '                if (addr != 0L && data.capacity() >= byteLen) {\n'
+            '                  NightNative.replaySubmitRgbaFrame(addr, fw, fh, true);\n'
+            '                }\n'
+            '              }\n'
+            '            } catch (Throwable ignored) {\n'
+            '            } finally {\n'
+            '              readBuf.close();\n'
+            '              asyncReadbacksInFlight = Math.max(0, asyncReadbacksInFlight - 1);\n'
+            '            }\n'
+            '          }, 0);\n'
+            '        } catch (Throwable ex) {\n'
+            '          readBuf.close();\n'
+            '          asyncReadbacksInFlight = Math.max(0, asyncReadbacksInFlight - 1);\n'
+            '        }\n'
+            '      }\n'
+            '    }'
+        )
+    else:
+        replay_gl_init = (
+            'try {\n'
+            '      FunctionProvider fp = GL.getFunctionProvider();\n'
+            '      if (fp == null) return;\n'
+            '      String[] names = NightNative.GL_FUNCTION_NAMES;\n'
+            '      ByteBuffer ptrs = ByteBuffer.allocateDirect(names.length * 8).order(ByteOrder.nativeOrder());\n'
+            '      for (int i = 0; i < names.length; i++) {\n'
+            '        ptrs.putLong(i * 8, fp.getFunctionAddress(names[i]));\n'
+            '      }\n'
+            '      long addr = NightNative.directBufferAddress(ptrs);\n'
+            '      if (addr != 0L) NightNative.initGl(addr, names.length);\n'
+            '      java.lang.ref.Reference.reachabilityFence(ptrs);\n'
+            '    } catch (Throwable ignored) {}'
+        )
+        if v <= (1, 21, 4):
+            replay_imports = 'import org.lwjgl.opengl.GL;\nimport org.lwjgl.system.FunctionProvider;'
+            replay_tex_expr = 'target.getColorTextureId()'
+        else:
+            replay_imports = 'import com.mojang.blaze3d.opengl.GlTexture;\nimport org.lwjgl.opengl.GL;\nimport org.lwjgl.system.FunctionProvider;'
+            replay_tex_expr = '(target.getColorTexture() instanceof GlTexture ? ((GlTexture) target.getColorTexture()).glId() : 0)'
+        replay_capture_ready = f'(({replay_tex_expr}) > 0 && NightNative.isReplayGlCaptureReady())'
+        replay_submit_frame = f'NightNative.replaySubmitGlFrame({replay_tex_expr}, target.width, target.height);'
+    replay_src = (TEMPLATES / 'ReplayBridge.java.tpl').read_text(encoding='utf-8')
+    for k, val in {
+        'REPLAY_IMPORTS': replay_imports,
+        'REPLAY_MAIN_TARGET': replay_main_target,
+        'REPLAY_CAPTURE_READY': replay_capture_ready,
+        'REPLAY_SUBMIT_FRAME': replay_submit_frame,
+        'REPLAY_GL_INIT': replay_gl_init,
+    }.items():
+        replay_src = replay_src.replace('@@' + k + '@@', val)
+
     outputs_list = [
         ('CustomModelBridge', bridge_src, True),
         ('CustomModelBackend', backend_src, True),
+        ('ReplayBridge', replay_src, True),
         ('CustomModelHandFlushMixin', hand_flush_src, False),
         ('CustomModelFirstPersonItemMixin', fp_src, False),
         ('CustomModelArmorMixin', armor_src, False),
         ('CustomModelGuiItemMixin', gui_src, False),
-        ('SnowLivingRenderStateMixin', (TEMPLATES / 'SnowLivingRenderStateMixin.java.tpl').read_text(), False),
-        ('SnowLivingRendererMixin', (TEMPLATES / 'SnowLivingRendererMixin.java.tpl').read_text(), False),
     ]
 
     if True:
@@ -8012,6 +8160,8 @@ def generate_custom_models(version, output):
         )
         outputs_list.append(('CustomModelThirdPersonItemMixin', tp_src, False))
 
+    for removed_mixin in ('SnowLivingRenderStateMixin.java', 'SnowLivingRendererMixin.java'):
+        (Path(output) / 'dev/nightclient/platform/mixin' / removed_mixin).unlink(missing_ok=True)
     for label, src_txt, is_bridge in outputs_list:
         if re.search('@@[A-Z0-9_]+@@', src_txt):
             raise ValueError('Unresolved custom model template token in ' + version + ': ' + label)
@@ -8202,8 +8352,6 @@ def _generate_atmosphere_shader_assets(root, base):
     mood_body = (inc / 'mood_body.glsl').read_text()
     precip_vsh_body = (inc / 'precip_vsh.glsl').read_text()
     precip_fsh_body = (inc / 'precip_fsh.glsl').read_text()
-    snow_vsh_body = (inc / 'snow_mesh_vsh.glsl').read_text()
-    snow_fsh_body = (inc / 'snow_mesh_fsh.glsl').read_text()
 
     dawn_ubo = (
         'layout(std140) uniform NightAtmoDawn {\n'
@@ -8253,6 +8401,7 @@ def _generate_atmosphere_shader_assets(root, base):
         '#define CelestialSize (SkyScalars[7].x)\n'
         '#define CelestialEnabled (SkyScalars[7].y)\n'
         '#define SubmergedFactor (SkyScalars[7].z)\n'
+        '#define SkyPassMode (SkyScalars[7].w)\n'
     )
     motion_blur_ubo = (
         'layout(std140) uniform NightMotionBlur {\n'
@@ -8331,7 +8480,7 @@ def _generate_atmosphere_shader_assets(root, base):
         '#define SkyMix (MoodScalars[5].z)\n'
         '#define Relight (MoodScalars[5].w)\n'
         '#define Occlusion (MoodScalars[6].x)\n'
-        '#define SnowCover (MoodScalars[6].y)\n'
+        '#define GroundCover (MoodScalars[6].y)\n'
         '#define Ground (MoodScalars[6].z)\n'
         '#define HasMap (int(MoodScalars[6].w + 0.5))\n'
         '#define MapOrigin (MoodScalars[7].xyz)\n'
@@ -8367,46 +8516,7 @@ def _generate_atmosphere_shader_assets(root, base):
         '#define ReversedDepth (int(PrecipScalars[3].w + 0.5))\n'
         '#define Tint (PrecipScalars[4].xyz)\n'
     )
-    snow_frame_ubo = (
-        'layout(std140) uniform NightSnowFrame {\n'
-        '    mat4 ViewProj;\n'
-        '    vec4 SnowFrame[12];\n'
-        '};\n'
-        '#define Time (SnowFrame[0].x)\n'
-        '#define PixelWorld (SnowFrame[0].y)\n'
-        '#define TrampleBaseY (SnowFrame[0].z)\n'
-        '#define TrampleStrength (SnowFrame[0].w)\n'
-        '#define WindPhase (SnowFrame[1].x)\n'
-        '#define ColdShadows (SnowFrame[1].y)\n'
-        '#define TextureStrength (SnowFrame[1].z)\n'
-        '#define SparkleStrength (SnowFrame[1].w)\n'
-        '#define CloudShadows (SnowFrame[2].x)\n'
-        '#define WarmMelt (SnowFrame[2].y)\n'
-        '#define ThicknessBoost (SnowFrame[2].z)\n'
-        '#define GroundCover (SnowFrame[2].w)\n'
-        '#define SkyTop (SnowFrame[3].xyz)\n'
-        '#define NightFactor (SnowFrame[3].w)\n'
-        '#define SkyHorizon (SnowFrame[4].xyz)\n'
-        '#define WindStrength (SnowFrame[4].w)\n'
-        '#define ShadowTint (SnowFrame[5].xyz)\n'
-        '#define Relight (SnowFrame[5].w)\n'
-        '#define LightTint (SnowFrame[6].xyz)\n'
-        '#define FadeStartDist (SnowFrame[6].w)\n'
-        '#define HazeColor (SnowFrame[7].xyz)\n'
-        '#define FadeEndDist (SnowFrame[7].w)\n'
-        '#define SunDir (SnowFrame[8].xyz)\n'
-        '#define ReversedDepth (int(SnowFrame[8].w + 0.5))\n'
-        '#define LeavesFrost (SnowFrame[9].x)\n'
-        '#define DriftScale (SnowFrame[9].y)\n'
-    )
-    snow_chunk_ubo = (
-        'layout(std140) uniform NightSnowChunk {\n'
-        '    vec4 ChunkRelOrigin;\n'
-        '    vec4 ChunkWorldMeta;\n'
-        '};\n'
-    )
     mood_variants = [
-        ('snow', 1),
         ('sakura', 3),
         ('autumn', 4),
     ]
@@ -8442,10 +8552,14 @@ def _generate_atmosphere_shader_assets(root, base):
             f'{hdr}uniform sampler2D Sampler0;\nuniform sampler2D Sampler1;\n{bokeh_cp_ubo}{fs_io}{bokeh_cp_body}'
         )
 
-        for removed in ('dust', 'fireflies', 'mystic'):
+        for removed in ('dust', 'fireflies', 'mystic', 'snow'):
             stale = base / f'core/atmosphere_mood_{removed}_{dialect}.fsh'
             if stale.exists():
                 stale.unlink()
+        for stale_ext in ('vsh', 'fsh'):
+            stale_snow = base / f'core/atmosphere_snow_{dialect}.{stale_ext}'
+            if stale_snow.exists():
+                stale_snow.unlink()
 
         for mname, mkind in mood_variants:
             (base / f'core/atmosphere_mood_{mname}_{dialect}.fsh').write_text(
@@ -8470,38 +8584,6 @@ def _generate_atmosphere_shader_assets(root, base):
         )
         (base / f'core/atmosphere_precip_{dialect}.fsh').write_text(
             f'{hdr}uniform sampler2D Scene;\n{precip_ubo}{precip_in}{botanical_sprites}{precip_fsh_body}'
-        )
-
-        snow_in_attrs = (
-            f'{loc(0)}in vec3 Position;\n'
-            f'{loc(1)}in vec4 Color;\n'
-            f'{loc(2)}in vec2 UV0;\n'
-            f'{loc(3)}in ivec2 UV1;\n'
-            f'{loc(4)}in ivec2 UV2;\n'
-            f'{loc(5)}in vec3 Normal;\n'
-        )
-        snow_v_out = (
-            f'{loc(0)}out vec3 vRelPos;\n'
-            f'{loc(1)}out vec3 vNormal;\n'
-            f'{loc(2)}out vec3 vWorldMod;\n'
-            f'{loc(3)}out vec4 vLightThick;\n'
-            f'{loc(4)}out vec4 vSurface;\n'
-            f'{loc(5)}out vec4 vMeta;\n'
-        )
-        snow_f_in = (
-            f'{loc(0)}in vec3 vRelPos;\n'
-            f'{loc(1)}in vec3 vNormal;\n'
-            f'{loc(2)}in vec3 vWorldMod;\n'
-            f'{loc(3)}in vec4 vLightThick;\n'
-            f'{loc(4)}in vec4 vSurface;\n'
-            f'{loc(5)}in vec4 vMeta;\n'
-            f'{loc(0)}out vec4 OutColor;\n'
-        )
-        (base / f'core/atmosphere_snow_{dialect}.vsh').write_text(
-            f'{hdr}uniform sampler2D TrampleTex;\n{snow_frame_ubo}{snow_chunk_ubo}{snow_in_attrs}{snow_v_out}{snow_vsh_body}'
-        )
-        (base / f'core/atmosphere_snow_{dialect}.fsh').write_text(
-            f'{hdr}uniform sampler2D TrampleTex;\n{snow_frame_ubo}{snow_f_in}{snow_fsh_body}'
         )
 
 backdrop_source = source

@@ -97,9 +97,16 @@ public final class SavedAccount {
   public static String cleanNote(String value) {
     if (value == null) return "";
     StringBuilder out = new StringBuilder(Math.min(MAX_NOTE_LENGTH, value.length()));
-    for (int i = 0; i < value.length() && out.length() < MAX_NOTE_LENGTH; i++) {
-      char c = value.charAt(i);
-      if (c >= 32 && c != 127) out.append(c);
+    for (int i = 0; i < value.length() && out.length() < MAX_NOTE_LENGTH; ) {
+      int cp = value.codePointAt(i);
+      int charCount = Character.charCount(cp);
+      i += charCount;
+      if (cp < 32 || cp == 127
+          || (cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE)) {
+        continue;
+      }
+      if (out.length() + charCount > MAX_NOTE_LENGTH) break;
+      out.appendCodePoint(cp);
     }
     return out.toString().trim();
   }

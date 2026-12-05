@@ -1,6 +1,5 @@
-const vec2 POISSON[8]=vec2[8](
-vec2(-0.326,-0.406),vec2(-0.840,-0.074),vec2(-0.696,0.457),vec2(-0.203,0.621),
-vec2(0.962,-0.195),vec2(0.473,-0.480),vec2(0.519,0.767),vec2(0.185,-0.893)
+const vec2 POISSON4[4]=vec2[4](
+vec2(-0.326,-0.406),vec2(-0.696,0.457),vec2(0.962,-0.195),vec2(0.473,0.767)
 );
 float saturate(float v) {
 return clamp(v,0.0,1.0);
@@ -124,16 +123,16 @@ float godRaysMask(vec2 uv, vec2 sunUv, float jitter) {
     float sunDist = length(toSun);
     vec2 dir = toSun / max(sunDist, 0.0001);
     float marchDist = min(sunDist, 0.72);
-    vec2 stepUv = dir * (marchDist / 16.0);
+    vec2 stepUv = dir * (marchDist / 10.0);
     vec2 pos = uv + stepUv * jitter;
     float sum = 0.0;
     float weight = 1.0;
     float total = 0.0;
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 10; i++) {
         vec2 s = clamp(pos, vec2(0.001), vec2(0.999));
         sum += (depthIsFar(texture(Sampler1, s).r) ? 1.0 : 0.0) * weight;
         total += weight;
-        weight *= 0.925;
+        weight *= 0.8827;
         pos += stepUv;
     }
     return sum / max(total, 0.0001);
@@ -149,9 +148,9 @@ float sa=sin(rotation);
 mat2 basis=mat2(ca,sa,-sa,ca);
 vec3 acc=center*0.2;
 float weightSum=0.2;
-for (int i=0;i < 8;i++) {
-vec2 s=clamp(uv + basis*POISSON[i]*px,vec2(0.001),vec2(0.999));
-float weight=0.1*depthMatch(s,depth,viewZ);
+for (int i=0;i < 4;i++) {
+vec2 s=clamp(uv + basis*POISSON4[i]*px,vec2(0.001),vec2(0.999));
+float weight=0.2*depthMatch(s,depth,viewZ);
 acc +=texture(Sampler0,s).rgb*weight;
 weightSum+=weight;
 }
@@ -165,7 +164,9 @@ float band=pow(1.0 - up,2.8);
 float sunNear=pow(saturate(mu*0.5 + 0.5),3.2);
 grad=oklabMix(grad,PalHorizonWarm,saturate(sunNear*(0.34 + 0.66*band)));
 grad +=PalRay*(henyeyGreenstein(mu,0.68)*0.052 + exp(-max(1.0 - mu,0.0)*18.0)*0.09);
+if (below > 0.001) {
 grad=mix(grad,oklabMix(PalFogCool,PalHorizonCool,0.45)*0.94,smoothstep(0.0,0.22,below)*0.82);
+}
 return grad;
 }
 void main() {
@@ -206,7 +207,7 @@ vec3 sun=normalize(SunDir);
 float mu=dot(rd,sun);
 float lowSun=saturate(1.0 - abs(sun.y)*2.2);
 float horizonGlow=pow(saturate(1.0 - abs(rd.y)*1.30),2.3);
-vec3 skyCol=atmoSky(rd,mu);
+vec3 skyCol=skyMask > 0.0 ? atmoSky(rd,mu) : vec3(0.0);
 float sunward=pow(saturate(mu*0.5 + 0.5),3.4);
 float vert=saturate(rd.y*1.9 + 0.55);
 vec3 shadowSide=mix(PalFogCool*0.92,PalFogCool*1.10,vert);
@@ -232,6 +233,7 @@ float screenRad=length(SunScreen.xy - vec2(0.5));
 float rayWeight=SunScreen.z*(1.0 - smoothstep(1.1,2.6,screenRad));
 if (GodRays > 0.001 && rayWeight > 0.001) {
 rayWeight*=skySourceVisibility(SunScreen.xy,3.0/Resolution);
+if (rayWeight > 0.001) {
 float jitter=hash12(gl_FragCoord.yx + vec2(17.0,59.0));
 float mask=godRaysMask(uv,SunScreen.xy,jitter);
 float angular=pow(saturate(mu*0.5 + 0.5),3.0);
@@ -244,6 +246,7 @@ float dx2=max(angSq - dy*dy,0.0);
 float streak=exp(-(dy*dy*850.0 + dx2*34.0));
 float glowVis=rayWeight*GodRays*(0.35 + 0.65*lowSun);
 sunGlow=PalRay*(disc*1.05 + streak*0.38)*skyMask*glowVis;
+}
 }
 vec3 rayGlow=clamp(PalRay*rays*0.85 + sunGlow,vec3(0.0),vec3(1.0));
 color=1.0 - (1.0 - clamp(color,vec3(0.0),vec3(1.0)))*(1.0 - rayGlow);

@@ -8,8 +8,8 @@ import java.util.Map;
 public final class ItemOpacity {
   private static final ThreadLocal<Float> extracting = new ThreadLocal<Float>();
   private static final ReferenceQueue<Object> collected = new ReferenceQueue<Object>();
-  private static final Map<IdentityReference, Float> poses =
-      new HashMap<IdentityReference, Float>();
+  private static final Map<Object, Float> poses = new HashMap<Object, Float>();
+  private static final LookupKey lookup = new LookupKey();
   private static volatile boolean hasEntries;
 
   private ItemOpacity() {}
@@ -46,7 +46,12 @@ public final class ItemOpacity {
         hasEntries = false;
         return premultipliedColor;
       }
-      alpha = poses.get(new IdentityReference(pose, null));
+      lookup.set(pose);
+      try {
+        alpha = poses.get(lookup);
+      } finally {
+        lookup.clear();
+      }
     }
     if (alpha == null) return premultipliedColor;
     return Math.round((premultipliedColor >>> 24) * alpha) << 24
@@ -59,6 +64,35 @@ public final class ItemOpacity {
     IdentityReference reference;
     while ((reference = (IdentityReference) collected.poll()) != null) poses.remove(reference);
     if (poses.isEmpty()) hasEntries = false;
+  }
+
+  private static final class LookupKey {
+    Object target;
+    int hash;
+
+    void set(Object value) {
+      target = value;
+      hash = System.identityHashCode(value);
+    }
+
+    void clear() {
+      target = null;
+      hash = 0;
+    }
+
+    @Override
+    public int hashCode() {
+      return hash;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      if (other instanceof IdentityReference) {
+        Object t = target;
+        return t != null && t == ((IdentityReference) other).get();
+      }
+      return other == this;
+    }
   }
 
   private static final class IdentityReference extends WeakReference<Object> {
@@ -77,6 +111,10 @@ public final class ItemOpacity {
     @Override
     public boolean equals(Object other) {
       if (other == this) return true;
+      if (other instanceof LookupKey) {
+        Object value = get();
+        return value != null && value == ((LookupKey) other).target;
+      }
       if (!(other instanceof IdentityReference)) return false;
       Object value = get();
       return value != null && value == ((IdentityReference) other).get();

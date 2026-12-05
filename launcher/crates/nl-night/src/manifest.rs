@@ -1,3 +1,4 @@
+use crate::github::{SemVer, extract_version_from_jar_filename, is_full_nightclient_variant};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use nl_net::{DownloadItem, ExpectedHash, NetClient, NetError};
 use nl_platform::{LauncherPaths, read_json_with_backup, write_json_atomic};
@@ -110,7 +111,7 @@ pub fn default_embedded_manifest() -> NightClientManifest {
     .collect();
 
     let stable = NightClientRelease {
-        version: "1.5.0".to_string(),
+        version: "1.6.4".to_string(),
         jar_url: String::new(),
         mirror_urls: Vec::new(),
         sha256: None,
@@ -222,15 +223,13 @@ pub fn find_cached_jar(
         return Some(dev_jar);
     }
     if let Some(rel) = manifest.release(channel) {
-        let canonical = paths
-            .nightclient_cache_dir()
-            .join(format!("NightClient-{}.jar", rel.version));
+        let safe_version = sanitize_version_for_filename(&rel.version);
+        let cache_dir = paths.nightclient_cache_dir();
+        let canonical = cache_dir.join(format!("NightClient-{safe_version}.jar"));
         if canonical.is_file() {
             return Some(canonical);
         }
-        let legacy = paths
-            .nightclient_cache_dir()
-            .join(format!("nightclient-{}.jar", rel.version));
+        let legacy = cache_dir.join(format!("nightclient-{safe_version}.jar"));
         if legacy.is_file() {
             return Some(legacy);
         }
@@ -265,21 +264,21 @@ pub async fn resolve_or_download_jar(
         .release(req.channel)
         .ok_or(NightManifestError::MissingRelease)?;
 
-    if let Some(cached_match) = find_matching_jar_in_dir(&paths.nightclient_cache_dir(), mc_version)
-        && rel.jar_url.trim().is_empty()
-    {
-        return Ok(cached_match);
-    }
-
-    let dest = paths
-        .nightclient_cache_dir()
-        .join(format!("NightClient-{}.jar", rel.version));
-
-    if dest.is_file() && rel.jar_url.trim().is_empty() {
-        return Ok(dest);
-    }
+    let safe_version = sanitize_version_for_filename(&rel.version);
+    let cache_dir = paths.nightclient_cache_dir();
+    let dest = cache_dir.join(format!("NightClient-{safe_version}.jar"));
 
     if rel.jar_url.trim().is_empty() {
+        if dest.is_file() {
+            return Ok(dest);
+        }
+        let legacy = cache_dir.join(format!("nightclient-{safe_version}.jar"));
+        if legacy.is_file() {
+            return Ok(legacy);
+        }
+        if let Some(cached_match) = find_matching_jar_in_dir(&cache_dir, mc_version) {
+            return Ok(cached_match);
+        }
         return Err(NightManifestError::JarUnavailable {
             mc_version: mc_version.to_string(),
         });
@@ -329,6 +328,31 @@ pub fn verify_ed25519_signature(payload: &[u8], sig_hex: &str, pubkey_hex: &str)
     vk.verify(payload, &sig).is_ok()
 }
 
+fn sanitize_version_for_filename(version: &str) -> String {
+    let mut out = String::with_capacity(version.len());
+    for ch in version.trim().chars() {
+        let forbidden = matches!(
+            ch,
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'
+        ) || ch.is_control();
+        if forbidden {
+            out.push('_');
+        } else {
+            out.push(ch);
+        }
+    }
+    while out.contains("..") {
+        out = out.replace("..", "_");
+    }
+    let cleaned = out.trim().trim_matches(['.', '_']);
+    if cleaned.is_empty() {
+        "unknown".to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+#[cfg(all(debug_assertions, not(test)))]
 fn discover_local_workspace_jar(mc_version: &str) -> Option<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut push_ancestors = |start: PathBuf| {
@@ -343,16 +367,36 @@ fn discover_local_workspace_jar(mc_version: &str) -> Option<PathBuf> {
         }
     };
 
-    if let Ok(cwd) = std::env::current_dir() {
-        push_ancestors(cwd);
-    }
     if let Ok(exe) = std::env::current_exe()
         && let Some(parent) = exe.parent()
     {
         push_ancestors(parent.to_path_buf());
     }
+    if let Ok(cwd) = std::env::current_dir() {
+        push_ancestors(cwd);
+    }
 
-    for root in &roots {
+    discover_workspace_jar_in_roots(&roots, mc_version)
+}
+
+#[cfg(any(not(debug_assertions), test))]
+fn discover_local_workspace_jar(_mc_version: &str) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(any(debug_assertions, test))]
+fn is_nightclient_workspace_root(dir: &Path) -> bool {
+    dir.join("settings.gradle").is_file()
+        && dir.join("launcher").join("Cargo.toml").is_file()
+        && dir.join("modules").join("universal").is_dir()
+}
+
+#[cfg(any(debug_assertions, test))]
+fn discover_workspace_jar_in_roots(roots: &[PathBuf], mc_version: &str) -> Option<PathBuf> {
+    for root in roots {
+        if !is_nightclient_workspace_root(root) {
+            continue;
+        }
         for sub in [
             "build/distributions",
             "build/universal",
@@ -369,11 +413,24 @@ fn discover_local_workspace_jar(mc_version: &str) -> Option<PathBuf> {
     None
 }
 
+fn candidate_jar_key(path: &Path, name: &str, is_exact_adapter: bool) -> impl Ord + use<> {
+    let version = extract_version_from_jar_filename(name);
+    let has_versioned_name = version.is_some();
+    (
+        version,
+        is_full_nightclient_variant(name),
+        is_exact_adapter,
+        has_versioned_name,
+        name.starts_with("NightClient"),
+        name.to_ascii_lowercase(),
+        path.to_path_buf(),
+    )
+}
+
 fn find_matching_jar_in_dir(dir: &Path, mc_version: &str) -> Option<PathBuf> {
     let entries = std::fs::read_dir(dir).ok()?;
     let mc_suffix = format!("+mc{}.jar", mc_version.to_ascii_lowercase());
-    let mut exact_adapters: Vec<PathBuf> = Vec::new();
-    let mut universal_jars: Vec<PathBuf> = Vec::new();
+    let mut candidates: Vec<(PathBuf, String, bool)> = Vec::new();
 
     for entry in entries.flatten() {
         let p = entry.path();
@@ -384,42 +441,36 @@ fn find_matching_jar_in_dir(dir: &Path, mc_version: &str) -> Option<PathBuf> {
             continue;
         };
         let lower = name.to_ascii_lowercase();
-        if !lower.contains("nightclient") || !lower.ends_with(".jar") || lower.contains("sources") {
+        if !lower.contains("nightclient")
+            || !lower.ends_with(".jar")
+            || lower.contains("sources")
+            || lower.contains("javadoc")
+        {
             continue;
         }
-        if lower.ends_with(&mc_suffix) {
-            exact_adapters.push(p);
+        let is_exact_adapter = if lower.ends_with(&mc_suffix) {
+            true
         } else if !lower.contains("+mc") {
-            universal_jars.push(p);
-        }
+            false
+        } else {
+            continue;
+        };
+
+        let name = name.to_string();
+        candidates.push((p, name, is_exact_adapter));
     }
 
-    exact_adapters.sort();
-    if let Some(found) = exact_adapters.pop() {
-        return Some(found);
-    }
-    universal_jars.sort();
-    universal_jars.pop()
+    candidates
+        .into_iter()
+        .max_by_key(|(p, name, is_exact_adapter)| candidate_jar_key(p, name, *is_exact_adapter))
+        .map(|(p, _, _)| p)
 }
 
 pub fn version_gte(a: &str, b: &str) -> bool {
-    let parse = |s: &str| -> Vec<u32> {
-        s.split(|c: char| !c.is_ascii_digit())
-            .filter(|p| !p.is_empty())
-            .filter_map(|p| p.parse::<u32>().ok())
-            .collect()
+    let (Some(va), Some(vb)) = (SemVer::parse(a), SemVer::parse(b)) else {
+        return false;
     };
-    let va = parse(a);
-    let vb = parse(b);
-    let max_len = va.len().max(vb.len());
-    for i in 0..max_len {
-        let xa = va.get(i).copied().unwrap_or(0);
-        let xb = vb.get(i).copied().unwrap_or(0);
-        if xa != xb {
-            return xa > xb;
-        }
-    }
-    true
+    va >= vb
 }
 
 #[cfg(test)]
@@ -472,5 +523,115 @@ mod tests {
         let found = find_matching_jar_in_dir(dir.path(), "1.21.1").unwrap();
         assert!(found.ends_with("NightClient-1.4+mc1.21.1.jar"));
         assert!(find_matching_jar_in_dir(dir.path(), "1.21.4").is_none());
+    }
+
+    #[test]
+    fn version_gte_handles_prereleases_and_build_metadata() {
+        assert!(!version_gte("0.19.5-beta.1", "0.19.5"));
+        assert!(!version_gte("0.19.5-beta", "0.19.5"));
+        assert!(version_gte("0.19.5", "0.19.5-beta.1"));
+        assert!(version_gte("0.19.5-beta.10", "0.19.5-beta.2"));
+        assert!(!version_gte("0.19.5-beta.2", "0.19.5-beta.10"));
+        assert!(version_gte("0.19.5+build.1", "0.19.5"));
+        assert!(version_gte("0.19.6-beta.1", "0.19.5"));
+
+        let m = default_embedded_manifest();
+        assert!(matches!(
+            evaluate_compatibility(
+                &m,
+                NightClientChannel::Stable,
+                "1.21.4",
+                "fabric",
+                Some("0.19.5-beta.1")
+            ),
+            VisualsCompatibility::NeedsFabricUpgrade { .. }
+        ));
+    }
+
+    #[test]
+    fn find_matching_jar_prefers_newest_full_jar_and_skips_javadoc() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("nightclient-1.4.0.jar"), b"a").unwrap();
+        std::fs::write(dir.path().join("NightClient-1.9.0.jar"), b"b").unwrap();
+        std::fs::write(dir.path().join("NightClient-1.10.0.jar"), b"c").unwrap();
+        std::fs::write(dir.path().join("NightClient-1.10.0-javadoc.jar"), b"d").unwrap();
+        std::fs::write(dir.path().join("NightClient-1.10.0-sources.jar"), b"e").unwrap();
+        let found = find_matching_jar_in_dir(dir.path(), "1.21.4").unwrap();
+        assert!(found.ends_with("NightClient-1.10.0.jar"));
+
+        let dir2 = tempfile::tempdir().unwrap();
+        std::fs::write(dir2.path().join("NightClient-store-1.5.0+mc1.21.4.jar"), b"a").unwrap();
+        std::fs::write(dir2.path().join("NightClient-1.5.0+mc1.21.4.jar"), b"b").unwrap();
+        let found2 = find_matching_jar_in_dir(dir2.path(), "1.21.4").unwrap();
+        assert!(found2.ends_with("NightClient-1.5.0+mc1.21.4.jar"));
+
+        let dir3 = tempfile::tempdir().unwrap();
+        std::fs::write(dir3.path().join("NightClient-1.4.0+mc1.21.4.jar"), b"a").unwrap();
+        std::fs::write(dir3.path().join("NightClient-1.5.0.jar"), b"b").unwrap();
+        let found3 = find_matching_jar_in_dir(dir3.path(), "1.21.4").unwrap();
+        assert!(found3.ends_with("NightClient-1.5.0.jar"));
+    }
+
+    #[test]
+    fn sanitizes_version_strings_for_cache_filenames() {
+        assert_eq!(sanitize_version_for_filename("1.5.0"), "1.5.0");
+        assert_eq!(sanitize_version_for_filename("1.5.0-beta.1"), "1.5.0-beta.1");
+        assert_eq!(sanitize_version_for_filename("release/1.5.0"), "release_1.5.0");
+        assert_eq!(sanitize_version_for_filename("/../../../evil"), "evil");
+        assert_eq!(sanitize_version_for_filename(r"\..\..\..\evil"), "evil");
+        assert_eq!(sanitize_version_for_filename("..."), "unknown");
+    }
+
+    #[test]
+    fn workspace_discovery_requires_nightclient_repo_markers() {
+        let dir = tempfile::tempdir().unwrap();
+        let untrusted = dir.path().join("untrusted");
+        std::fs::create_dir_all(untrusted.join("dist")).unwrap();
+        std::fs::write(untrusted.join("dist/NightClient-9.9.9.jar"), b"hijack").unwrap();
+        assert!(discover_workspace_jar_in_roots(std::slice::from_ref(&untrusted), "1.21.4").is_none());
+
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(repo.join("launcher")).unwrap();
+        std::fs::create_dir_all(repo.join("modules/universal")).unwrap();
+        std::fs::create_dir_all(repo.join("build/distributions")).unwrap();
+        std::fs::write(repo.join("settings.gradle"), b"rootProject.name = 'NightClient'").unwrap();
+        std::fs::write(repo.join("launcher/Cargo.toml"), b"[workspace]").unwrap();
+        let expected = repo.join("build/distributions/NightClient-1.5.0.jar");
+        std::fs::write(&expected, b"dev").unwrap();
+        assert_eq!(
+            discover_workspace_jar_in_roots(&[untrusted, repo], "1.21.4"),
+            Some(expected)
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_or_download_prefers_exact_manifest_version_when_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::new(dir.path().to_path_buf());
+        paths.ensure_all().unwrap();
+        let cache = paths.nightclient_cache_dir();
+        std::fs::write(cache.join("NightClient-1.4.0+mc1.21.4.jar"), b"old-adapter").unwrap();
+        std::fs::write(cache.join("nightclient-1.4.0.jar"), b"old-lower").unwrap();
+        let exact = cache.join("NightClient-1.6.4.jar");
+        std::fs::write(&exact, b"exact").unwrap();
+
+        let manifest = default_embedded_manifest();
+        let net = NetClient::new(nl_net::NetConfig::default()).unwrap();
+        let cancel = CancellationToken::new();
+        let resolved = resolve_or_download_jar(
+            &net,
+            &paths,
+            &JarResolveRequest {
+                manifest: &manifest,
+                channel: NightClientChannel::Stable,
+                mc_version: "1.21.4",
+                local_override: None,
+                public_key_hex: None,
+            },
+            &cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolved, exact);
     }
 }

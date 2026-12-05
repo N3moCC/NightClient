@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -25,6 +26,7 @@ public final class MusicLibraryStore {
   }
 
   private final Path file;
+  private final Object ioLock = new Object();
 
   public MusicLibraryStore(Path configDir) {
     this.file = configDir == null ? null : configDir.resolve("nightclient").resolve("music.json");
@@ -32,9 +34,17 @@ public final class MusicLibraryStore {
 
   public LibraryData load() {
     LibraryData data = new LibraryData();
-    if (file == null || !Files.isRegularFile(file)) return data;
+    if (file == null) return data;
+    String raw;
+    synchronized (ioLock) {
+      if (!Files.isRegularFile(file)) return data;
+      try {
+        raw = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+      } catch (IOException ignored) {
+        return data;
+      }
+    }
     try {
-      String raw = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
       LibraryData parsed = GSON.fromJson(raw, LibraryData.class);
       if (parsed == null) return data;
       data.favorites = sanitize(parsed.favorites, MAX_FAVORITES);
@@ -57,17 +67,33 @@ public final class MusicLibraryStore {
     data.favorites = sanitize(favorites, MAX_FAVORITES);
     data.recent = sanitize(recent, MAX_RECENT);
     data.playlists = sanitizePlaylists(playlists);
-    try {
-      Path parent = file.getParent();
-      if (parent != null) Files.createDirectories(parent);
-      Path tmp = file.resolveSibling("music.json.tmp");
-      Files.write(tmp, GSON.toJson(data).getBytes(StandardCharsets.UTF_8));
+    byte[] payload = GSON.toJson(data).getBytes(StandardCharsets.UTF_8);
+    synchronized (ioLock) {
       try {
-        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-      } catch (IOException atomicUnsupported) {
-        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        writeAtomic(file, payload);
+      } catch (IOException ignored) {
       }
-    } catch (IOException ignored) {
+    }
+  }
+
+  private static void writeAtomic(Path file, byte[] payload) throws IOException {
+    Path target = file.toAbsolutePath();
+    Path parent = target.getParent();
+    if (parent == null) throw new IOException("No parent directory for " + file);
+    Files.createDirectories(parent);
+    Path tmp = Files.createTempFile(parent, ".nightclient-music-", ".tmp");
+    try {
+      Files.write(tmp, payload);
+      try {
+        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      } catch (AtomicMoveNotSupportedException ex) {
+        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } finally {
+      try {
+        Files.deleteIfExists(tmp);
+      } catch (IOException ignored) {
+      }
     }
   }
 

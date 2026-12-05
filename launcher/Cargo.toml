@@ -12,7 +12,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.5.0"
+version = "1.6.4"
 edition = "2024"
 authors = ["N3moCC"]
 license = "MIT"
@@ -30,7 +30,7 @@ nl-core = { path = "crates/nl-core" }
 tokio = { version = "1.46", features = ["full"] }
 tokio-util = "0.7"
 futures = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "brotli", "deflate", "socks", "multipart"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "system-proxy", "json", "stream", "gzip", "brotli", "deflate", "socks", "multipart"] }
 url = "2.5"
 
 serde = { version = "1.0", features = ["derive"] }

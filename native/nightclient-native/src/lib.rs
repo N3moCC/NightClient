@@ -7,6 +7,7 @@ mod gpu_instancer;
 mod occlusion_simd;
 mod packet_codec;
 mod pbo_uploader;
+mod replay;
 
 use gl_api::{GLint, GLsizei, GLuint, GlApi, REQUIRED_FN_COUNT};
 use gpu_instancer::{
@@ -26,7 +27,7 @@ pub type JBoolean = u8;
 pub type JInt = i32;
 pub type JLong = i64;
 
-const ABI_VERSION: JInt = 4;
+const ABI_VERSION: JInt = 5;
 const JNI_GET_DIRECT_BUFFER_ADDRESS_SLOT: usize = 230;
 
 struct GlEngineState {
@@ -36,6 +37,7 @@ struct GlEngineState {
 }
 
 static GL_STATE: Mutex<Option<GlEngineState>> = Mutex::new(None);
+static REPLAY_STATE: Mutex<Option<replay::ReplayEngine>> = Mutex::new(None);
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nAbiVersion(
@@ -86,6 +88,9 @@ pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nIni
     if instancer.is_some() {
         caps |= 4;
     }
+    if gl.supports_replay_capture() {
+        caps |= 8;
+    }
     *guard = Some(GlEngineState { gl, instancer, pbo });
     caps
 }
@@ -110,12 +115,17 @@ pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nShu
 ) {
     let mut guard = GL_STATE.lock();
     if let Some(mut old) = guard.take() {
+        if let Some(mut rep) = REPLAY_STATE.lock().take() {
+            rep.shutdown(Some(&old.gl));
+        }
         if let Some(ref mut inst) = old.instancer {
             inst.destroy(&old.gl);
         }
         if let Some(ref mut pbo) = old.pbo {
             pbo.destroy(&old.gl);
         }
+    } else if let Some(mut rep) = REPLAY_STATE.lock().take() {
+        rep.shutdown(None);
     }
 }
 
@@ -447,4 +457,240 @@ pub extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nAudioClose
     handle: JLong,
 ) {
     audio_decoder::close_stream(handle);
+}
+
+// ==================== INSTANT REPLAY JNI EXPORTS (ABI >= 5) ====================
+
+unsafe fn read_utf8_from_addr(addr: JLong, len: JInt) -> String {
+    if addr == 0 || len <= 0 {
+        return String::new();
+    }
+    let slice = std::slice::from_raw_parts(addr as *const u8, (len as usize).min(4096));
+    String::from_utf8_lossy(slice).into_owned()
+}
+
+unsafe fn write_utf8_to_addr(text: &str, addr: JLong, cap: JInt) -> usize {
+    if addr == 0 || cap <= 0 {
+        return 0;
+    }
+    let bytes = text.as_bytes();
+    let n = bytes.len().min(cap as usize);
+    if n > 0 {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), addr as *mut u8, n);
+    }
+    n
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nReplayStart(
+    _env: JniEnv,
+    _cls: JClass,
+    width: JInt,
+    height: JInt,
+    fps: JInt,
+    bitrate_kbps: JInt,
+    duration_sec: JInt,
+    codec_pref: JInt,
+    storage_mode: JInt,
+    capture_game_audio: JBoolean,
+    audio_gain_bits: JInt,
+    out_dir_addr: JLong,
+    out_dir_len: JInt,
+    err_out_addr: JLong,
+    err_out_cap: JInt,
+) -> JInt {
+    let cfg = replay::types::ReplayConfig {
+        width: width.max(320) as u32,
+        height: height.max(180) as u32,
+        fps: fps.max(24) as u32,
+        bitrate_kbps: bitrate_kbps.max(4_000) as u32,
+        duration_sec: duration_sec.max(10) as u32,
+        codec_pref: replay::types::CodecPreference::from_i32(codec_pref),
+        storage_mode: replay::types::StorageMode::from_i32(storage_mode),
+        capture_game_audio: capture_game_audio != 0,
+        audio_gain: f32::from_bits(audio_gain_bits as u32),
+        output_dir: read_utf8_from_addr(out_dir_addr, out_dir_len),
+    };
+
+    // Start encoder completely outside REPLAY_STATE lock (safe to call from background init thread)
+    match replay::ReplayEngine::start(cfg) {
+        Ok(engine) => {
+            let old = REPLAY_STATE.lock().replace(engine);
+            if let Some(prev) = old {
+                prev.shutdown_async();
+            }
+            1
+        }
+        Err(err) => {
+            let n = write_utf8_to_addr(&err, err_out_addr, err_out_cap);
+            -(n as JInt) - 1
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nReplayStop(
+    _env: JniEnv,
+    _cls: JClass,
+) {
+    let old = REPLAY_STATE.lock().take();
+    if let Some(mut old) = old {
+        // Release GL objects on the calling (render) thread in microseconds;
+        // join encoder/audio threads and remove disk ring off-thread (zero stutter!).
+        if let Some(ref gl_st) = *GL_STATE.lock() {
+            old.destroy_gl(&gl_st.gl);
+        }
+        old.shutdown_async();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nReplaySubmitGlFrame(
+    _env: JniEnv,
+    _cls: JClass,
+    tex_id: JInt,
+    src_w: JInt,
+    src_h: JInt,
+) -> JInt {
+    if tex_id <= 0 || src_w <= 0 || src_h <= 0 {
+        return 0;
+    }
+    let gl_guard = GL_STATE.lock();
+    let Some(ref gl_st) = *gl_guard else {
+        return 0;
+    };
+    let mut r_guard = REPLAY_STATE.lock();
+    let Some(ref mut rep) = *r_guard else {
+        return 0;
+    };
+    if rep.submit_gl_frame(&gl_st.gl, tex_id as GLuint, src_w as u32, src_h as u32) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nReplaySubmitRgbaFrame(
+    _env: JniEnv,
+    _cls: JClass,
+    rgba_addr: JLong,
+    src_w: JInt,
+    src_h: JInt,
+    flip_y: JBoolean,
+) -> JInt {
+    if rgba_addr == 0 || src_w <= 0 || src_h <= 0 {
+        return 0;
+    }
+    let Some(byte_len) = (src_w as usize)
+        .checked_mul(src_h as usize)
+        .and_then(|px| px.checked_mul(4))
+    else {
+        return 0;
+    };
+    let rgba = std::slice::from_raw_parts(rgba_addr as *const u8, byte_len);
+    let mut r_guard = REPLAY_STATE.lock();
+    let Some(ref mut rep) = *r_guard else {
+        return 0;
+    };
+    if rep.submit_rgba_frame(rgba, src_w as u32, src_h as u32, flip_y != 0, None) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nReplaySave(
+    _env: JniEnv,
+    _cls: JClass,
+    requested_sec: JInt,
+    tag_addr: JLong,
+    tag_len: JInt,
+) -> JInt {
+    let r_guard = REPLAY_STATE.lock();
+    let Some(ref rep) = *r_guard else {
+        return 0;
+    };
+    let tag = read_utf8_from_addr(tag_addr, tag_len);
+    let tag_opt = if tag.is_empty() { None } else { Some(tag.as_str()) };
+    if rep.trigger_save(requested_sec.max(0) as u32, tag_opt) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nReplayReadStatus(
+    _env: JniEnv,
+    _cls: JClass,
+    out_longs_addr: JLong,
+    out_text_addr: JLong,
+    out_text_cap: JInt,
+) -> JInt {
+    if out_longs_addr == 0 {
+        return 0;
+    }
+    let out = std::slice::from_raw_parts_mut(out_longs_addr as *mut i64, 8);
+    let r_guard = REPLAY_STATE.lock();
+    let Some(ref rep) = *r_guard else {
+        for v in out.iter_mut() {
+            *v = 0;
+        }
+        return 0;
+    };
+    let st = rep.status();
+    let mut flags: i64 = 0;
+    if st.running { flags |= 1; }
+    if st.saving { flags |= 2; }
+    if st.audio_active { flags |= 4; }
+    if st.using_disk_ring { flags |= 8; }
+    out[0] = flags;
+    out[1] = st.buffered_ms as i64;
+    out[2] = st.buffered_bytes as i64;
+    out[3] = st.encoded_frames as i64;
+    out[4] = st.dropped_frames as i64;
+
+    let cap = out_text_cap.max(0) as usize;
+    let enc_n = write_utf8_to_addr(&st.encoder_name, out_text_addr, cap as JInt);
+    let rem = cap.saturating_sub(enc_n);
+    let err_n = if rem > 0 && out_text_addr != 0 {
+        write_utf8_to_addr(&st.last_error, out_text_addr + enc_n as JLong, rem as JInt)
+    } else {
+        0
+    };
+    out[5] = enc_n as i64;
+    out[6] = err_n as i64;
+    out[7] = 0;
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_dev_nightclient_platform_opt_NightNative_nReplayPollSaveResult(
+    _env: JniEnv,
+    _cls: JClass,
+    out_longs_addr: JLong,
+    out_text_addr: JLong,
+    out_text_cap: JInt,
+) -> JInt {
+    if out_longs_addr == 0 {
+        return 0;
+    }
+    let r_guard = REPLAY_STATE.lock();
+    let Some(ref rep) = *r_guard else {
+        return 0;
+    };
+    let Some(res) = rep.take_save_result() else {
+        return 0;
+    };
+    let out = std::slice::from_raw_parts_mut(out_longs_addr as *mut i64, 4);
+    out[0] = res.duration_ms as i64;
+    out[1] = res.bytes as i64;
+    let msg = if res.ok { &res.path } else { &res.error };
+    let n = write_utf8_to_addr(msg, out_text_addr, out_text_cap);
+    out[2] = n as i64;
+    out[3] = 0;
+    if res.ok { 1 } else { -1 }
 }

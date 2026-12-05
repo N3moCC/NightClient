@@ -173,11 +173,15 @@ pub fn sanitize_filename(raw: &str) -> String {
             out.push(ch);
         }
     }
-    let trimmed = out.trim().trim_matches('.').to_string();
-    let lower = trimmed.to_ascii_lowercase();
+    let trimmed = out.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if trimmed.is_empty() {
+        return "instance".to_string();
+    }
+    let stem = trimmed.split('.').next().unwrap_or("").trim_end();
+    let lower_stem = stem.to_ascii_lowercase();
     let reserved = matches!(
-        lower.as_str(),
-        "" | "con"
+        lower_stem.as_str(),
+        "con"
             | "prn"
             | "aux"
             | "nul"
@@ -201,48 +205,111 @@ pub fn sanitize_filename(raw: &str) -> String {
             | "lpt9"
     );
     if reserved {
-        if trimmed.is_empty() {
-            "instance".to_string()
-        } else {
-            format!("_{trimmed}")
-        }
+        format!("_{trimmed}")
     } else {
-        trimmed
+        trimmed.to_string()
     }
 }
 
 pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
+    atomic_write_opts(path, data, true, false)
+}
+
+pub(crate) fn atomic_write_opts(
+    path: &Path,
+    data: &[u8],
+    create_backup: bool,
+    restrict_permissions: bool,
+) -> std::io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
         fs::create_dir_all(parent)?;
     }
+
+    let (tmp_path, mut f) = open_unique_temp_file(path, restrict_permissions)?;
+    if let Err(e) = f.write_all(data).and_then(|()| f.sync_all()) {
+        drop(f);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    drop(f);
+
+    if create_backup && path.exists() {
+        let bak_path = backup_path(path);
+        let bak_tmp = temp_sibling_path(path, "bak.tmp");
+        let backup_res =
+            fs::copy(path, &bak_tmp).and_then(|_| rename_replacing(&bak_tmp, &bak_path));
+        if backup_res.is_err() {
+            let _ = fs::remove_file(&bak_tmp);
+        }
+    }
+
+    if let Err(e) = rename_replacing(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn temp_sibling_path(path: &Path, suffix: &str) -> PathBuf {
     let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp_name = format!(
-        ".{}.{}.{}.tmp",
+        ".{}.{}.{}.{suffix}",
         path.file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("file"),
         std::process::id(),
         seq
     );
-    let tmp_path = path.with_file_name(tmp_name);
-    {
-        let mut f = fs::File::create(&tmp_path)?;
-        f.write_all(data)?;
-        f.sync_all()?;
-    }
+    path.with_file_name(tmp_name)
+}
 
-    if path.exists() {
-        let bak_path = backup_path(path);
-        let _ = fs::copy(path, &bak_path);
+fn create_temp_file(tmp_path: &Path, restrict_permissions: bool) -> std::io::Result<fs::File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    if restrict_permissions {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
+    #[cfg(not(unix))]
+    let _ = restrict_permissions;
+    opts.open(tmp_path)
+}
 
-    #[cfg(target_os = "windows")]
-    {
-        if path.exists() {
-            let _ = fs::remove_file(path);
+fn open_unique_temp_file(
+    path: &Path,
+    restrict_permissions: bool,
+) -> std::io::Result<(PathBuf, fs::File)> {
+    for _ in 0..64 {
+        let candidate = temp_sibling_path(path, "tmp");
+        match create_temp_file(&candidate, restrict_permissions) {
+            Ok(file) => return Ok((candidate, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
         }
     }
-    fs::rename(&tmp_path, path)
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "failed to allocate unique temporary file",
+    ))
+}
+
+fn rename_replacing(tmp_path: &Path, path: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        for attempt in 1u64..=3 {
+            match fs::rename(tmp_path, path) {
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    std::thread::sleep(std::time::Duration::from_millis(15 * attempt));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    fs::rename(tmp_path, path)
 }
 
 pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
@@ -262,13 +329,13 @@ pub fn read_json_with_backup<T: DeserializeOwned>(path: &Path) -> Option<T> {
         && let Ok(parsed) = serde_json::from_slice::<T>(&raw)
     {
         tracing::warn!("Recovered corrupted JSON from backup: {}", bak.display());
-        let _ = atomic_write(path, &raw);
+        let _ = atomic_write_opts(path, &raw, false, false);
         return Some(parsed);
     }
     None
 }
 
-fn backup_path(path: &Path) -> PathBuf {
+pub(crate) fn backup_path(path: &Path) -> PathBuf {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -288,6 +355,18 @@ mod tests {
     }
 
     #[test]
+    fn sanitizes_windows_reserved_extensions_and_dot_whitespace() {
+        assert_eq!(sanitize_filename("CON.nc"), "_CON.nc");
+        assert_eq!(sanitize_filename("NUL.json"), "_NUL.json");
+        assert_eq!(sanitize_filename("AUX.1.21"), "_AUX.1.21");
+        assert_eq!(sanitize_filename("lpt9 .txt"), "_lpt9 .txt");
+        assert_eq!(sanitize_filename(". ."), "instance");
+        assert_eq!(sanitize_filename("foo ."), "foo");
+        assert_eq!(sanitize_filename("foo. ."), "foo");
+        assert_eq!(sanitize_filename("PvP ..."), "PvP");
+    }
+
+    #[test]
     fn atomic_write_recovers_from_backup() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cfg.json");
@@ -296,5 +375,23 @@ mod tests {
         fs::write(&path, b"{not valid json").unwrap();
         let recovered: serde_json::Value = read_json_with_backup(&path).unwrap();
         assert_eq!(recovered["ok"], 42);
+        // Recovery must preserve the valid .bak file instead of overwriting it with corrupted bytes.
+        let bak_raw = fs::read(backup_path(&path)).unwrap();
+        let bak_json: serde_json::Value = serde_json::from_slice(&bak_raw).unwrap();
+        assert_eq!(bak_json["ok"], 42);
+    }
+
+    #[test]
+    fn atomic_write_cleans_up_temp_file_on_rename_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let target_dir = dir.path().join("existing_dir");
+        fs::create_dir(&target_dir).unwrap();
+        assert!(atomic_write(&target_dir, b"hello").is_err());
+        let leftover: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover.is_empty(), "leftover tmp files: {leftover:?}");
     }
 }

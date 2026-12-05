@@ -30,7 +30,7 @@ class ModuleSearchTest {
     s.language = "ru";
     s.menu.animationSpeed = 1000000f;
     s.atmosphere.mode = "dawn";
-    s.tweaksy.fullBright.enabled = false;
+    s.nametags.showTotems = false;
     s.hwhelper.timers.enabled = false;
     s.itemScroller.wheel = false;
 
@@ -45,21 +45,20 @@ class ModuleSearchTest {
         "Searching module title directly should not force-expand the card");
 
     setSearch(view, "fullbright", 2);
-    assertNotNull(view.layoutBounds("all-tweaksy"));
-    assertNotNull(view.elementBounds("toggle.tweaksy.fullBright.enabled"),
-        "Tweaks card must auto-expand when searching for FullBright");
+    assertNotNull(view.layoutBounds("all-fullBright"),
+        "Standalone FullBright module must be found by search");
 
-    setSearch(view, "brightness level", 3);
-    assertNotNull(view.layoutBounds("all-tweaksy"));
-    assertNotNull(view.elementBounds("slider.tweaksy.fullBright.strength"),
+    setSearch(view, "сбрасывать после смерти", 3);
+    assertNotNull(view.layoutBounds("all-nametags"));
+    assertNotNull(view.elementBounds("nametags.totemResetOnDeath"),
         "Conditional setting matching search must be revealed inside expanded card");
-    assertFalse(s.tweaksy.fullBright.enabled, "Search must never mutate user settings");
+    assertFalse(s.nametags.showTotems, "Search must never mutate user settings");
 
-    setSearch(view, "иней", 4);
+    setSearch(view, "светлячки", 4);
     assertNotNull(view.layoutBounds("all-atmosphere"));
-    assertNotNull(view.layoutBounds("atmo.snowCover"),
+    assertNotNull(view.layoutBounds("atmo.sakura"),
         "Matched mode-gated Atmosphere sub-module must be transiently revealed");
-    assertNotNull(view.elementBounds("atmosphere.snowCover.frost"),
+    assertNotNull(view.elementBounds("atmosphere.sakura.hotaru"),
         "Nested sub-module accordion must auto-expand and scroll matched slider into view");
     assertEquals("dawn", s.atmosphere.mode, "Search must not overwrite atmosphere.mode");
 
@@ -71,11 +70,9 @@ class ModuleSearchTest {
     setSearch(view, "лед", 6);
     assertNotNull(view.elementBounds("enchantGlint.preset"),
         "Search should also find choice option labels ('Неоновый лёд') and reveal conditional preset");
-    assertNotNull(view.layoutBounds("atmosphere.snowCover.ice"),
-        "Russian e/yo normalization should match ice inside snowCover");
-    setSearch(view, "снег лед", 6.5);
-    assertNotNull(view.elementBounds("atmosphere.snowCover.ice"),
-        "Narrowing to 'снег лед' must scroll straight to the 'Лёд' slider");
+    setSearch(view, "сакура звезды", 6.5);
+    assertNotNull(view.elementBounds("atmosphere.sakuraSky.stars"),
+        "Russian e/yo normalization should match 'Звёзды' inside sakuraSky");
 
     setSearch(view, "трапка", 7);
     assertNotNull(view.elementBounds("hwhelper.timers.traps"),
@@ -90,15 +87,15 @@ class ModuleSearchTest {
     setSearch(view, "быстрый перенос", 9);
     assertNotNull(view.elementBounds("all-itemScroller"));
 
-    setSearch(view, "иней", 10);
-    assertNotNull(view.elementBounds("atmosphere.snowCover.frost"));
-    click(view, "atmo.head.snowCover", 0);
+    setSearch(view, "светлячки", 10);
+    assertNotNull(view.elementBounds("atmosphere.sakura.hotaru"));
+    click(view, "atmo.head.sakura", 0);
     render(view, 11);
-    assertNull(view.layoutBounds("atmosphere.snowCover.frost"),
+    assertNull(view.layoutBounds("atmosphere.sakura.hotaru"),
         "User can still manually collapse an auto-expanded sub-module during search");
 
     setSearch(view, "", 12);
-    assertNull(view.layoutBounds("atmosphere.snowCover.frost"));
+    assertNull(view.layoutBounds("atmosphere.sakura.hotaru"));
     assertNull(view.layoutBounds("toggle.tweaksy.fullBright.enabled"));
     assertNull(view.layoutBounds("hwhelper.timers.traps"));
     assertNull(view.layoutBounds("itemScroller.wheelMode"));
@@ -138,8 +135,8 @@ class ModuleSearchTest {
     view.page("all");
     render(view, 0);
 
-    setSearch(view, "иней", 1);
-    assertNotNull(view.elementBounds("atmosphere.snowCover.frost"),
+    setSearch(view, "светлячки", 1);
+    assertNotNull(view.elementBounds("atmosphere.sakura.hotaru"),
         "Lantern theme must also auto-expand and scroll nested sub-module setting into view");
   }
 }

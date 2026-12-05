@@ -13,22 +13,22 @@ public abstract class OptUberGpuBufferGenMixin {
   @Inject(method = "uploadStagedAllocations", at = @At("RETURN"))
   private void nightclient$onUberUpload(CallbackInfoReturnable<Boolean> cir) {
     if (Boolean.TRUE.equals(cir.getReturnValue())) {
-      TerrainFaceBuckets.bufferGen++;
+      TerrainFaceBuckets.bumpBufferGen();
     }
   }
 
   @Inject(method = "removeAllocation", at = @At("HEAD"))
   private void nightclient$onUberRemove(Object key, CallbackInfo ci) {
-    TerrainFaceBuckets.bufferGen++;
+    TerrainFaceBuckets.bumpBufferGen();
   }
 
   @Inject(method = "freeAllocation", at = @At("HEAD"))
   private void nightclient$onUberFree(Object key, CallbackInfo ci) {
-    TerrainFaceBuckets.bufferGen++;
+    TerrainFaceBuckets.bumpBufferGen();
   }
 
   @Inject(method = "close", at = @At("HEAD"))
   private void nightclient$onUberClose(CallbackInfo ci) {
-    TerrainFaceBuckets.bufferGen++;
+    TerrainFaceBuckets.bumpBufferGen();
   }
 }

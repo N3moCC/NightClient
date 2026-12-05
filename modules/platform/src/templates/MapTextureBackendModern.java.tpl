@@ -2,6 +2,7 @@ package dev.nightclient.platform;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
+import dev.nightclient.renderer.map.ShelfAtlasCursor;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -38,9 +39,7 @@ public final class MapTextureBackend {
     private static final class AtlasPage {
         final DynamicTexture texture;
         final @@IDENTIFIER@@ id;
-        int cursorX = ICON_ATLAS_PAD;
-        int cursorY = ICON_ATLAS_PAD;
-        int shelfHeight;
+        final ShelfAtlasCursor cursor = new ShelfAtlasCursor(ICON_ATLAS_SIZE, ICON_ATLAS_PAD);
         int dirtyLeft = ICON_ATLAS_SIZE, dirtyTop = ICON_ATLAS_SIZE, dirtyRight, dirtyBottom;
         long verifiedFrame = -1L;
 
@@ -141,10 +140,12 @@ public final class MapTextureBackend {
         CACHE.clear();
     }
 
-    private static void clearIconAtlas() {
+    private static void clearIconAtlas(boolean flushAlive) {
         for (int i = 0; i < ICON_ATLAS_PAGES.size(); i++) {
             AtlasPage page = ICON_ATLAS_PAGES.get(i);
-            if (page != null && page.id != null) RETIRE_QUEUE.add(page.id);
+            if (page == null) continue;
+            if (flushAlive && isPageAlive(page)) flushAtlasPage(page);
+            if (page.id != null) RETIRE_QUEUE.add(page.id);
         }
         ICON_ATLAS_PAGES.clear();
         ICON_SLOTS.clear();
@@ -152,7 +153,7 @@ public final class MapTextureBackend {
 
     public static void clear() {
         clearMaps();
-        clearIconAtlas();
+        clearIconAtlas(false);
     }
 
     public static void close() {
@@ -174,43 +175,30 @@ public final class MapTextureBackend {
         AtlasEntry existing = ICON_SLOTS.get(safeKey);
         if (existing != null && existing.revision == revision && existing.width == width && existing.height == height) {
             if (isPageAlive(existing.page)) return existing.slot;
-            clearIconAtlas();
+            clearIconAtlas(true);
         }
         AtlasPage page = null;
         int slotX = 0, slotY = 0;
         for (int i = 0; i < ICON_ATLAS_PAGES.size(); i++) {
             AtlasPage candidate = ICON_ATLAS_PAGES.get(i);
             if (!isPageAlive(candidate)) {
-                clearIconAtlas();
+                clearIconAtlas(true);
                 break;
             }
-            if (candidate.cursorX + width + ICON_ATLAS_PAD <= ICON_ATLAS_SIZE
-                && candidate.cursorY + height + ICON_ATLAS_PAD <= ICON_ATLAS_SIZE) {
+            if (candidate.cursor.tryAllocate(width, height)) {
                 page = candidate;
-                slotX = candidate.cursorX;
-                slotY = candidate.cursorY;
-                break;
-            }
-            int nextY = candidate.cursorY + candidate.shelfHeight + ICON_ATLAS_PAD;
-            if (ICON_ATLAS_PAD + width + ICON_ATLAS_PAD <= ICON_ATLAS_SIZE
-                && nextY + height + ICON_ATLAS_PAD <= ICON_ATLAS_SIZE) {
-                candidate.cursorX = ICON_ATLAS_PAD;
-                candidate.cursorY = nextY;
-                candidate.shelfHeight = 0;
-                page = candidate;
-                slotX = candidate.cursorX;
-                slotY = candidate.cursorY;
+                slotX = candidate.cursor.lastX();
+                slotY = candidate.cursor.lastY();
                 break;
             }
         }
         if (page == null) {
-            if (ICON_ATLAS_PAGES.size() >= MAX_ICON_ATLAS_PAGES) clearIconAtlas();
+            if (ICON_ATLAS_PAGES.size() >= MAX_ICON_ATLAS_PAGES) clearIconAtlas(true);
             page = createAtlasPage();
-            slotX = page.cursorX;
-            slotY = page.cursorY;
+            if (!page.cursor.tryAllocate(width, height)) return null;
+            slotX = page.cursor.lastX();
+            slotY = page.cursor.lastY();
         }
-        page.cursorX = slotX + width + ICON_ATLAS_PAD;
-        if (height > page.shelfHeight) page.shelfHeight = height;
         NativeImage image = page.texture.getPixels();
         if (image != null && image.getWidth() == ICON_ATLAS_SIZE && image.getHeight() == ICON_ATLAS_SIZE) {
             for (int y = 0; y < height; y++) {
@@ -230,27 +218,31 @@ public final class MapTextureBackend {
 
     public static void flushIconAtlas() {
         for (int i = 0; i < ICON_ATLAS_PAGES.size(); i++) {
-            AtlasPage page = ICON_ATLAS_PAGES.get(i);
-            int x = page.dirtyLeft;
-            int y = page.dirtyTop;
-            int width = page.dirtyRight - x;
-            int height = page.dirtyBottom - y;
-            if (width <= 0 || height <= 0) continue;
-            NativeImage image = page.texture.getPixels();
-            if (image == null) continue;
-            if ((long) width * height < (ICON_ATLAS_SIZE * ICON_ATLAS_SIZE) / 2) {
-                try {
-                    @@MAP_ICON_ATLAS_UPLOAD@@
-                    page.clearDirty();
-                    continue;
-                } catch (RuntimeException ignored) {
-                }
-            }
-            try {
-                page.texture.upload();
-                page.clearDirty();
-            } catch (RuntimeException ignored) {}
+            flushAtlasPage(ICON_ATLAS_PAGES.get(i));
         }
+    }
+
+    private static void flushAtlasPage(AtlasPage page) {
+        if (page == null || page.texture == null) return;
+        int x = page.dirtyLeft;
+        int y = page.dirtyTop;
+        int width = page.dirtyRight - x;
+        int height = page.dirtyBottom - y;
+        if (width <= 0 || height <= 0) return;
+        NativeImage image = page.texture.getPixels();
+        if (image == null) return;
+        if ((long) width * height < (ICON_ATLAS_SIZE * ICON_ATLAS_SIZE) / 2) {
+            try {
+                @@MAP_ICON_ATLAS_UPLOAD@@
+                page.clearDirty();
+                return;
+            } catch (RuntimeException ignored) {
+            }
+        }
+        try {
+            page.texture.upload();
+            page.clearDirty();
+        } catch (RuntimeException ignored) {}
     }
 
     private static boolean isPageAlive(AtlasPage page) {

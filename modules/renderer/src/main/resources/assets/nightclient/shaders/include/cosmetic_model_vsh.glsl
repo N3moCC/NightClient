@@ -3,7 +3,9 @@ void main() {
     gl_Position = TV_PROJ_MAT * viewPos;
 
     vViewPos = viewPos.xyz;
-    vNormal = normalize(mat3(NormalMat) * Normal);
+    vec3 rawNormal = mat3(NormalMat) * Normal;
+    float normalLenSq = dot(rawNormal, rawNormal);
+    vNormal = normalLenSq > 1.0e-12 ? rawNormal * inversesqrt(normalLenSq) : vec3(0.0, 1.0, 0.0);
     vUv = UV0;
     vColor = Color;
 

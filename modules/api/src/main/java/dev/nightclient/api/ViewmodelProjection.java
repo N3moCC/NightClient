@@ -138,11 +138,15 @@ public final class ViewmodelProjection {
     if (Math.abs(denominator) < .000001f) return null;
     float[] p = {anchorX + x - ray[0][0], anchorY + y - ray[0][1], anchorZ + z - ray[0][2]};
     float t = dot(normal, p) / denominator;
-    for (int i = 0; i < 3; i++)
-      p[i] = ray[0][i] + ray[1][i] * t
-          - (i == 0        ? anchorX + x
-                  : i == 1 ? anchorY + y
-                           : anchorZ + z);
+    if (!Float.isFinite(t) || t <= 0) return null;
+    float hitX = ray[0][0] + ray[1][0] * t, hitY = ray[0][1] + ray[1][1] * t,
+          hitZ = ray[0][2] + ray[1][2] * t;
+    if (!Float.isFinite(hitX) || !Float.isFinite(hitY) || !Float.isFinite(hitZ)) return null;
+    float[] projected = transform(clip, hitX, hitY, hitZ, 1);
+    if (!Float.isFinite(projected[3]) || projected[3] <= .00001f) return null;
+    p[0] = hitX - (anchorX + x);
+    p[1] = hitY - (anchorY + y);
+    p[2] = hitZ - (anchorZ + z);
     return p;
   }
 

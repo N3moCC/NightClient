@@ -15,6 +15,10 @@ public final class MusicPlayerView {
 
   public MusicPlayerView(Settings settings, UiActions actions) {}
 
+  public boolean persistInterfaceState() {
+    return false;
+  }
+
   public void setWindowCallbacks(Runnable onPopout, Runnable onDock) {}
 
   public boolean isTextFocused() {

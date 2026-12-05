@@ -119,7 +119,8 @@ final class SkinBindings {
       if (!(value instanceof Cooldown || value instanceof InventorySlot || value instanceof TntView
               || value instanceof PotionView || value instanceof VitalsView
               || value instanceof TargetView || value instanceof UiCatalog.Module
-              || value instanceof UiCatalog.Control))
+              || value instanceof UiCatalog.Control || value instanceof UiCatalog.Section
+              || value instanceof UiCatalog.Keybind))
         return null;
       try {
         Field field = contextField(value.getClass(), read.tail);
@@ -163,11 +164,14 @@ final class SkinBindings {
   }
 
   private final class BoundScalar implements java.util.function.IntFunction<Object> {
+    private final dev.nightclient.skin.NcExpression.Expression expression;
     private final ReadPath[] paths;
     private final dev.nightclient.skin.NcExpression.ScalarMemo memo;
     private Map<String, Object> context;
+    private boolean evaluating;
 
     BoundScalar(dev.nightclient.skin.NcExpression.Expression expression) {
+      this.expression = expression;
       memo = expression.newScalarMemo();
       paths = new ReadPath[expression.scalarInputCount()];
       for (int index = 0; index < paths.length; index++)
@@ -179,32 +183,42 @@ final class SkinBindings {
     }
 
     Object evaluate(Map<String, Object> values) {
-      Map<String, Object> previous = context;
+      if (evaluating) return expression.evaluate(resolver(values));
+      evaluating = true;
       context = values;
       try {
         return memo.evaluateIndexed(this);
       } finally {
-        context = previous;
+        context = null;
+        evaluating = false;
       }
     }
 
     String text(Map<String, Object> values) {
-      Map<String, Object> previous = context;
+      if (evaluating) {
+        Object result = expression.evaluate(resolver(values));
+        return result == null ? "" : String.valueOf(result);
+      }
+      evaluating = true;
       context = values;
       try {
         return memo.textIndexed(this);
       } finally {
-        context = previous;
+        context = null;
+        evaluating = false;
       }
     }
   }
 
   private final class BoundTrace implements java.util.function.IntFunction<Object> {
+    private final dev.nightclient.skin.NcExpression.Expression expression;
     private final ReadPath[] paths;
     private final dev.nightclient.skin.NcExpression.TraceMemo memo;
     private Map<String, Object> context;
+    private boolean evaluating;
 
     BoundTrace(dev.nightclient.skin.NcExpression.Expression expression) {
+      this.expression = expression;
       memo = expression.newTraceMemo();
       paths = new ReadPath[expression.traceInputCount()];
       for (int index = 0; index < paths.length; index++)
@@ -216,22 +230,29 @@ final class SkinBindings {
     }
 
     Object evaluate(Map<String, Object> values) {
-      Map<String, Object> previous = context;
+      if (evaluating) return expression.evaluate(resolver(values));
+      evaluating = true;
       context = values;
       try {
         return memo.evaluateIndexed(this);
       } finally {
-        context = previous;
+        context = null;
+        evaluating = false;
       }
     }
 
     String text(Map<String, Object> values) {
-      Map<String, Object> previous = context;
+      if (evaluating) {
+        Object result = expression.evaluate(resolver(values));
+        return result == null ? "" : String.valueOf(result);
+      }
+      evaluating = true;
       context = values;
       try {
         return memo.textIndexed(this);
       } finally {
-        context = previous;
+        context = null;
+        evaluating = false;
       }
     }
   }
@@ -451,6 +472,7 @@ final class SkinBindings {
     if (context.own != null) context.own.clear();
     if (context.inherited != null) context.inherited.clear();
     context.inhK0 = context.inhV0 = context.inhK1 = context.inhV1 = null;
+    context.inhK2 = context.inhV2 = context.inhK3 = context.inhV3 = null;
     context.clearText();
     if (context.variables instanceof SkinBindings.Variables)
       context.reusableVariables = (SkinBindings.Variables) context.variables;
@@ -466,7 +488,9 @@ final class SkinBindings {
     private static final Object MISSING = new Object(), NULL = new Object(), PRESENT = new Object();
     private Map<String, Object> parent;
     private Map<String, Object> own, inherited;
-    private Object inhK0, inhV0, inhK1, inhV1;
+    private Object inhK0, inhV0, inhK1, inhV1, inhK2, inhV2, inhK3, inhV3;
+    private String txtK0, txtK1;
+    private CachedText txtV0, txtV1;
     private Map<String, CachedText> textValues;
     private int textGeneration;
     private dev.nightclient.skin.NcExpression.Resolver resolver;
@@ -511,6 +535,12 @@ final class SkinBindings {
           if (scope.inhK1 != null && (scope.inhK1 == key || scope.inhK1.equals(key))
               && scope.inhV1 != PRESENT)
             return scope.inhV1;
+          if (scope.inhK2 != null && (scope.inhK2 == key || scope.inhK2.equals(key))
+              && scope.inhV2 != PRESENT)
+            return scope.inhV2;
+          if (scope.inhK3 != null && (scope.inhK3 == key || scope.inhK3.equals(key))
+              && scope.inhV3 != PRESENT)
+            return scope.inhV3;
           if (scope.inherited != null) {
             value = scope.inherited.get(key);
             if (value != null && value != PRESENT) return value;
@@ -536,6 +566,18 @@ final class SkinBindings {
         inhV1 = value;
         return value;
       }
+      if (inhK2 != null && (inhK2 == key || inhK2.equals(key))) {
+        if (inhV2 != PRESENT) return inhV2;
+        Object value = lookupParent(key);
+        inhV2 = value;
+        return value;
+      }
+      if (inhK3 != null && (inhK3 == key || inhK3.equals(key))) {
+        if (inhV3 != PRESENT) return inhV3;
+        Object value = lookupParent(key);
+        inhV3 = value;
+        return value;
+      }
       Object value = inherited == null ? null : inherited.get(key);
       if (value != null && value != PRESENT) return value;
       value = lookupParent(key);
@@ -546,6 +588,12 @@ final class SkinBindings {
       } else if (inhK1 == null) {
         inhK1 = k;
         inhV1 = value;
+      } else if (inhK2 == null) {
+        inhK2 = k;
+        inhV2 = value;
+      } else if (inhK3 == null) {
+        inhK3 = k;
+        inhV3 = value;
       } else {
         if (inherited == null) inherited = new HashMap<String, Object>(8);
         inherited.put(k, value);
@@ -602,6 +650,8 @@ final class SkinBindings {
       if (!live) {
         if (inhK0 != null && (inhK0 == key || inhK0.equals(key))) return inhV0 != MISSING;
         if (inhK1 != null && (inhK1 == key || inhK1.equals(key))) return inhV1 != MISSING;
+        if (inhK2 != null && (inhK2 == key || inhK2.equals(key))) return inhV2 != MISSING;
+        if (inhK3 != null && (inhK3 == key || inhK3.equals(key))) return inhV3 != MISSING;
         if (inherited != null && inherited.containsKey(key)) return inherited.get(key) != MISSING;
       }
       Map<String, Object> ancestor = parent;
@@ -624,6 +674,12 @@ final class SkinBindings {
         } else if (inhK1 == null) {
           inhK1 = k;
           inhV1 = mark;
+        } else if (inhK2 == null) {
+          inhK2 = k;
+          inhV2 = mark;
+        } else if (inhK3 == null) {
+          inhK3 = k;
+          inhV3 = mark;
         } else {
           if (inherited == null) inherited = new HashMap<String, Object>(8);
           inherited.put(k, mark);
@@ -669,19 +725,37 @@ final class SkinBindings {
     }
 
     CachedText cachedText(String source) {
+      if (txtK0 != null && (txtK0 == source || txtK0.equals(source))) {
+        return txtV0 != null && txtV0.generation == textGeneration ? txtV0 : null;
+      }
+      if (txtK1 != null && (txtK1 == source || txtK1.equals(source))) {
+        return txtV1 != null && txtV1.generation == textGeneration ? txtV1 : null;
+      }
       CachedText value = textValues == null ? null : textValues.get(source);
       return value != null && value.generation == textGeneration ? value : null;
     }
 
-    void cacheText(
-        String source, String value, long epoch, Object width, Object height, boolean dimensions) {
-      if (textValues == null) textValues = new HashMap<String, CachedText>();
-      CachedText cached = textValues.get(source);
-      if (cached == null) {
-        if (textValues.size() >= 256) textValues.clear();
-        cached = new CachedText();
-        textValues.put(source, cached);
+    void cacheText(SkinBindings owner, String source, String value, long epoch, Object width,
+        Object height, boolean dimensions) {
+      CachedText cached;
+      if (txtK0 == null || txtK0 == source || txtK0.equals(source)) {
+        txtK0 = source;
+        if (txtV0 == null) txtV0 = new CachedText();
+        cached = txtV0;
+      } else if (txtK1 == null || txtK1 == source || txtK1.equals(source)) {
+        txtK1 = source;
+        if (txtV1 == null) txtV1 = new CachedText();
+        cached = txtV1;
+      } else {
+        if (textValues == null) textValues = new HashMap<String, CachedText>(8);
+        cached = textValues.get(source);
+        if (cached == null) {
+          if (textValues.size() >= 256) textValues.clear();
+          cached = new CachedText();
+          textValues.put(source, cached);
+        }
       }
+      cached.owner = owner;
       cached.value = value;
       cached.epoch = epoch;
       cached.boxWidth = width;
@@ -692,7 +766,10 @@ final class SkinBindings {
 
     void clearText() {
       textGeneration++;
-      if (textGeneration == 0 && textValues != null) textValues.clear();
+      if (textGeneration == 0) {
+        txtK0 = txtK1 = null;
+        if (textValues != null) textValues.clear();
+      }
     }
 
     @Override
@@ -823,14 +900,16 @@ final class SkinBindings {
   }
 
   private Object presentation(String name, List<Object> args, Map<String, Object> context) {
-    if ("format".equals(name)) return formatted(args.get(0), String.valueOf(args.get(1)));
+    if ("format".equals(name))
+      return formatted(args.get(0), args.get(1) == null ? "" : String.valueOf(args.get(1)));
     boolean rowWidth = "maxRowTextWidth".equals(name), maxWidth = "maxTextWidth".equals(name),
             gameText = "gameTextWidth".equals(name),
             gameRowWidth = "maxRowGameTextWidth".equals(name);
     String source = "";
     List<?> rows = null;
     if ("retainedCount".equals(name) || maxWidth || rowWidth || gameRowWidth) {
-      source = String.valueOf(args.get(0));
+      Object sourceArg = args.get(0);
+      source = sourceArg == null ? "" : String.valueOf(sourceArg);
       Object values = get(source, context);
       rows = values instanceof List ? (List<?>) values : java.util.Collections.emptyList();
     }
@@ -843,11 +922,14 @@ final class SkinBindings {
     }
     if (gameText || gameRowWidth) {
       float scale = number(args.get(gameRowWidth ? 3 : 1), 1, .1f, 512), width = 0;
-      if (gameText)
-        width = measureGame(String.valueOf(args.get(0)), scale);
-      else {
-        MeasuredField first = new MeasuredField(String.valueOf(args.get(1)), true),
-                      second = new MeasuredField(String.valueOf(args.get(2)), true);
+      if (gameText) {
+        Object text = args.get(0);
+        width = measureGame(text == null ? "" : String.valueOf(text), scale);
+      } else {
+        MeasuredField first =
+                          new MeasuredField(args.get(1) == null ? "" : String.valueOf(args.get(1)), true),
+                      second =
+                          new MeasuredField(args.get(2) == null ? "" : String.valueOf(args.get(2)), true);
         int count = 0;
         Map<String, Object> scoped = childContext(context);
         for (Object row : rows) {
@@ -863,16 +945,20 @@ final class SkinBindings {
     int at = rowWidth ? 3 : maxWidth ? 2 : 1;
     float size = number(args.get(at), 12, .1f, 512),
           tracking = args.size() > at + 3 ? number(args.get(at + 3), 0, -16, 32) : 0;
-    String family =
-        args.size() > at + 1 ? String.valueOf(args.get(at + 1)) : settings.theme.fontFamily;
+    Object familyArg = args.size() > at + 1 ? args.get(at + 1) : null;
+    String family = familyArg == null ? settings.theme.fontFamily : String.valueOf(familyArg);
     boolean bold =
         args.size() > at + 2 && dev.nightclient.skin.NcExpression.truth(args.get(at + 2));
     float width = 0;
-    if ("textWidth".equals(name))
-      width = measure(family, String.valueOf(args.get(0)), size, bold, tracking);
-    else {
-      MeasuredField first = new MeasuredField(String.valueOf(args.get(1)), rowWidth),
-                    second = rowWidth ? new MeasuredField(String.valueOf(args.get(2)), true) : null;
+    if ("textWidth".equals(name)) {
+      Object text = args.get(0);
+      width = measure(family, text == null ? "" : String.valueOf(text), size, bold, tracking);
+    } else {
+      MeasuredField first = new MeasuredField(
+                        args.get(1) == null ? "" : String.valueOf(args.get(1)), rowWidth),
+                    second = rowWidth
+          ? new MeasuredField(args.get(2) == null ? "" : String.valueOf(args.get(2)), true)
+          : null;
       int count = 0;
       Map<String, Object> scoped = childContext(context);
       for (Object row : rows) {
@@ -1000,11 +1086,15 @@ final class SkinBindings {
 
   boolean set(String name, String value, boolean hex, Map<String, Object> context) {
     if (name == null || value == null) return false;
+    name = name.trim();
     if (name.startsWith("local.") && context != null
         && context.get("local") instanceof Map) {
       @SuppressWarnings("unchecked")
       Map<String, Object> local = (Map<String, Object>) context.get("local");
-      return setState(local, name.substring(6), value, hex);
+      if (!setState(local, name.substring(6), value, hex)) return false;
+      frameEpoch++;
+      presentationCalls.clear();
+      return true;
     }
     if (name.startsWith("ui.") && ui.containsKey(name.substring(3))) {
       try {
@@ -1019,6 +1109,8 @@ final class SkinBindings {
         if (parsed instanceof Float && !Float.isFinite((Float) parsed)) return false;
         if (parsed.equals(old)) return false;
         ui.put(key, parsed);
+        frameEpoch++;
+        presentationCalls.clear();
         return true;
       } catch (IllegalArgumentException ignored) {
         return false;
@@ -1026,6 +1118,7 @@ final class SkinBindings {
     }
     Binding binding = path(name);
     if (binding == null) return false;
+    String normalized = name.startsWith("settings.") ? name.substring(9) : name;
     try {
       Class<?> type = binding.type;
       Object parsed;
@@ -1042,7 +1135,7 @@ final class SkinBindings {
       else
         return false;
       if (parsed.equals(binding.read(settings))) return false;
-      if ("theme.accent".equals(name) && parsed instanceof Integer) {
+      if ("theme.accent".equals(normalized) && parsed instanceof Integer) {
         if (!"custom".equals(settings.theme.mode)) {
           settings.theme.customBackground = settings.theme.background;
           settings.theme.customSurface = settings.theme.surface;
@@ -1052,12 +1145,14 @@ final class SkinBindings {
         }
         settings.theme.customAccent = (Integer) parsed;
         settings.theme.customAccentEnabled = true;
-      } else if ("theme.customAccent".equals(name) && parsed instanceof Integer) {
+      } else if ("theme.customAccent".equals(normalized) && parsed instanceof Integer) {
         settings.theme.customAccentEnabled = true;
       }
       binding.write(settings, parsed);
       settings.validate();
-      if (changed != null) changed.accept(name);
+      frameEpoch++;
+      presentationCalls.clear();
+      if (changed != null) changed.accept(normalized);
       return true;
     } catch (IllegalArgumentException ignored) {
       return false;
@@ -1351,40 +1446,40 @@ final class SkinBindings {
       if (sharedVerified(index)) return cached(sharedCache[index]);
       if (!enter(index)) return null;
       Object[] shared = null;
-      Dependencies dependencies = plan.dependencies;
-      boolean reusable = dependencies != null && dependencies.matches(context);
-      if (reusable) {
-        FrameVariables frame = frameVariables.get(recipe);
-        if (frame == null) {
-          frame = new FrameVariables(recipe.plans.length);
-          frameVariables.put(recipe, frame);
-        }
-        shared = frame.values;
-        if (frame.epoch != frameEpoch) {
-          java.util.Arrays.fill(shared, null);
-          frame.epoch = frameEpoch;
-        }
-        if (shared[index] != null) {
-          Object value = cached(shared[index]);
-          rememberShared(index, shared);
-          leave(index);
-          return value;
-        }
-      }
       Object value;
       try {
+        Dependencies dependencies = plan.dependencies;
+        boolean reusable = dependencies != null && dependencies.matches(context);
+        if (reusable) {
+          FrameVariables frame = frameVariables.get(recipe);
+          if (frame == null) {
+            frame = new FrameVariables(recipe.plans.length);
+            frameVariables.put(recipe, frame);
+          }
+          shared = frame.values;
+          if (frame.epoch != frameEpoch) {
+            java.util.Arrays.fill(shared, null);
+            frame.epoch = frameEpoch;
+          }
+          if (shared[index] != null) {
+            Object cachedValue = cached(shared[index]);
+            rememberShared(index, shared);
+            return cachedValue;
+          }
+        }
         if (plan.raw.startsWith("#"))
           value = plan.raw;
+        else if (plan.raw.contains("{{"))
+          value = text(plan.raw, context);
+        else if (plan.expression != null)
+          value = plan.scalar != null ? plan.scalar.evaluate(context)
+              : plan.trace != null    ? plan.trace.evaluate(context)
+                                      : plan.expression.evaluate(resolver(context));
         else if (plan.word) {
           Object bound = SkinBindings.this.get(plan.raw, context);
           value = bound == null ? plan.raw : bound;
-        } else if (plan.raw.startsWith("{{"))
-          value = text(plan.raw, context);
-        else
-          value = plan.expression == null ? null
-              : plan.scalar != null       ? plan.scalar.evaluate(context)
-              : plan.trace != null        ? plan.trace.evaluate(context)
-                                          : plan.expression.evaluate(resolver(context));
+        } else
+          value = null;
       } catch (IllegalArgumentException failure) {
         value = null;
       } finally {
@@ -1455,26 +1550,35 @@ final class SkinBindings {
     final int[] dimensionIndexes;
 
     VariableDefinitions(Map<String, String> styles) {
+      Map<String, String> sources = new HashMap<String, String>();
       for (Map.Entry<String, String> entry : styles.entrySet())
         if (entry.getKey().startsWith("--")) {
           try {
             String name =
                        dev.nightclient.skin.SkinDocument.variablePath(entry.getKey()).substring(5),
                    raw = dev.nightclient.skin.SkinDocument.expressionVariables(
-                       entry.getValue(), styles);
+                       entry.getValue(), styles).trim();
             values.put(name, raw);
-            if (VARIABLE_WORD.matcher(raw).matches() && !"true".equals(raw) && !"false".equals(raw))
-              words.add(name);
-            if (!raw.startsWith("#") && !raw.contains("{{")) try {
-                expressions.put(name, dev.nightclient.skin.NcExpression.compile(raw));
+            boolean explicitExpression = !raw.contains("{{") && raw.startsWith("=");
+            String source = explicitExpression ? raw.substring(1).trim() : raw;
+            sources.put(name, source);
+            if (!source.startsWith("#") && !source.contains("{{")) {
+              dev.nightclient.skin.NcExpression.Expression compiled = null;
+              try {
+                compiled = dev.nightclient.skin.NcExpression.compile(source);
+                expressions.put(name, compiled);
               } catch (IllegalArgumentException ignored) {
               }
+              if (compiled == null && !explicitExpression && VARIABLE_WORD.matcher(source).matches()
+                  && !"true".equals(source) && !"false".equals(source) && !"null".equals(source))
+                words.add(name);
+            }
           } catch (java.io.IOException invalid) {
             throw new IllegalArgumentException("Invalid NC variable", invalid);
           }
         }
       for (String name : values.keySet()) {
-        Dependencies dependencies = dependencies(name, new java.util.HashSet<String>());
+        Dependencies dependencies = dependencies(name, sources, new java.util.HashSet<String>());
         if (dependencies != null) {
           dependencies.compile();
           sharedDependencies.put(name, dependencies);
@@ -1487,7 +1591,7 @@ final class SkinBindings {
       int index = 0, dimensions = 0;
       for (String name : values.keySet()) {
         indexes.put(name, index);
-        VariablePlan plan = new VariablePlan(values.get(name), expressions.get(name),
+        VariablePlan plan = new VariablePlan(sources.get(name), expressions.get(name),
             words.contains(name), sharedDependencies.get(name),
             !Boolean.FALSE.equals(dimensionDependencies.get(name)));
         plans[index++] = plan;
@@ -1499,9 +1603,10 @@ final class SkinBindings {
         if (plans[at].dimensionDependent) dimensionIndexes[index++] = at;
     }
 
-    private Dependencies dependencies(String name, java.util.Set<String> visiting) {
+    private Dependencies dependencies(
+        String name, Map<String, String> sources, java.util.Set<String> visiting) {
       if (!visiting.add(name) || visiting.size() > 24) return null;
-      String raw = values.get(name);
+      String raw = sources.get(name);
       if (raw == null) return null;
       Dependencies result = new Dependencies();
       if (raw.startsWith("#")) return result;
@@ -1510,7 +1615,7 @@ final class SkinBindings {
       for (String id : expression.contextPaths()) {
         if (id.startsWith("vars.")) {
           Dependencies nested =
-              dependencies(id.substring(5), new java.util.HashSet<String>(visiting));
+              dependencies(id.substring(5), sources, new java.util.HashSet<String>(visiting));
           if (nested == null) return null;
           result.addAll(nested);
         } else {
@@ -1629,7 +1734,7 @@ final class SkinBindings {
     Context scope = context instanceof Context ? (Context) context : null;
     if (scope != null) {
       CachedText cached = scope.cachedText(source);
-      if (cached != null && cached.epoch == frameEpoch
+      if (cached != null && cached.owner == this && cached.epoch == frameEpoch
           && (!cached.dimensions
               || java.util.Objects.equals(cached.boxWidth, context.get("boxWidth"))
                   && java.util.Objects.equals(cached.boxHeight, context.get("boxHeight"))))
@@ -1638,7 +1743,7 @@ final class SkinBindings {
     String value = template.render(context);
     if (scope != null) {
       boolean dimensions = template.dimensionDependent(context);
-      scope.cacheText(source, value, frameEpoch, dimensions ? context.get("boxWidth") : null,
+      scope.cacheText(this, source, value, frameEpoch, dimensions ? context.get("boxWidth") : null,
           dimensions ? context.get("boxHeight") : null, dimensions);
     }
     return value;
@@ -1660,6 +1765,7 @@ final class SkinBindings {
   }
 
   private static final class CachedText {
+    SkinBindings owner;
     String value;
     long epoch;
     Object boxWidth, boxHeight;
@@ -1802,7 +1908,7 @@ final class SkinBindings {
     if (expression.startsWith("{{")) {
       String expanded = text(expression, context);
       return "true".equals(expanded)
-          || !"false".equals(expanded) && !"0".equals(expanded) && !expanded.isEmpty();
+          || !"false".equals(expanded) && !expanded.isEmpty() && !isNumericZero(expanded);
     }
     if (expression.startsWith("="))
       return dev.nightclient.skin.NcExpression.truth(get(expression, context));
@@ -1818,16 +1924,18 @@ final class SkinBindings {
     }
     boolean negate = expression.startsWith("!");
     if (negate) expression = expression.substring(1).trim();
-    int equal = expression.indexOf("==");
+    int notEqual = expression.indexOf("!=");
+    int equal = notEqual >= 0 ? notEqual : expression.indexOf("==");
     if (equal < 0) equal = expression.indexOf('=');
     boolean result;
     if (equal >= 0) {
-      int skip = expression.startsWith("==", equal) ? 2 : 1;
+      int skip = (notEqual >= 0 || expression.startsWith("==", equal)) ? 2 : 1;
       Object value = get(expression.substring(0, equal).trim(), context);
       String expected = expression.substring(equal + skip).trim();
       if (expected.length() > 1 && (expected.charAt(0) == '\'' || expected.charAt(0) == '"'))
         expected = expected.substring(1, expected.length() - 1);
-      result = value != null && String.valueOf(value).equals(expected);
+      boolean eq = value != null && String.valueOf(value).equals(expected);
+      result = notEqual >= 0 ? !eq : eq;
     } else {
       Object value = get(expression, context);
       result = value instanceof Boolean ? (Boolean) value
@@ -1835,6 +1943,29 @@ final class SkinBindings {
                                         : value != null && !String.valueOf(value).isEmpty();
     }
     return negate ? !result : result;
+  }
+
+  private static boolean isNumericZero(String text) {
+    int len = text.length();
+    if (len == 0) return false;
+    int i = 0;
+    char first = text.charAt(0);
+    if (first == '-' || first == '+') {
+      i = 1;
+      if (i == len) return false;
+    }
+    boolean digits = false, dot = false;
+    for (; i < len; i++) {
+      char c = text.charAt(i);
+      if (c == '0') {
+        digits = true;
+      } else if (c == '.' && !dot) {
+        dot = true;
+      } else {
+        return false;
+      }
+    }
+    return digits;
   }
 
   private Binding path(String name) {

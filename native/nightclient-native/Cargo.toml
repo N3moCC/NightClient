@@ -1,6 +1,6 @@
 [package]
 name = "nightclient-native"
-version = "1.5.0"
+version = "1.6.4"
 edition = "2021"
 description = "NightClient Rust JNI acceleration engine: GPU entity/text instancing, PBO async texture uploads, and SIMD Netty packet codec."
 license = "MIT"

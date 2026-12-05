@@ -259,7 +259,7 @@ public final class OptimizationFlags {
     reg(59, 5, Tier.LOSSLESS, "Universal Immediate-Mode Draw Batching", "immediatelyfast");
     reg(60, 5, Tier.LOSSLESS, "Pooled Ring GPU Buffers for Dynamic Geometry", "immediatelyfast");
     reg(61, 5, Tier.LOSSLESS, "Font Glyph-Run & Baked Text Mesh Cache", "immediatelyfast");
-    reg(62, 5, Tier.SMART_VISUAL, "Event-Driven Retained Vanilla HUD / Tab / Scoreboard", "exordium");
+    reg(62, 5, Tier.LOSSLESS, "Event-Driven Retained Vanilla HUD / Tab / Scoreboard", "exordium");
     reg(63, 5, Tier.LOSSLESS, "Text Width Cache & Zero-Alloc Debug/FPS Strings", "badoptimizations");
     reg(64, 5, Tier.LOSSLESS, "Container / Inventory Slot Batching & Scissor Culling", "immediatelyfast");
     reg(65, 5, Tier.LOSSLESS, "Idle Debug Renderers, Empty Toast Skip & Unfocused Throttle", "badoptimizations", "dynamic_fps");
@@ -515,7 +515,8 @@ public final class OptimizationFlags {
       return BitMask.EMPTY;
     }
     if ("all".equals(lower) || "lossless".equals(lower) || "performance".equals(lower)
-        || "balanced".equals(lower) || "competitive".equals(lower)) {
+        || "balanced".equals(lower) || "competitive".equals(lower)
+        || "extreme".equals(lower) || "ultra".equals(lower)) {
       BitMask m = maskForProfile(lower);
       return conflictMask != null ? m.andNot(conflictMask) : m;
     }
@@ -541,11 +542,13 @@ public final class OptimizationFlags {
       BitMask m = maskForProfile(parts[0]);
       if (parts.length == 2) {
         for (String token : parts[1].split(",")) {
-          if (token.startsWith("-")) {
-            Spec s = byCode(token.substring(1));
+          String trimmed = token.trim();
+          if (trimmed.isEmpty()) continue;
+          if (trimmed.startsWith("-")) {
+            Spec s = byCode(trimmed.substring(1));
             if (s != null) m = m.without(s.id);
           } else {
-            Spec s = byCode(token);
+            Spec s = byCode(trimmed);
             if (s != null) m = m.with(s.id);
           }
         }

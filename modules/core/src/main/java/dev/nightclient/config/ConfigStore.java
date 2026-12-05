@@ -99,8 +99,13 @@ public final class ConfigStore implements AutoCloseable {
     }
     if (s == null) throw new IllegalArgumentException("Empty profile");
     migrateTweaksy(object, s);
+    migrateFullBright(object, s);
+    migrateNametags(object, s);
+    migrateHwTooltips(object, s);
     migrateNoRender(object, s);
+    migrateWorldTime(object, s);
     migrateAtmosphere(object, s, gson);
+    migrateModuleBindings(s);
 
     if (s.itemScroller != null && object.has("itemScroller")
         && object.get("itemScroller").isJsonObject()
@@ -165,14 +170,191 @@ public final class ConfigStore implements AutoCloseable {
     JsonObject old = object(object, "commandfix");
     Boolean enabled = bool(old, "enabled");
     if (enabled != null) s.tweaksy.commandFix.enabled = enabled;
-    old = object(object, "fullBright");
-    enabled = bool(old, "enabled");
-    if (enabled != null) s.tweaksy.fullBright.enabled = enabled;
-    if (old != null) {
-      JsonElement strength = old.get("strength");
-      if (strength != null && strength.isJsonPrimitive()
-          && strength.getAsJsonPrimitive().isNumber())
-        s.tweaksy.fullBright.strength = strength.getAsFloat();
+  }
+
+  private static void migrateFullBright(JsonObject object, Settings s) {
+    if (s == null) return;
+    if (s.fullBright == null) s.fullBright = new Settings.FullBright();
+    if (object(object, "fullBright") != null) return;
+    JsonObject tweaksyObj = object(object, "tweaksy");
+    if (tweaksyObj == null) return;
+    JsonObject oldFb = object(tweaksyObj, "fullBright");
+    if (oldFb == null) return;
+    Boolean tweaksyEnabled = bool(tweaksyObj, "enabled");
+    boolean tweaksyActive = !Boolean.FALSE.equals(tweaksyEnabled);
+    Boolean fbEnabled = bool(oldFb, "enabled");
+    if (fbEnabled != null) {
+      s.fullBright.enabled = tweaksyActive && fbEnabled.booleanValue();
+    } else if (!tweaksyActive) {
+      s.fullBright.enabled = false;
+    }
+    Float strength = number(oldFb, "strength");
+    if (strength != null) s.fullBright.strength = strength.floatValue();
+  }
+
+  private static void migrateNametags(JsonObject object, Settings s) {
+    if (s == null) return;
+    if (s.nametags == null) s.nametags = new Settings.Nametags();
+    if (s.hitbox == null) s.hitbox = new Settings.Hitbox();
+    JsonObject tweaksyObj = object(object, "tweaksy");
+    boolean tweaksyActive = tweaksyObj == null || !Boolean.FALSE.equals(bool(tweaksyObj, "enabled"));
+    JsonObject oldInvisArmor = tweaksyObj != null ? object(tweaksyObj, "invisibleArmorNametag") : null;
+    JsonObject hitboxObj = object(object, "hitbox");
+    if (oldInvisArmor != null && (hitboxObj == null || !hitboxObj.has("invisibleArmored"))) {
+      Boolean invisEnabled = bool(oldInvisArmor, "enabled");
+      Boolean invisHitbox = bool(oldInvisArmor, "hitbox");
+      boolean active = tweaksyActive && !Boolean.FALSE.equals(invisEnabled);
+      s.hitbox.invisibleArmored = active && !Boolean.FALSE.equals(invisHitbox);
+    }
+
+    if (object(object, "nametags") != null) return;
+    JsonObject oldHealth = object(object, "playerHealth");
+    JsonObject oldTotem = object(object, "totemCounter");
+    JsonObject oldPing = object(object, "playerPing");
+    JsonObject oldOwn = tweaksyObj != null ? object(tweaksyObj, "ownNametag") : null;
+    if (oldHealth == null && oldTotem == null && oldPing == null
+        && oldOwn == null && oldInvisArmor == null) {
+      return;
+    }
+
+    boolean anyEnabled = false;
+    if (oldOwn != null) {
+      Boolean en = bool(oldOwn, "enabled");
+      s.nametags.ownNametag = tweaksyActive && (en == null || en.booleanValue());
+      if (s.nametags.ownNametag) anyEnabled = true;
+    }
+    if (oldInvisArmor != null) {
+      Boolean en = bool(oldInvisArmor, "enabled");
+      s.nametags.invisibleArmorNametag = tweaksyActive && (en == null || en.booleanValue());
+      if (s.nametags.invisibleArmorNametag) anyEnabled = true;
+    }
+
+    boolean anyShowInvis = false;
+    boolean sawShowInvis = false;
+    if (oldHealth != null) {
+      Boolean en = bool(oldHealth, "enabled");
+      s.nametags.showHealth = en != null ? en.booleanValue() : true;
+      if (s.nametags.showHealth) anyEnabled = true;
+      String style = string(oldHealth, "style");
+      if (style != null) s.nametags.healthStyle = style;
+      Boolean inv = bool(oldHealth, "showInvisible");
+      if (inv != null) {
+        sawShowInvis = true;
+        anyShowInvis |= inv.booleanValue();
+      }
+      Float scale = number(oldHealth, "scale");
+      if (scale != null) s.nametags.scale = scale.floatValue();
+      Float maxDist = number(oldHealth, "maxDistance");
+      if (maxDist != null) s.nametags.maxDistance = Math.round(maxDist.floatValue());
+    }
+    if (oldTotem != null) {
+      Boolean en = bool(oldTotem, "enabled");
+      s.nametags.showTotems = en != null && en.booleanValue();
+      if (s.nametags.showTotems) anyEnabled = true;
+      Boolean zero = bool(oldTotem, "showZero");
+      if (zero != null) s.nametags.totemShowZero = zero.booleanValue();
+      Boolean reset = bool(oldTotem, "resetOnDeath");
+      if (reset != null) s.nametags.totemResetOnDeath = reset.booleanValue();
+      Boolean inv = bool(oldTotem, "showInvisible");
+      if (inv != null) {
+        sawShowInvis = true;
+        anyShowInvis |= inv.booleanValue();
+      }
+    }
+    if (oldPing != null) {
+      Boolean en = bool(oldPing, "enabled");
+      boolean pingEnabled = en != null ? en.booleanValue() : true;
+      Boolean inWorld = bool(oldPing, "inWorld");
+      Boolean inTab = bool(oldPing, "inTab");
+      s.nametags.showPing = pingEnabled && (inWorld == null || inWorld.booleanValue());
+      s.nametags.pingInTab = pingEnabled && Boolean.TRUE.equals(inTab);
+      if (s.nametags.showPing || s.nametags.pingInTab) anyEnabled = true;
+      Boolean keepBars = bool(oldPing, "tabKeepBars");
+      if (keepBars != null) s.nametags.pingTabKeepBars = keepBars.booleanValue();
+      String style = string(oldPing, "style");
+      if (style != null) s.nametags.pingStyle = style;
+      Boolean colored = bool(oldPing, "colored");
+      if (colored != null) s.nametags.pingColored = colored.booleanValue();
+      Boolean self = bool(oldPing, "showSelf");
+      if (self != null) s.nametags.pingShowSelf = self.booleanValue();
+      Boolean inv = bool(oldPing, "showInvisible");
+      if (inv != null) {
+        sawShowInvis = true;
+        anyShowInvis |= inv.booleanValue();
+      }
+      if (oldHealth == null) {
+        Float scale = number(oldPing, "scale");
+        if (scale != null) s.nametags.scale = scale.floatValue();
+        Float maxDist = number(oldPing, "maxDistance");
+        if (maxDist != null) s.nametags.maxDistance = Math.round(maxDist.floatValue());
+      }
+    }
+    if (sawShowInvis) s.nametags.showInvisible = anyShowInvis;
+    s.nametags.enabled = anyEnabled;
+  }
+
+  private static void migrateHwTooltips(JsonObject object, Settings s) {
+    if (s == null) return;
+    if (s.hwhelper == null) s.hwhelper = new Settings.HwHelper();
+    if (s.hwhelper.tooltips == null) s.hwhelper.tooltips = new Settings.HwTooltips();
+    JsonObject hwObj = object(object, "hwhelper");
+    if (hwObj != null && object(hwObj, "tooltips") != null) return;
+    JsonObject oldTt = object(object, "tooltips");
+    if (oldTt == null) return;
+    Boolean enabled = bool(oldTt, "hwTooltips");
+    if (enabled != null) s.hwhelper.tooltips.enabled = enabled.booleanValue();
+    Boolean auc = bool(oldTt, "hwAuctionPrice");
+    if (auc != null) s.hwhelper.tooltips.auctionPrice = auc.booleanValue();
+    Boolean border = bool(oldTt, "hwRarityBorder");
+    if (border != null) s.hwhelper.tooltips.rarityBorder = border.booleanValue();
+    Boolean spawners = bool(oldTt, "hwGoldenSpawners");
+    if (spawners != null) s.hwhelper.tooltips.goldenSpawners = spawners.booleanValue();
+    Boolean highlight = bool(oldTt, "hwSpawnerHighlight");
+    if (highlight != null) s.hwhelper.tooltips.spawnerHighlight = highlight.booleanValue();
+    Boolean compass = bool(oldTt, "hwSpecialCompass");
+    if (compass != null) s.hwhelper.tooltips.specialCompass = compass.booleanValue();
+    Boolean coin = bool(oldTt, "hwCoinExchange");
+    if (coin != null) s.hwhelper.tooltips.coinExchange = coin.booleanValue();
+    Boolean kb = bool(oldTt, "hwKnockbackHighlight");
+    if (kb != null) s.hwhelper.tooltips.knockbackHighlight = kb.booleanValue();
+  }
+
+  private static void migrateWorldTime(JsonObject object, Settings s) {
+    if (s == null) return;
+    JsonObject oldWt = object(object, "worldTime");
+    if (oldWt == null || !Boolean.TRUE.equals(bool(oldWt, "enabled"))) return;
+    String time = string(oldWt, "time");
+    if (s.customSky == null) s.customSky = new Settings.CustomSky();
+    JsonObject skyObj = object(object, "customSky");
+    if (("day".equals(time) || "night".equals(time))
+        && (skyObj == null || !skyObj.has("timeMode"))) {
+      s.customSky.enabled = true;
+      s.customSky.timeMode = time;
+      if (skyObj == null || !skyObj.has("style")) s.customSky.style = "vanilla";
+    }
+    Boolean noRain = bool(oldWt, "noRain");
+    if (!Boolean.FALSE.equals(noRain)) {
+      if (s.noRender == null) s.noRender = new Settings.NoRender();
+      JsonObject nrObj = object(object, "noRender");
+      if (nrObj == null || !nrObj.has("weather")) {
+        s.noRender.enabled = true;
+        s.noRender.weather = true;
+      }
+    }
+  }
+
+  private static void migrateModuleBindings(Settings s) {
+    if (s == null || s.moduleBindings == null || s.moduleBindings.isEmpty()) return;
+    remapBinding(s.moduleBindings, "lowFire", "noRender");
+    remapBinding(s.moduleBindings, "playerHealth", "nametags");
+    remapBinding(s.moduleBindings, "totemCounter", "nametags");
+    remapBinding(s.moduleBindings, "playerPing", "nametags");
+  }
+
+  private static void remapBinding(java.util.Map<String, String> map, String oldId, String newId) {
+    String val = map.remove(oldId);
+    if (val != null && !val.isEmpty() && !map.containsKey(newId)) {
+      map.put(newId, val);
     }
   }
 
@@ -203,11 +385,15 @@ public final class ConfigStore implements AutoCloseable {
       s.noRender.blockOverlay = false;
       s.noRender.pumpkin = false;
       s.noRender.powderSnow = false;
+      s.noRender.portal = false;
       s.noRender.nausea = false;
+      s.noRender.vignette = false;
+      s.noRender.bossBar = false;
       s.noRender.hurtCam = false;
       s.noRender.waterOverlay = false;
       s.noRender.waterFog = false;
       s.noRender.lavaFog = false;
+      s.noRender.weather = false;
     }
 
     if (hasLowFireMigration) {
@@ -228,11 +414,11 @@ public final class ConfigStore implements AutoCloseable {
         : (Boolean.TRUE.equals(bool(oldFluid, "enabled")) ? oldFluid : null);
     if (fluidSrc != null) {
       Boolean waterOverlay = bool(fluidSrc, "waterOverlay");
-      if (waterOverlay != null) s.noRender.waterOverlay = waterOverlay;
+      s.noRender.waterOverlay = waterOverlay != null ? waterOverlay : true;
       Boolean waterFog = bool(fluidSrc, "waterFog");
-      if (waterFog != null) s.noRender.waterFog = waterFog;
+      s.noRender.waterFog = waterFog != null ? waterFog : true;
       Boolean lavaFog = bool(fluidSrc, "lavaFog");
-      if (lavaFog != null) s.noRender.lavaFog = lavaFog;
+      s.noRender.lavaFog = lavaFog != null ? lavaFog : true;
     }
   }
 
@@ -243,14 +429,19 @@ public final class ConfigStore implements AutoCloseable {
 
     JsonObject atmo = object(object, "atmosphere");
     if (atmo == null) return;
-    if (!atmo.has("sakura") && object(atmo, "japanSakura") != null)
-      s.atmosphere.sakura = gson.fromJson(atmo.get("japanSakura"), Settings.Atmosphere.Sakura.class);
-    if (!atmo.has("sakuraWater") && object(atmo, "japanWater") != null)
-      s.atmosphere.sakuraWater =
-          gson.fromJson(atmo.get("japanWater"), Settings.Atmosphere.SakuraWater.class);
-    if (!atmo.has("sakuraSky") && object(atmo, "japanSky") != null)
-      s.atmosphere.sakuraSky =
-          gson.fromJson(atmo.get("japanSky"), Settings.Atmosphere.SakuraSky.class);
+    try {
+      if (!atmo.has("sakura") && object(atmo, "japanSakura") != null)
+        s.atmosphere.sakura =
+            gson.fromJson(atmo.get("japanSakura"), Settings.Atmosphere.Sakura.class);
+      if (!atmo.has("sakuraWater") && object(atmo, "japanWater") != null)
+        s.atmosphere.sakuraWater =
+            gson.fromJson(atmo.get("japanWater"), Settings.Atmosphere.SakuraWater.class);
+      if (!atmo.has("sakuraSky") && object(atmo, "japanSky") != null)
+        s.atmosphere.sakuraSky =
+            gson.fromJson(atmo.get("japanSky"), Settings.Atmosphere.SakuraSky.class);
+    } catch (RuntimeException ex) {
+      throw new IllegalArgumentException("Invalid settings values", ex);
+    }
   }
 
   private static JsonObject object(JsonObject parent, String key) {
@@ -265,6 +456,27 @@ public final class ConfigStore implements AutoCloseable {
     if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())
       return null;
     return value.getAsBoolean();
+  }
+
+  private static Float number(JsonObject parent, String key) {
+    if (parent == null || !parent.has(key)) return null;
+    JsonElement value = parent.get(key);
+    if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
+      return null;
+    try {
+      float f = value.getAsFloat();
+      return Float.isFinite(f) ? Float.valueOf(f) : null;
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private static String string(JsonObject parent, String key) {
+    if (parent == null || !parent.has(key)) return null;
+    JsonElement value = parent.get(key);
+    if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
+      return null;
+    return value.getAsString();
   }
 
   private static void restoreAppearance(Settings s, JsonObject object) {
@@ -505,6 +717,108 @@ public final class ConfigStore implements AutoCloseable {
     } catch (IOException error) {
       throw new IllegalStateException("Cannot delete profile", error);
     }
+  }
+
+  public void renameProfile(String oldName, String newName) {
+    Path source = profile(oldName);
+    Path target = profile(newName);
+    if (!Files.isRegularFile(source)) throw new IllegalArgumentException("Profile not found");
+    if (source.equals(target)) return;
+    boolean sameFile = false;
+    try {
+      sameFile = Files.exists(target) && Files.isSameFile(source, target);
+    } catch (IOException ignored) {
+    }
+    if (!sameFile && Files.exists(target))
+      throw new IllegalArgumentException("Profile already exists");
+    try {
+      Files.createDirectories(target.getParent());
+      try {
+        Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+      } catch (AtomicMoveNotSupportedException ex) {
+        Files.move(source, target);
+      }
+    } catch (IOException error) {
+      throw new IllegalStateException("Cannot rename profile", error);
+    }
+  }
+
+  public java.util.Map<String, Object> profileMetadata(String name) {
+    java.util.Map<String, Object> meta = new java.util.HashMap<String, Object>();
+    try {
+      Path file = profile(name);
+      if (!Files.isRegularFile(file)) return meta;
+      try {
+        java.nio.file.attribute.FileTime mtime = Files.getLastModifiedTime(file);
+        java.time.LocalDate date = java.time.Instant.ofEpochMilli(mtime.toMillis())
+            .atZone(java.time.ZoneId.systemDefault())
+            .toLocalDate();
+        meta.put("modifiedDate",
+            String.format(java.util.Locale.ROOT, "%02d.%02d", date.getDayOfMonth(),
+                date.getMonthValue()));
+      } catch (IOException ignored) {
+      }
+      String raw = read(file);
+      JsonElement tree;
+      try (JsonReader reader = new JsonReader(new StringReader(raw))) {
+        reader.setLenient(false);
+        tree = gson.getAdapter(JsonElement.class).read(reader);
+      }
+      if (tree == null || !tree.isJsonObject()) return meta;
+      JsonObject root = tree.getAsJsonObject();
+      int enabledCount = 0;
+      for (java.util.Map.Entry<String, JsonElement> entry : root.entrySet()) {
+        String key = entry.getKey();
+        if ("theme".equals(key) || "skin".equals(key) || "menu".equals(key)
+            || "interfaceState".equals(key) || "moduleBindings".equals(key))
+          continue;
+        JsonElement val = entry.getValue();
+        if (val != null && val.isJsonObject()) {
+          Boolean enabled = bool(val.getAsJsonObject(), "enabled");
+          if (Boolean.TRUE.equals(enabled)) enabledCount++;
+        }
+      }
+      meta.put("enabledModules", enabledCount);
+      JsonObject themeObj = object(root, "theme");
+      String themeMode = "dark";
+      if (themeObj != null && themeObj.has("mode") && themeObj.get("mode").isJsonPrimitive()) {
+        String m = themeObj.get("mode").getAsString();
+        if ("light".equals(m) || "custom".equals(m) || "dark".equals(m)) themeMode = m;
+      }
+      meta.put("themeMode", themeMode);
+      int bg = "light".equals(themeMode) ? 0xffefeff2 : 0xff101216;
+      int surface = "light".equals(themeMode) ? 0xffffffff : 0xff171a20;
+      int accent = "light".equals(themeMode) ? 0xff18181b : 0xfff4f6fb;
+      if ("custom".equals(themeMode) && themeObj != null) {
+        bg = intField(themeObj, "customBackground", intField(themeObj, "background", bg));
+        surface = intField(themeObj, "customSurface", intField(themeObj, "surface", surface));
+        boolean customAccentOn = Boolean.TRUE.equals(bool(themeObj, "customAccentEnabled"));
+        accent = customAccentOn
+            ? intField(themeObj, "customAccent", intField(themeObj, "accent", accent))
+            : intField(themeObj, "customText", intField(themeObj, "text", accent));
+      }
+      meta.put("colorBg", hexRgb(bg));
+      meta.put("colorSurface", hexRgb(surface));
+      meta.put("colorAccent", hexRgb(accent));
+    } catch (Exception ignored) {
+    }
+    return meta;
+  }
+
+  private static int intField(JsonObject obj, String key, int fallback) {
+    if (obj == null || !obj.has(key)) return fallback;
+    JsonElement el = obj.get(key);
+    if (el != null && el.isJsonPrimitive() && el.getAsJsonPrimitive().isNumber()) {
+      try {
+        return el.getAsInt();
+      } catch (RuntimeException ignored) {
+      }
+    }
+    return fallback;
+  }
+
+  private static String hexRgb(int argb) {
+    return String.format(java.util.Locale.ROOT, "#%06X", argb & 0x00ffffff);
   }
 
   private static String read(Path file) throws IOException {

@@ -96,6 +96,64 @@ public final class Theme {
     paletteInitialized = true;
   }
 
+  public static final int ACCENT_BLUE = 0xff3b82f6;
+  public static final int ACCENT_VIOLET = 0xff8b5cf6;
+  public static final int ACCENT_GREEN = 0xff10b981;
+  public static final int ACCENT_RED = 0xffef4444;
+  public static final int ACCENT_AMBER = 0xffd97706;
+
+  public boolean applyAccentPreset(String preset) {
+    if (preset == null) return false;
+    boolean lightBase =
+        "light".equals(mode) || ("custom".equals(mode) && Colors.luminance(background) > .55f);
+    if ("classic".equals(preset)) {
+      mode = lightBase ? "light" : "dark";
+      customAccentEnabled = false;
+      applyMode(false);
+      return true;
+    }
+    int color;
+    if ("blue".equals(preset))
+      color = ACCENT_BLUE;
+    else if ("violet".equals(preset))
+      color = ACCENT_VIOLET;
+    else if ("green".equals(preset))
+      color = ACCENT_GREEN;
+    else if ("red".equals(preset))
+      color = ACCENT_RED;
+    else if ("amber".equals(preset))
+      color = ACCENT_AMBER;
+    else
+      return false;
+    if (lightBase) {
+      customBackground = Colors.mix(0xfff1f2f5, color, .06f);
+      customSurface = 0xffffffff;
+      customRaised = Colors.mix(0xfff6f7fa, color, .06f);
+      customText = 0xff18181b;
+    } else {
+      customBackground = Colors.mix(0xff0f1116, color, .07f);
+      customSurface = Colors.mix(0xff161921, color, .09f);
+      customRaised = Colors.mix(0xff20242f, color, .11f);
+      customText = Colors.mix(0xfff4f6fb, color, .04f);
+    }
+    customAccent = color;
+    customAccentEnabled = true;
+    mode = "custom";
+    applyMode(false);
+    return true;
+  }
+
+  public String activeAccentPreset() {
+    if (!"custom".equals(mode) || !customAccentEnabled) return "classic";
+    int rgb = customAccent & 0x00ffffff;
+    if (rgb == (ACCENT_BLUE & 0x00ffffff)) return "blue";
+    if (rgb == (ACCENT_VIOLET & 0x00ffffff)) return "violet";
+    if (rgb == (ACCENT_GREEN & 0x00ffffff)) return "green";
+    if (rgb == (ACCENT_RED & 0x00ffffff)) return "red";
+    if (rgb == (ACCENT_AMBER & 0x00ffffff)) return "amber";
+    return "";
+  }
+
   public Theme copy() {
     Theme t = new Theme(false);
     t.copyFrom(this);

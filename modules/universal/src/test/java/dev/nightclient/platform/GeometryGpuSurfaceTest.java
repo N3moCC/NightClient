@@ -78,7 +78,7 @@ class GeometryGpuSurfaceTest {
     c.gradientRoundedRect(20, 20, 30, 20, 4, 0xff000000, 0xffffffff);
     c.popClip();
     c.finish();
-    assertEquals(Arrays.asList("gpu:108:none", "flat:6:none", "gpu:54:clip"), c.commands);
+    assertEquals(Arrays.asList("gpu:102:none", "flat:6:none", "gpu:54:clip"), c.commands);
     assertEquals(20, c.clipped[0]);
     assertEquals(50, c.clipped[2]);
   }

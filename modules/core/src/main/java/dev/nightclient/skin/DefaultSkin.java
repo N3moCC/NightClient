@@ -7,26 +7,42 @@ import dev.nightclient.i18n.JsonResources;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 public final class DefaultSkin {
   private static final String ROOT = "/assets/nightclient/skins/";
   private static final String[] FILES = {
       "theme-defaults.nc", "default.nc", "hud.nc", "controls.nc"};
   private static final String EMERGENCY_SOURCE = "menu { text \"NightClient\" }\n";
-  private static final IdentityHashMap<SkinDocument, IdentityHashMap<SkinDocument, SkinDocument>>
-      COMPOSED = new IdentityHashMap<SkinDocument, IdentityHashMap<SkinDocument, SkinDocument>>();
+  private static final class ComposedOrigin {
+    final SkinDocument base;
+    final WeakReference<SkinDocument> source;
+
+    ComposedOrigin(SkinDocument base, SkinDocument source) {
+      this.base = base;
+      this.source = new WeakReference<SkinDocument>(source);
+    }
+  }
+
+  private static final IdentityHashMap<SkinDocument, WeakHashMap<SkinDocument, SkinDocument>>
+      COMPOSED = new IdentityHashMap<SkinDocument, WeakHashMap<SkinDocument, SkinDocument>>();
+  private static final WeakHashMap<SkinDocument, ComposedOrigin> COMPOSED_ORIGINS =
+      new WeakHashMap<SkinDocument, ComposedOrigin>();
 
   private DefaultSkin() {}
 
   private static final class Registry {
     static final Registry INSTANCE = new Registry();
     final Map<String, Preset> presets;
+    final IdentityHashMap<SkinDocument, Boolean> bundledDocuments =
+        new IdentityHashMap<SkinDocument, Boolean>();
     final String defaultId, options, labels;
 
     Registry() {
@@ -59,7 +75,7 @@ public final class DefaultSkin {
         Preset preset = entry.getValue();
         try {
           preset.source();
-          preset.document();
+          bundledDocuments.put(preset.document(), Boolean.TRUE);
         } catch (RuntimeException error) {
           broken.add(entry.getKey());
           if (entry.getKey().equals(defaultId))
@@ -214,6 +230,10 @@ public final class DefaultSkin {
     return message;
   }
 
+  public static boolean isBundled(SkinDocument document) {
+    return document != null && Registry.INSTANCE.bundledDocuments.containsKey(document);
+  }
+
   public static SkinDocument document() {
     return document(null);
   }
@@ -312,9 +332,18 @@ public final class DefaultSkin {
   public static synchronized SkinDocument resolve(String preset, SkinDocument custom) {
     SkinDocument base = documentSafe(preset);
     if (custom == null || custom == base) return base;
-    IdentityHashMap<SkinDocument, SkinDocument> layers = COMPOSED.get(base);
+    ComposedOrigin origin = COMPOSED_ORIGINS.get(custom);
+    if (origin != null) {
+      if (origin.base == base) return custom;
+      SkinDocument source = origin.source.get();
+      if (source != null) {
+        if (source == base) return base;
+        custom = source;
+      }
+    }
+    WeakHashMap<SkinDocument, SkinDocument> layers = COMPOSED.get(base);
     if (layers == null) {
-      layers = new IdentityHashMap<SkinDocument, SkinDocument>();
+      layers = new WeakHashMap<SkinDocument, SkinDocument>();
       COMPOSED.put(base, layers);
     }
     SkinDocument result = layers.get(custom);
@@ -324,9 +353,8 @@ public final class DefaultSkin {
     } catch (IOException error) {
       throw new IllegalArgumentException("Cannot apply NC interface", error);
     }
-    if (layers.size() >= 16) layers.clear();
     layers.put(custom, result);
-    layers.put(result, result);
+    COMPOSED_ORIGINS.put(result, new ComposedOrigin(base, custom));
     return result;
   }
 }

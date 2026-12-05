@@ -9,7 +9,7 @@ style class ph-frame {
   let ph-ping-w = "max(52,textWidth(pingData.pingText,7,'studio-sans-medium')+26)"
   let ph-fps-w = "max(56,textWidth(fpsData.text,7,'studio-sans-medium')+26)"
   let ph-cd-rows = "min(retainedCount('cooldownRows'),hud.maxVisible)"
-  let ph-cd-h = "vars.ph_cd_rows==0 ? (hud.showHeader ? 28 : 10) : (hud.showHeader ? 28 : 6)+(hud.horizontal ? 1 : vars.ph_cd_rows)*max(14,15*hud.rowHeight/38)+(hud.horizontal ? 0 : max(0,vars.ph_cd_rows-1)*3)+5"
+  let ph-cd-h = "vars.ph_cd_rows==0 ? (hud.showHeader ? 28 : 10) : (hud.showHeader ? 28 : 6)+(hud.horizontal ? 1 : vars.ph_cd_rows)*max(14,15*hud.rowHeight/38)+(hud.horizontal ? 0 : max(0,vars.ph_cd_rows-1)*max(0,hud.spacing)*.4)+5"
   let ph-cd-s = "max(.01,min(hud.scale*menu.hudScale*((hud.layoutOrder==0 && hud.scale==1 && hud.anchorX==1 && hud.anchorY==0 && hud.offsetX==-20 && hud.offsetY==90) ? vars.ph_fit : 1),(width-16)/vars.ph_cw,(height-16)/vars.ph_cd_h))"
   position = absolute; layout = absolute; padding = 0px; overflow = hidden
   background = "{{= vars.h_surface}}"
@@ -35,6 +35,7 @@ hud (auto-layout = "true") {
   tnt (id = "tnt", source = "game")
   armor (id = "armor", source = "game")
   potions (id = "potions", source = "game")
+  effectAlert (id = "effectAlert", source = "game")
   target (id = "target", source = "game")
   crosshair (id = "crosshair", source = "game")
   scoreboard (id = "scoreboard", source = "game")
@@ -51,7 +52,7 @@ component "hud.cooldowns" {
     let w = "hud.horizontal ? max(1,min(retainedCount('cooldownRows'),hud.maxVisible))*vars.ph_cw+max(0,min(retainedCount('cooldownRows'),hud.maxVisible)-1)*max(0,hud.spacing)*.4 : vars.ph_cw"
     let rh = "max(14,15*hud.rowHeight/38)"
     let rows = "min(retainedCount('cooldownRows'),hud.maxVisible)"
-    let h = "vars.rows==0 ? (hud.showHeader ? 28 : 10) : (hud.showHeader ? 28 : 6)+(hud.horizontal ? 1 : vars.rows)*vars.rh+(hud.horizontal ? 0 : max(0,vars.rows-1)*3)+5"
+    let h = "vars.rows==0 ? (hud.showHeader ? 28 : 10) : (hud.showHeader ? 28 : 6)+(hud.horizontal ? 1 : vars.rows)*vars.rh+(hud.horizontal ? 0 : max(0,vars.rows-1)*max(0,hud.spacing)*.4)+5"
     let o = "hud.opacity*theme.backgroundOpacity"
     let edge = "hud.layoutOrder>0 ? 0 : 8"
     let s = "max(.01,min(hud.scale*menu.hudScale*(vars.automatic ? vars.ph_fit : 1),(width-vars.edge*2)/vars.w,(height-vars.edge*2)/vars.h))"
@@ -75,17 +76,17 @@ component "hud.cooldowns" {
         let pillH = "vars.fs+4.6"
         let timew = "hud.time ? min(max(24,textWidth(format(r.remainingSeconds,'cooldown-duration'),vars.fs,'studio-sans-medium')+11),max(0,vars.ph_cw-vars.tx-12)) : 0"
         x = "{{= (hud.horizontal ? index*(vars.ph_cw+max(0,hud.spacing)*.4) : 0)*vars.s}}"
-        y = "{{= ((hud.showHeader ? 28 : 6)+(hud.horizontal ? 0 : index*(vars.rh+3)))*vars.s}}"
+        y = "{{= ((hud.showHeader ? 28 : 6)+(hud.horizontal ? 0 : index*(vars.rh+max(0,hud.spacing)*.4)))*vars.s}}"
         width = "{{= vars.ph_cw*vars.s}}"; height = "{{= vars.rh*vars.s}}"
         item (src = "{{r.itemId}}", if = "hud.icons") { position = absolute; x = "{{= 8.5*vars.s}}"; y = "{{= (vars.rh-vars.is)/2*vars.s}}"; width = "{{= vars.is*vars.s}}"; height = "{{= vars.is*vars.s}}" }
         text "{{r.name}}" (style = "ph-label dfh-label", if = "hud.names") { x = "{{= vars.tx*vars.s}}"; y = "{{= (vars.rh-vars.fs)/2*vars.s}}"; width = "{{= max(0,vars.ph_cw-vars.tx-vars.timew-14)*vars.s}}"; height = "{{= vars.fs*vars.s}}"; fontSize = "{{= vars.fs*vars.s}}" }
         panel (if = "hud.time") {
           position = absolute; right = "{{= 8.5*vars.s}}"; y = "{{= (vars.rh-vars.pillH)/2*vars.s}}"; width = "{{= vars.timew*vars.s}}"; height = "{{= vars.pillH*vars.s}}"
-          background = "{{= (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderRadius = "{{= min(vars.pillH/2,vars.r_ctrl)*vars.s}}"; borderWidth = "{{= .6*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
+          background = "{{= vars.h_raised}}"; borderRadius = "{{= min(vars.pillH/2,vars.r_ctrl)*vars.s}}"; borderWidth = "{{= .6*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
           text "{{r.remainingSeconds|cooldown-duration}}" (style = "ph-pill-val") { x = 0px; y = "{{= 2.3*vars.s}}"; width = 100%; height = "{{= vars.fs*vars.s}}"; fontSize = "{{= vars.fs*vars.s}}" }
         }
         div (if = "hud.progress") { position = absolute; x = "{{= vars.tx*vars.s}}"; bottom = 0px; width = "{{= max(0,vars.ph_cw-vars.tx-vars.timew-14)*vars.s}}"; height = "{{= max(.8,min(1.8,hud.progressHeight*.45))*vars.s}}"
-          rect { position = absolute; width = 100%; height = 100%; radius = "{{= .6*vars.s}}"; fill = "{{= (theme.mode=='custom' ? alphaColor(theme.background,.91) : theme.mode=='light' ? '#DFDFDAE8' : '#0B0B0EE8')}}" }
+          rect { position = absolute; width = 100%; height = 100%; radius = "{{= .6*vars.s}}"; fill = "{{= vars.h_bg}}" }
           rect { position = absolute; width = "{{= clamp(r.fraction,0,1)*100}}%"; height = 100%; radius = "{{= .6*vars.s}}"; fill = "{{= vars.d_accent}}" }
         }
       }
@@ -96,13 +97,20 @@ component "hud.cooldowns" {
 component "hud.potions" {
   panel (id = "potions-frame", style = "ph-frame", if = "{{= hudEditing || (potions.enabled && (!potions.hideWhenEmpty || retainedCount('potionRows')>0))}}") {
     let van = "potions.format=='vanilla'"
+    let pills = "potions.format=='pills'"
+    let compact = "potions.format=='compact'"
+    let framed = "!vars.van && !vars.pills"
+    let hasHead = "vars.framed && !vars.compact"
     let vanCount = "max(1,retainedCount('potionRows'))"
     let vanCellW = "potions.horizontal ? (potions.time ? 26 : 24) : (potions.time ? 54 : 24)"
     let vanCellH = "potions.horizontal ? (potions.time ? 34 : 24) : 24"
-    let rh = "potions.format=='compact' ? 13 : potions.format=='pills' ? 16 : 14"
+    let rh = "vars.compact ? 12.5 : vars.pills ? 17 : 14"
+    let rgap = "vars.compact ? 2 : vars.pills ? 3.5 : 3"
+    let topY = "vars.hasHead ? 28 : vars.compact ? 5 : 0"
+    let botPad = "vars.hasHead ? 6 : vars.compact ? 5 : 0"
     let rows = "retainedCount('potionRows')"
-    let w = "vars.van ? (potions.horizontal ? vars.vanCount*vars.vanCellW+(vars.vanCount-1)*3 : vars.vanCellW) : max(136,potions.width)"
-    let h = "vars.van ? (potions.horizontal ? vars.vanCellH : vars.vanCount*vars.vanCellH+(vars.vanCount-1)*3) : (vars.rows==0 ? 28 : 28+vars.rows*vars.rh+max(0,vars.rows-1)*3+6)"
+    let w = "vars.van ? (potions.horizontal ? vars.vanCount*vars.vanCellW+(vars.vanCount-1)*3 : vars.vanCellW) : max(vars.compact ? 122 : 136,potions.width)"
+    let h = "vars.van ? (potions.horizontal ? vars.vanCellH : vars.vanCount*vars.vanCellH+(vars.vanCount-1)*3) : (vars.rows==0 ? (vars.hasHead ? 28 : vars.pills ? 17 : 20) : vars.topY+vars.rows*vars.rh+max(0,vars.rows-1)*vars.rgap+vars.botPad)"
     let o = "potions.opacity*theme.backgroundOpacity"
     let edge = "potions.layoutOrder>0 ? 0 : 8"
     let s = "max(.01,min(potions.scale*menu.hudScale*(vars.automatic ? vars.ph_fit : 1),(width-vars.edge*2)/vars.w,(height-vars.edge*2)/vars.h))"
@@ -111,37 +119,58 @@ component "hud.potions" {
     x = "{{= clamp(vars.automatic ? 10 : potions.anchorX*(width-vars.w*vars.s)+potions.offsetX,vars.edge,max(vars.edge,width-vars.w*vars.s-vars.edge))}}"
     y = "{{= clamp(vars.automatic ? vars.ph_top+((hudEditing || (tnt.enabled && vars.ph_tn>0)) ? vars.ph_th*vars.ph_ts+8 : 0) : potions.anchorY*(height-vars.h*vars.s)+potions.offsetY,vars.edge,max(vars.edge,height-vars.h*vars.s-vars.edge))}}"
     width = "{{= vars.w*vars.s}}"; height = "{{= vars.h*vars.s}}"
-    borderRadius = "{{= (vars.van ? 0 : vars.r_card)*vars.s}}"
-    blur = "{{= vars.van ? false : theme.effects.backgroundBlur}}"
-    background = "{{= vars.van ? '#00000000' : vars.h_surface}}"
-    borderWidth = "{{= vars.van ? 0 : .65*vars.s}}"
+    borderRadius = "{{= (vars.framed ? vars.r_card : 0)*vars.s}}"
+    blur = "{{= vars.framed ? theme.effects.backgroundBlur : false}}"
+    background = "{{= vars.framed ? vars.h_surface : '#00000000'}}"
+    borderWidth = "{{= vars.framed ? .65*vars.s : 0}}"
 
-    icon (src = "potions", if = "{{= !vars.van}}") { position = absolute; x = "{{= 8.5*vars.s}}"; y = "{{= 6*vars.s}}"; width = "{{= 10*vars.s}}"; height = "{{= 10*vars.s}}"; color = "{{= vars.d_accent}}" }
-    text "{{i18n.hud.potions.title}}" (style = "ph-title", if = "{{= !vars.van}}") { x = "{{= 22*vars.s}}"; y = "{{= 7.35*vars.s}}"; width = "{{= (vars.w-30)*vars.s}}"; height = "{{= 7.3*vars.s}}" }
-    rect (if = "{{= !vars.van && vars.rows>0}}") { position = absolute; x = 0px; y = "{{= 22*vars.s}}"; width = 100%; height = "{{= .75*vars.s}}"; fill = "{{= (theme.mode=='light' ? '#18181B14' : '#FFFFFF14')}}" }
+    icon (src = "potions", if = "{{= vars.hasHead}}") { position = absolute; x = "{{= 8.5*vars.s}}"; y = "{{= 6*vars.s}}"; width = "{{= 10*vars.s}}"; height = "{{= 10*vars.s}}"; color = "{{= vars.d_accent}}" }
+    text "{{i18n.hud.potions.title}}" (style = "ph-title", if = "{{= vars.hasHead}}") { x = "{{= 22*vars.s}}"; y = "{{= 7.35*vars.s}}"; width = "{{= (vars.w-30)*vars.s}}"; height = "{{= 7.3*vars.s}}" }
+    rect (if = "{{= vars.hasHead && vars.rows>0}}") { position = absolute; x = 0px; y = "{{= 22*vars.s}}"; width = 100%; height = "{{= .75*vars.s}}"; fill = "{{= (theme.mode=='light' ? '#18181B14' : '#FFFFFF14')}}" }
+    panel (if = "{{= vars.pills && vars.rows==0 && hudEditing}}") {
+      position = absolute; x = 0px; y = 0px; width = 100%; height = "{{= 17*vars.s}}"
+      background = "{{= vars.h_surface}}"; backgroundOpacity = "{{= vars.o}}"; borderRadius = "{{= 8.5*vars.s}}"; borderWidth = "{{= .65*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B22' : '#FFFFFF1A')}}"
+      icon (src = "potions") { position = absolute; x = "{{= 7*vars.s}}"; y = "{{= 4*vars.s}}"; width = "{{= 9*vars.s}}"; height = "{{= 9*vars.s}}"; color = "{{= vars.d_accent}}" }
+      text "{{i18n.hud.potions.title}}" (style = "ph-label") { x = "{{= 19*vars.s}}"; y = "{{= 5.1*vars.s}}"; width = "{{= (vars.w-28)*vars.s}}"; height = "{{= 6.8*vars.s}}" }
+    }
 
     repeat (source = "potionRows", as = "r", key = "{{r.id}}") {
       retainExit = true; exitDuration = 140ms; position = absolute; layout = absolute; width = 100%; height = 100%
-      div (style = "ph-row", if = "{{= !vars.van}}") {
-        let tx = "potions.icons ? 20.5 : 8.5"
-        let tw = "potions.time ? min(max(25,textWidth(format(r.durationSeconds,'effect-duration'),6.2,'studio-sans-medium')+11),max(0,vars.w-vars.tx-12)) : 0"
+      div (style = "ph-row", if = "{{= vars.framed}}") {
+        let padX = "vars.compact ? 6.5 : 8.5"
+        let tx = "potions.icons ? (vars.padX + 12) : vars.padX"
+        let tw = "potions.time ? min(max(24,textWidth(format(r.durationSeconds,'effect-duration'),6.2,'studio-sans-medium')+10),max(0,vars.w-vars.tx-10)) : 0"
         let nameW = "min(max(0,vars.w-vars.tx-vars.tw-16),textWidth(r.label,6.8,'studio-sans'))"
         let lineX = "vars.tx+vars.nameW+4"
-        let lineW = "max(0,(vars.w-8.5-vars.tw-4)-vars.lineX)"
-        x = 0px; y = "{{= (28+index*(vars.rh+3))*vars.s}}"; width = 100%; height = "{{= vars.rh*vars.s}}"
-        image (src = "{{r.texture}}", if = "potions.icons") { position = absolute; x = "{{= 8.5*vars.s}}"; y = "{{= (vars.rh-9)/2*vars.s}}"; width = "{{= 9*vars.s}}"; height = "{{= 9*vars.s}}"; color = #FFFFFF }
-        text "{{r.label}}" (style = "ph-label dfh-label") { x = "{{= vars.tx*vars.s}}"; y = "{{= (vars.rh-6.8)/2*vars.s}}"; width = "{{= max(0,vars.w-vars.tx-vars.tw-15)*vars.s}}"; height = "{{= 6.8*vars.s}}" }
-        rect (if = "{{= potions.time && vars.lineW>5}}") {
+        let lineW = "max(0,(vars.w-vars.padX-vars.tw-4)-vars.lineX)"
+        x = 0px; y = "{{= (vars.topY+index*(vars.rh+vars.rgap))*vars.s}}"; width = 100%; height = "{{= vars.rh*vars.s}}"
+        image (src = "{{r.texture}}", if = "potions.icons") { position = absolute; x = "{{= vars.padX*vars.s}}"; y = "{{= (vars.rh-9)/2*vars.s}}"; width = "{{= 9*vars.s}}"; height = "{{= 9*vars.s}}"; color = #FFFFFF }
+        text "{{r.label}}" (style = "ph-label dfh-label") { x = "{{= vars.tx*vars.s}}"; y = "{{= (vars.rh-6.8)/2*vars.s}}"; width = "{{= max(0,vars.w-vars.tx-vars.tw-14)*vars.s}}"; height = "{{= 6.8*vars.s}}" }
+        rect (if = "{{= !vars.compact && potions.time && vars.lineW>5}}") {
           position = absolute; x = "{{= vars.lineX*vars.s}}"; y = "{{= (vars.rh/2-.4)*vars.s}}"; width = "{{= vars.lineW*vars.s}}"; height = "{{= .8*vars.s}}"
           fill = "{{= (theme.mode=='light' ? '#18181B14' : '#FFFFFF14')}}"
         }
         panel (if = "potions.time") {
-          position = absolute; right = "{{= 8.5*vars.s}}"; y = "{{= (vars.rh-12)/2*vars.s}}"; width = "{{= vars.tw*vars.s}}"; height = "{{= 12*vars.s}}"
-          background = "{{= (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderRadius = "{{= vars.r_ctrl*vars.s}}"; borderWidth = "{{= .6*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
+          position = absolute; right = "{{= vars.padX*vars.s}}"; y = "{{= (vars.rh-(vars.compact ? 10.5 : 12))/2*vars.s}}"; width = "{{= vars.tw*vars.s}}"; height = "{{= (vars.compact ? 10.5 : 12)*vars.s}}"
+          background = "{{= vars.h_raised}}"; borderRadius = "{{= vars.r_ctrl*vars.s}}"; borderWidth = "{{= .6*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
           text "{{r.durationSeconds|effect-duration}}" (style = "ph-pill-val") {
-            x = 0px; y = "{{= 2.9*vars.s}}"; width = 100%; height = "{{= 6.2*vars.s}}"
+            x = 0px; y = "{{= (vars.compact ? 2.15 : 2.9)*vars.s}}"; width = 100%; height = "{{= 6.2*vars.s}}"
             color = "{{= !r.infinite && r.durationSeconds<=10 ? (theme.mode=='light' ? '#DC2626' : '#E55656') : vars.d_text}}"
           }
+        }
+      }
+      panel (style = "ph-row", if = "{{= vars.pills}}") {
+        let tx = "potions.icons ? 19.5 : 8.5"
+        let tw = "potions.time ? min(max(24,textWidth(format(r.durationSeconds,'effect-duration'),6.2,'studio-sans-medium')+8),max(0,vars.w-vars.tx-12)) : 0"
+        x = 0px; y = "{{= (index*(vars.rh+vars.rgap))*vars.s}}"; width = 100%; height = "{{= vars.rh*vars.s}}"
+        blur = "{{= theme.effects.backgroundBlur}}"
+        background = "{{= vars.h_surface}}"; tintOpacity = -1; backgroundOpacity = "{{= vars.o}}"; surfaceOpacity = 100%; raisedOpacity = 100%
+        borderRadius = "{{= (vars.rh/2)*vars.s}}"; borderWidth = "{{= .65*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B22' : '#FFFFFF1A')}}"
+        image (src = "{{r.texture}}", if = "potions.icons") { position = absolute; x = "{{= 7.5*vars.s}}"; y = "{{= (vars.rh-9)/2*vars.s}}"; width = "{{= 9*vars.s}}"; height = "{{= 9*vars.s}}"; color = #FFFFFF }
+        text "{{r.label}}" (style = "ph-label dfh-label") { x = "{{= vars.tx*vars.s}}"; y = "{{= (vars.rh-6.8)/2*vars.s}}"; width = "{{= max(0,vars.w-vars.tx-vars.tw-12)*vars.s}}"; height = "{{= 6.8*vars.s}}" }
+        text "{{r.durationSeconds|effect-duration}}" (style = "ph-pill-val", if = "potions.time") {
+          position = absolute; right = "{{= 7.5*vars.s}}"; y = "{{= (vars.rh-6.2)/2*vars.s}}"; width = "{{= vars.tw*vars.s}}"; height = "{{= 6.2*vars.s}}"; textAlign = right
+          color = "{{= !r.infinite && r.durationSeconds<=10 ? (theme.mode=='light' ? '#DC2626' : '#E55656') : vars.d_accent}}"
         }
       }
       div (style = "ph-row", if = "potions.format=vanilla") {
@@ -153,10 +182,10 @@ component "hud.potions" {
         x = "{{= (potions.horizontal ? index*(vars.vanCellW+3) : 0)*vars.s}}"; y = "{{= (potions.horizontal ? 0 : index*(vars.vanCellH+3))*vars.s}}"; width = "{{= vars.vanCellW*vars.s}}"; height = "{{= vars.vanCellH*vars.s}}"
         sprite (src = "minecraft:hud/effect_background", u = "0", v = "0", region-width = "24", region-height = "24", source-width = "24", source-height = "24") { position = absolute; x = "{{= vars.boxX*vars.s}}"; y = 0px; width = "{{= 24*vars.s}}"; height = "{{= 24*vars.s}}"; color = "{{= alphaColor('#FFFFFF',max(.2,potions.opacity))}}" }
         image (src = "{{r.texture}}") { position = absolute; x = "{{= (vars.boxX+3)*vars.s}}"; y = "{{= 3*vars.s}}"; width = "{{= 18*vars.s}}"; height = "{{= 18*vars.s}}"; color = #FFFFFF }
-        panel (if = "{{= potions.level && r.amplifier>0}}") { position = absolute; layout = absolute; padding = 0px; x = "{{= (vars.boxX+11)*vars.s}}"; y = "{{= 1.5*vars.s}}"; width = "{{= 11.5*vars.s}}"; height = "{{= 6.8*vars.s}}"; background = #A80B0E14; borderRadius = "{{= 2.2*vars.s}}"; borderWidth = 0px; enterOpacity = 100%; enterOffsetY = 0px; transitionDuration = 0ms
+        panel (if = "{{= potions.level && r.amplifier>0}}") { position = absolute; layout = absolute; padding = 0px; x = "{{= (vars.boxX+11)*vars.s}}"; y = "{{= 1.5*vars.s}}"; width = "{{= 11.5*vars.s}}"; height = "{{= 6.8*vars.s}}"; background = #0B0E14A8; borderRadius = "{{= 2.2*vars.s}}"; borderWidth = 0px; enterOpacity = 100%; enterOffsetY = 0px; transitionDuration = 0ms
           text "{{r.levelText}}" (style = "ph-small") { x = 0px; y = "{{= .6*vars.s}}"; width = 100%; height = "{{= 5.6*vars.s}}"; fontSize = "{{= 5.2*vars.s}}"; textAlign = center; color = #FFFFFF }
         }
-        panel (if = "potions.time") { position = absolute; layout = absolute; padding = 0px; x = "{{= vars.timeX*vars.s}}"; y = "{{= vars.timeY*vars.s}}"; width = "{{= vars.timeW*vars.s}}"; height = "{{= 8.5*vars.s}}"; background = #9E0B0E14; borderRadius = "{{= 3*vars.s}}"; borderWidth = 0px; enterOpacity = 100%; enterOffsetY = 0px; transitionDuration = 0ms
+        panel (if = "potions.time") { position = absolute; layout = absolute; padding = 0px; x = "{{= vars.timeX*vars.s}}"; y = "{{= vars.timeY*vars.s}}"; width = "{{= vars.timeW*vars.s}}"; height = "{{= 8.5*vars.s}}"; background = #0B0E149E; borderRadius = "{{= 3*vars.s}}"; borderWidth = 0px; enterOpacity = 100%; enterOffsetY = 0px; transitionDuration = 0ms
           text "{{r.durationSeconds|effect-duration}}" (style = "ph-pill-val") { x = 0px; y = "{{= 1*vars.s}}"; width = 100%; height = "{{= 6.5*vars.s}}"; fontSize = "{{= 6*vars.s}}"; color = "{{= !r.infinite && r.durationSeconds<=10 ? '#FCA5A5' : '#F4F7FC'}}" }
         }
       }
@@ -188,11 +217,11 @@ component "hud.tnt" {
         text "{{r.distance|fixed:0}}{{i18n.hud.unit.distanceSymbol}}" (style = "ph-label dfh-label", if = "tnt.showDistance") { x = "{{= 22*vars.s}}"; y = "{{= 2.6*vars.s}}"; width = "{{= (vars.w-66)*vars.s}}"; height = "{{= 7*vars.s}}" }
         panel {
           position = absolute; right = "{{= 8.5*vars.s}}"; y = "{{= 2*vars.s}}"; width = "{{= 32*vars.s}}"; height = "{{= 12*vars.s}}"
-          background = "{{= r.seconds<1.2 ? alphaColor((theme.mode=='light' ? '#DC2626' : '#E55656'),.18) : (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderRadius = "{{= vars.r_ctrl*vars.s}}"
+          background = "{{= r.seconds<1.2 ? alphaColor((theme.mode=='light' ? '#DC2626' : '#E55656'),.18) : vars.h_raised}}"; borderRadius = "{{= vars.r_ctrl*vars.s}}"
           borderWidth = "{{= .6*vars.s}}"; borderColor = "{{= r.seconds<1.2 ? alphaColor((theme.mode=='light' ? '#DC2626' : '#E55656'),.5) : (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
           text "{{r.seconds|duration}}" (style = "ph-pill-val") { x = 0px; y = "{{= 2.9*vars.s}}"; width = 100%; height = "{{= 6.2*vars.s}}"; color = "{{= r.seconds<1.2 ? (theme.mode=='light' ? '#DC2626' : '#E55656') : vars.d_text}}" }
         }
-        rect { position = absolute; x = "{{= 22*vars.s}}"; bottom = 0px; width = "{{= (vars.w-66)*vars.s}}"; height = "{{= 1.3*vars.s}}"; radius = "{{= .65*vars.s}}"; fill = "{{= (theme.mode=='custom' ? alphaColor(theme.background,.91) : theme.mode=='light' ? '#DFDFDAE8' : '#0B0B0EE8')}}" }
+        rect { position = absolute; x = "{{= 22*vars.s}}"; bottom = 0px; width = "{{= (vars.w-66)*vars.s}}"; height = "{{= 1.3*vars.s}}"; radius = "{{= .65*vars.s}}"; fill = "{{= vars.h_bg}}" }
         rect { position = absolute; x = "{{= 22*vars.s}}"; bottom = 0px; width = "{{= (vars.w-66)*clamp(r.seconds/4,0,1)*vars.s}}"; height = "{{= 1.3*vars.s}}"; radius = "{{= .65*vars.s}}"; fill = "{{= r.seconds<1.2 ? (theme.mode=='light' ? '#DC2626' : '#E55656') : vars.d_accent}}" }
       }
     }
@@ -213,19 +242,19 @@ component "hud.target" {
     text "{{i18n.hud.target.empty}}" (style = "ph-label", if = "{{= retainedCount('targetRows')==0}}") { x = "{{= 9*vars.s}}"; y = "{{= (vars.h-6.8)/2*vars.s}}"; width = "{{= (vars.w-18)*vars.s}}"; height = "{{= 6.8*vars.s}}"; color = "{{= vars.d_muted}}" }
     repeat (source = "targetRows", as = "r", key = "{{r.entityId}}") {
       retainExit = true; exitDuration = 180ms; position = absolute; layout = absolute; width = 100%; height = 100%
-      rect { position = absolute; x = "{{= 6.5*vars.s}}"; y = "{{= 5.5*vars.s}}"; width = "{{= 23*vars.s}}"; height = "{{= 23*vars.s}}"; radius = "{{= min(vars.r_sm+0.5,vars.r_card)*vars.s}}"; fill = "{{= (theme.mode=='custom' ? alphaColor(theme.background,.91) : theme.mode=='light' ? '#DFDFDAE8' : '#0B0B0EE8')}}"; stroke = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"; strokeWidth = "{{= .6*vars.s}}" }
+      rect { position = absolute; x = "{{= 6.5*vars.s}}"; y = "{{= 5.5*vars.s}}"; width = "{{= 23*vars.s}}"; height = "{{= 23*vars.s}}"; radius = "{{= min(vars.r_sm+0.5,vars.r_card)*vars.s}}"; fill = "{{= vars.h_bg}}"; stroke = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"; strokeWidth = "{{= .6*vars.s}}" }
       entity-head (source = "targetData") { position = absolute; x = "{{= 7*vars.s}}"; y = "{{= 6*vars.s}}"; width = "{{= 22*vars.s}}"; height = "{{= 22*vars.s}}"; radius = "{{= vars.r_sm*vars.s}}" }
       text "{{r.name}}" (style = "ph-title", format = "minecraft") { x = "{{= 34*vars.s}}"; y = "{{= 7*vars.s}}"; width = "{{= max(0,vars.w-74)*vars.s}}"; height = "{{= 8.5*vars.s}}"; fontSize = "{{= 7.6*vars.s}}" }
-      text "HP / {{r.health|decimal:1}}" (style = "ph-label") { textMotion = numeric; x = "{{= 34*vars.s}}"; y = "{{= 19*vars.s}}"; width = "{{= 46*vars.s}}"; height = "{{= 7*vars.s}}"; fontSize = "{{= 6.3*vars.s}}" }
+      text "HP / {{r.health|decimal:1}}" (style = "ph-label") { textMotion = numeric; textOverflow = ellipsis; x = "{{= 34*vars.s}}"; y = "{{= 19*vars.s}}"; width = "{{= 46*vars.s}}"; height = "{{= 7*vars.s}}"; fontSize = "{{= 6.3*vars.s}}" }
       panel (if = "target.distance") {
         position = absolute; right = "{{= 7*vars.s}}"; y = "{{= 6*vars.s}}"; width = "{{= 26*vars.s}}"; height = "{{= 11*vars.s}}"
-        background = "{{= (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderRadius = "{{= vars.r_ctrl*vars.s}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
+        background = "{{= vars.h_raised}}"; borderRadius = "{{= vars.r_ctrl*vars.s}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
         text "{{r.distance|fixed:1}}{{i18n.hud.unit.distanceSymbol}}" (style = "ph-pill-val") { x = 0px; y = "{{= 2.6*vars.s}}"; width = 100%; height = "{{= 5.8*vars.s}}"; fontSize = "{{= 5.7*vars.s}}" }
       }
       repeat (source = "targetEquipment", as = "gear", key = "{{gear.slot}}") { position = absolute; layout = absolute; width = 100%; height = 100%
         item (source = "gear", if = "{{= gear.count>0}}") { position = absolute; right = "{{= (7+index*9.5)*vars.s}}"; y = "{{= 18.5*vars.s}}"; width = "{{= 8.5*vars.s}}"; height = "{{= 8.5*vars.s}}" }
       }
-      rect { position = absolute; x = "{{= 7*vars.s}}"; bottom = "{{= (target.absorption && r.absorption>0 ? 7.5 : 6.5)*vars.s}}"; width = "{{= (vars.w-14)*vars.s}}"; height = "{{= 3.6*vars.s}}"; radius = "{{= 1.8*vars.s}}"; fill = "{{= (theme.mode=='custom' ? alphaColor(theme.background,.91) : theme.mode=='light' ? '#DFDFDAE8' : '#0B0B0EE8')}}"; stroke = "{{= (theme.mode=='light' ? '#18181B22' : '#FFFFFF1A')}}"; strokeWidth = "{{= .45*vars.s}}" }
+      rect { position = absolute; x = "{{= 7*vars.s}}"; bottom = "{{= (target.absorption && r.absorption>0 ? 7.5 : 6.5)*vars.s}}"; width = "{{= (vars.w-14)*vars.s}}"; height = "{{= 3.6*vars.s}}"; radius = "{{= 1.8*vars.s}}"; fill = "{{= vars.h_bg}}"; stroke = "{{= (theme.mode=='light' ? '#18181B22' : '#FFFFFF1A')}}"; strokeWidth = "{{= .45*vars.s}}" }
       rect { position = absolute; x = "{{= 7*vars.s}}"; bottom = "{{= (target.absorption && r.absorption>0 ? 7.5 : 6.5)*vars.s}}"; width = "{{= (vars.w-14)*clamp(r.fraction,0,1)*vars.s}}"; height = "{{= 3.6*vars.s}}"; radius = "{{= 1.8*vars.s}}"; fill = "{{= r.fraction<.25 ? (theme.mode=='light' ? '#DC2626' : '#E55656') : vars.d_accent}}"; transitionDuration = 220ms; animateLayout = true }
       rect (if = "{{= target.absorption && r.absorption>0}}") { position = absolute; x = "{{= 7*vars.s}}"; bottom = "{{= 4*vars.s}}"; width = "{{= (vars.w-14)*clamp(r.absorptionFraction,0,1)*vars.s}}"; height = "{{= 1.4*vars.s}}"; radius = "{{= .7*vars.s}}"; fill = "{{= (theme.mode=='light' ? '#D97706' : '#E5B63C')}}" }
     }
@@ -265,7 +294,7 @@ component "hud.inventory" {
         x = "{{= (4+r.column*(vars.cell+vars.gap))*vars.s}}"
         y = "{{= (4+r.row*(vars.cell+vars.gap)+(r.hotbar ? 4 : 0))*vars.s}}"
         width = "{{= vars.cell*vars.s}}"; height = "{{= vars.cell*vars.s}}"
-        rect { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; radius = "{{= min(vars.r_sm,3)*vars.s}}"; fill = "{{= (theme.mode=='custom' ? alphaColor(theme.background,.91) : theme.mode=='light' ? '#DFDFDAE8' : '#0B0B0EE8')}}"; stroke = "{{= (theme.mode=='light' ? '#18181B14' : '#FFFFFF14')}}"; strokeWidth = "{{= .4*vars.s}}" }
+        rect { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; radius = "{{= min(vars.r_sm,3)*vars.s}}"; fill = "{{= vars.h_bg}}"; stroke = "{{= (theme.mode=='light' ? '#18181B14' : '#FFFFFF14')}}"; strokeWidth = "{{= .4*vars.s}}" }
         item (source = "r.slot", if = "r.occupied") { position = absolute; x = "{{= (vars.cell-vars.is)/2*vars.s}}"; y = "{{= (vars.cell-vars.is)/2*vars.s}}"; width = "{{= vars.is*vars.s}}"; height = "{{= vars.is*vars.s}}" }
         text "{{r.count|integer}}" (style = "ph-val", if = "{{= inventory.counts && r.stacked}}") { right = "{{= 1.5*vars.s}}"; bottom = "{{= 1*vars.s}}"; width = "{{= (vars.cell-2)*vars.s}}"; height = "{{= 5.6*vars.s}}"; fontSize = "{{= 5.4*vars.s}}"; textAlign = right }
         rect (if = "{{= inventory.durability && r.damageable}}") { position = absolute; x = "{{= 2.5*vars.s}}"; bottom = "{{= 1.5*vars.s}}"; width = "{{= max(0,(vars.cell-5)*r.fraction)*vars.s}}"; height = "{{= 1.1*vars.s}}"; radius = "{{= .5*vars.s}}"; fill = "{{= r.fraction>.25 ? vars.d_accent : (theme.mode=='light' ? '#DC2626' : '#E55656')}}" }
@@ -286,7 +315,7 @@ component "hud.armor" {
     let row = "armor.horizontal ? (armor.names && vars.showBar ? 28 : 22) + vars.itemTop : (armor.names && vars.showBar ? 26 : (vars.showBar && armor.style=='visual') ? 24 : 22)"
     let vPad = "(!armor.horizontal && armor.style=='visual') ? 3 : 0"
     let vGap = "(!armor.horizontal && armor.style=='minecraft') ? 2 : 0"
-    let h = "armor.horizontal ? (armor.names ? (vars.showBar ? 40 : vars.showNum ? 37 : 30) : vars.showBar ? 31 : vars.showNum ? 29 : 22) : (vars.vPad*2 + 4*vars.row + 3*vars.vGap)"
+    let h = "armor.horizontal ? (armor.names ? ((vars.showBar || vars.aboveH) ? 40 : vars.showNum ? 37 : 30) : (vars.showBar || vars.aboveH) ? 31 : vars.showNum ? 29 : 22) : (vars.vPad*2 + 4*vars.row + 3*vars.vGap)"
     let o = "armor.opacity*theme.backgroundOpacity"
     let s = "max(.01,min(armor.scale,width/vars.w,height/vars.h))"
     let automatic = "armor.layoutOrder==0 && armor.scale==1 && armor.horizontal && armor.anchorX==0 && armor.anchorY==1 && armor.offsetX==20 && armor.offsetY==-56"
@@ -336,7 +365,7 @@ component "hud.armor" {
           textAlign = "{{= armor.horizontal ? 'center' : 'right'}}"; color = "{{= vars.durCol}}"
         }
         text "{{r.name}}" (style = "ph-small", if = "{{= armor.names && r.occupied}}", format = "minecraft") { x = "{{= (armor.horizontal ? 2 : 25)*vars.s}}"; y = "{{= vars.nameY*vars.s}}"; width = "{{= (armor.horizontal ? vars.cw-4 : max(0,vars.w-29))*vars.s}}"; height = "{{= 6*vars.s}}"; textAlign = "{{= armor.horizontal ? 'center' : 'left'}}" }
-        rect (if = "{{= vars.showBar && r.occupied && r.damageable}}") { position = absolute; x = "{{= (armor.horizontal ? 3 : 25)*vars.s}}"; y = "{{= vars.barY*vars.s}}"; width = "{{= (armor.horizontal ? vars.cw-6 : max(0,vars.w-29))*vars.s}}"; height = "{{= 1*vars.s}}"; radius = "{{= .5*vars.s}}"; fill = "{{= (theme.mode=='custom' ? alphaColor(theme.background,.91) : theme.mode=='light' ? '#DFDFDAE8' : '#0B0B0EE8')}}" }
+        rect (if = "{{= vars.showBar && r.occupied && r.damageable}}") { position = absolute; x = "{{= (armor.horizontal ? 3 : 25)*vars.s}}"; y = "{{= vars.barY*vars.s}}"; width = "{{= (armor.horizontal ? vars.cw-6 : max(0,vars.w-29))*vars.s}}"; height = "{{= 1*vars.s}}"; radius = "{{= .5*vars.s}}"; fill = "{{= vars.h_bg}}" }
         rect (if = "{{= vars.showBar && r.occupied && r.damageable}}") { position = absolute; x = "{{= (armor.horizontal ? 3 : 25)*vars.s}}"; y = "{{= vars.barY*vars.s}}"; width = "{{= max(0,(armor.horizontal ? vars.cw-6 : max(0,vars.w-29))*r.fraction)*vars.s}}"; height = "{{= 1*vars.s}}"; radius = "{{= .5*vars.s}}"; fill = "{{= vars.durCol}}" }
       }
     }
@@ -347,9 +376,9 @@ component "hud.scoreboard" {
   panel (id = "scoreboard-frame", style = "ph-frame", if = "{{= hudEditing || (scoreboard.enabled && scoreboardData.active)}}") {
     let titletext = "len(scoreboardData.title)>0 ? scoreboardData.title : (hudEditing ? i18n.module.scoreboard.label : '')"
     let visualfont = "scoreboard.font=='visual'"
-    let sw = "!scoreboard.hideScores ? max(16,ceil(vars.visualfont ? maxRowTextWidth('scoreboardData.lines','score','',6.8,theme.fontFamily,false,theme.fontTracking) : maxRowGameTextWidth('scoreboardData.lines','','score',1))) : 0"
-    let titlew = "vars.visualfont ? textWidth(format(vars.titletext,'plain'),7.5,theme.fontFamily,true,theme.fontTracking) : gameTextWidth(vars.titletext,1)"
-    let rowsw = "vars.visualfont ? maxRowTextWidth('scoreboardData.lines','text|plain',!scoreboard.hideScores ? 'score' : '',7,theme.fontFamily,false,theme.fontTracking) : maxRowGameTextWidth('scoreboardData.lines','text',!scoreboard.hideScores ? 'score' : '',1)"
+    let sw = "!scoreboard.hideScores ? max(16,ceil(vars.visualfont ? maxRowTextWidth('scoreboardData.lines','score','',6.8,'studio-sans-medium',false,0) : maxRowGameTextWidth('scoreboardData.lines','','score',1))) : 0"
+    let titlew = "vars.visualfont ? textWidth(format(vars.titletext,'plain'),7.5,'studio-sans-medium',true,0) : gameTextWidth(vars.titletext,1)"
+    let rowsw = "vars.visualfont ? maxRowTextWidth('scoreboardData.lines','text|plain','',7,'studio-sans',false,0)+(!scoreboard.hideScores ? vars.sw : 0) : maxRowGameTextWidth('scoreboardData.lines','text',!scoreboard.hideScores ? 'score' : '',1)"
     let contentw = "max(vars.titlew,vars.rowsw+(!scoreboard.hideScores ? 12 : 0))+18"
     let w = "min(320,max(146,scoreboard.width,ceil(vars.contentw)))"
     let h = "27+max(1,retainedCount('scoreboardData.lines'))*12+6"
@@ -392,27 +421,27 @@ component "hud.keystrokes" {
     width = "{{= vars.w*vars.s}}"; height = "{{= vars.h*vars.s}}"; borderRadius = "{{= vars.r_card*vars.s}}"
     background = "{{= keystrokes.background ? vars.h_surface : '#00000000'}}"; borderWidth = "{{= keystrokes.background ? .65*vars.s : 0}}"
 
-    panel { position = absolute; x = "{{= 30*vars.s}}"; y = "{{= 5.5*vars.s}}"; width = "{{= 22*vars.s}}"; height = "{{= 22*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.w ? vars.d_accent : (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
+    panel { position = absolute; x = "{{= 30*vars.s}}"; y = "{{= 5.5*vars.s}}"; width = "{{= 22*vars.s}}"; height = "{{= 22*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.w ? vars.d_accent : vars.h_raised}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
       text "W" (style = "ph-val") { x = 0px; y = 0px; width = 100%; height = 100%; textAlign = center; color = "{{= keystrokesData.w ? vars.d_on_accent : vars.d_text}}" }
     }
-    panel { position = absolute; x = "{{= 7*vars.s}}"; y = "{{= 28.5*vars.s}}"; width = "{{= 22*vars.s}}"; height = "{{= 22*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.a ? vars.d_accent : (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
+    panel { position = absolute; x = "{{= 7*vars.s}}"; y = "{{= 28.5*vars.s}}"; width = "{{= 22*vars.s}}"; height = "{{= 22*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.a ? vars.d_accent : vars.h_raised}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
       text "A" (style = "ph-val") { x = 0px; y = 0px; width = 100%; height = 100%; textAlign = center; color = "{{= keystrokesData.a ? vars.d_on_accent : vars.d_text}}" }
     }
-    panel { position = absolute; x = "{{= 30*vars.s}}"; y = "{{= 28.5*vars.s}}"; width = "{{= 22*vars.s}}"; height = "{{= 22*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.s ? vars.d_accent : (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
+    panel { position = absolute; x = "{{= 30*vars.s}}"; y = "{{= 28.5*vars.s}}"; width = "{{= 22*vars.s}}"; height = "{{= 22*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.s ? vars.d_accent : vars.h_raised}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
       text "S" (style = "ph-val") { x = 0px; y = 0px; width = 100%; height = 100%; textAlign = center; color = "{{= keystrokesData.s ? vars.d_on_accent : vars.d_text}}" }
     }
-    panel { position = absolute; x = "{{= 53*vars.s}}"; y = "{{= 28.5*vars.s}}"; width = "{{= 22*vars.s}}"; height = "{{= 22*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.d ? vars.d_accent : (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
+    panel { position = absolute; x = "{{= 53*vars.s}}"; y = "{{= 28.5*vars.s}}"; width = "{{= 22*vars.s}}"; height = "{{= 22*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.d ? vars.d_accent : vars.h_raised}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
       text "D" (style = "ph-val") { x = 0px; y = 0px; width = 100%; height = 100%; textAlign = center; color = "{{= keystrokesData.d ? vars.d_on_accent : vars.d_text}}" }
     }
-    panel (if = "keystrokes.mouseButtons") { position = absolute; x = "{{= 7*vars.s}}"; y = "{{= 55.5*vars.s}}"; width = "{{= 32*vars.s}}"; height = "{{= 19*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.lmb ? vars.d_accent : (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
+    panel (if = "keystrokes.mouseButtons") { position = absolute; x = "{{= 7*vars.s}}"; y = "{{= 55.5*vars.s}}"; width = "{{= 32*vars.s}}"; height = "{{= 19*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.lmb ? vars.d_accent : vars.h_raised}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
       text "{{i18n.hud.keystrokes.lmb}}" (style = "ph-small") { x = 0px; y = "{{= (keystrokes.cps ? 2.5 : 0)*vars.s}}"; width = 100%; height = "{{= (keystrokes.cps ? 7 : 19)*vars.s}}"; textAlign = center; color = "{{= keystrokesData.lmb ? vars.d_on_accent : vars.d_text}}" }
       text "{{keystrokesData.lmbText}}" (style = "ph-small", if = "keystrokes.cps") { textMotion = numeric; x = 0px; y = "{{= 10.5*vars.s}}"; width = 100%; height = "{{= 6*vars.s}}"; fontSize = "{{= 5.2*vars.s}}"; textAlign = center; color = "{{= keystrokesData.lmb ? vars.d_on_accent : vars.d_muted}}" }
     }
-    panel (if = "keystrokes.mouseButtons") { position = absolute; x = "{{= 43*vars.s}}"; y = "{{= 55.5*vars.s}}"; width = "{{= 32*vars.s}}"; height = "{{= 19*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.rmb ? vars.d_accent : (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
+    panel (if = "keystrokes.mouseButtons") { position = absolute; x = "{{= 43*vars.s}}"; y = "{{= 55.5*vars.s}}"; width = "{{= 32*vars.s}}"; height = "{{= 19*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.rmb ? vars.d_accent : vars.h_raised}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
       text "{{i18n.hud.keystrokes.rmb}}" (style = "ph-small") { x = 0px; y = "{{= (keystrokes.cps ? 2.5 : 0)*vars.s}}"; width = 100%; height = "{{= (keystrokes.cps ? 7 : 19)*vars.s}}"; textAlign = center; color = "{{= keystrokesData.rmb ? vars.d_on_accent : vars.d_text}}" }
       text "{{keystrokesData.rmbText}}" (style = "ph-small", if = "keystrokes.cps") { textMotion = numeric; x = 0px; y = "{{= 10.5*vars.s}}"; width = 100%; height = "{{= 6*vars.s}}"; fontSize = "{{= 5.2*vars.s}}"; textAlign = center; color = "{{= keystrokesData.rmb ? vars.d_on_accent : vars.d_muted}}" }
     }
-    panel (if = "keystrokes.space") { position = absolute; x = "{{= 7*vars.s}}"; y = "{{= (keystrokes.mouseButtons ? 77.5 : 55.5)*vars.s}}"; width = "{{= 68*vars.s}}"; height = "{{= 10*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.space ? vars.d_accent : (theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0')}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
+    panel (if = "keystrokes.space") { position = absolute; x = "{{= 7*vars.s}}"; y = "{{= (keystrokes.mouseButtons ? 77.5 : 55.5)*vars.s}}"; width = "{{= 68*vars.s}}"; height = "{{= 10*vars.s}}"; borderRadius = "{{= vars.r_sm*vars.s}}"; background = "{{= keystrokesData.space ? vars.d_accent : vars.h_raised}}"; borderWidth = "{{= .55*vars.s}}"; borderColor = "{{= (theme.mode=='light' ? '#18181B1E' : '#FFFFFF20')}}"
       rect { position = absolute; x = "{{= 20*vars.s}}"; y = "{{= 4.5*vars.s}}"; width = "{{= 28*vars.s}}"; height = "{{= 1.2*vars.s}}"; radius = "{{= .6*vars.s}}"; fill = "{{= keystrokesData.space ? vars.d_on_accent : vars.d_muted}}" }
     }
   }
@@ -519,6 +548,22 @@ component "hud.music" {
     overflow = visible; blur = false; background = #00000000; borderWidth = 0px
     animateEnter = false; animateLayout = false; transitionDuration = 0ms
     music (source = "native") { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; enterOpacity = 100%; enterOffsetY = 0px; transitionDuration = 0ms }
+  }
+}
+
+component "hud.effectAlert" {
+  panel (id = "effectAlert-frame", style = "ph-frame", if = "hudEditing") {
+    let w = "136"; let h = "22"; let o = "theme.backgroundOpacity"
+    let s = "max(.65,min(2,effectAlert.scale))"
+    hudScale = "{{= vars.s}}"
+    x = "{{= clamp(effectAlert.anchorX*(width-vars.w*vars.s)+effectAlert.offsetX,6,max(6,width-vars.w*vars.s-6))}}"
+    y = "{{= clamp(effectAlert.anchorY*(height-vars.h*vars.s)+effectAlert.offsetY,6,max(6,height-vars.h*vars.s-6))}}"
+    width = "{{= vars.w*vars.s}}"; height = "{{= vars.h*vars.s}}"
+    borderRadius = "{{= (vars.h/2)*vars.s}}"
+    background = "{{= (theme.mode=='custom' ? alphaColor(theme.surface,.88) : theme.mode=='light' ? '#F8F8F5EE' : '#0D111AE0')}}"
+    borderWidth = "{{= .9*vars.s}}"; borderColor = "{{= alphaColor(vars.d_accent,.85)}}"
+    icon (src = "effect-alert") { position = absolute; x = "{{= 8.5*vars.s}}"; y = "{{= 6*vars.s}}"; width = "{{= 10*vars.s}}"; height = "{{= 10*vars.s}}"; color = "{{= vars.d_accent}}" }
+    text "{{i18n.hud.preview.effectAlert}}" (style = "ph-val") { x = "{{= 22*vars.s}}"; y = "{{= 7.3*vars.s}}"; width = "{{= (vars.w-30)*vars.s}}"; height = "{{= 7.4*vars.s}}"; fontSize = "{{= 7.2*vars.s}}" }
   }
 }
 

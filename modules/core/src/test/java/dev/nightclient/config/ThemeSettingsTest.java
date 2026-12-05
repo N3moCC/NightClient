@@ -67,7 +67,6 @@ class ThemeSettingsTest {
     s.theme.backgroundOpacity = .65f;
     s.theme.effects.grain = true;
     s.theme.effects.grainAmount = .12f;
-    s.menu.density = .82f;
     s.hud.rowHeight = 52;
     s.hud.showHeader = false;
     try (ConfigStore store = new ConfigStore(directory)) {

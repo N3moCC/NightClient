@@ -35,11 +35,9 @@ public final class MusicSidebarMiniRenderer {
       float mouseX,
       float mouseY,
       double time) {
-    cardBounds = new float[] {x, y, w, h};
-    playBtnBounds = null;
-    nextBtnBounds = null;
-    popoutBtnBounds = null;
+    clear();
     if (canvas == null || w < 64f || h < 36f) return;
+    cardBounds = new float[] {x, y, w, h};
 
     Theme theme = settings.theme;
     String lang = settings.language;
@@ -49,13 +47,17 @@ public final class MusicSidebarMiniRenderer {
     boolean cardHov = MusicUiStyle.contains(cardBounds, mouseX, mouseY);
     float r = MusicUiStyle.radiusCtrl(theme);
 
+    float menuOpacity = settings.menu != null ? settings.menu.opacity : 1.0f;
     int fill = cardHov
         ? Colors.mix(MusicUiStyle.raisedColor(theme), MusicUiStyle.textPrimary(theme), 0.04f)
         : MusicUiStyle.raisedColor(theme);
-    canvas.roundedRect(x, y, w, h, r, fill);
+    canvas.roundedRect(x, y, w, h, r, MusicUiStyle.surfaceFill(theme, fill, menuOpacity));
     if (ambient && snap.hasTrack()) {
-      canvas.gradientRoundedRect(x, y, w, h, r,
-          Colors.alpha(accent, MusicUiStyle.isLight(theme) ? 0.10f : 0.14f), 0x00000000);
+      float effOp = MusicUiStyle.surfaceOpacity(theme, menuOpacity);
+      if (effOp > 0.01f) {
+        canvas.gradientRoundedRect(x, y, w, h, r,
+            Colors.alpha(accent, (MusicUiStyle.isLight(theme) ? 0.10f : 0.14f) * effOp), 0x00000000);
+      }
     }
     MusicUiStyle.strokeCrisp(canvas, x, y, w, h, r, 0.55f,
         cardHov ? Colors.alpha(accent, 0.42f) : MusicUiStyle.borderColor(theme));

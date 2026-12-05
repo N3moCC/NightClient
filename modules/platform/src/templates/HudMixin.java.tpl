@@ -1,5 +1,6 @@
 package dev.nightclient.platform.mixin;
 
+import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.platform.GameBridge;
 import dev.nightclient.runtime.ClientRuntime;
 import net.minecraft.client.Minecraft;
@@ -28,12 +29,12 @@ public abstract class HudMixin {
     @Inject(method="displayScoreboardSidebar",at=@At("HEAD"),cancellable=true)
     private void nightclient$hideVanillaScoreboard(CallbackInfo callback){
         ClientRuntime runtime=ClientRuntime.get();
-        if(runtime!=null && runtime.settings().scoreboard.enabled)callback.cancel();
+        if(!FeaturePolicy.isBlocked("scoreboard") && runtime!=null && runtime.settings().scoreboard!=null && runtime.settings().scoreboard.enabled)callback.cancel();
     }
     @Inject(method="@@HUD_EFFECTS_METHOD@@",at=@At("HEAD"),cancellable=true)
     private void nightclient$hideVanillaPotions(CallbackInfo callback){
         ClientRuntime runtime=ClientRuntime.get();
-        if(runtime!=null && runtime.settings().potions.enabled)callback.cancel();
+        if(!FeaturePolicy.isBlocked("potions") && runtime!=null && runtime.settings().potions!=null && runtime.settings().potions.enabled)callback.cancel();
     }
     @@HUD_TAB_HOOK@@
     @Inject(method="@@HUD_METHOD@@",at=@At("TAIL"))

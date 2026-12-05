@@ -45,14 +45,12 @@ float depthMatch(vec2 uv, float centerDepth, float centerViewZ) {
 
 float skySourceVisibility(vec2 uv, vec2 texel) {
     if (any(lessThan(uv,vec2(0.0))) || any(greaterThan(uv,vec2(1.0)))) return 0.0;
-    float seen = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            vec2 sampleUv = clamp(uv + vec2(x, y) * texel, vec2(0.0), vec2(1.0));
-            seen += depthIsFar(textureLod(Sampler1, sampleUv, 0.0).r) ? 1.0 : 0.0;
-        }
-    }
-    return seen / 9.0;
+    float seen = depthIsFar(textureLod(Sampler1, uv, 0.0).r) ? 1.0 : 0.0;
+    seen += depthIsFar(textureLod(Sampler1, clamp(uv + vec2(-texel.x, -texel.y), vec2(0.0), vec2(1.0)), 0.0).r) ? 1.0 : 0.0;
+    seen += depthIsFar(textureLod(Sampler1, clamp(uv + vec2( texel.x, -texel.y), vec2(0.0), vec2(1.0)), 0.0).r) ? 1.0 : 0.0;
+    seen += depthIsFar(textureLod(Sampler1, clamp(uv + vec2(-texel.x,  texel.y), vec2(0.0), vec2(1.0)), 0.0).r) ? 1.0 : 0.0;
+    seen += depthIsFar(textureLod(Sampler1, clamp(uv + vec2( texel.x,  texel.y), vec2(0.0), vec2(1.0)), 0.0).r) ? 1.0 : 0.0;
+    return seen * 0.2;
 }
 
 float visibleBeforeSurface(float along, float surface, float softness) {

@@ -555,6 +555,9 @@ public final class DiscordIpcClient implements AutoCloseable {
         }
         long remaining = deadline - System.currentTimeMillis();
         if (remaining <= 0L) {
+          if (buf.position() > 0) {
+            throw new EOFException("Discord IPC socket timed out after partial read");
+          }
           return false;
         }
         selector.select(remaining);
@@ -600,7 +603,10 @@ public final class DiscordIpcClient implements AutoCloseable {
       while (offset < dst.length) {
         if (pipe.length() == 0L) {
           if (System.currentTimeMillis() >= deadline) {
-            return offset > 0 ? false : false;
+            if (offset > 0) {
+              throw new EOFException("Discord IPC pipe timed out after partial read");
+            }
+            return false;
           }
           try {
             Thread.sleep(10L);

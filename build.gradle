@@ -24,6 +24,12 @@ def includeAccountSwitcher = devRenderProfiler
 def includeMusicPlayer = devRenderProfiler
     ? true
     : providers.gradleProperty('musicPlayer').map { it.toBoolean() }.getOrElse(isFullProfile && includeOfficialCapes)
+def includeNative = devRenderProfiler
+    ? true
+    : (buildProfile != 'modrinth' && !providers.gradleProperty('includeNative')
+        .getOrElse('true')
+        .equalsIgnoreCase('false'))
+def includeInstantReplay = includeNative
 
 allprojects {
     group = 'dev.nightclient'
@@ -56,12 +62,14 @@ commonNames.each { name ->
 }
 
 project(':core') {
+    apply plugin: 'java-test-fixtures'
     sourceSets.main.java.srcDir(includeOfficialCapes ? 'src/officialCapes/java' : 'src/noOfficialCapes/java')
     def generatedCapabilities = layout.buildDirectory.dir('generated/sources/buildCapabilities')
     def generateCapabilities = tasks.register('generateBuildCapabilities') {
         inputs.property('devRenderProfiler', devRenderProfiler)
         inputs.property('accountSwitcher', includeAccountSwitcher)
         inputs.property('musicPlayer', includeMusicPlayer)
+        inputs.property('instantReplay', includeInstantReplay)
         def output = generatedCapabilities.map { it.file('dev/nightclient/config/BuildCapabilities.java') }
         outputs.file(output)
         doLast {
@@ -73,6 +81,7 @@ public final class BuildCapabilities {
   public static final boolean DEV_RENDER_PROFILER = ${devRenderProfiler};
   public static final boolean ACCOUNT_SWITCHER = ${includeAccountSwitcher};
   public static final boolean MUSIC_PLAYER = ${includeMusicPlayer};
+  public static final boolean INSTANT_REPLAY = ${includeInstantReplay};
 
   private BuildCapabilities() {}
 }
@@ -80,6 +89,12 @@ public final class BuildCapabilities {
         }
     }
     sourceSets.main.java.srcDir(generatedCapabilities)
+    tasks.named('processResources') {
+        from(rootProject.file('themes/default')) {
+            include '*.nc'
+            into 'assets/nightclient/skins'
+        }
+    }
     tasks.named('compileJava') {
         dependsOn generateCapabilities
         inputs.property('includeOfficialCapes', includeOfficialCapes)
@@ -112,13 +127,11 @@ project(':renderer') {
         ['ubo','vulkan','pearl'].each { dialect ->
             outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/rounded_surface_${dialect}.fsh") }
             ['dawn','custom_sky','motion_blur','bokeh_extract','bokeh_disc','bokeh_streak','bokeh_composite',
-             'mood_snow','mood_sakura','mood_autumn'].each { pass ->
+             'mood_sakura','mood_autumn'].each { pass ->
                 outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/atmosphere_${pass}_${dialect}.fsh") }
             }
             outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/atmosphere_precip_${dialect}.vsh") }
             outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/atmosphere_precip_${dialect}.fsh") }
-            outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/atmosphere_snow_${dialect}.vsh") }
-            outputs.file generatedShaders.map { it.file("assets/nightclient/shaders/core/atmosphere_snow_${dialect}.fsh") }
         }
         commandLine 'python3', rootProject.file('tools/build.py').absolutePath, 'generate-shader-assets',
             '--output', generatedShaders.get().asFile.absolutePath
@@ -156,6 +169,7 @@ project(':ui') {
         api project(':api')
         api project(':core')
         api project(':renderer')
+        testImplementation testFixtures(project(':core'))
     }
     tasks.named('test') {
         systemProperty 'nightclient.test.devRenderProfiler', devRenderProfiler
@@ -209,7 +223,15 @@ project(':universal') {
         options.release = 21
         options.encoding = 'UTF-8'
     }
-    tasks.named('test') { useJUnitPlatform() }
+    tasks.named('test') {
+        useJUnitPlatform()
+        inputs.files(
+            rootProject.file('native/nightclient-native/target/release/libnightclient_native.so'),
+            rootProject.file('native/nightclient-native/target/release/nightclient_native.dll'),
+            rootProject.file('native/nightclient-native/target/release/libnightclient_native.dylib')
+        ).withPropertyName('nightclientNativeBinaries')
+            .withPathSensitivity(org.gradle.api.tasks.PathSensitivity.NAME_ONLY)
+    }
 }
 
 gradle.ext.minecraftTargets.each { target ->
@@ -255,6 +277,7 @@ gradle.ext.minecraftTargets.each { target ->
             inputs.files rootProject.fileTree('tools') { include '**/*.py' }
             inputs.file rootProject.file('modules/platform/compatibility/features.json')
             inputs.file rootProject.file('modules/platform/compatibility/world-features.json')
+            inputs.file rootProject.file('modules/platform/compatibility/low-fire.json')
             inputs.file rootProject.file('modules/platform/compatibility/camera-features.json')
             inputs.dir rootProject.file('modules/platform/src/templates')
             inputs.file rootProject.file('modules/renderer/src/main/resources/assets/nightclient/shaders/include/saturation.glsl')
@@ -297,6 +320,9 @@ gradle.ext.minecraftTargets.each { target ->
             inputs.property 'minecraftVersion', minecraftVersion
             inputs.property 'modVersion', modVersion
             inputs.property 'devRenderProfiler', devRenderProfiler
+            inputs.property 'targetLoader', target.loader
+            inputs.property 'targetJava', target.java
+            inputs.property 'targetMetadata', JsonOutput.toJson(target)
             inputs.files sourceSets.main.java
             outputs.dir layout.buildDirectory.dir('generated/resources')
             doLast {
@@ -340,11 +366,6 @@ gradle.ext.minecraftTargets.each { target ->
                 new File(resourceDir, 'nightclient.compatibility.json').text = JsonOutput.prettyPrint(JsonOutput.toJson(target)) + '\n'
             }
         }
-        def includeNative = devRenderProfiler
-            ? true
-            : !providers.gradleProperty('includeNative')
-                .getOrElse(buildProfile == 'modrinth' ? 'false' : 'true')
-                .equalsIgnoreCase('false')
         tasks.named('processResources') {
             dependsOn generateMetadata
             if (!includeNative) {
@@ -398,7 +419,7 @@ tasks.register('universalJar', Exec) {
     workingDir rootProject.projectDir
     def args = ['python3', 'tools/build.py', 'assemble-universal', '--profile', buildProfile]
     if (!includeOfficialCapes && buildProfile == 'full') args.add('--no-official-capes')
-    if (buildProfile == 'modrinth' && !devRenderProfiler) args.add('--no-native')
+    if (!includeNative && !devRenderProfiler) args.add('--no-native')
     if (devRenderProfiler) args.add('--dev-render-profiler')
     commandLine args
 }

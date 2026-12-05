@@ -22,11 +22,11 @@ public final class ViewmodelEditor {
   private String operation = "", axis = "", number = "", mode = "G", chosenAxis = "",
                  hoverAxis = "";
   private float startX, startY, pointerX, pointerY, previousRingAngle, ringDelta;
-  private int modifiers, lastAppliedModifiers = Integer.MIN_VALUE, stepCount;
+  private int modifiers, lastAppliedModifiers = Integer.MIN_VALUE;
   private float lastAppliedX = Float.NaN, lastAppliedY = Float.NaN;
   private String lastAppliedOperation = "", lastAppliedAxis = "", lastAppliedNumber = "";
   private boolean opened, pending, previousEnabled, mouseGesture, hoverCenter, localAxis,
-                  lastAppliedLocal;
+                  lastAppliedLocal, stepped;
   private long pendingRevision;
   private SkinDocument document;
   private SkinView legacyView;
@@ -144,7 +144,7 @@ public final class ViewmodelEditor {
     hoverAxis = "";
     hoverCenter = false;
     localAxis = false;
-    stepCount = 0;
+    stepped = false;
     snapshot = null;
   }
 
@@ -170,7 +170,7 @@ public final class ViewmodelEditor {
     mode = value;
     chosenAxis = "";
     localAxis = false;
-    stepCount = 0;
+    stepped = false;
     snapshot = null;
   }
 
@@ -257,7 +257,7 @@ public final class ViewmodelEditor {
       clearSelection();
       return;
     }
-    if (pending) {
+    if (pending && !active()) {
       ViewmodelSelection current = actions.viewmodelSelection(startX, startY);
       if (current != null && current.revision > pendingRevision) {
         selection = current;
@@ -279,11 +279,14 @@ public final class ViewmodelEditor {
   public java.util.Map<String, Object> presentation() {
     if (snapshot != null) return snapshot;
     java.util.Map<String, Object> data = new java.util.LinkedHashMap<String, Object>();
+    String currentAxis = activeAxis();
+    boolean isLocalAxis = active() && localAxis && currentAxis.length() == 1;
     data.put("opened", opened);
     data.put("visible", false);
     data.put("mode", mode());
     data.put("active", active());
-    data.put("axis", activeAxis());
+    data.put("axis", isLocalAxis ? "L:" + currentAxis : currentAxis);
+    data.put("localAxis", isLocalAxis);
     data.put("number", number);
     data.put("hoverAxis", hoverAxis);
     data.put("hoverCenter", hoverCenter);
@@ -310,7 +313,7 @@ public final class ViewmodelEditor {
     float radius = projection.radius(behavior("gizmo-radius"));
     int steps = Math.max(8, Math.min(128, Math.round(behavior("ring-segments"))));
     for (int i = 0; i < 3; i++) {
-      boolean selected = activeAxis().equals(AXES[i]);
+      boolean selected = currentAxis.contains(AXES[i]);
       if ("R".equals(mode())) {
         float[][] basis = projection.ring(i);
         float[] prior = null;
@@ -537,11 +540,11 @@ public final class ViewmodelEditor {
 
   private static int normalizeKey(int key) {
     if (key >= 'a' && key <= 'z') return key - 32;
-    if (key >= 320 && key <= 329) return '0' + (key - 320);
-    if (key == 330 || key == ',') return '.';
-    if (key == 333) return '-';
-    if (key == 334 || key == '=') return '+';
-    if (key == 335) return Keys.ENTER;
+    if (key >= Keys.KP_0 && key <= Keys.KP_9) return '0' + (key - Keys.KP_0);
+    if (key == Keys.KP_DECIMAL || key == ',') return '.';
+    if (key == Keys.KP_SUBTRACT) return '-';
+    if (key == Keys.KP_ADD || key == '=') return '+';
+    if (key == Keys.KP_ENTER) return Keys.ENTER;
     if (key == 'п' || key == 'П') return 'G';
     if (key == 'к' || key == 'К') return 'R';
     if (key == 'ы' || key == 'Ы') return 'S';
@@ -592,11 +595,12 @@ public final class ViewmodelEditor {
     if (!opened) return false;
     modifiers = mods;
     int key = normalizeKey(rawKey);
-    if (pending && !selection.selected()) {
+    if (pending && !active() && !selection.selected()) {
       ViewmodelSelection current = actions.viewmodelSelection(startX, startY);
       if (current != null && current.selected()) {
         selection = current;
         pending = false;
+        snapshot = null;
       }
     }
     if (active()) {
@@ -623,62 +627,72 @@ public final class ViewmodelEditor {
           axis = "";
           localAxis = false;
         }
+        snapshot = null;
         resetRing();
         apply();
         return true;
       }
       if (key == Keys.BACKSPACE || key == Keys.DELETE) {
-        stepCount = 0;
+        stepped = false;
         if (key == Keys.DELETE)
           number = "";
         else if (!number.isEmpty())
           number = number.substring(0, number.length() - 1);
+        snapshot = null;
         apply();
         return true;
       }
       if ((key >= '0' && key <= '9') || key == '.') {
-        if (stepCount != 0) {
+        if (stepped) {
           number = "";
-          stepCount = 0;
+          stepped = false;
         }
         if (key == '.' && number.contains(".")) return true;
         if (number.length() < 16) number += (char) key;
+        snapshot = null;
         apply();
         return true;
       }
       if (key == '+' || key == Keys.UP || key == Keys.RIGHT) {
         float step = stepSize(operation, mods);
-        float base = "S".equals(operation) ? 1f : 0f;
+        float defaultBase = "S".equals(operation) ? 1f : 0f;
+        float base = defaultBase;
         try {
-          if (!number.isEmpty() && !"-".equals(number)) base = Float.parseFloat(number);
+          if ("-".equals(number))
+            base = defaultBase - step;
+          else if (!number.isEmpty())
+            base = Float.parseFloat(number);
         } catch (NumberFormatException ignored) {
         }
-        stepCount++;
+        stepped = true;
         number = formatStep(base + step);
+        snapshot = null;
         apply();
         return true;
       }
       if (key == '-' || key == Keys.DOWN || key == Keys.LEFT) {
         float step = stepSize(operation, mods);
-        if (key == Keys.DOWN || key == Keys.LEFT || stepCount != 0) {
-          float base = "S".equals(operation) ? 1f : 0f;
+        float defaultBase = "S".equals(operation) ? 1f : 0f;
+        if (key == Keys.DOWN || key == Keys.LEFT || stepped) {
+          float base = defaultBase;
           try {
-            if (!number.isEmpty() && !"-".equals(number))
+            if ("-".equals(number))
+              base = defaultBase - step;
+            else if (!number.isEmpty())
               base = Float.parseFloat(number);
-            else if ("-".equals(number))
-              base = ("S".equals(operation) ? 1f : 0f) - step;
           } catch (NumberFormatException ignored) {
           }
-          stepCount--;
+          stepped = true;
           number = formatStep(base - step);
         } else if (number.isEmpty()) {
           number = "-";
         } else if ("-".equals(number)) {
-          stepCount = -2;
-          number = formatStep(("S".equals(operation) ? 1f : 0f) - 2f * step);
+          stepped = true;
+          number = formatStep(defaultBase - 2f * step);
         } else {
           number = number.startsWith("-") ? number.substring(1) : "-" + number;
         }
+        snapshot = null;
         apply();
         return true;
       }
@@ -688,7 +702,8 @@ public final class ViewmodelEditor {
         axis = "";
         localAxis = false;
         number = "";
-        stepCount = 0;
+        stepped = false;
+        snapshot = null;
         resetRing();
         apply();
         return true;
@@ -697,6 +712,7 @@ public final class ViewmodelEditor {
     }
     if (!selection.selected()) return false;
     if (key == 'G' || key == 'R' || key == 'S') {
+      if ((mods & (Keys.MOD_CONTROL | Keys.MOD_SUPER)) != 0) return false;
       if ((mods & Keys.MOD_ALT) != 0) {
         resetTransform(String.valueOf((char) key), chosenAxis);
         return true;
@@ -706,6 +722,7 @@ public final class ViewmodelEditor {
       return true;
     }
     if (key == 'X' || key == 'Y' || key == 'Z') {
+      if ((mods & (Keys.MOD_CONTROL | Keys.MOD_SUPER)) != 0) return false;
       String picked = String.valueOf((char) key);
       if ((mods & Keys.MOD_ALT) != 0) {
         resetTransform(mode, picked);
@@ -780,6 +797,7 @@ public final class ViewmodelEditor {
   }
 
   private void begin(String op, String selectedAxis, float x, float y, boolean mouse) {
+    pending = false;
     lastAppliedX = lastAppliedY = Float.NaN;
     lastAppliedModifiers = Integer.MIN_VALUE;
     lastAppliedLocal = false;
@@ -791,12 +809,13 @@ public final class ViewmodelEditor {
     axis = selectedAxis;
     localAxis = false;
     number = "";
-    stepCount = 0;
+    stepped = false;
     startX = x;
     startY = y;
     pointerX = x;
     pointerY = y;
     mouseGesture = mouse;
+    snapshot = null;
     resetRing();
   }
 
@@ -836,6 +855,8 @@ public final class ViewmodelEditor {
         && localAxis == lastAppliedLocal && number.equals(lastAppliedNumber))
       return;
     boolean pointerChanged = pointerX != lastAppliedX || pointerY != lastAppliedY;
+    boolean ringChanged = pointerChanged || !operation.equals(lastAppliedOperation)
+        || !axis.equals(lastAppliedAxis);
     lastAppliedX = pointerX;
     lastAppliedY = pointerY;
     lastAppliedModifiers = modifiers;
@@ -889,8 +910,7 @@ public final class ViewmodelEditor {
       }
       if (numeric != null) {
         x = y = z = numeric;
-      }
-      if (snap) {
+      } else if (snap) {
         x = snap(x, settings.viewmodel.translationSnap);
         y = snap(y, settings.viewmodel.translationSnap);
         z = snap(z, settings.viewmodel.translationSnap);
@@ -910,7 +930,7 @@ public final class ViewmodelEditor {
       if (gestureProjection != null && axis.length() == 1) {
         float angle = gestureProjection.ringAngle(axisIndex(), pointerX, pointerY);
         if (Float.isFinite(angle) && Float.isFinite(previousRingAngle)) {
-          if (pointerChanged) {
+          if (ringChanged) {
             float delta = angle - previousRingAngle;
             while (delta > Math.PI) delta -= (float) (2 * Math.PI);
             while (delta < -Math.PI) delta += (float) (2 * Math.PI);
@@ -920,8 +940,10 @@ public final class ViewmodelEditor {
           degrees = (float) Math.toDegrees(ringDelta) * factor;
         }
       }
-      if (numeric != null) degrees = numeric;
-      if (snap) degrees = snap(degrees, settings.viewmodel.rotationSnap);
+      if (numeric != null)
+        degrees = numeric;
+      else if (snap)
+        degrees = snap(degrees, settings.viewmodel.rotationSnap);
       if (axis.isEmpty() && numeric == null) {
         float rx = dy * .7f * factor, ry = dx * .7f * factor;
         h.rotateX = before.rotateX + (snap ? snap(rx, settings.viewmodel.rotationSnap) : rx);
@@ -963,7 +985,7 @@ public final class ViewmodelEditor {
           }
         }
       }
-      if (snap) scale = snap(scale, settings.viewmodel.scaleSnap);
+      if (numeric == null && snap) scale = snap(scale, settings.viewmodel.scaleSnap);
       scale = Math.max(.05f, scale);
       if (axis.isEmpty() || axis.contains("X")) h.scaleX = before.scaleX * scale;
       if (axis.isEmpty() || axis.contains("Y")) h.scaleY = before.scaleY * scale;
@@ -985,11 +1007,12 @@ public final class ViewmodelEditor {
     axis = "";
     localAxis = false;
     number = "";
-    stepCount = 0;
+    stepped = false;
     before = null;
     gestureProjection = null;
     mouseGesture = false;
     pending = false;
+    snapshot = null;
     changed();
     if (selection.mask != null)
       actions.requestViewmodelPick(selection.mask.centerX, selection.mask.centerY);
@@ -1002,10 +1025,12 @@ public final class ViewmodelEditor {
     axis = "";
     localAxis = false;
     number = "";
-    stepCount = 0;
+    stepped = false;
     before = null;
     gestureProjection = null;
     mouseGesture = false;
+    pending = false;
+    snapshot = null;
     changed();
   }
 

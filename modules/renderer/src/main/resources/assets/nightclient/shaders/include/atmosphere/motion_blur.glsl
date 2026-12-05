@@ -4,11 +4,12 @@ float ncMbIgn(vec2 px, float phase) {
 }
 
 vec3 ncMbSrgbToLinear(vec3 c) {
-    return pow(max(c, vec3(0.0)), vec3(2.2));
+    vec3 cl = max(c, vec3(0.0));
+    return cl * cl;
 }
 
 vec3 ncMbLinearToSrgb(vec3 c) {
-    return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
+    return sqrt(max(c, vec3(0.0)));
 }
 
 void main() {
@@ -42,6 +43,8 @@ void main() {
 
     int tapCount = clamp(int(SampleCount + 0.5), 4, 16);
     float jitter = ncMbIgn(gl_FragCoord.xy, FramePhase) - 0.5;
+    bool revZ = depthIsReversed();
+    float centerProx = revZ ? rawDepth : (1.0 - rawDepth);
 
     vec3 accum = vec3(0.0);
     float totalWeight = 0.0;
@@ -58,6 +61,10 @@ void main() {
             float sampleDepth = textureLod(Sampler1, sampleUv, 0.0).r;
             if (depthIsFar(sampleDepth)) {
                 w *= 0.45;
+            } else {
+                float sampleProx = revZ ? sampleDepth : (1.0 - sampleDepth);
+                float relDiff = abs(sampleProx - centerProx) / max(max(sampleProx, centerProx), 0.0002);
+                w *= 1.0 - 0.65 * smoothstep(0.45, 0.85, relDiff);
             }
         }
         accum += sLin * w;

@@ -21,7 +21,7 @@ use sctk::{
     delegate_seat, registry_handlers,
 };
 
-use sctk::reexports::calloop::{LoopHandle, PostAction};
+use sctk::reexports::calloop::{LoopHandle, PostAction, channel};
 use sctk::reexports::client::globals::GlobalList;
 use sctk::reexports::client::protocol::wl_data_device::WlDataDevice;
 use sctk::reexports::client::protocol::wl_data_device_manager::DndAction;
@@ -119,18 +119,20 @@ impl State {
         match ty {
             SelectionTarget::Clipboard => {
                 let mgr = self.data_device_manager_state.as_ref()?;
+                let data_device = seat.data_device.as_ref()?;
                 self.data_selection_content = contents;
                 let source =
                     mgr.create_copy_paste_source(&self.queue_handle, ALLOWED_MIME_TYPES.iter());
-                source.set_selection(seat.data_device.as_ref().unwrap(), seat.latest_serial);
+                source.set_selection(data_device, seat.latest_serial);
                 self.data_sources.push(source);
             },
             SelectionTarget::Primary => {
                 let mgr = self.primary_selection_manager_state.as_ref()?;
+                let primary_device = seat.primary_device.as_ref()?;
                 self.primary_selection_content = contents;
                 let source =
                     mgr.create_selection_source(&self.queue_handle, ALLOWED_MIME_TYPES.iter());
-                source.set_selection(seat.primary_device.as_ref().unwrap(), seat.latest_serial);
+                source.set_selection(primary_device, seat.latest_serial);
                 self.primary_sources.push(source);
             },
         }
@@ -190,40 +192,44 @@ impl State {
 
         let mut reader_buffer = [0; 4096];
         let mut content = Vec::new();
-        let _ = self.loop_handle.insert_source(read_pipe, move |_, file, state| {
-            let file = unsafe { file.get_mut() };
-            loop {
-                match file.read(&mut reader_buffer) {
-                    Ok(0) => {
-                        let utf8 = String::from_utf8_lossy(&content);
-                        let content = match utf8 {
-                            Cow::Borrowed(_) => {
-                                let mut to_send = Vec::new();
-                                mem::swap(&mut content, &mut to_send);
-                                String::from_utf8(to_send).unwrap()
-                            },
-                            Cow::Owned(content) => content,
-                        };
+        self.loop_handle
+            .insert_source(read_pipe, move |_, file, state| {
+                let file = unsafe { file.get_mut() };
+                loop {
+                    match file.read(&mut reader_buffer) {
+                        Ok(0) => {
+                            let utf8 = String::from_utf8_lossy(&content);
+                            let content = match utf8 {
+                                Cow::Borrowed(_) => {
+                                    let mut to_send = Vec::new();
+                                    mem::swap(&mut content, &mut to_send);
+                                    String::from_utf8(to_send).unwrap()
+                                },
+                                Cow::Owned(content) => content,
+                            };
 
-                        let content = match mime_type {
-                            MimeType::TextPlainUtf8 | MimeType::TextPlain => {
-                                normalize_to_lf(content)
-                            },
-                            MimeType::Utf8String => content,
-                        };
+                            let content = match mime_type {
+                                MimeType::TextPlainUtf8 | MimeType::TextPlain => {
+                                    normalize_to_lf(content)
+                                },
+                                MimeType::Utf8String => content,
+                            };
 
-                        let _ = state.reply_tx.send(Ok(content));
-                        break PostAction::Remove;
-                    },
-                    Ok(n) => content.extend_from_slice(&reader_buffer[..n]),
-                    Err(err) if err.kind() == ErrorKind::WouldBlock => break PostAction::Continue,
-                    Err(err) => {
-                        let _ = state.reply_tx.send(Err(err));
-                        break PostAction::Remove;
-                    },
-                };
-            }
-        });
+                            let _ = state.reply_tx.send(Ok(content));
+                            break PostAction::Remove;
+                        },
+                        Ok(n) => content.extend_from_slice(&reader_buffer[..n]),
+                        Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                            break PostAction::Continue;
+                        },
+                        Err(err) => {
+                            let _ = state.reply_tx.send(Err(err));
+                            break PostAction::Remove;
+                        },
+                    };
+                }
+            })
+            .map_err(|err| Error::from(err.error))?;
 
         Ok(())
     }
@@ -276,7 +282,9 @@ impl SeatHandler for State {
         seat: WlSeat,
         capability: Capability,
     ) {
-        let seat_state = self.seats.get_mut(&seat.id()).unwrap();
+        let Some(seat_state) = self.seats.get_mut(&seat.id()) else {
+            return;
+        };
 
         match capability {
             Capability::Keyboard => {
@@ -318,10 +326,14 @@ impl SeatHandler for State {
         seat: WlSeat,
         capability: Capability,
     ) {
-        let seat_state = self.seats.get_mut(&seat.id()).unwrap();
+        let Some(seat_state) = self.seats.get_mut(&seat.id()) else {
+            return;
+        };
         match capability {
             Capability::Keyboard => {
                 seat_state.primary_device = None;
+                seat_state.has_focus = false;
+                seat_state.latest_serial = 0;
 
                 if let Some(keyboard) = seat_state.keyboard.take() {
                     if keyboard.version() >= 3 {
@@ -347,7 +359,14 @@ impl SeatHandler for State {
     }
 
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: WlSeat) {
-        self.seats.remove(&seat.id());
+        let seat_id = seat.id();
+        self.seats.remove(&seat_id);
+        if self.latest_seat.as_ref() == Some(&seat_id) {
+            self.latest_seat = None;
+        }
+        if seat.version() >= 5 {
+            seat.release();
+        }
     }
 }
 
@@ -401,12 +420,13 @@ impl DataDeviceHandler for State {
         let chosen = offer.with_mime_types(crate::dnd::pick_file_mime);
         if let Some(mime) = chosen {
             offer.accept_mime_type(offer.serial, Some(mime.clone()));
-            offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy);
+            offer.set_actions(DndAction::Copy, DndAction::Copy);
             let _ = conn.flush();
             self.active_dnd_mime = Some(mime);
             crate::dnd::emit_dnd_event(crate::dnd::WaylandDndEvent::Hovered);
         } else {
             offer.accept_mime_type(offer.serial, None);
+            offer.set_actions(DndAction::empty(), DndAction::empty());
             let _ = conn.flush();
             self.active_dnd_mime = None;
         }
@@ -438,7 +458,7 @@ impl DataDeviceHandler for State {
         }
         if let Some(ref mime) = self.active_dnd_mime {
             offer.accept_mime_type(offer.serial, Some(mime.clone()));
-            offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy);
+            offer.set_actions(DndAction::Copy, DndAction::Copy);
             let _ = conn.flush();
         }
     }
@@ -450,15 +470,26 @@ impl DataDeviceHandler for State {
         data_device: &WlDataDevice,
     ) {
         let prev_mime = self.active_dnd_mime.take();
-        crate::dnd::emit_dnd_event(crate::dnd::WaylandDndEvent::Left);
+        if prev_mime.is_some() {
+            crate::dnd::emit_dnd_event(crate::dnd::WaylandDndEvent::Left);
+        }
 
         let Some(offer) = data_device.data::<DataDeviceData>().and_then(DataDeviceData::drag_offer)
         else {
             return;
         };
-        let mime = prev_mime
-            .or_else(|| offer.with_mime_types(crate::dnd::pick_file_mime))
-            .unwrap_or_else(|| "text/uri-list".to_string());
+        let Some(mime) = prev_mime else {
+            offer.destroy();
+            let _ = conn.flush();
+            return;
+        };
+
+        let is_v3 = offer.inner().version() >= 3;
+        if is_v3 && offer.selected_action != DndAction::Copy {
+            offer.destroy();
+            let _ = conn.flush();
+            return;
+        }
 
         let Ok(pipe) = offer.receive(mime) else {
             offer.destroy();
@@ -467,18 +498,48 @@ impl DataDeviceHandler for State {
         };
         let _ = conn.flush();
 
-        let conn_clone = conn.clone();
+        // Keep `offer` and `conn` strictly on the clipboard worker's calloop event
+        // loop so they are always dropped before `Clipboard::drop()` returns and
+        // `winit` disconnects the foreign `wl_display`. The reader thread owns only
+        // the OS pipe fd and a calloop channel sender.
+        let (tx, rx) = channel::channel::<Vec<u8>>();
+        let offer_on_err = offer.clone();
+        let mut pending = Some((offer, conn.clone(), is_v3));
+        if self
+            .loop_handle
+            .insert_source(rx, move |event, _, _| match event {
+                channel::Event::Msg(bytes) => {
+                    if let Some((offer, conn, can_finish)) = pending.take() {
+                        let paths = crate::dnd::parse_file_uris(&bytes);
+                        if !paths.is_empty() {
+                            crate::dnd::emit_dnd_event(crate::dnd::WaylandDndEvent::Dropped(paths));
+                            if can_finish {
+                                offer.finish();
+                            }
+                        }
+                        offer.destroy();
+                        let _ = conn.flush();
+                    }
+                },
+                channel::Event::Closed => {
+                    if let Some((offer, conn, _)) = pending.take() {
+                        offer.destroy();
+                        let _ = conn.flush();
+                    }
+                },
+            })
+            .is_err()
+        {
+            offer_on_err.destroy();
+            let _ = conn.flush();
+            return;
+        }
+
         let _ = std::thread::Builder::new()
             .name("wayland-dnd-read".to_string())
             .spawn(move || {
                 let bytes = crate::dnd::read_pipe_with_timeout(pipe, 5000);
-                let paths = crate::dnd::parse_file_uris(&bytes);
-                offer.finish();
-                offer.destroy();
-                let _ = conn_clone.flush();
-                if !paths.is_empty() {
-                    crate::dnd::emit_dnd_event(crate::dnd::WaylandDndEvent::Dropped(paths));
-                }
+                let _ = tx.send(bytes);
             });
     }
 
@@ -526,7 +587,7 @@ impl DataOfferHandler for State {
         _: DndAction,
     ) {
         if self.active_dnd_mime.is_some() {
-            offer.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy);
+            offer.set_actions(DndAction::Copy, DndAction::Copy);
             let _ = conn.flush();
         }
     }

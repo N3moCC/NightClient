@@ -75,6 +75,7 @@ public final class NightClientMod implements ClientModInitializer {
     if (current != null) current.shutdown();
     LegacyUiRenderer.close();
     WorldFeatureBridge.close();
+    WorldOverlayRenderer.close();
     MapTextureBackend.close();
     PlayerPreviewBackend.close();
     CosmeticsBridge.close();
@@ -83,6 +84,7 @@ public final class NightClientMod implements ClientModInitializer {
     AtmosphereBackend.close();
     CustomModelBackend.close();
     CameraFeatureBridge.close();
+    ReplayBridge.close();
     dev.nightclient.platform.opt.NightNative.shutdownGl();
   }
 }

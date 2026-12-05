@@ -89,7 +89,7 @@ vec3 csStarsAndMeteors(vec3 rd, float amount, float t) {
         vec3 toPx = rd - head;
         float along = dot(toPx, -travel);
         float perp = length(toPx + travel * along);
-        float trail = smoothstep(0.14, 0.0, along) * step(0.0, along);
+        float trail = (1.0 - smoothstep(0.0, 0.14, along)) * step(0.0, along);
         float fade = sin(prog * 3.14159265);
         float streak = exp(-perp * 480.0) * trail * fade * amount;
         col += vec3(0.92, 0.97, 1.0) * streak * 1.8;
@@ -108,7 +108,7 @@ vec3 csAuroraLayer(vec3 rd, vec3 accent, float amount, float t) {
         float bandDist = abs(skyUv.y - (wave + (fi - 1.0) * 0.72));
         float curtain = exp(-bandDist * (3.6 - fi * 0.45));
         float folds = 0.55 + 0.45 * csFbm2(vec2(skyUv.x * 3.8 + t * 0.16, skyUv.y * 1.4 - t * 0.10 + fi * 5.0));
-        float vertical = smoothstep(0.03, 0.26, rd.y) * smoothstep(0.92, 0.25, rd.y);
+        float vertical = smoothstep(0.03, 0.26, rd.y) * (1.0 - smoothstep(0.25, 0.92, rd.y));
         vec3 lowCol = mix(vec3(0.10, 0.96, 0.68), accent, 0.45);
         vec3 highCol = mix(vec3(0.56, 0.28, 0.98), accent, 0.35);
         vec3 ribbonCol = mix(lowCol, highCol, csSaturate(rd.y * 1.85 - 0.15 + fi * 0.12));
@@ -118,12 +118,11 @@ vec3 csAuroraLayer(vec3 rd, vec3 accent, float amount, float t) {
 }
 
 vec3 csCloudLayer(vec3 rd, vec3 topCol, vec3 horizonCol, vec3 accent, vec3 celDir, int kind, float amount, float t) {
-    if (amount <= 0.005 || rd.y <= 0.005) return vec3(0.0);
-    vec2 p = rd.xz / (rd.y + 0.18);
-    vec2 drift = vec2(t * 0.045, t * 0.022);
-    float mask = smoothstep(0.01, 0.20, rd.y);
+    if (amount <= 0.005) return vec3(0.0);
 
     if (kind == 0) {
+        float nebVis = smoothstep(-0.08, 0.16, rd.y);
+        if (nebVis <= 0.001) return vec3(0.0);
         vec3 gdir = normalize(vec3(rd.x * 0.78 + rd.y * 0.62, -rd.x * 0.62 + rd.y * 0.78, rd.z));
         float band = exp(-gdir.y * gdir.y * 7.5);
         vec2 gUv = vec2(atan(gdir.z, gdir.x) * 1.6, gdir.y * 3.2);
@@ -132,8 +131,13 @@ vec3 csCloudLayer(vec3 rd, vec3 topCol, vec3 horizonCol, vec3 accent, vec3 celDi
         float dust = smoothstep(0.36, 0.74, csFbm2(gUv * 4.2 + 9.4));
         float shape = band * smoothstep(0.28, 0.78, neb) * (1.0 - dust * 0.48);
         vec3 nebCol = mix(accent, mix(vec3(0.32, 0.80, 1.0), horizonCol * 1.35, 0.5), warp);
-        return nebCol * shape * amount * 0.92 * smoothstep(-0.08, 0.16, rd.y);
+        return nebCol * shape * amount * 0.92 * nebVis;
     }
+
+    if (rd.y <= 0.005) return vec3(0.0);
+    vec2 p = rd.xz / (rd.y + 0.18);
+    vec2 drift = vec2(t * 0.045, t * 0.022);
+    float mask = smoothstep(0.01, 0.20, rd.y);
 
     if (kind == 3) {
         vec2 cp = p * 0.62 + drift;
@@ -204,19 +208,20 @@ vec3 csCompositeCelestial(
     float ty = float(row) * 0.5;
     vec4 tex = texture(Sampler2, vec2(tx, ty) + tileUv * 0.5);
 
-    float edgeFade = smoothstep(1.0, 0.86, length(local));
+    float edgeFade = 1.0 - smoothstep(0.86, 1.0, length(local));
     vec3 spriteCol = tex.rgb * celTint;
 
     if (tileIndex == 2 || tileIndex == 3) {
         float strength = (tileIndex == 2) ? 0.88 : 0.86;
         float a = csSaturate(tex.a) * edgeFade * horizonVis * strength;
-        vec3 light = min(vec3(1.0), spriteCol * a);
-        sky = 1.0 - (1.0 - sky) * (1.0 - light);
+        vec3 light = clamp(spriteCol * a, vec3(0.0), vec3(1.0));
+        sky += (1.0 - clamp(sky, vec3(0.0), vec3(1.0))) * light;
         sky += spriteCol * a * a * 0.12 * celGlow;
     } else if (kind == 5) {
         float a = csSaturate(tex.a) * edgeFade * horizonVis * 0.58;
         vec3 lifted = max(spriteCol, sky * 0.92);
-        vec3 screened = 1.0 - (1.0 - sky) * (1.0 - min(vec3(1.0), lifted * 0.65));
+        vec3 light = clamp(lifted * 0.65, vec3(0.0), vec3(1.0));
+        vec3 screened = sky + (1.0 - clamp(sky, vec3(0.0), vec3(1.0))) * light;
         sky = mix(sky, screened, a);
     } else {
         float strength = (kind == 0) ? 0.84 : ((kind == 1) ? 0.74 : 0.82);
@@ -232,16 +237,21 @@ vec3 csCompositeCelestial(
 
 void main() {
     vec2 uv = texCoord;
-    vec3 scene = texture(Sampler0, uv).rgb;
-    float depth = texture(Sampler1, uv).r;
-    if (!depthIsFar(depth)) {
-        OutColor = vec4(scene, 1.0);
-        return;
+    bool skyPass = SkyPassMode > 0.5;
+    vec3 scene = vec3(0.0);
+    if (!skyPass) {
+        scene = texture(Sampler0, uv).rgb;
+        float depth = texture(Sampler1, uv).r;
+        if (!depthIsFar(depth)) {
+            OutColor = vec4(scene, 1.0);
+            return;
+        }
     }
 
     vec3 eyeOffset = atmosphereEyeOffset();
     vec3 rd = atmosphereDirection(uv, eyeOffset);
-    vec3 rotRd = csRotateY(rd, Time * RotationSpeed * 0.035);
+    float rotAng = Time * RotationSpeed * 0.035;
+    vec3 rotRd = csRotateY(rd, rotAng);
 
     int kind = StyleKind;
     float up = csSaturate(rd.y);
@@ -249,7 +259,7 @@ void main() {
     float gradExp = kind == 3 ? 0.52 : (kind == 2 ? 0.62 : 0.58);
     vec3 sky = mix(HorizonColor, TopColor, pow(up, gradExp));
 
-    float hBand = pow(1.0 - abs(rd.y), 4.2);
+    float hBand = pow(csSaturate(1.0 - abs(rd.y)), 4.2);
     vec3 hGlowCol = mix(HorizonColor, AccentColor, kind == 2 || kind == 4 ? 0.52 : 0.30);
     sky += hGlowCol * hBand * HorizonGlow * 0.42;
 
@@ -257,9 +267,10 @@ void main() {
     sky = mix(sky, nadirCol, smoothstep(0.0, 0.24, below) * 0.90);
 
     vec3 celDir = normalize(CelestialDir);
+    vec3 rotCelDir = csRotateY(celDir, rotAng);
     bool drawCel = CelestialEnabled > 0.5;
     if (kind == 0) {
-        sky += csCloudLayer(rotRd, TopColor, HorizonColor, AccentColor, celDir, 0, Clouds, Time);
+        sky += csCloudLayer(rotRd, TopColor, HorizonColor, AccentColor, rotCelDir, 0, Clouds, Time);
         sky += csStarsAndMeteors(rotRd, Stars, Time);
         if (drawCel) {
             sky = csCompositeCelestial(sky, rd, celDir, CelestialSize, AtlasTile, kind, CelestialTint, CelestialGlow);
@@ -277,14 +288,14 @@ void main() {
         if (drawCel) {
             sky = csCompositeCelestial(sky, rd, celDir, CelestialSize, AtlasTile, kind, CelestialTint, CelestialGlow);
         }
-        vec3 cloudC = csCloudLayer(rotRd, TopColor, HorizonColor, AccentColor, celDir, 2, Clouds, Time);
+        vec3 cloudC = csCloudLayer(rotRd, TopColor, HorizonColor, AccentColor, rotCelDir, 2, Clouds, Time);
         sky = mix(sky, sky * 0.55 + cloudC, csSaturate(length(cloudC) * 1.15));
     } else if (kind == 3) {
         sky += csStarsAndMeteors(rotRd, Stars * 0.18 * smoothstep(0.35, 0.85, rd.y), Time);
         if (drawCel) {
             sky = csCompositeCelestial(sky, rd, celDir, CelestialSize, AtlasTile, kind, CelestialTint, CelestialGlow);
         }
-        vec3 cloudC = csCloudLayer(rotRd, TopColor, HorizonColor, AccentColor, celDir, 3, Clouds, Time);
+        vec3 cloudC = csCloudLayer(rotRd, TopColor, HorizonColor, AccentColor, rotCelDir, 3, Clouds, Time);
         float cMask = csSaturate(length(cloudC) * 0.85);
         sky = mix(sky, cloudC / max(cMask, 0.001), cMask * 0.88);
     } else if (kind == 4) {
@@ -292,21 +303,24 @@ void main() {
         if (drawCel) {
             sky = csCompositeCelestial(sky, rd, celDir, CelestialSize, AtlasTile, kind, CelestialTint, CelestialGlow);
         }
-        vec3 cloudC = csCloudLayer(rotRd, TopColor, HorizonColor, AccentColor, celDir, 4, Clouds, Time);
+        vec3 cloudC = csCloudLayer(rotRd, TopColor, HorizonColor, AccentColor, rotCelDir, 4, Clouds, Time);
         sky = mix(sky, cloudC, csSaturate(length(cloudC) * 1.45));
     } else {
         sky += csStarsAndMeteors(rotRd, Stars * 0.65, Time);
         if (drawCel) {
             sky = csCompositeCelestial(sky, rd, celDir, CelestialSize, AtlasTile, kind, CelestialTint, CelestialGlow);
         }
-        sky += csCloudLayer(rotRd, TopColor, HorizonColor, AccentColor, celDir, 5, Clouds, Time);
+        sky += csCloudLayer(rotRd, TopColor, HorizonColor, AccentColor, rotCelDir, 5, Clouds, Time);
     }
 
     sky *= Brightness;
-    sky = mix(sky, scene, SubmergedFactor * 0.85);
+    if (!skyPass) {
+        sky = mix(sky, scene, SubmergedFactor * 0.85);
+    }
 
     float lum = dot(sky, vec3(0.2126, 0.7152, 0.0722));
     sky /= 1.0 + max(lum - 0.96, 0.0) * 1.35;
     sky += vec3((csHash12(gl_FragCoord.xy + vec2(91.3, 47.7)) - 0.5) * 0.0055);
-    OutColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
+    float outAlpha = skyPass ? (1.0 - SubmergedFactor * 0.85) : 1.0;
+    OutColor = vec4(clamp(sky, 0.0, 1.0), outAlpha);
 }

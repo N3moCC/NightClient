@@ -154,7 +154,7 @@ final class AtmosphereEngineTest {
   }
 
   @Test
-  void engineProducesValidPlansAcrossAllFourModes() {
+  void engineProducesValidPlansAcrossAllThreeModes() {
     Settings s = new Settings();
     FakeWorld world = new FakeWorld();
     AtmosphereEngine engine = new AtmosphereEngine();
@@ -165,7 +165,7 @@ final class AtmosphereEngineTest {
     assertFalse(disabledPlan.active);
 
     s.atmosphere.enabled = true;
-    String[] modes = {"dawn", "snow", "sakura", "autumn"};
+    String[] modes = {"dawn", "sakura", "autumn"};
     for (String mode : modes) {
       s.atmosphere.mode = mode;
       AtmosphereEngine.FramePlan plan =
@@ -392,21 +392,22 @@ final class AtmosphereEngineTest {
     assertEquals(-1L, AtmosphereEngine.forcedOverworldTime(s, true));
     assertFalse(AtmosphereEngine.shouldClearWeather(s, true));
 
-    s.worldTime.enabled = true;
-    s.worldTime.time = "day";
-    s.worldTime.noRain = true;
+    s.customSky.enabled = true;
+    s.customSky.timeMode = "day";
+    s.noRender.enabled = true;
+    s.noRender.weather = true;
     assertEquals(AtmosphereEngine.FORCED_DAY_TICKS, AtmosphereEngine.forcedOverworldTime(s, true));
     assertEquals(-1L, AtmosphereEngine.forcedOverworldTime(s, false), "Only overrides Overworld clock");
     assertTrue(AtmosphereEngine.shouldClearWeather(s, true));
     assertTrue(AtmosphereEngine.shouldClearWeather(s, false));
 
-    s.worldTime.time = "night";
-    s.worldTime.noRain = false;
+    s.customSky.timeMode = "night";
+    s.noRender.weather = false;
     assertEquals(AtmosphereEngine.FORCED_NIGHT_TICKS, AtmosphereEngine.forcedOverworldTime(s, true));
     assertFalse(AtmosphereEngine.shouldClearWeather(s, true));
 
-    s.worldTime.time = "off";
-    s.worldTime.noRain = true;
+    s.customSky.timeMode = "server";
+    s.noRender.weather = true;
     assertEquals(-1L, AtmosphereEngine.forcedOverworldTime(s, true));
     assertTrue(AtmosphereEngine.shouldClearWeather(s, true));
   }
@@ -450,8 +451,15 @@ final class AtmosphereEngineTest {
     world.overworld = false;
     s.customSky.endAndNether = false;
     assertFalse(AtmosphereEngine.isCustomSkyActive(s, false));
+    assertNull(engine.prepareCustomSkyPass(
+        s, world, 1280, 720, 0.5, 65.6, 0.5, identityMat4(), perspectiveMat4(), 0));
     s.customSky.endAndNether = true;
     assertTrue(AtmosphereEngine.isCustomSkyActive(s, false));
+    AtmosphereEngine.FramePlan skyPassPlan = engine.prepareCustomSkyPass(
+        s, world, 1280, 720, 0.5, 65.6, 0.5, identityMat4(), perspectiveMat4(), 0);
+    assertNotNull(skyPassPlan, "Direct sky-pass preparation should succeed when active");
+    assertEquals(AtmosphereEngine.CUSTOM_SKY_UBO_BYTES, skyPassPlan.customSkyUbo.remaining());
+    assertEquals(1.0f, skyPassPlan.customSkyUbo.getFloat(AtmosphereEngine.CUSTOM_SKY_UBO_BYTES - 4), 1e-6f);
 
     java.io.InputStream atlasStream =
         AtmosphereEngine.class.getResourceAsStream("/assets/nightclient/textures/sky/celestials.png");

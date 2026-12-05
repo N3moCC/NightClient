@@ -6,12 +6,11 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.Settings;
 import dev.nightclient.cosmetics.HwSpheres;
-import dev.nightclient.renderer.atmosphere.snow.SnowEntityMeshBuilder;
-import dev.nightclient.renderer.atmosphere.snow.SnowEntityTracker;
+import dev.nightclient.renderer.WorldRibbon;
 import dev.nightclient.renderer.model.CosmeticModelMesh;
 import dev.nightclient.renderer.player.PlayerPreviewRenderer;
+import dev.nightclient.renderer.targetesp.TargetEspEngine;
 import dev.nightclient.runtime.ClientRuntime;
-import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
@@ -19,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
@@ -28,15 +28,31 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.Vec3;
 @@CM_BRIDGE_IMPORTS@@
 
 public final class CustomModelBridge {
-  public static final int MAX_WORLD_DRAWS = 192;
+  public static final int MAX_WORLD_DRAWS = 320;
   public static final int MAX_HAND_DRAWS = 8;
   public static final int UBO_STRIDE = 256;
+  private static final int RESERVED_WEAPON_WORLD_DRAWS = 4;
 
   private static final long START_NANOS = System.nanoTime();
+  private static final org.joml.Quaternionf STRAIGHT_ARM_RIGHT =
+      new org.joml.Quaternionf(-0.075413F, 0.358084F, -0.453183F, 0.812843F);
+  private static final org.joml.Quaternionf STRAIGHT_ARM_LEFT =
+      new org.joml.Quaternionf(-0.075413F, -0.358084F, 0.453183F, 0.812843F);
+  private static final org.joml.Quaternionf SPHERE_ROT_QUAT = new org.joml.Quaternionf();
+  private static final Map<net.minecraft.world.item.Item, String> SKULL_ITEM_PATH_CACHE =
+      new IdentityHashMap<net.minecraft.world.item.Item, String>(64);
+  private static final String NOT_SKULL_SENTINEL = "";
+  private static final int SPHERE_CACHE_CAP = 64;
+  private static final ItemStack[] SPHERE_CACHE_STACKS = new ItemStack[SPHERE_CACHE_CAP];
+  private static final HwSpheres.Sphere[] SPHERE_CACHE_VALS = new HwSpheres.Sphere[SPHERE_CACHE_CAP];
+  private static int sphereCacheTick = Integer.MIN_VALUE;
+  private static int sphereCacheSize = 0;
   private static final float[] IDENTITY_MAT = {
       1f, 0f, 0f, 0f,
       0f, 1f, 0f, 0f,
@@ -146,7 +162,8 @@ public final class CustomModelBridge {
     public final float[] normalMat = new float[16];
     public float lightR = 1f, lightG = 1f, lightB = 1f, hurtAlpha = 0f;
     public float accentR = 0.22f, accentG = 0.78f, accentB = 1f, timeSec = 0f;
-    public float auraBoost = 1f, emissiveBoost = 1f;
+    public float hurtR = 1.0f, hurtG = 0.18f, hurtB = 0.15f;
+    public float auraBoost = 1f, emissiveBoost = 1f, critFlash = 0f, gradAngle = 0f;
   }
 
   private static volatile Snapshot current =
@@ -165,12 +182,16 @@ public final class CustomModelBridge {
 
   public static final DrawCmd[] WORLD_DRAWS = new DrawCmd[MAX_WORLD_DRAWS];
   public static final DrawCmd[] HAND_DRAWS = new DrawCmd[MAX_HAND_DRAWS];
+  public static final float[] WORLD_VIEW = new float[16];
   public static final float[] WORLD_PROJ = new float[16];
   public static final float[] HAND_PROJ = new float[16];
 
   private static int worldDrawCount;
   private static int handDrawCount;
   private static boolean worldPassActive;
+  private static boolean worldViewValid;
+  private static double worldCamX, worldCamY, worldCamZ;
+  private static final TargetEspEngine TARGET_ESP = new TargetEspEngine();
 
   private static final FloatBuffer TEMP_FB =
       ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -189,6 +210,7 @@ public final class CustomModelBridge {
   static {
     for (int i = 0; i < MAX_WORLD_DRAWS; i++) WORLD_DRAWS[i] = new DrawCmd();
     for (int i = 0; i < MAX_HAND_DRAWS; i++) HAND_DRAWS[i] = new DrawCmd();
+    System.arraycopy(IDENTITY_MAT, 0, WORLD_VIEW, 0, 16);
     System.arraycopy(IDENTITY_MAT, 0, WORLD_PROJ, 0, 16);
     System.arraycopy(IDENTITY_MAT, 0, HAND_PROJ, 0, 16);
   }
@@ -253,8 +275,235 @@ public final class CustomModelBridge {
   public static void beginWorldPass(float[] projection) {
     worldDrawCount = 0;
     worldPassActive = true;
+    worldViewValid = false;
     if (projection != null && projection.length >= 16) {
       System.arraycopy(projection, 0, WORLD_PROJ, 0, 16);
+    }
+  }
+
+  public static void beginWorldPass(
+      float[] viewRot, float[] projection, double camX, double camY, double camZ) {
+    worldDrawCount = 0;
+    worldPassActive = true;
+    worldCamX = camX;
+    worldCamY = camY;
+    worldCamZ = camZ;
+    if (viewRot != null && viewRot.length >= 16) {
+      System.arraycopy(viewRot, 0, WORLD_VIEW, 0, 16);
+      worldViewValid = true;
+    } else {
+      worldViewValid = false;
+    }
+    if (projection != null && projection.length >= 16) {
+      System.arraycopy(projection, 0, WORLD_PROJ, 0, 16);
+    }
+  }
+
+  public static void onTargetEspAttack(int entityId, boolean critical, Settings.TargetEsp cfg) {
+    TARGET_ESP.onAttack(entityId, critical, cfg);
+  }
+
+  public static void onTargetEspTotemPop(int entityId, Settings.TargetEsp cfg) {
+    TARGET_ESP.onTotemPop(entityId, cfg);
+  }
+
+  public static void onTargetEspDeath(int entityId, Settings.TargetEsp cfg) {
+    TARGET_ESP.onTargetDeath(entityId, cfg);
+  }
+
+  public static void clearTargetEsp() {
+    TARGET_ESP.reset();
+  }
+
+  public static boolean hasActiveTargetEspRibbons() {
+    return TARGET_ESP.hasActiveRibbons();
+  }
+
+  public static void emitTargetEspRibbons(WorldRibbon.Quads out, WorldRibbon.View view) {
+    TARGET_ESP.emitRibbons(out, view);
+  }
+
+  private static final TargetEspEngine.MeshSink TARGET_ESP_SINK =
+      new TargetEspEngine.MeshSink() {
+        @Override
+        public void submitWorldMesh(
+            CosmeticModelMesh mesh,
+            float[] worldModelMat,
+            int primaryRgb,
+            int secondaryRgb,
+            int hurtRgb,
+            float hurtAlpha,
+            float opacity,
+            float glow,
+            float critFlash,
+            float gradAngleRad) {
+          if (mesh == null || worldModelMat == null || worldDrawCount >= MAX_WORLD_DRAWS) return;
+          DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
+          cmd.mesh = mesh;
+          cmd.boneId = CosmeticModelMesh.BONE_WEAPON;
+          mulMat4(WORLD_VIEW, worldModelMat, cmd.modelView);
+          computeNormalMatrix(cmd.modelView, cmd.normalMat);
+          fillTargetEspColors(
+              cmd, primaryRgb, secondaryRgb, hurtRgb, hurtAlpha, opacity, glow, critFlash, gradAngleRad);
+        }
+
+        @Override
+        public void submitBillboard(
+            CosmeticModelMesh mesh,
+            double worldX,
+            double worldY,
+            double worldZ,
+            float scale,
+            float rollRad,
+            int primaryRgb,
+            int secondaryRgb,
+            int hurtRgb,
+            float hurtAlpha,
+            float opacity,
+            float glow,
+            float critFlash,
+            float gradAngleRad) {
+          if (mesh == null || scale <= 1e-4f || worldDrawCount >= MAX_WORLD_DRAWS) return;
+          float rx = (float) (worldX - worldCamX);
+          float ry = (float) (worldY - worldCamY);
+          float rz = (float) (worldZ - worldCamZ);
+          float vx = WORLD_VIEW[0] * rx + WORLD_VIEW[4] * ry + WORLD_VIEW[8]  * rz + WORLD_VIEW[12];
+          float vy = WORLD_VIEW[1] * rx + WORLD_VIEW[5] * ry + WORLD_VIEW[9]  * rz + WORLD_VIEW[13];
+          float vz = WORLD_VIEW[2] * rx + WORLD_VIEW[6] * ry + WORLD_VIEW[10] * rz + WORLD_VIEW[14];
+          if (vz >= -0.02f) return;
+
+          DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
+          cmd.mesh = mesh;
+          cmd.boneId = CosmeticModelMesh.BONE_WEAPON;
+          float c = (float) Math.cos(rollRad) * scale;
+          float s = (float) Math.sin(rollRad) * scale;
+          float[] mv = cmd.modelView;
+          mv[0] = c;  mv[1] = s;  mv[2] = 0f; mv[3] = 0f;
+          mv[4] = -s; mv[5] = c;  mv[6] = 0f; mv[7] = 0f;
+          mv[8] = 0f; mv[9] = 0f; mv[10] = 1f; mv[11] = 0f;
+          mv[12] = vx; mv[13] = vy; mv[14] = vz; mv[15] = 1f;
+          System.arraycopy(IDENTITY_MAT, 0, cmd.normalMat, 0, 16);
+          fillTargetEspColors(
+              cmd, primaryRgb, secondaryRgb, hurtRgb, hurtAlpha, opacity, glow, critFlash, gradAngleRad);
+        }
+      };
+
+  private static void fillTargetEspColors(
+      DrawCmd cmd,
+      int primaryRgb,
+      int secondaryRgb,
+      int hurtRgb,
+      float hurtAlpha,
+      float opacity,
+      float glow,
+      float critFlash,
+      float gradAngleRad) {
+    cmd.accentR = ((primaryRgb >>> 16) & 0xFF) / 255f;
+    cmd.accentG = ((primaryRgb >>> 8) & 0xFF) / 255f;
+    cmd.accentB = (primaryRgb & 0xFF) / 255f;
+    cmd.timeSec = currentTimeSec();
+
+    cmd.lightR = ((secondaryRgb >>> 16) & 0xFF) / 255f;
+    cmd.lightG = ((secondaryRgb >>> 8) & 0xFF) / 255f;
+    cmd.lightB = (secondaryRgb & 0xFF) / 255f;
+    cmd.hurtAlpha = hurtAlpha;
+
+    cmd.hurtR = ((hurtRgb >>> 16) & 0xFF) / 255f;
+    cmd.hurtG = ((hurtRgb >>> 8) & 0xFF) / 255f;
+    cmd.hurtB = (hurtRgb & 0xFF) / 255f;
+
+    cmd.auraBoost = opacity;
+    cmd.emissiveBoost = glow;
+    cmd.critFlash = critFlash;
+    cmd.gradAngle = gradAngleRad;
+  }
+
+  public static void submitTargetEsp() {
+    if (!worldPassActive || !worldViewValid) return;
+    Minecraft mc = Minecraft.getInstance();
+    ClientRuntime runtime = ClientRuntime.get();
+    if (mc == null || mc.level == null || mc.player == null || runtime == null) {
+      if (TARGET_ESP.isActive()) TARGET_ESP.reset();
+      return;
+    }
+    Settings settings = runtime.settings();
+    Settings.TargetEsp cfg = settings != null ? settings.targetEsp : null;
+    if (FeaturePolicy.isBlocked("targetEsp") || cfg == null || !cfg.enabled) {
+      if (TARGET_ESP.isActive()) TARGET_ESP.reset();
+      return;
+    }
+
+    float delta = AtmosphereWorldBridge.capturedPartialTick();
+    LivingEntity target =
+        WorldFeatureBridge.resolveTargetEspEntity(mc, cfg, worldCamX, worldCamY, worldCamZ, delta);
+
+    int themePrimary = 0x7C5CFF;
+    int themeSecondary = 0x38D4FF;
+    if (settings.theme != null) {
+      int ta = settings.theme.accent & 0xFFFFFF;
+      int ts = settings.theme.secondaryAccent & 0xFFFFFF;
+      themePrimary = ta;
+      if (ts != ta) {
+        themeSecondary = ts;
+      } else {
+        int r = (ta >>> 16) & 0xFF;
+        int g = (ta >>> 8) & 0xFF;
+        int b = ta & 0xFF;
+        int maxC = Math.max(r, Math.max(g, b));
+        int minC = Math.min(r, Math.min(g, b));
+        if (maxC - minC < 18) {
+          themePrimary = (maxC > 128) ? 0xE6ECFF : 0x6E8CFF;
+          themeSecondary = (maxC > 128) ? 0x7AB8FF : 0x38D4FF;
+        } else {
+          int sr = Math.min(255, (int) (r * 0.72f + b * 0.34f + 26));
+          int sg = Math.min(255, (int) (g * 0.85f + r * 0.16f + 32));
+          int sb = Math.min(255, (int) (b * 0.80f + g * 0.28f + 38));
+          themeSecondary = (sr << 16) | (sg << 8) | sb;
+        }
+      }
+    }
+
+    if (target != null) {
+      Vec3 pos = target.getPosition(delta);
+      float maxHp = Math.max(1f, target.getMaxHealth());
+      float hpRatio = Math.max(0f, Math.min(1f, target.getHealth() / maxHp));
+      TARGET_ESP.updateAndEmitMeshes(
+          true,
+          target.getId(),
+          pos.x,
+          pos.y,
+          pos.z,
+          target.getBbWidth(),
+          target.getBbHeight(),
+          hpRatio,
+          target.hurtTime,
+          worldCamX,
+          worldCamY,
+          worldCamZ,
+          System.nanoTime(),
+          cfg,
+          themePrimary,
+          themeSecondary,
+          TARGET_ESP_SINK);
+    } else if (TARGET_ESP.isActive()) {
+      TARGET_ESP.updateAndEmitMeshes(
+          false,
+          Integer.MIN_VALUE,
+          0.0,
+          0.0,
+          0.0,
+          0.6f,
+          1.8f,
+          1.0f,
+          0,
+          worldCamX,
+          worldCamY,
+          worldCamZ,
+          System.nanoTime(),
+          cfg,
+          themePrimary,
+          themeSecondary,
+          TARGET_ESP_SINK);
     }
   }
 
@@ -319,14 +568,10 @@ public final class CustomModelBridge {
     poseStack.translate(0.0F, equipProgress * -0.6F, 0.0F);
     if (right) {
       poseStack.translate(1.300099F, 0.120748F, 0.050952F);
-      rotatePose(
-          poseStack,
-          new org.joml.Quaternionf(-0.075413F, 0.358084F, -0.453183F, 0.812843F));
+      rotatePose(poseStack, STRAIGHT_ARM_RIGHT);
     } else {
       poseStack.translate(-1.300099F, 0.120748F, 0.050952F);
-      rotatePose(
-          poseStack,
-          new org.joml.Quaternionf(-0.075413F, -0.358084F, 0.453183F, 0.812843F));
+      rotatePose(poseStack, STRAIGHT_ARM_LEFT);
     }
   }
 
@@ -349,7 +594,7 @@ public final class CustomModelBridge {
     float bob = sp.floatAnim ? (float) (0.010 + 0.010 * Math.sin(timeSec * 2.3)) : 0.0F;
     poseStack.translate(sign * -0.020F, 0.113F + 0.25F * s + bob, -0.078F);
     if (sp.floatAnim) {
-      rotatePose(poseStack, new org.joml.Quaternionf().rotateY(timeSec * 0.65F));
+      rotatePose(poseStack, SPHERE_ROT_QUAT.identity().rotateY(timeSec * 0.65F));
     }
     poseStack.scale(s, s, s);
     poseStack.translate(0.0F, 0.25F, 0.0F);
@@ -485,7 +730,7 @@ public final class CustomModelBridge {
 
   public static boolean captureFirstPersonWeapon(
       PoseStack poseStack, ItemStack stack, boolean rightHand, int packedLight) {
-    if (poseStack == null || stack == null || stack.isEmpty()) return false;
+    if (poseStack == null || stack == null || stack.isEmpty() || handDrawCount >= MAX_HAND_DRAWS) return false;
 
     SphereSnapshot sp = sphereCurrent;
     if (sp.active && sp.firstPerson) {
@@ -504,15 +749,14 @@ public final class CustomModelBridge {
           float userScale = clampSphereScale(sp.scale);
           buildFirstPersonSphereLocal(mesh, rightHand, onHand, sp.floatAnim, userScale, timeSec, TMP_LOCAL);
 
-          if (handDrawCount < MAX_HAND_DRAWS) {
-            DrawCmd cmd = HAND_DRAWS[handDrawCount++];
-            Integer colObj = sp.colors.get(sphereId);
-            int accent = colObj != null ? colObj.intValue() : 0x38D4FF;
-            float glow = clampSphereGlow(sp.glow);
-            fillDrawCmd(
-                cmd, mesh, CosmeticModelMesh.BONE_WEAPON, TMP_COMBINED, TMP_LOCAL,
-                packedLight, accent, 0f, glow, 0.28f + 0.88f * glow, sp.floatAnim);
-          }
+          if (handDrawCount >= MAX_HAND_DRAWS) return false;
+          DrawCmd cmd = HAND_DRAWS[handDrawCount++];
+          Integer colObj = sp.colors.get(sphereId);
+          int accent = colObj != null ? colObj.intValue() : 0x38D4FF;
+          float glow = clampSphereGlow(sp.glow);
+          fillDrawCmd(
+              cmd, mesh, CosmeticModelMesh.BONE_WEAPON, TMP_COMBINED, TMP_LOCAL,
+              packedLight, accent, 0f, glow, 0.28f + 0.88f * glow, sp.floatAnim);
           return true;
         }
       }
@@ -530,10 +774,9 @@ public final class CustomModelBridge {
     float scale = 0.78f * clampScale(s.weaponScale);
     buildFirstPersonLocal(rightHand, scale, TMP_LOCAL);
 
-    if (handDrawCount < MAX_HAND_DRAWS) {
-      DrawCmd cmd = HAND_DRAWS[handDrawCount++];
-      fillDrawCmd(cmd, s.weaponMesh, CosmeticModelMesh.BONE_WEAPON, TMP_COMBINED, TMP_LOCAL, packedLight, s.weaponColor, 0f);
-    }
+    if (handDrawCount >= MAX_HAND_DRAWS) return false;
+    DrawCmd cmd = HAND_DRAWS[handDrawCount++];
+    fillDrawCmd(cmd, s.weaponMesh, CosmeticModelMesh.BONE_WEAPON, TMP_COMBINED, TMP_LOCAL, packedLight, s.weaponColor, 0f);
     return true;
   }
 
@@ -543,7 +786,7 @@ public final class CustomModelBridge {
       HumanoidArm arm,
       ItemStack stack,
       int packedLight) {
-    if (!worldPassActive || poseStack == null || stack == null || stack.isEmpty()) return false;
+    if (!worldPassActive || poseStack == null || stack == null || stack.isEmpty() || worldDrawCount >= MAX_WORLD_DRAWS) return false;
     if (!isLocalPlayer(entityOrState)) return false;
 
     SphereSnapshot sp = sphereCurrent;
@@ -560,16 +803,15 @@ public final class CustomModelBridge {
           float userScale = clampSphereScale(sp.scale);
           buildThirdPersonSphereLocal(mesh, arm != HumanoidArm.LEFT, sp.floatAnim, userScale, timeSec, TMP_LOCAL);
 
-          if (worldDrawCount < MAX_WORLD_DRAWS) {
-            DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
-            Integer colObj = sp.colors.get(sphereId);
-            int accent = colObj != null ? colObj.intValue() : 0x38D4FF;
-            float glow = clampSphereGlow(sp.glow);
-            fillDrawCmd(
-                cmd, mesh, CosmeticModelMesh.BONE_WEAPON, TMP_COMBINED, TMP_LOCAL,
-                packedLight, accent, localPlayerHurtAlpha(), glow, 0.28f + 0.88f * glow,
-                sp.floatAnim);
-          }
+          if (worldDrawCount >= MAX_WORLD_DRAWS) return false;
+          DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
+          Integer colObj = sp.colors.get(sphereId);
+          int accent = colObj != null ? colObj.intValue() : 0x38D4FF;
+          float glow = clampSphereGlow(sp.glow);
+          fillDrawCmd(
+              cmd, mesh, CosmeticModelMesh.BONE_WEAPON, TMP_COMBINED, TMP_LOCAL,
+              packedLight, accent, localPlayerHurtAlpha(), glow, 0.28f + 0.88f * glow,
+              sp.floatAnim);
           return true;
         }
       }
@@ -586,10 +828,9 @@ public final class CustomModelBridge {
     float scale = 0.92f * clampScale(s.weaponScale);
     buildThirdPersonLocal(arm != HumanoidArm.LEFT, scale, TMP_LOCAL);
 
-    if (worldDrawCount < MAX_WORLD_DRAWS) {
-      DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
-      fillDrawCmd(cmd, s.weaponMesh, CosmeticModelMesh.BONE_WEAPON, TMP_COMBINED, TMP_LOCAL, packedLight, s.weaponColor, localPlayerHurtAlpha());
-    }
+    if (worldDrawCount >= MAX_WORLD_DRAWS) return false;
+    DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
+    fillDrawCmd(cmd, s.weaponMesh, CosmeticModelMesh.BONE_WEAPON, TMP_COMBINED, TMP_LOCAL, packedLight, s.weaponColor, localPlayerHurtAlpha());
     return true;
   }
 
@@ -612,11 +853,44 @@ public final class CustomModelBridge {
 
   private static HwSpheres.Sphere classifySphere(ItemStack stack) {
     if (stack == null || stack.isEmpty()) return null;
-    String rawPath = @@CM_ITEM_PATH_EXPR@@;
-    if (rawPath == null) return null;
-    String path = rawPath.toLowerCase(Locale.ROOT);
-    if (!"player_head".equals(path) && !"skull".equals(path)) return null;
+    net.minecraft.world.item.Item item = stack.getItem();
+    String path = SKULL_ITEM_PATH_CACHE.get(item);
+    if (path == null) {
+      String rawPath = @@CM_ITEM_PATH_EXPR@@;
+      String lower = rawPath != null ? rawPath.toLowerCase(Locale.ROOT) : "";
+      path = ("player_head".equals(lower) || "skull".equals(lower)) ? lower : NOT_SKULL_SENTINEL;
+      if (SKULL_ITEM_PATH_CACHE.size() > 512) SKULL_ITEM_PATH_CACHE.clear();
+      SKULL_ITEM_PATH_CACHE.put(item, path);
+    }
+    if (path.isEmpty()) return null;
 
+    Minecraft mc = Minecraft.getInstance();
+    int tick = (mc != null && mc.player != null) ? mc.player.tickCount : Integer.MIN_VALUE;
+    if (tick != sphereCacheTick) {
+      for (int i = 0; i < sphereCacheSize; i++) {
+        SPHERE_CACHE_STACKS[i] = null;
+        SPHERE_CACHE_VALS[i] = null;
+      }
+      sphereCacheSize = 0;
+      sphereCacheTick = tick;
+    } else {
+      for (int i = 0; i < sphereCacheSize; i++) {
+        if (SPHERE_CACHE_STACKS[i] == stack) {
+          return SPHERE_CACHE_VALS[i];
+        }
+      }
+    }
+
+    HwSpheres.Sphere result = classifySphereUncached(stack, path);
+    if (sphereCacheSize < SPHERE_CACHE_CAP) {
+      SPHERE_CACHE_STACKS[sphereCacheSize] = stack;
+      SPHERE_CACHE_VALS[sphereCacheSize] = result;
+      sphereCacheSize++;
+    }
+    return result;
+  }
+
+  private static HwSpheres.Sphere classifySphereUncached(ItemStack stack, String path) {
     net.minecraft.nbt.CompoundTag tag = extractStackTag(stack);
     boolean isMascot = false;
     String rank = "";
@@ -682,128 +956,7 @@ public final class CustomModelBridge {
 
   public static int captureArmorSet(
       PoseStack poseStack, Object entityOrState, HumanoidModel<?> model, int packedLight) {
-    if (!worldPassActive || poseStack == null || model == null || entityOrState == null) return 0;
-    if (worldDrawCount + 3 > MAX_WORLD_DRAWS) return 0;
-
-    ClientRuntime runtime = ClientRuntime.get();
-    if (runtime == null) return 0;
-    Settings settings = runtime.settings();
-    if (FeaturePolicy.isBlocked("atmosphere")
-        || settings == null || settings.atmosphere == null || !settings.atmosphere.enabled) return 0;
-    if (!"snow".equals(settings.atmosphere.mode)) return 0;
-    Settings.Atmosphere.SnowCover snow = settings.atmosphere.snowCover;
-    if (snow == null || snow.entities <= 1.0f || settings.atmosphere.ground <= 1.0f) return 0;
-    if (!AtmosphereWorldBridge.INSTANCE.isOverworld()
-        || AtmosphereWorldBridge.INSTANCE.cameraSubmerged()) return 0;
-
-    int entityId = Integer.MIN_VALUE;
-    boolean isPlayer = false;
-    boolean hasHelmet = false;
-    boolean hasChest = false;
-    boolean skipTarget = false;
-    float hurtAlpha = 0f;
-    @@CM_SNOW_ENTITY_EVAL@@
-    if (skipTarget) return 0;
-    if (isPlayer && !snow.playerSnow) return 0;
-
-    float entityStrength = Math.max(0f, Math.min(1f, snow.entities / 100.0f));
-    float load = AtmosphereBackend.humanoidSnowLoad(entityId) * entityStrength;
-    if (load <= 0.045f) return 0;
-    float thickScale = 0.08f + 0.55f * load;
-    float spread = 0.56f + 0.38f * load;
-
-    CosmeticModelMesh mesh = SnowEntityMeshBuilder.humanoidMesh(hasHelmet, hasChest);
-    if (mesh == null) return 0;
-
-    readGlobalModelView(TMP_GLOBAL_MV);
-
-    buildSnowArmorBoneLocal(SnowEntityMeshBuilder.headBaseY(hasHelmet), thickScale, spread, 0.0f, TMP_LOCAL);
-    captureSnowArmorBone(poseStack, model.head, mesh, CosmeticModelMesh.BONE_HEAD, packedLight, hurtAlpha);
-
-    if (load > 0.40f) {
-      float shoulder = SnowEntityMeshBuilder.shoulderBaseY(hasChest);
-      buildSnowArmorBoneLocal(shoulder, thickScale * 0.52f, spread * 0.86f, -0.06f, TMP_LOCAL);
-      captureSnowArmorBone(poseStack, model.rightArm, mesh, CosmeticModelMesh.BONE_RIGHT_ARM, packedLight, hurtAlpha);
-      buildSnowArmorBoneLocal(shoulder, thickScale * 0.44f, spread * 0.78f, 0.06f, TMP_LOCAL);
-      captureSnowArmorBone(poseStack, model.leftArm, mesh, CosmeticModelMesh.BONE_LEFT_ARM, packedLight, hurtAlpha);
-    }
     return 0;
-  }
-
-  private static void captureSnowArmorBone(
-      PoseStack poseStack,
-      ModelPart part,
-      CosmeticModelMesh mesh,
-      int boneId,
-      int packedLight,
-      float hurtAlpha) {
-    if (part == null || !part.visible || !mesh.hasBone(boneId) || worldDrawCount >= MAX_WORLD_DRAWS) return;
-    poseStack.pushPose();
-    try {
-      part.translateAndRotate(poseStack);
-      readPoseMatrix(poseStack, TMP_POSE);
-    } finally {
-      poseStack.popPose();
-    }
-    mulMat4(TMP_GLOBAL_MV, TMP_POSE, TMP_COMBINED);
-    DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
-    fillSnowDrawCmd(cmd, mesh, boneId, TMP_COMBINED, TMP_LOCAL, packedLight, hurtAlpha);
-  }
-
-  private static void fillSnowDrawCmd(
-      DrawCmd cmd,
-      CosmeticModelMesh mesh,
-      int boneId,
-      float[] parentMv,
-      float[] localMat,
-      int packedLight,
-      float hurtAlpha) {
-    cmd.mesh = mesh;
-    cmd.boneId = boneId;
-    mulMat4(parentMv, localMat, cmd.modelView);
-    computeNormalMatrix(cmd.modelView, cmd.normalMat);
-
-    int block = (packedLight & 0xFFFF) >> 4;
-    int sky = (packedLight >>> 20) & 0xF;
-    float bl = Math.max(0f, Math.min(1f, block / 15f));
-    float sl = Math.max(0f, Math.min(1f, sky / 15f));
-
-    long dayTime = AtmosphereWorldBridge.INSTANCE.dayTime();
-    float sunSin = (float) Math.sin(((dayTime % 24000L) / 24000.0) * (2.0 * Math.PI));
-    float dayT = (sunSin + 0.22f) / 0.50f;
-    if (dayT < 0f) dayT = 0f; else if (dayT > 1f) dayT = 1f;
-    dayT = dayT * dayT * (3f - 2f * dayT);
-
-    float skyR = sl * (0.28f + 0.74f * dayT);
-    float skyG = sl * (0.34f + 0.68f * dayT);
-    float skyB = sl * (0.48f + 0.56f * dayT);
-
-    float torchR = bl * bl * 1.04f;
-    float torchG = bl * bl * 0.84f;
-    float torchB = bl * bl * 0.58f;
-
-    cmd.lightR = Math.min(1.12f, Math.max(skyR, torchR) + 0.08f);
-    cmd.lightG = Math.min(1.10f, Math.max(skyG, torchG) + 0.09f);
-    cmd.lightB = Math.min(1.14f, Math.max(skyB, torchB) + 0.11f);
-    cmd.hurtAlpha = hurtAlpha;
-    cmd.accentR = 0.92f;
-    cmd.accentG = 0.96f;
-    cmd.accentB = 1.0f;
-    cmd.timeSec = 0.0f;
-    cmd.auraBoost = 0.0f;
-    cmd.emissiveBoost = 0.0f;
-  }
-
-  private static void buildSnowArmorBoneLocal(
-      float pivotY, float yScale, float spread, float pivotX, float[] out) {
-    for (int i = 0; i < 16; i++) out[i] = 0f;
-    out[0] = spread;
-    out[5] = -yScale;
-    out[10] = -spread;
-    out[12] = pivotX * (1.0f - spread);
-    out[13] = -pivotY * (1.0f - yScale);
-    out[14] = -0.025f;
-    out[15] = 1.0f;
   }
 
   private static void captureArmorBone(
@@ -871,8 +1024,13 @@ public final class CustomModelBridge {
     cmd.accentG = ((accentRgb >>> 8) & 0xFF) / 255f;
     cmd.accentB = (accentRgb & 0xFF) / 255f;
     cmd.timeSec = animateTime ? currentTimeSec() : 0.0f;
+    cmd.hurtR = 1.0f;
+    cmd.hurtG = 0.18f;
+    cmd.hurtB = 0.15f;
     cmd.auraBoost = auraBoost;
     cmd.emissiveBoost = emissiveBoost;
+    cmd.critFlash = 0.0f;
+    cmd.gradAngle = 0.0f;
   }
 
   private static float currentTimeSec() {
@@ -900,15 +1058,15 @@ public final class CustomModelBridge {
     dst.putFloat(p, cmd.accentB); p += 4;
     dst.putFloat(p, cmd.timeSec); p += 4;
 
-    dst.putFloat(p, 1.0f); p += 4;
-    dst.putFloat(p, 0.18f); p += 4;
-    dst.putFloat(p, 0.15f); p += 4;
+    dst.putFloat(p, cmd.hurtR); p += 4;
+    dst.putFloat(p, cmd.hurtG); p += 4;
+    dst.putFloat(p, cmd.hurtB); p += 4;
     dst.putFloat(p, isAdditivePass ? 1.0f : 0.0f); p += 4;
 
     dst.putFloat(p, cmd.auraBoost); p += 4;
     dst.putFloat(p, cmd.emissiveBoost); p += 4;
-    dst.putFloat(p, 0.0f); p += 4;
-    dst.putFloat(p, 0.0f); p += 4;
+    dst.putFloat(p, cmd.critFlash); p += 4;
+    dst.putFloat(p, cmd.gradAngle); p += 4;
 
     float[] proj = fallbackProj != null ? fallbackProj : IDENTITY_MAT;
     for (int i = 0; i < 16; i++) {
@@ -1182,65 +1340,7 @@ public final class CustomModelBridge {
         sanitizeTitle(title, dev.nightclient.i18n.I18n.text(lang, "filePicker.default_model_title"));
     String[] patterns = {"*.glb", "*.obj"};
     String filterDesc = dev.nightclient.i18n.I18n.text(lang, "filePicker.models") + " (*.glb, *.obj)";
-    try {
-      Class<?> tinyfd = Class.forName("org.lwjgl.util.tinyfd.TinyFileDialogs");
-      Class<?> pointerBuffer = Class.forName("org.lwjgl.PointerBuffer");
-      Method method =
-          tinyfd.getMethod(
-              "tinyfd_openFileDialog",
-              CharSequence.class,
-              CharSequence.class,
-              pointerBuffer,
-              CharSequence.class,
-              boolean.class);
-      Object picked = null;
-      boolean invoked = false;
-      try {
-        Class<?> stackClass = Class.forName("org.lwjgl.system.MemoryStack");
-        Object stack = stackClass.getMethod("stackPush").invoke(null);
-        try {
-          Object filters = stackClass.getMethod("mallocPointer", int.class).invoke(stack, patterns.length);
-          Method utf8 = stackClass.getMethod("UTF8", CharSequence.class);
-          Method put = pointerBuffer.getMethod("put", ByteBuffer.class);
-          for (String pattern : patterns) {
-            put.invoke(filters, utf8.invoke(stack, pattern));
-          }
-          pointerBuffer.getMethod("flip").invoke(filters);
-          picked = method.invoke(null, safeTitle, "", filters, filterDesc, false);
-          invoked = true;
-        } finally {
-          stackClass.getMethod("close").invoke(stack);
-        }
-      } catch (Throwable stackFailure) {
-        if (!invoked) {
-          picked = method.invoke(null, safeTitle, "", null, filterDesc, false);
-          invoked = true;
-        }
-      }
-      if (invoked) {
-        return picked == null ? "" : picked.toString().trim();
-      }
-    } catch (Throwable ignored) {
-    }
-    String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-    if (!os.contains("mac")) {
-      try {
-        Class<?> ge = Class.forName("java.awt.GraphicsEnvironment");
-        if (!Boolean.TRUE.equals(ge.getMethod("isHeadless").invoke(null))) {
-          Class<?> fdClass = Class.forName("java.awt.FileDialog");
-          Class<?> frameClass = Class.forName("java.awt.Frame");
-          Object dialog =
-              fdClass.getConstructor(frameClass, String.class, int.class).newInstance(null, safeTitle, 0);
-          fdClass.getMethod("setVisible", boolean.class).invoke(dialog, Boolean.TRUE);
-          Object file = fdClass.getMethod("getFile").invoke(dialog);
-          Object dir = fdClass.getMethod("getDirectory").invoke(dialog);
-          fdClass.getMethod("dispose").invoke(dialog);
-          return file == null ? "" : (dir == null ? file.toString() : dir.toString() + file.toString());
-        }
-      } catch (Throwable ignored) {
-      }
-    }
-    return "__NO_PICKER__";
+    return CosmeticsBridge.openNativeFileDialog(safeTitle, patterns, filterDesc);
   }
 
   private static String sanitizeTitle(String title, String fallback) {

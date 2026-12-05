@@ -143,47 +143,23 @@ public final class HwSpheres {
 
     if (itemServiceId != null && !itemServiceId.trim().isEmpty()) {
       String svc = itemServiceId.trim().toLowerCase(Locale.ROOT);
-      if (svc.contains("талисман") || svc.contains("mascot") || svc.contains("talisman")) {
+      if (isExcludedItem(svc)) {
         return null;
       }
-      if (svc.contains("цербер") || svc.contains("cerber")) return BY_ID.get("cerber");
-      if (svc.contains("флеш") || svc.contains("flash")) return BY_ID.get("flash");
-      if (svc.contains("иммортал") || svc.contains("immortal")) return BY_ID.get("immortality");
-      if (svc.contains("армортал") || svc.contains("амортал")
-          || svc.contains("armortal") || svc.contains("amortal")) {
-        return BY_ID.get("armortality");
+      if (svc.contains("сфера") || svc.contains("sphere")) {
+        Sphere bySvc = matchSphereKeyword(svc);
+        if (bySvc != null) return bySvc;
       }
-      if (svc.contains("eternity") || svc.contains("етернити")) return BY_ID.get("eternity");
-      if (svc.contains("stinger") || svc.contains("стингер")) return BY_ID.get("stinger");
-      if (svc.contains("мифическ") || svc.contains("mythic")) return BY_ID.get("mythical");
-      if (svc.contains("легендарн") || svc.contains("legend")) return BY_ID.get("legendary");
-      if (svc.contains("эпическ") || svc.contains("epic")) return BY_ID.get("epic");
-      if (svc.contains("обычная_сфера") || svc.contains("normal_sphere")) return BY_ID.get("normal");
     }
 
     if (displayName != null && !displayName.trim().isEmpty()) {
       String norm = normalizeName(displayName);
-      if (norm.contains("талисман") || norm.contains("осколок") || norm.contains("руна")) {
+      if (isExcludedItem(norm)) {
         return null;
       }
       if (norm.contains("сфера") || norm.contains("sphere")) {
-        if (norm.contains("цербер") || norm.contains("cerber")) return BY_ID.get("cerber");
-        if (norm.contains("флеш") || norm.contains("flash")) return BY_ID.get("flash");
-        if (norm.contains("armortality") || norm.contains("amortality")
-            || norm.contains("армортал") || norm.contains("амортал")) {
-          return BY_ID.get("armortality");
-        }
-        if (norm.contains("immortality") || norm.contains("иммортал")) {
-          return BY_ID.get("immortality");
-        }
-        if (norm.contains("eternity") || norm.contains("этернити")) return BY_ID.get("eternity");
-        if (norm.contains("stinger") || norm.contains("стингер")) return BY_ID.get("stinger");
-        if (norm.contains("мифическ") || norm.contains("mythic")) return BY_ID.get("mythical");
-        if (norm.contains("легендарн") || norm.contains("legend")) return BY_ID.get("legendary");
-        if (norm.contains("эпическ") || norm.contains("epic")) return BY_ID.get("epic");
-        if (norm.contains("обычн") || norm.contains("normal") || norm.contains("common")) {
-          return BY_ID.get("normal");
-        }
+        Sphere byName = matchSphereKeyword(norm);
+        if (byName != null) return byName;
       }
     }
 
@@ -193,6 +169,47 @@ public final class HwSpheres {
       if (byTex != null) return byTex;
     }
 
+    return null;
+  }
+
+  private static boolean isExcludedItem(String text) {
+    return text.contains("талисман")
+        || text.contains("mascot")
+        || text.contains("talisman")
+        || text.contains("осколок")
+        || text.contains("shard")
+        || text.contains("руна")
+        || text.contains("rune");
+  }
+
+  /** Shared HolyWorld valuable-item display name matcher (used by map radar and tooltips). */
+  public static boolean isValuableDisplayName(String displayName) {
+    if (displayName == null || displayName.isEmpty()) return false;
+    String lower = displayName.toLowerCase(Locale.ROOT);
+    return lower.contains("талисман") || lower.contains("сфера") || lower.contains("трапк")
+        || lower.contains("стан") || lower.contains("ком снега")
+        || lower.contains("прощальный гул") || lower.contains("talisman")
+        || lower.contains("sphere");
+  }
+
+  private static Sphere matchSphereKeyword(String text) {
+    if (text.contains("цербер") || text.contains("cerber")) return BY_ID.get("cerber");
+    if (text.contains("флеш") || text.contains("flash")) return BY_ID.get("flash");
+    if (text.contains("армортал") || text.contains("амортал")
+        || text.contains("armortal") || text.contains("amortal")) {
+      return BY_ID.get("armortality");
+    }
+    if (text.contains("иммортал") || text.contains("immortal")) return BY_ID.get("immortality");
+    if (text.contains("eternity") || text.contains("этернити") || text.contains("етернити")) {
+      return BY_ID.get("eternity");
+    }
+    if (text.contains("stinger") || text.contains("стингер")) return BY_ID.get("stinger");
+    if (text.contains("мифическ") || text.contains("mythic")) return BY_ID.get("mythical");
+    if (text.contains("легендарн") || text.contains("legend")) return BY_ID.get("legendary");
+    if (text.contains("эпическ") || text.contains("epic")) return BY_ID.get("epic");
+    if (text.contains("обычн") || text.contains("normal") || text.contains("common")) {
+      return BY_ID.get("normal");
+    }
     return null;
   }
 

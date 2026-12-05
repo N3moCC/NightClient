@@ -25,6 +25,8 @@ public final class CosmeticModelMesh {
   public static final int FLAG_PLASMA_CORE = 1;
   public static final int FLAG_FRESNEL_AURA = 2;
   public static final int FLAG_PULSE_GLOW = 4;
+  public static final int FLAG_UNLIT_SPRITE = 8;
+  public static final int FLAG_CRYSTAL_GLASS = 16;
 
   private static final AtomicInteger NEXT_ID = new AtomicInteger(1);
 
@@ -90,10 +92,18 @@ public final class CosmeticModelMesh {
   public final float minX, minY, minZ;
   public final float maxX, maxY, maxZ;
   public final PreviewMesh preview;
+  public final boolean clampTexture;
 
   public CosmeticModelMesh(byte[] vertexBytes, int[] indices, int vertexCount, SubMesh[] subMeshes,
       int[] texturePixels, int textureWidth, int textureHeight, float minX, float minY, float minZ,
       float maxX, float maxY, float maxZ, PreviewMesh preview) {
+    this(vertexBytes, indices, vertexCount, subMeshes, texturePixels, textureWidth, textureHeight,
+        minX, minY, minZ, maxX, maxY, maxZ, preview, false);
+  }
+
+  public CosmeticModelMesh(byte[] vertexBytes, int[] indices, int vertexCount, SubMesh[] subMeshes,
+      int[] texturePixels, int textureWidth, int textureHeight, float minX, float minY, float minZ,
+      float maxX, float maxY, float maxZ, PreviewMesh preview, boolean clampTexture) {
     this.meshId = NEXT_ID.getAndIncrement();
     this.vertexBytes = vertexBytes;
     this.indices = indices;
@@ -116,6 +126,7 @@ public final class CosmeticModelMesh {
     this.maxY = maxY;
     this.maxZ = maxZ;
     this.preview = preview;
+    this.clampTexture = clampTexture;
   }
 
   public boolean hasBone(int boneId) {

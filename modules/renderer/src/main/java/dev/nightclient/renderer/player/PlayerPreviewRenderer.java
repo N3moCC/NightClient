@@ -165,8 +165,10 @@ public final class PlayerPreviewRenderer {
   public void render(PlayerSkin skin, float yawDeg, float pitchDeg, float zoom, float timeSeconds,
       float wind, float yawVelocity, int width, int height, int[] out) {
     if (out == null || width <= 0 || height <= 0 || out.length < width * height) return;
-    java.util.Arrays.fill(out, 0, width * height, 0);
-    if (skin == null) return;
+    if (skin == null) {
+      java.util.Arrays.fill(out, 0, width * height, 0);
+      return;
+    }
 
     bodyPixels = skin.bodyPixels();
     capePixels = skin.capePixels();
@@ -174,7 +176,10 @@ public final class PlayerPreviewRenderer {
     bodyH = Math.max(1, skin.bodyHeight());
     capeW = Math.max(1, skin.capeWidth());
     capeH = Math.max(1, skin.capeHeight());
-    if (bodyPixels == null || bodyPixels.length < bodyW * bodyH) return;
+    if (bodyPixels == null || bodyPixels.length < bodyW * bodyH) {
+      java.util.Arrays.fill(out, 0, width * height, 0);
+      return;
+    }
     if (capePixels != null && capePixels.length < capeW * capeH) capePixels = null;
 
     boolean hideCoveredSkin = false;
@@ -203,14 +208,18 @@ public final class PlayerPreviewRenderer {
     }
 
     float time = Math.max(0f, timeSeconds);
-    float dt = lastTime < 0 ? 0f : time - lastTime;
-    if (dt < 0f || dt > 0.35f) {
-      cape.reset();
-      dt = 0f;
+    if (capePixels != null) {
+      float dt = lastTime < 0 ? 0f : time - lastTime;
+      if (dt < 0f || dt > 0.35f) {
+        cape.reset();
+        dt = 0f;
+      }
+      cape.step(Math.min(dt, 0.05f), time, clamp(wind, 0f, 2f), yawVelocity);
+      lastTime = time;
+      updateCapeFaces();
+    } else {
+      lastTime = -1f;
     }
-    cape.step(Math.min(dt, 0.05f), time, clamp(wind, 0f, 2f), yawVelocity);
-    lastTime = time;
-    updateCapeFaces();
 
     boolean supersample = (long) width * height <= MAX_PREVIEW_PIXELS;
     int rw = supersample ? width * 2 : width;
@@ -505,7 +514,9 @@ public final class PlayerPreviewRenderer {
     int[] texPx = pm.texturePixels;
     int texW = pm.textureWidth;
     int texH = pm.textureHeight;
-    boolean hasTex = uvs != null && texPx != null && texW > 1 && texH > 1 && texPx.length >= texW * texH;
+    boolean hasTex =
+        uvs != null && texPx != null && texW > 0 && texH > 0 && (texW > 1 || texH > 1)
+            && texPx.length >= (long) texW * texH;
     int[] cols = pm.colors;
     byte[] bones = pm.bones;
     int[] mats = pm.materialBits;
@@ -648,6 +659,9 @@ public final class PlayerPreviewRenderer {
       int tb = Math.round(bb * (1f - tint) + (bb * accB / 255f) * tint);
 
       float invArea = 1f / area;
+      float dw0dx = (sy1 - sy2) * invArea;
+      float dw1dx = (sy2 - sy0) * invArea;
+      float startX = minX + 0.5f;
       if (isAdd) {
         float fresnel = (float) Math.pow(Math.max(0f, Math.abs(vnz)), 1.35f);
         float boost = fresnel * (ba / 255f) * 0.85f * glowBoost;
@@ -659,10 +673,9 @@ public final class PlayerPreviewRenderer {
         for (int py = minY; py <= maxY; py++) {
           float sampleY = py + 0.5f;
           int row = py * rw;
-          for (int px = minX; px <= maxX; px++) {
-            float sampleX = px + 0.5f;
-            float w0 = ((sx1 - sampleX) * (sy2 - sampleY) - (sy1 - sampleY) * (sx2 - sampleX)) * invArea;
-            float w1 = ((sx2 - sampleX) * (sy0 - sampleY) - (sy2 - sampleY) * (sx0 - sampleX)) * invArea;
+          float w0 = ((sx1 - startX) * (sy2 - sampleY) - (sy1 - sampleY) * (sx2 - startX)) * invArea;
+          float w1 = ((sx2 - startX) * (sy0 - sampleY) - (sy2 - sampleY) * (sx0 - startX)) * invArea;
+          for (int px = minX; px <= maxX; px++, w0 += dw0dx, w1 += dw1dx) {
             float w2 = 1f - w0 - w1;
             if (w0 < -0.001f || w1 < -0.001f || w2 < -0.001f) continue;
             float iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
@@ -702,9 +715,9 @@ public final class PlayerPreviewRenderer {
         int o6 = t * 6;
         boolean triTextured = hasTex && o6 + 5 < uvs.length && uvs[o6] >= 0f;
         if (triTextured) {
-          float tu0 = uvs[o6], tv0 = uvs[o6 + 1];
-          float tu1 = uvs[o6 + 2], tv1 = uvs[o6 + 3];
-          float tu2 = uvs[o6 + 4], tv2 = uvs[o6 + 5];
+          float tu0z = uvs[o6] * iz0, tv0z = uvs[o6 + 1] * iz0;
+          float tu1z = uvs[o6 + 2] * iz1, tv1z = uvs[o6 + 3] * iz1;
+          float tu2z = uvs[o6 + 4] * iz2, tv2z = uvs[o6 + 5] * iz2;
           float mr0 = (tr / 255f) * l0, mg0 = (tg / 255f) * l0, mb0 = (tb / 255f) * l0;
           float mr1 = (tr / 255f) * l1, mg1 = (tg / 255f) * l1, mb1 = (tb / 255f) * l1;
           float mr2 = (tr / 255f) * l2, mg2 = (tg / 255f) * l2, mb2 = (tb / 255f) * l2;
@@ -712,17 +725,18 @@ public final class PlayerPreviewRenderer {
           for (int py = minY; py <= maxY; py++) {
             float sampleY = py + 0.5f;
             int row = py * rw;
-            for (int px = minX; px <= maxX; px++) {
-              float sampleX = px + 0.5f;
-              float w0 = ((sx1 - sampleX) * (sy2 - sampleY) - (sy1 - sampleY) * (sx2 - sampleX)) * invArea;
-              float w1 = ((sx2 - sampleX) * (sy0 - sampleY) - (sy2 - sampleY) * (sx0 - sampleX)) * invArea;
+            float w0 = ((sx1 - startX) * (sy2 - sampleY) - (sy1 - sampleY) * (sx2 - startX)) * invArea;
+            float w1 = ((sx2 - startX) * (sy0 - sampleY) - (sy2 - sampleY) * (sx0 - startX)) * invArea;
+            for (int px = minX; px <= maxX; px++, w0 += dw0dx, w1 += dw1dx) {
               float w2 = 1f - w0 - w1;
               if (w0 < -0.001f || w1 < -0.001f || w2 < -0.001f) continue;
               float iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
+              if (iz <= 0f) continue;
               int idx = row + px;
               if (iz <= depth[idx]) continue;
-              float u = w0 * tu0 + w1 * tu1 + w2 * tu2;
-              float v = w0 * tv0 + w1 * tv1 + w2 * tv2;
+              float invIz = 1f / iz;
+              float u = (w0 * tu0z + w1 * tu1z + w2 * tu2z) * invIz;
+              float v = (w0 * tv0z + w1 * tv1z + w2 * tv2z) * invIz;
               int tx = (int) (u * twMax + 0.5f);
               int ty = (int) (v * thMax + 0.5f);
               if (tx < 0) tx = 0; else if (tx > twMax) tx = twMax;
@@ -759,10 +773,9 @@ public final class PlayerPreviewRenderer {
           for (int py = minY; py <= maxY; py++) {
             float sampleY = py + 0.5f;
             int row = py * rw;
-            for (int px = minX; px <= maxX; px++) {
-              float sampleX = px + 0.5f;
-              float w0 = ((sx1 - sampleX) * (sy2 - sampleY) - (sy1 - sampleY) * (sx2 - sampleX)) * invArea;
-              float w1 = ((sx2 - sampleX) * (sy0 - sampleY) - (sy2 - sampleY) * (sx0 - sampleX)) * invArea;
+            float w0 = ((sx1 - startX) * (sy2 - sampleY) - (sy1 - sampleY) * (sx2 - startX)) * invArea;
+            float w1 = ((sx2 - startX) * (sy0 - sampleY) - (sy2 - sampleY) * (sx0 - startX)) * invArea;
+            for (int px = minX; px <= maxX; px++, w0 += dw0dx, w1 += dw1dx) {
               float w2 = 1f - w0 - w1;
               if (w0 < -0.001f || w1 < -0.001f || w2 < -0.001f) continue;
               float iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
@@ -794,7 +807,14 @@ public final class PlayerPreviewRenderer {
   }
 
   private static float vertexLight(float vnx, float vny, float vnz, float metallic) {
-    float ndotv = Math.max(0f, vnz);
+    float lenSq = vnx * vnx + vny * vny + vnz * vnz;
+    if (lenSq > 1e-12f && Math.abs(lenSq - 1f) > 1e-4f) {
+      float invLen = 1f / (float) Math.sqrt(lenSq);
+      vnx *= invLen;
+      vny *= invLen;
+      vnz *= invLen;
+    }
+    float ndotv = clamp(vnz, 0f, 1f);
     float key = Math.max(0f, vnx * -0.46f + vny * 0.64f + vnz * 0.61f);
     float fill = Math.max(0f, vnx * 0.68f + vny * 0.12f + vnz * 0.44f);
     float oneMinusN = 1f - ndotv;
@@ -809,12 +829,19 @@ public final class PlayerPreviewRenderer {
   }
 
   private static float vertexSpec(float vnx, float vny, float vnz, float metallic) {
-    float ndotv = Math.max(0f, vnz);
+    float lenSq = vnx * vnx + vny * vny + vnz * vnz;
+    if (lenSq > 1e-12f && Math.abs(lenSq - 1f) > 1e-4f) {
+      float invLen = 1f / (float) Math.sqrt(lenSq);
+      vnx *= invLen;
+      vny *= invLen;
+      vnz *= invLen;
+    }
+    float ndotv = clamp(vnz, 0f, 1f);
     float oneMinusN = 1f - ndotv;
     float rim = oneMinusN * oneMinusN * (float) Math.sqrt(oneMinusN)
         * (0.35f + 0.65f * Math.max(0f, vny));
-    float h1 = Math.max(0f, vnx * -0.26f + vny * 0.42f + vnz * 0.87f);
-    float h2 = Math.max(0f, vnx * 0.42f + vny * 0.22f + vnz * 0.88f);
+    float h1 = clamp(vnx * -0.26f + vny * 0.42f + vnz * 0.87f, 0f, 1f);
+    float h2 = clamp(vnx * 0.42f + vny * 0.22f + vnz * 0.88f, 0f, 1f);
     float spec1 = fastPowInt(h1, metallic > 0.5f ? 36 : 12);
     float spec2 = fastPowInt(h2, metallic > 0.5f ? 18 : 8) * 0.38f;
     return (spec1 * 1.35f + spec2) * (0.25f + 0.95f * metallic) * 165f + rim * metallic * 38f;
@@ -891,7 +918,6 @@ public final class PlayerPreviewRenderer {
     face.viewNx = nx;
     face.viewNy = ny;
     face.viewNz = nz;
-    if (face.cull && nz <= 0.002f) return false;
 
     float avg = 0f;
     for (int i = 0; i < 4; i++) {
@@ -911,6 +937,13 @@ public final class PlayerPreviewRenderer {
       face.uoz[i] = face.u[i] * inv;
       face.voz[i] = face.v[i] * inv;
       avg += cameraZ;
+    }
+    if (face.cull) {
+      float area0 = (face.sx[1] - face.sx[0]) * (face.sy[2] - face.sy[0])
+          - (face.sy[1] - face.sy[0]) * (face.sx[2] - face.sx[0]);
+      float area1 = (face.sx[2] - face.sx[0]) * (face.sy[3] - face.sy[0])
+          - (face.sy[2] - face.sy[0]) * (face.sx[3] - face.sx[0]);
+      if (area0 >= -0.0001f && area1 >= -0.0001f) return false;
     }
     face.viewZ = avg * 0.25f;
     face.light = lighting(face, nz);
@@ -984,7 +1017,7 @@ public final class PlayerPreviewRenderer {
     float x1 = face.sx[i1], y1 = face.sy[i1];
     float x2 = face.sx[i2], y2 = face.sy[i2];
     float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
-    if (area > -0.0001f && area < 0.0001f) return;
+    if (face.cull ? area >= -0.0001f : (area > -0.0001f && area < 0.0001f)) return;
     float invArea = 1f / area;
     int minX = Math.max(0, (int) Math.floor(Math.min(x0, Math.min(x1, x2))));
     int maxX = Math.min(width - 1, (int) Math.ceil(Math.max(x0, Math.max(x1, x2))));
@@ -1001,22 +1034,25 @@ public final class PlayerPreviewRenderer {
     int texW = cape ? capeW : bodyW;
     int texH = cape ? capeH : bodyH;
     int texMaskX = texW - 1, texMaskY = texH - 1;
+    float dw0dx = (y1 - y2) * invArea;
+    float dw1dx = (y2 - y0) * invArea;
+    float startX = minX + 0.5f;
 
     for (int py = minY; py <= maxY; py++) {
       float sampleY = py + 0.5f;
       int row = py * width;
-      for (int px = minX; px <= maxX; px++) {
-        float sampleX = px + 0.5f;
-        float w0 = ((x1 - sampleX) * (y2 - sampleY) - (y1 - sampleY) * (x2 - sampleX)) * invArea;
-        float w1 = ((x2 - sampleX) * (y0 - sampleY) - (y2 - sampleY) * (x0 - sampleX)) * invArea;
+      float w0 = ((x1 - startX) * (y2 - sampleY) - (y1 - sampleY) * (x2 - startX)) * invArea;
+      float w1 = ((x2 - startX) * (y0 - sampleY) - (y2 - sampleY) * (x0 - startX)) * invArea;
+      for (int px = minX; px <= maxX; px++, w0 += dw0dx, w1 += dw1dx) {
         float w2 = 1f - w0 - w1;
         if (w0 < -0.0001f || w1 < -0.0001f || w2 < -0.0001f) continue;
         float iz = w0 * iz0 + w1 * iz1 + w2 * iz2;
         if (iz <= 0f) continue;
         int index = row + px;
         if (iz <= depth[index]) continue;
-        float u = (w0 * u0 + w1 * u1 + w2 * u2) / iz;
-        float v = (w0 * v0 + w1 * v1 + w2 * v2) / iz;
+        float invIz = 1f / iz;
+        float u = (w0 * u0 + w1 * u1 + w2 * u2) * invIz;
+        float v = (w0 * v0 + w1 * v1 + w2 * v2) * invIz;
         int tx = (int) (u * texW);
         int ty = (int) (v * texH);
         if (tx < 0)
@@ -1074,13 +1110,19 @@ public final class PlayerPreviewRenderer {
 
   private static int blend(int src, int alpha, int dst) {
     if (alpha >= 255) return src;
+    if (alpha <= 0) return (dst >>> 24) == 0 ? 0 : dst;
     int inv = 255 - alpha;
     int dstAlpha = dst >>> 24;
-    int a = alpha + (dstAlpha * inv + 127) / 255;
+    int weightSrc = alpha * 255;
+    int weightDst = dstAlpha * inv;
+    int totalWeight = weightSrc + weightDst;
+    if (totalWeight == 0) return 0;
+    int a = Math.min(255, (totalWeight + 127) / 255);
     if (a == 0) return 0;
-    int r = ((src >> 16 & 255) * alpha * 255 + (dst >> 16 & 255) * dstAlpha * inv) / (a * 255);
-    int g = ((src >> 8 & 255) * alpha * 255 + (dst >> 8 & 255) * dstAlpha * inv) / (a * 255);
-    int b = ((src & 255) * alpha * 255 + (dst & 255) * dstAlpha * inv) / (a * 255);
+    int half = totalWeight >>> 1;
+    int r = ((src >> 16 & 255) * weightSrc + (dst >> 16 & 255) * weightDst + half) / totalWeight;
+    int g = ((src >> 8 & 255) * weightSrc + (dst >> 8 & 255) * weightDst + half) / totalWeight;
+    int b = ((src & 255) * weightSrc + (dst & 255) * weightDst + half) / totalWeight;
     return a << 24 | r << 16 | g << 8 | b;
   }
 
@@ -1152,10 +1194,10 @@ public final class PlayerPreviewRenderer {
         face(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, u + d, v + d, w, h, 0, 0, 1, true));
     bodyFaces.add(face(x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, u + d * 2 + w, v + d, w, h,
         0, 0, -1, true));
-    bodyFaces.add(
-        face(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, u, v + d, d, h, 1, 0, 0, true));
     bodyFaces.add(face(
-        x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, u + d + w, v + d, d, h, -1, 0, 0, true));
+        x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, u + d + w, v + d, d, h, 1, 0, 0, true));
+    bodyFaces.add(
+        face(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, u, v + d, d, h, -1, 0, 0, true));
     bodyFaces.add(
         face(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, u + d, v, w, d, 0, 1, 0, true));
     bodyFaces.add(
@@ -1457,7 +1499,7 @@ public final class PlayerPreviewRenderer {
           pz[i] = z[i];
           float gust =
               wind * (5.2f + 3.2f * (float) Math.sin(time * 2.3f + row * 0.48f + col * 0.63f));
-          x[i] += vx - yawVelocity * 0.00055f * dt2 * (row + 1);
+          x[i] += vx + yawVelocity * 0.00055f * dt2 * (row + 1);
           y[i] += vy - 29f * dt2;
           z[i] += vz - gust * dt2;
         }

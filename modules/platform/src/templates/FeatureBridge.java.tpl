@@ -66,6 +66,19 @@ public final class FeatureBridge {
         final String nickname,alias;final FormattedCharSequence output;
         SequenceCache(String nickname,String alias,FormattedCharSequence output){this.nickname=nickname;this.alias=alias;this.output=output;}
     }
+    private static final class ProtectScratch{
+        final StringBuilder text=new StringBuilder(128);
+        final List<Style> styles=new ArrayList<Style>(128);
+        final net.minecraft.util.FormattedCharSink textCollector=(index,style,codepoint)->{text.appendCodePoint(codepoint);return true;};
+        final net.minecraft.util.FormattedCharSink fullCollector=(index,style,codepoint)->{text.appendCodePoint(codepoint);styles.add(style);if(Character.charCount(codepoint)==2)styles.add(style);return true;};
+        final FormattedText.ContentConsumer<Object> contentCollector=segment->{text.append(segment);return Optional.empty();};
+        final FormattedText.StyledContentConsumer<Object> styledCollector=(style,segment)->{text.append(segment);int n=segment.length();for(int i=0;i<n;i++)styles.add(style);return Optional.empty();};
+        void trimText(){text.setLength(0);if(text.capacity()>4096)text.trimToSize();}
+        void resetAll(){trimText();styles.clear();}
+    }
+    private static final ThreadLocal<ProtectScratch> protectScratch=new ThreadLocal<ProtectScratch>(){
+        @Override protected ProtectScratch initialValue(){return new ProtectScratch();}
+    };
     private FeatureBridge(){}
 
     public static KeyMapping zoomKey(){
@@ -82,7 +95,7 @@ public final class FeatureBridge {
     }
     private static void clearInventory(){Arrays.fill(stacks,null);slots=Collections.emptyList();inventoryPlayer=null;inventoryTick=Integer.MIN_VALUE;}
     private static void clearTnt(){primed.clear();candidates.clear();tntPlayer=null;tntLevel=null;tntTick=Integer.MIN_VALUE;}
-    public static void resourceReload(){protectedSequences.remove();}
+    public static void resourceReload(){protectedSequences.remove();protectScratch.remove();}
     public static boolean zoomScroll(double vertical){
         Minecraft mc=Minecraft.getInstance();ClientRuntime runtime=ClientRuntime.get();
         if(FeaturePolicy.isBlocked("zoom") || runtime==null || !runtime.settings().zoom.enabled || !runtime.settings().zoom.scroll || mc.player==null || mc.level==null || @@SCREEN@@!=null || !mc.isWindowActive() || !zoomKey().isDown())return false;
@@ -162,45 +175,97 @@ public final class FeatureBridge {
         return @@SCREEN@@ instanceof ChatScreen && ((ChatScreenAccessor)(Object)@@SCREEN@@).nightclient$input()==owner && maskingChatPassword()?null:original;
     }
     public static String protectText(String original){
+        if(original==null || original.isEmpty())return original;
         ClientRuntime runtime=ClientRuntime.get();return runtime==null?original:runtime.maskNickname(original);
     }
     public static FormattedCharSequence protectText(FormattedCharSequence original){
+        if(original==null)return null;
         ClientRuntime runtime=ClientRuntime.get();
-        if(FeaturePolicy.isBlocked("protect") || original==null || runtime==null || !runtime.settings().protect.enabled || !runtime.settings().protect.hideNickname)return original;
+        if(runtime==null || !runtime.settings().protect.enabled || !runtime.settings().protect.hideNickname || FeaturePolicy.isBlocked("protect"))return original;
         final String nick=ownNickname();
         if(nick==null || nick.isEmpty())return original;
         final String alias=runtime.settings().protect.replacement==null||runtime.settings().protect.replacement.isEmpty()?"NightProtect":runtime.settings().protect.replacement;
         LinkedHashMap<FormattedCharSequence,SequenceCache> cache=protectedSequences.get();SequenceCache cached=cache.get(original);
         if(cached!=null && cached.nickname.equals(nick) && cached.alias.equals(alias))return cached.output;
-        final StringBuilder text=new StringBuilder();final List<Style> styles=new ArrayList<Style>();
-        original.accept((index,style,codepoint)->{text.appendCodePoint(codepoint);styles.add(style);if(Character.charCount(codepoint)==2)styles.add(style);return true;});
-        final String source=text.toString(),masked=runtime.maskNickname(source);
-        if(source.equals(masked)){cache.put(original,new SequenceCache(nick,alias,original));return original;}
-
-        final List<FormattedCharSequence> parts=new ArrayList<FormattedCharSequence>();
-        int sourceIndex=0;
-        while(sourceIndex<source.length()){
-            int matchEnd=dev.nightclient.config.DisplayProtection.findNicknameEnd(source,sourceIndex,nick);
-            if(matchEnd<0){
-                int cp=source.codePointAt(sourceIndex),length=Character.charCount(cp);
-                parts.add(FormattedCharSequence.forward(source.substring(sourceIndex,sourceIndex+length),styles.get(sourceIndex)));
-                sourceIndex+=length;continue;
-            }
-            parts.add(FormattedCharSequence.forward(alias,styles.get(sourceIndex)));
-            sourceIndex=matchEnd;
+        ProtectScratch scratch=protectScratch.get();
+        scratch.text.setLength(0);
+        original.accept(scratch.textCollector);
+        if(!dev.nightclient.config.DisplayProtection.containsNickname(scratch.text,nick)){
+            scratch.trimText();
+            cache.put(original,new SequenceCache(nick,alias,original));
+            return original;
         }
-        FormattedCharSequence result=FormattedCharSequence.composite(parts);cache.put(original,new SequenceCache(nick,alias,result));return result;
+        scratch.text.setLength(0);
+        scratch.styles.clear();
+        original.accept(scratch.fullCollector);
+        final String source=scratch.text.toString();
+        final List<Style> styles=scratch.styles;
+        final List<FormattedCharSequence> parts=new ArrayList<FormattedCharSequence>();
+        int sourceIndex=0,len=source.length();
+        while(sourceIndex<len){
+            int matchEnd=dev.nightclient.config.DisplayProtection.findNicknameEnd(source,sourceIndex,nick);
+            if(matchEnd>=0){
+                parts.add(FormattedCharSequence.forward(alias,styles.get(sourceIndex)));
+                sourceIndex=matchEnd;
+                continue;
+            }
+            Style runStyle=styles.get(sourceIndex);
+            int runStart=sourceIndex;
+            sourceIndex+=Character.charCount(source.codePointAt(sourceIndex));
+            while(sourceIndex<len){
+                Style nextStyle=styles.get(sourceIndex);
+                if(nextStyle!=runStyle && (runStyle==null || !runStyle.equals(nextStyle)))break;
+                if(dev.nightclient.config.DisplayProtection.findNicknameEnd(source,sourceIndex,nick)>=0)break;
+                sourceIndex+=Character.charCount(source.codePointAt(sourceIndex));
+            }
+            parts.add(FormattedCharSequence.forward(source.substring(runStart,sourceIndex),runStyle));
+        }
+        scratch.resetAll();
+        FormattedCharSequence result=parts.size()==1?parts.get(0):FormattedCharSequence.composite(parts);
+        cache.put(original,new SequenceCache(nick,alias,result));
+        return result;
     }
     public static FormattedText protectText(FormattedText original){
+        if(original==null)return null;
         ClientRuntime runtime=ClientRuntime.get();
-        if(FeaturePolicy.isBlocked("protect") || original==null || runtime==null || !runtime.settings().protect.enabled || !runtime.settings().protect.hideNickname)return original;
-        final List<FormattedCharSequence> sequences=new ArrayList<FormattedCharSequence>();
-        original.visit((style,text)->{sequences.add(FormattedCharSequence.forward(text,style));return Optional.empty();},Style.EMPTY);
-        FormattedCharSequence source=FormattedCharSequence.composite(sequences),masked=protectText(source);
-        if(masked==source)return original;
+        if(runtime==null || !runtime.settings().protect.enabled || !runtime.settings().protect.hideNickname || FeaturePolicy.isBlocked("protect"))return original;
+        final String nick=ownNickname();
+        if(nick==null || nick.isEmpty())return original;
+        ProtectScratch scratch=protectScratch.get();
+        scratch.text.setLength(0);
+        original.visit(scratch.contentCollector);
+        if(!dev.nightclient.config.DisplayProtection.containsNickname(scratch.text,nick)){
+            scratch.trimText();
+            return original;
+        }
+        final String alias=runtime.settings().protect.replacement==null||runtime.settings().protect.replacement.isEmpty()?"NightProtect":runtime.settings().protect.replacement;
+        scratch.text.setLength(0);
+        scratch.styles.clear();
+        original.visit(scratch.styledCollector,Style.EMPTY);
+        final String source=scratch.text.toString();
+        final List<Style> styles=scratch.styles;
         final List<FormattedText> parts=new ArrayList<FormattedText>();
-        masked.accept((index,style,codepoint)->{parts.add(FormattedText.of(new String(Character.toChars(codepoint)),style));return true;});
-        return FormattedText.composite(parts);
+        int sourceIndex=0,len=source.length();
+        while(sourceIndex<len){
+            int matchEnd=dev.nightclient.config.DisplayProtection.findNicknameEnd(source,sourceIndex,nick);
+            if(matchEnd>=0){
+                parts.add(FormattedText.of(alias,styles.get(sourceIndex)));
+                sourceIndex=matchEnd;
+                continue;
+            }
+            Style runStyle=styles.get(sourceIndex);
+            int runStart=sourceIndex;
+            sourceIndex+=Character.charCount(source.codePointAt(sourceIndex));
+            while(sourceIndex<len){
+                Style nextStyle=styles.get(sourceIndex);
+                if(nextStyle!=runStyle && (runStyle==null || !runStyle.equals(nextStyle)))break;
+                if(dev.nightclient.config.DisplayProtection.findNicknameEnd(source,sourceIndex,nick)>=0)break;
+                sourceIndex+=Character.charCount(source.codePointAt(sourceIndex));
+            }
+            parts.add(FormattedText.of(source.substring(runStart,sourceIndex),runStyle));
+        }
+        scratch.resetAll();
+        return parts.size()==1?parts.get(0):FormattedText.composite(parts);
     }
     private static boolean isNameBoundary(String text,int start,int length){
         return (start==0 || !isNameChar(text.charAt(start-1))) && (start+length==text.length() || !isNameChar(text.charAt(start+length)));

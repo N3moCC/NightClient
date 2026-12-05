@@ -37,6 +37,10 @@ public final class MapRegionTile {
   private boolean shadedWithLight = true;
   private int shadedReliefStyle = MapColorShading.RELIEF_CLASSIC;
   private float shadedReliefStrength = 3.0f;
+  private int cachedSnapMip = -1;
+  private int[] cachedSnapPixels = null;
+  private boolean snapDirty = true;
+  private int snapDirtyMinX = 0, snapDirtyMinZ = 0, snapDirtyMaxX = SIZE - 1, snapDirtyMaxZ = SIZE - 1;
 
   public MapRegionTile(int regionX, int regionZ) {
     this.regionX = regionX;
@@ -142,19 +146,53 @@ public final class MapRegionTile {
     return false;
   }
 
-  public int[] pixelsForMip(int mipLevel) {
-    switch (mipLevel) {
+  public synchronized int[] pixelsForMip(int mipLevel) {
+    int slot = (mipLevel >= 1 && mipLevel <= 4) ? mipLevel : 0;
+    int[] src;
+    switch (slot) {
       case 1:
-        return mip2;
+        src = mip2;
+        break;
       case 2:
-        return mip4;
+        src = mip4;
+        break;
       case 3:
-        return mip8;
+        src = mip8;
+        break;
       case 4:
-        return mip16;
+        src = mip16;
+        break;
       default:
-        return argb;
+        src = argb;
+        break;
     }
+    if (cachedSnapMip == slot && cachedSnapPixels != null && cachedSnapPixels.length == src.length) {
+      if (snapDirty) {
+        int dim = SIZE >> slot;
+        int x0 = Math.max(0, snapDirtyMinX >> slot);
+        int z0 = Math.max(0, snapDirtyMinZ >> slot);
+        int x1 = Math.min(dim - 1, snapDirtyMaxX >> slot);
+        int z1 = Math.min(dim - 1, snapDirtyMaxZ >> slot);
+        int span = x1 - x0 + 1;
+        if (span > 0 && z1 >= z0) {
+          if (span == dim && z0 == 0 && z1 == dim - 1) {
+            System.arraycopy(src, 0, cachedSnapPixels, 0, src.length);
+          } else {
+            for (int z = z0; z <= z1; z++) {
+              int off = z * dim + x0;
+              System.arraycopy(src, off, cachedSnapPixels, off, span);
+            }
+          }
+        }
+        snapDirty = false;
+      }
+      return cachedSnapPixels;
+    }
+    int[] snap = Arrays.copyOf(src, src.length);
+    cachedSnapMip = slot;
+    cachedSnapPixels = snap;
+    snapDirty = false;
+    return snap;
   }
 
   public static int sizeForMip(int mipLevel) {
@@ -195,12 +233,15 @@ public final class MapRegionTile {
         blockLight[dstRow + lx] = chunkLight[srcRow + lx];
       }
     }
+    boolean wasEmpty = !hasAnyPopulatedChunk();
     int bit = (localCz << 5) | localCx;
     populatedMask[bit >>> 6] |= (1L << (bit & 63));
-    shadedWithSlope = terrainShading;
-    shadedWithLight = useBlockLight;
-    shadedReliefStyle = reliefStyle;
-    shadedReliefStrength = reliefStrength;
+    if (wasEmpty) {
+      shadedWithSlope = terrainShading;
+      shadedWithLight = useBlockLight;
+      shadedReliefStyle = reliefStyle;
+      shadedReliefStrength = reliefStrength;
+    }
 
     if (localCz == 0 && northSeamHeights != null) {
       System.arraycopy(northSeamHeights, 0, cachedNorthSeam, bx0, CHUNK_SIZE);
@@ -208,6 +249,11 @@ public final class MapRegionTile {
     if (localCx == 0 && westSeamHeights != null) {
       System.arraycopy(westSeamHeights, 0, cachedWestSeam, bz0, CHUNK_SIZE);
     }
+
+    boolean effSlope = shadedWithSlope;
+    boolean effLight = shadedWithLight;
+    int effStyle = shadedReliefStyle;
+    float effStrength = shadedReliefStrength;
 
     int xEnd = Math.min(SIZE, bx0 + CHUNK_SIZE + 1);
     int zEnd = Math.min(SIZE, bz0 + CHUNK_SIZE + 1);
@@ -223,7 +269,7 @@ public final class MapRegionTile {
         short nh = z > 0 ? heights[idx - SIZE] : cachedNorthSeam[x];
         short wh = x > 0 ? heights[idx - 1] : cachedWestSeam[z];
         argb[idx] = MapColorShading.shadePixel(baseRgb[idx], h, nh, wh, blockLight[idx] & 0xFF,
-            terrainShading, useBlockLight, reliefStyle, reliefStrength);
+            effSlope, effLight, effStyle, effStrength);
       }
     }
 
@@ -251,7 +297,8 @@ public final class MapRegionTile {
       if (h == MapColorShading.UNEXPLORED_HEIGHT) continue;
       short wh = x > 0 ? heights[x - 1] : cachedWestSeam[0];
       argb[x] = MapColorShading.shadePixel(baseRgb[x], h, northHeights[lx], wh,
-          blockLight[x] & 0xFF, terrainShading, useBlockLight, reliefStyle, reliefStrength);
+          blockLight[x] & 0xFF, shadedWithSlope, shadedWithLight, shadedReliefStyle,
+          shadedReliefStrength);
     }
     updateMipsForRect(bx0, 0, bx0 + CHUNK_SIZE - 1, 1);
     revision = NEXT_REVISION.incrementAndGet();
@@ -276,7 +323,8 @@ public final class MapRegionTile {
       if (h == MapColorShading.UNEXPLORED_HEIGHT) continue;
       short nh = z > 0 ? heights[idx - SIZE] : cachedNorthSeam[0];
       argb[idx] = MapColorShading.shadePixel(baseRgb[idx], h, nh, westHeights[lz],
-          blockLight[idx] & 0xFF, terrainShading, useBlockLight, reliefStyle, reliefStrength);
+          blockLight[idx] & 0xFF, shadedWithSlope, shadedWithLight, shadedReliefStyle,
+          shadedReliefStrength);
     }
     updateMipsForRect(0, bz0, 1, bz0 + CHUNK_SIZE - 1);
     revision = NEXT_REVISION.incrementAndGet();
@@ -325,13 +373,13 @@ public final class MapRegionTile {
     }
   }
 
-  public short heightAtLocal(int localX, int localZ) {
+  public synchronized short heightAtLocal(int localX, int localZ) {
     if (localX < 0 || localX >= SIZE || localZ < 0 || localZ >= SIZE)
       return MapColorShading.UNEXPLORED_HEIGHT;
     return heights[(localZ << REGION_SHIFT) | localX];
   }
 
-  public int argbAtLocal(int localX, int localZ) {
+  public synchronized int argbAtLocal(int localX, int localZ) {
     if (localX < 0 || localX >= SIZE || localZ < 0 || localZ >= SIZE)
       return MapColorShading.UNEXPLORED_ARGB;
     return argb[(localZ << REGION_SHIFT) | localX];
@@ -406,6 +454,18 @@ public final class MapRegionTile {
         mip16[dst + x] = MapColorShading.averageQuad(
             mip8[src0 + sx], mip8[src0 + sx + 1], mip8[src1 + sx], mip8[src1 + sx + 1]);
       }
+    }
+    if (snapDirty) {
+      if (minX < snapDirtyMinX) snapDirtyMinX = minX;
+      if (minZ < snapDirtyMinZ) snapDirtyMinZ = minZ;
+      if (maxX > snapDirtyMaxX) snapDirtyMaxX = maxX;
+      if (maxZ > snapDirtyMaxZ) snapDirtyMaxZ = maxZ;
+    } else {
+      snapDirty = true;
+      snapDirtyMinX = minX;
+      snapDirtyMinZ = minZ;
+      snapDirtyMaxX = maxX;
+      snapDirtyMaxZ = maxZ;
     }
   }
 }

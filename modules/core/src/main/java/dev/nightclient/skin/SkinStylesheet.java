@@ -112,7 +112,9 @@ final class SkinStylesheet {
     if (matched == null) return false;
     for (Rule rule : matched) {
       for (String key : rule.values.keySet()) {
-        if (key.startsWith("--") || inheritedProps.contains(key)) return true;
+        if (key.startsWith("--") || (inheritedProps != null && inheritedProps.contains(key))
+            || ThemePatch.themeProperty(key) || "fill".equals(key) || "stroke".equals(key))
+          return true;
       }
     }
     return false;
@@ -300,7 +302,7 @@ final class SkinStylesheet {
       }
 
       if (selector.startsWith("#")) {
-        String[] parts = selector.substring(1).split(":");
+        String[] parts = selector.substring(1).split(":", -1);
         if (parts[0].matches("[A-Za-z_][A-Za-z0-9_.-]*") && parts[0].indexOf('.') >= 0) {
           identifier = parts[0];
           score = 100;
@@ -333,13 +335,14 @@ final class SkinStylesheet {
         if (prefix.isEmpty()) {
           if (type != null) throw new IOException("Invalid selector: " + selector);
           type = name.toLowerCase(Locale.ROOT);
+          if ("betterchat".equals(type)) type = "betterChat";
           score++;
         } else if ("#".equals(prefix)) {
           if (identifier != null) throw new IOException("Invalid selector: " + selector);
           identifier = name;
           score += 100;
         } else if (".".equals(prefix)) {
-          groups.add(name);
+          if (!groups.contains(name)) groups.add(name);
           score += 10;
         } else {
           if ("hover".equals(name))

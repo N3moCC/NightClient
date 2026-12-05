@@ -38,6 +38,7 @@ public final class GameBridge implements PlatformServices {
     private static KeyMapping mapSettingsKey;
     private static KeyMapping mapEnlargeKey;
     private static KeyMapping waypointsMenuKey;
+    private static KeyMapping replayKey;
     private static KeyMapping musicWindowKey;
     private static KeyMapping musicPlayPauseKey;
     private static KeyMapping musicNextKey;
@@ -82,6 +83,10 @@ public final class GameBridge implements PlatformServices {
         if(waypointsMenuKey==null)waypointsMenuKey=@@WAYPOINTS_MENU_KEY_CONSTRUCTION@@;
         return waypointsMenuKey;
     }
+    public static KeyMapping replayKey() {
+        if(replayKey==null)replayKey=@@REPLAY_KEY_CONSTRUCTION@@;
+        return replayKey;
+    }
     public static KeyMapping musicWindowKey() {
         if(musicWindowKey==null)musicWindowKey=@@MUSIC_WINDOW_KEY_CONSTRUCTION@@;
         return musicWindowKey;
@@ -102,44 +107,50 @@ public final class GameBridge implements PlatformServices {
         pollModuleKeys();
         while(menuKey().consumeClick()){
             Minecraft mc=Minecraft.getInstance();
-            if(@@SCREEN_ACCESS@@==null && mc.player!=null)openMenu();
+            if(@@SCREEN_ACCESS@@==null && mc.player!=null && mc.isWindowActive())openMenuScreen();
         }
         while(waypointKey().consumeClick()){
             Minecraft mc=Minecraft.getInstance();
-            if(!FeaturePolicy.isBlocked("waypoints") && @@SCREEN_ACCESS@@==null && mc.player!=null)openWaypointCreate();
+            if(!FeaturePolicy.isBlocked("waypoints") && @@SCREEN_ACCESS@@==null && mc.player!=null && mc.isWindowActive())openWaypointCreate();
         }
         while(worldMapKey().consumeClick()){
             Minecraft mc=Minecraft.getInstance();
             ClientRuntime runtime=ClientRuntime.get();
-            if(!FeaturePolicy.isBlocked("worldMap") && @@SCREEN_ACCESS@@==null && mc.player!=null && runtime!=null && runtime.settings().worldMap!=null && runtime.settings().worldMap.enabled)openWorldMapScreen();
+            if(!FeaturePolicy.isBlocked("worldMap") && @@SCREEN_ACCESS@@==null && mc.player!=null && mc.isWindowActive() && runtime!=null && runtime.settings().worldMap!=null && runtime.settings().worldMap.enabled)openWorldMapScreen();
         }
         while(mapSettingsKey().consumeClick()){
             Minecraft mc=Minecraft.getInstance();
-            if(!(FeaturePolicy.isBlocked("minimap") && FeaturePolicy.isBlocked("worldMap")) && @@SCREEN_ACCESS@@==null && mc.player!=null)openMapSettingsScreen();
+            if(!(FeaturePolicy.isBlocked("minimap") && FeaturePolicy.isBlocked("worldMap")) && @@SCREEN_ACCESS@@==null && mc.player!=null && mc.isWindowActive())openMapSettingsScreen();
         }
         while(waypointsMenuKey().consumeClick()){
             Minecraft mc=Minecraft.getInstance();
-            if(!FeaturePolicy.isBlocked("waypoints") && @@SCREEN_ACCESS@@==null && mc.player!=null)openWaypointsMenuScreen();
+            if(!FeaturePolicy.isBlocked("waypoints") && @@SCREEN_ACCESS@@==null && mc.player!=null && mc.isWindowActive())openWaypointsMenuScreen();
+        }
+        if(dev.nightclient.config.BuildCapabilities.INSTANT_REPLAY){
+            while(replayKey().consumeClick()){
+                Minecraft mc=Minecraft.getInstance();
+                if(!FeaturePolicy.isBlocked("replay") && mc.isWindowActive())ReplayBridge.saveNow("manual");
+            }
         }
         if(dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER){
             while(musicWindowKey().consumeClick()){
                 Minecraft mc=Minecraft.getInstance();
-                if(!FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null && mc.player!=null)openMusicWindow();
+                if(!FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null && mc.player!=null && mc.isWindowActive())openMusicWindow();
             }
             while(musicPlayPauseKey().consumeClick()){
                 Minecraft mc=Minecraft.getInstance();
                 ClientRuntime rt=ClientRuntime.get();
-                if(rt!=null && !FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null)rt.musicTogglePlayPause();
+                if(rt!=null && !FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null && mc.isWindowActive())rt.musicTogglePlayPause();
             }
             while(musicNextKey().consumeClick()){
                 Minecraft mc=Minecraft.getInstance();
                 ClientRuntime rt=ClientRuntime.get();
-                if(rt!=null && !FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null)rt.musicNext();
+                if(rt!=null && !FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null && mc.isWindowActive())rt.musicNext();
             }
             while(musicPrevKey().consumeClick()){
                 Minecraft mc=Minecraft.getInstance();
                 ClientRuntime rt=ClientRuntime.get();
-                if(rt!=null && !FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null)rt.musicPrev();
+                if(rt!=null && !FeaturePolicy.isBlocked("musicPlayer") && @@SCREEN_ACCESS@@==null && mc.isWindowActive())rt.musicPrev();
             }
         }
         boolean enlargeClick=false;
@@ -147,7 +158,7 @@ public final class GameBridge implements PlatformServices {
         Minecraft mcEnlarge=Minecraft.getInstance();
         ClientRuntime rtEnlarge=ClientRuntime.get();
         if(rtEnlarge!=null){
-            boolean inGame=!FeaturePolicy.isBlocked("minimap") && @@SCREEN_ACCESS_ENLARGE@@==null && mcEnlarge.player!=null;
+            boolean inGame=!FeaturePolicy.isBlocked("minimap") && @@SCREEN_ACCESS_ENLARGE@@==null && mcEnlarge.player!=null && mcEnlarge.isWindowActive();
             rtEnlarge.updateMapEnlargeKey(inGame && mapEnlargeKey().isDown(), inGame && enlargeClick);
         }
     }
@@ -191,7 +202,6 @@ public final class GameBridge implements PlatformServices {
     @Override public List<dev.nightclient.api.PlayerHealthView> playerHealths(float partialTick){return WorldFeatureBridge.playerHealths(partialTick);}
     @Override public List<dev.nightclient.api.TotemCounterView> totemCounters(float partialTick){return WorldFeatureBridge.totemCounters(partialTick);}
     @Override public List<dev.nightclient.api.PlayerPingView> playerPings(float partialTick){return WorldFeatureBridge.playerPings(partialTick);}
-    @Override public List<dev.nightclient.runtime.ExplosionRingLogic.HazardBadge> explosionBadges(float partialTick){return WorldFeatureBridge.explosionBadges(partialTick);}
     @Override public dev.nightclient.runtime.CombatTagDetector.CombatStatus combatStatus(){return WorldFeatureBridge.combatStatus();}
     @Override public dev.nightclient.runtime.BetterChatLogic.ChatToastStatus chatToast(){return WorldFeatureBridge.chatToast();}
     @Override public void playClientSound(String soundId,float volume,float pitch){WorldFeatureBridge.playClientSound(soundId,volume,pitch);}
@@ -206,10 +216,11 @@ public final class GameBridge implements PlatformServices {
         return @@OVERLAY_ACCESS@@!=null;
     }
 
-    public static void openMenu(){
+    public static void openMenuScreen(){
         final Minecraft mc=Minecraft.getInstance();
         mc.execute(() -> {if(ClientRuntime.get()!=null && @@OVERLAY_ACCESS@@==null && !(@@SCREEN_ACCESS@@ instanceof NightScreen))@@SET_SCREEN_OPEN@@;});
     }
+    @Override public void openMenu(){openMenuScreen();}
     public static void openMusicWindow(){
         if(!dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER || FeaturePolicy.isBlocked("musicPlayer"))return;
         final Minecraft mc=Minecraft.getInstance();
@@ -377,6 +388,9 @@ public final class GameBridge implements PlatformServices {
     @Override public String chooseImageFile(String title){return CosmeticsBridge.chooseImageFile(title);}
     @Override public String chooseModelFile(String title){return CustomModelBridge.chooseModelFile(title);}
     @Override public String chooseAudioFile(String title){return CosmeticsBridge.chooseAudioFile(title);}
+    @Override public boolean replaySaveNow(String tag){return ReplayBridge.saveNow(tag);}
+    @Override public void replayOpenFolder(){ReplayBridge.openFolder();}
+    @Override public dev.nightclient.runtime.ReplayStatusView replayStatus(){return ReplayBridge.statusView();}
     @Override public String launcherNickname(){return SessionBridge.launcherNickname();}
     @Override public boolean isLauncherSessionActive(){return SessionBridge.isLauncherActive();}
     @Override public boolean switchOfflineSession(String nickname,java.util.UUID offlineUuid){return SessionBridge.switchOffline(nickname,offlineUuid);}
@@ -388,7 +402,7 @@ public final class GameBridge implements PlatformServices {
     @Override public String clipboard(){return Minecraft.getInstance().keyboardHandler.getClipboard();}
     @Override public void clipboard(String value){Minecraft.getInstance().keyboardHandler.setClipboard(value==null?"":value);}
     @Override public String menuKeyLabel(){return menuKey().getTranslatedKeyMessage().getString();}
-    private static KeyMapping binding(String id){if(id.startsWith("module:"))return moduleKey(id.substring(7));return "menu".equals(id)?menuKey():"zoom".equals(id)?zoomKey():"freelook".equals(id)?freelookKey():"waypoint".equals(id)?waypointKey():"worldMap".equals(id)?worldMapKey():"mapSettings".equals(id)?mapSettingsKey():"mapEnlarge".equals(id)?mapEnlargeKey():"waypointsMenu".equals(id)?waypointsMenuKey():null;}
+    private static KeyMapping binding(String id){if(id.startsWith("module:"))return moduleKey(id.substring(7));return "menu".equals(id)?menuKey():"zoom".equals(id)?zoomKey():"freelook".equals(id)?freelookKey():"waypoint".equals(id)?waypointKey():"worldMap".equals(id)?worldMapKey():"mapSettings".equals(id)?mapSettingsKey():"mapEnlarge".equals(id)?mapEnlargeKey():"waypointsMenu".equals(id)?waypointsMenuKey():"replay".equals(id)?replayKey():null;}
     @Override public String keyBindingLabel(String id){
         if(id!=null&&id.startsWith("rawkey:")){
             String raw=id.substring(7);
@@ -485,13 +499,31 @@ public final class GameBridge implements PlatformServices {
     }
     private static float partialTick(Minecraft mc,float value){return mc.isPaused() || Float.isNaN(value)?0:Math.max(0,Math.min(1,value));}
 
+    private static boolean hasVisibleWaypoint(ClientRuntime runtime,dev.nightclient.config.Settings s){
+        if(s.waypoints==null || !s.waypoints.enabled || s.waypoints.points==null || s.waypoints.points.isEmpty())return false;
+        String currentDim=WorldFeatureBridge.currentDimension();
+        String currentWorld=dev.nightclient.config.Waypoint.normalizeWorld(runtime.currentWorldId());
+        for(int i=0;i<s.waypoints.points.size();i++){
+            dev.nightclient.config.Waypoint wp=s.waypoints.points.get(i);
+            if(wp==null || !wp.visible)continue;
+            if(wp.death && !s.waypoints.deathPoints)continue;
+            if(!wp.matchesWorld(currentWorld))continue;
+            if(wp.dimension!=null && !wp.dimension.isEmpty() && currentDim!=null && !currentDim.isEmpty()){
+                String a=wp.dimension.startsWith("minecraft:")?wp.dimension.substring(10):wp.dimension;
+                String b=currentDim.startsWith("minecraft:")?currentDim.substring(10):currentDim;
+                if(!a.equalsIgnoreCase(b))continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
     public static boolean backdropNeeded(){
         ClientRuntime runtime=ClientRuntime.get();if(runtime==null)return false;
         Minecraft mc=Minecraft.getInstance();
         dev.nightclient.config.Settings s=runtime.settings();
         if(@@SCREEN_ACCESS@@ instanceof NightScreen && (runtime.menu().usesBackdrop() || @@FALLBACK_GUI_BLUR_NEEDED@@))return true;
         if(@@SCREEN_ACCESS@@ instanceof net.minecraft.client.gui.screens.ChatScreen && runtime.chatHudUsesBackdrop())return true;
-        if(@@SCREEN_ACCESS@@ instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen && !FeaturePolicy.isBlocked("tooltips") && s.tooltips!=null && s.tooltips.enabled && !"vanilla".equals(s.tooltips.style) && SurfacePainter.usesBackdrop(s.styleTheme("tooltips")))return true;
         if(mc.player==null)return false;
         if(s.hud.hideWithGameHud && @@GAME_HUD_HIDDEN@@)return false;
         if(runtime.skinHudUsesBackdrop())return true;
@@ -507,6 +539,8 @@ public final class GameBridge implements PlatformServices {
         if(!FeaturePolicy.isBlocked("ping") && s.ping!=null && s.ping.enabled && SurfacePainter.usesBackdrop(s.styleTheme("ping")))return true;
         if(!FeaturePolicy.isBlocked("fps") && s.fps!=null && s.fps.enabled && SurfacePainter.usesBackdrop(s.styleTheme("fps")))return true;
         if(dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER && !FeaturePolicy.isBlocked("musicPlayer") && s.music!=null && s.music.enabled && (!s.music.hideWhenIdle || runtime.musicSnapshot().isActive()) && SurfacePainter.usesBackdrop(s.styleTheme("music")))return true;
+        if(runtime.effectAlertHudActive() && SurfacePainter.usesBackdrop(s.styleTheme("effectAlert")))return true;
+        if(!FeaturePolicy.isBlocked("waypoints") && hasVisibleWaypoint(runtime,s) && (s.theme==null || SurfacePainter.usesBackdrop(s.theme)))return true;
         if(WorldFeatureBridge.betterChatNeedsBackdrop())return true;
         return !FeaturePolicy.isBlocked("tnt") && s.tnt.enabled && FeatureBridge.hasTnt() && SurfacePainter.usesBackdrop(s.styleTheme("tnt"));
     }
@@ -515,7 +549,7 @@ public final class GameBridge implements PlatformServices {
         ClientRuntime runtime=ClientRuntime.get();
         Minecraft mc=Minecraft.getInstance();
         if(runtime==null || mc.player==null)return;
-        if(runtime.isChatHudEditing())return;
+        if(runtime.isChatHudEditing() || runtime.isChatHudOwningHud())return;
         if(runtime.settings().hud.hideWithGameHud && @@GAME_HUD_HIDDEN@@)return;
         runtime.prepareHudFrame(partialTick,width,height);
         if(!runtime.shouldRenderHud())return;
@@ -525,7 +559,7 @@ public final class GameBridge implements PlatformServices {
     }
 
     public static void renderChatEditor(Object owner,@@CONTEXT@@ graphics,int width,int height,float mouseX,float mouseY){
-        ClientRuntime runtime=ClientRuntime.get();if(runtime==null||!runtime.isChatHudEditing())return;
+        ClientRuntime runtime=ClientRuntime.get();if(runtime==null||Minecraft.getInstance().player==null||!runtime.isChatHudOwningHud())return;
         @@FLUSH_GUI@@
         NativeCanvas canvas=new NativeCanvas(graphics,width,height);
         try{runtime.renderChatHudEditor(owner,canvas,width,height,mouseX,mouseY);}finally{canvas.finish();}

@@ -376,7 +376,7 @@ final class ModuleSearchIndex {
     boolean addedGatedNode = false;
     if (ifAttr != null && !ifAttr.isEmpty()) {
       if (isTransientUiGuard(ifAttr)) return;
-      if (ifAttr.contains("module.id")) {
+      if (ifAttr.contains("module.")) {
         if (!bindings.condition(ifAttr, modContext)) return;
       } else if (isLocalExpandedGuard(ifAttr)) {
         if (!scopeStack.isEmpty()) {
@@ -405,6 +405,50 @@ final class ModuleSearchIndex {
     }
 
     try {
+      if ("repeat".equals(node.tag) && "moduleSections".equals(node.attributes.get("source"))) {
+        List<UiCatalog.Section> sections = catalog.sections(module.id);
+        for (int s = 0, sSize = sections.size(); s < sSize; s++) {
+          UiCatalog.Section sec = sections.get(s);
+          StringBuilder secHeader = new StringBuilder();
+          appendI18nKey(secHeader, sec.titleKey, activeI18n, enI18n);
+          appendI18nKey(secHeader, sec.descKey, activeI18n, enI18n);
+          String secContext = groupContext;
+          String secHeaderStr = secHeader.toString().trim();
+          if (!secHeaderStr.isEmpty()) {
+            secContext = secContext.isEmpty() ? secHeaderStr : (secContext + " " + secHeaderStr);
+          }
+          List<String> secScopes = expandedScopes;
+          if (sec.collapsible && !sec.scope.isEmpty() && !expandedScopes.contains(sec.scope)) {
+            secScopes = new ArrayList<String>(expandedScopes.size() + 1);
+            secScopes.addAll(expandedScopes);
+            secScopes.add(sec.scope);
+            String normHeader = normalize(secHeaderStr);
+            if (!normHeader.isEmpty()) {
+              String normFull = normalize(secContext);
+              out.add(new SearchItem(normHeader, normFull, secScopes, gatedNodes, null,
+                  sec.headerId, false));
+            }
+          }
+          for (int i = 0, cSize = sec.controls.size(); i < cSize; i++) {
+            UiCatalog.Control ctrl = sec.controls.get(i);
+            if ("button".equals(ctrl.kind)) {
+              if (FeaturePolicy.isActionBlocked(ctrl.action)) continue;
+            } else if (FeaturePolicy.isControlBlocked(ctrl.bind)
+                || !dev.nightclient.config.FeatureSupport.isControlSupported(ctrl.bind)) {
+              continue;
+            }
+            indexedBinds.add(ctrl.bind);
+            String own = buildControlText(module.id, ctrl, activeI18n, enI18n, "");
+            String text = buildControlText(module.id, ctrl, activeI18n, enI18n, secContext);
+            if (!text.isEmpty()) {
+              boolean gated = !ctrl.condition.isEmpty() || !sec.condition.isEmpty();
+              out.add(new SearchItem(own, text, secScopes, gatedNodes,
+                  gated ? ctrl.bind : null, ctrl.id, !"button".equals(ctrl.kind)));
+            }
+          }
+        }
+        return;
+      }
       if ("repeat".equals(node.tag) && "controls".equals(node.attributes.get("source"))) {
         List<UiCatalog.Control> controls = catalog.controls(module.id);
         for (int i = 0, size = controls.size(); i < size; i++) {
@@ -500,7 +544,8 @@ final class ModuleSearchIndex {
   private static boolean isLeafControlTag(String tag) {
     return "toggle".equals(tag) || "switch".equals(tag) || "slider".equals(tag)
         || "choice".equals(tag) || "color".equals(tag) || "input".equals(tag)
-        || "color-plane".equals(tag) || "pixel-grid".equals(tag);
+        || "color-plane".equals(tag) || "pixel-grid".equals(tag)
+        || "nametag-layout".equals(tag);
   }
 
   private static boolean isIndexableLeafOrHeader(SkinDocument.Node node, boolean isSubmodulePanel) {
@@ -508,7 +553,8 @@ final class ModuleSearchIndex {
     String tag = node.tag;
     if ("toggle".equals(tag) || "switch".equals(tag) || "slider".equals(tag) || "choice".equals(tag)
         || "color".equals(tag) || "input".equals(tag) || "color-plane".equals(tag)
-        || "color-swatch".equals(tag) || "pixel-grid".equals(tag)) {
+        || "color-swatch".equals(tag) || "pixel-grid".equals(tag)
+        || "nametag-layout".equals(tag)) {
       return true;
     }
     if ("button".equals(tag)) {
@@ -536,9 +582,8 @@ final class ModuleSearchIndex {
     StringBuilder sb = new StringBuilder();
     for (int i = 0, size = node.children.size(); i < size; i++) {
       SkinDocument.Node child = node.children.get(i);
-      if ("text".equals(child.tag)) {
-        String st = child.attributes.get("style");
-        if (st != null && st.endsWith("-section")) {
+      if ("text".equals(child.tag) || "label".equals(child.tag)) {
+        if (hasSectionClass(child)) {
           appendTemplateText(sb, child.text, activeI18n, enI18n);
         }
       } else if ("button".equals(child.tag)
@@ -551,6 +596,14 @@ final class ModuleSearchIndex {
       }
     }
     return sb.toString().trim();
+  }
+
+  private static boolean hasSectionClass(SkinDocument.Node node) {
+    if (node.classes == null || node.classes.isEmpty()) return false;
+    for (String cls : node.classes) {
+      if (cls != null && cls.endsWith("-section")) return true;
+    }
+    return false;
   }
 
   private static boolean hasTemplateText(String value) {

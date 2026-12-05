@@ -2,11 +2,6 @@ package dev.nightclient.renderer.atmosphere;
 
 import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.Settings;
-import dev.nightclient.renderer.atmosphere.snow.SnowChunkManager;
-import dev.nightclient.renderer.atmosphere.snow.SnowEntityMesh;
-import dev.nightclient.renderer.atmosphere.snow.SnowEntityTracker;
-import dev.nightclient.renderer.atmosphere.snow.SnowTrampleField;
-import dev.nightclient.renderer.atmosphere.snow.SnowWorldAccess;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -20,10 +15,6 @@ public final class AtmosphereEngine {
   public static final int PRECIP_UBO_BYTES = 272;
   public static final int CUSTOM_SKY_UBO_BYTES = 192;
   public static final int MOTION_BLUR_UBO_BYTES = MotionBlurEngine.UBO_BYTES;
-  public static final int SNOW_FRAME_UBO_BYTES = SnowChunkManager.FRAME_UBO_BYTES;
-  public static final int SNOW_CHUNK_UBO_STRIDE = SnowChunkManager.CHUNK_UBO_STRIDE;
-  public static final int SNOW_CHUNK_UBO_TOTAL_BYTES =
-      (SnowChunkManager.SLOT_COUNT + 1) * SnowChunkManager.CHUNK_UBO_STRIDE;
 
   private static final double ANCHOR_QUANTUM = 512.0;
   private static final double ANCHOR_HYSTERESIS = 512.0;
@@ -33,25 +24,17 @@ public final class AtmosphereEngine {
   private static final int AUTUMN_GROUND_COORD_MASK = (1 << 20) - 1;
 
   private final AtmosphereColumns columns = new AtmosphereColumns();
-  private final SnowChunkManager snowChunks = new SnowChunkManager();
-  private final SnowTrampleField snowTrample = new SnowTrampleField();
-  private final SnowEntityTracker snowEntities = new SnowEntityTracker();
-  private final SnowEntityMesh snowEntityMesh = new SnowEntityMesh();
   private final MotionBlurEngine motionBlur = new MotionBlurEngine();
   private final FramePlan plan = new FramePlan();
 
   private long originNanos;
-  private long lastFrameNanos;
   private boolean anchorInit;
   private double anchorX;
   private double anchorZ;
   private Object lastWorldId;
-  private boolean snowSimulationActive;
 
   private final float[] viewProj = new float[16];
   private final float[] invViewProj = new float[16];
-  private final float[] frustumPlanes = new float[24];
-  private final SnowEntityBridge entityBridge = new SnowEntityBridge();
   private final float[] rgbScratchA = new float[3];
   private final float[] sunScreenScratch = new float[3];
   private final float[] palZenithScratch = new float[3];
@@ -81,11 +64,8 @@ public final class AtmosphereEngine {
     public int quarterWidth;
     public int quarterHeight;
     public boolean drawPrecip;
+    public boolean precipNeedsScene;
     public int precipVertexCount;
-    public boolean drawSnowMesh;
-    public int snowVisibleChunkCount;
-    public boolean uploadSnowTrample;
-    public boolean drawSnowEntities;
 
     public final ByteBuffer bokehExtractUbo = directBuffer(BOKEH_EXTRACT_UBO_BYTES);
     public final ByteBuffer bokehDiscUbo = directBuffer(BOKEH_DISC_UBO_BYTES);
@@ -97,8 +77,6 @@ public final class AtmosphereEngine {
     public final ByteBuffer precipUbo = directBuffer(PRECIP_UBO_BYTES);
     public final ByteBuffer customSkyUbo = directBuffer(CUSTOM_SKY_UBO_BYTES);
     public final ByteBuffer motionBlurUbo = directBuffer(MOTION_BLUR_UBO_BYTES);
-    public final ByteBuffer snowFrameUbo = directBuffer(SNOW_FRAME_UBO_BYTES);
-    public final ByteBuffer snowChunkUbo = directBuffer(SNOW_CHUNK_UBO_TOTAL_BYTES);
 
     private static ByteBuffer directBuffer(int bytes) {
       return ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
@@ -134,21 +112,13 @@ public final class AtmosphereEngine {
       if ("midnight".equals(cs.timeMode)) return FORCED_MIDNIGHT_TICKS;
       if ("custom".equals(cs.timeMode)) return Math.max(0L, Math.min(24000L, cs.customTime));
     }
-    Settings.WorldTime wt = settings.worldTime;
-    if (!FeaturePolicy.isBlocked("customSky") && wt != null && wt.enabled) {
-      if ("day".equals(wt.time)) return FORCED_DAY_TICKS;
-      if ("night".equals(wt.time)) return FORCED_NIGHT_TICKS;
-    }
     return -1L;
   }
 
   public static boolean shouldClearWeather(Settings settings, boolean isOverworld) {
     if (settings == null) return false;
     Settings.NoRender nr = settings.noRender;
-    if (!FeaturePolicy.isBlocked("noRender") && nr != null && nr.enabled && nr.weather) return true;
-    Settings.WorldTime wt = settings.worldTime;
-    if (!FeaturePolicy.isBlocked("noRender") && wt != null && wt.enabled && wt.noRain) return true;
-    return false;
+    return !FeaturePolicy.isBlocked("noRender") && nr != null && nr.enabled && nr.weather;
   }
 
   public static boolean usesCustomClouds(Settings settings, boolean isOverworld) {
@@ -168,58 +138,80 @@ public final class AtmosphereEngine {
     return columns;
   }
 
-  public SnowChunkManager snowChunks() {
-    return snowChunks;
-  }
-
-  public SnowTrampleField snowTrample() {
-    return snowTrample;
-  }
-
-  public SnowEntityTracker snowEntities() {
-    return snowEntities;
-  }
-
-  public SnowEntityMesh snowEntityMesh() {
-    return snowEntityMesh;
-  }
-
-  public float humanoidSnowLoad(Object worldId, int entityId) {
-    return snowSimulationActive && worldId != null && worldId == lastWorldId
-        ? snowEntities.humanoidLoad(entityId) : 0.0f;
-  }
-
-  private void pauseSnowSimulation() {
-    if (!snowSimulationActive) return;
-    snowSimulationActive = false;
-    snowTrample.pause();
-    snowEntities.reset();
-  }
-
-  public void onSnowChunkDirty(int chunkX, int chunkZ) {
-    snowChunks.markChunkDirty(chunkX, chunkZ);
-  }
-
-  public void onSnowBlockDirty(int worldX, int worldZ) {
-    snowChunks.markBlockDirty(worldX, worldZ);
-  }
-
   public void resetMotionBlur() {
     motionBlur.reset();
   }
 
   public void reset() {
     columns.reset();
-    snowChunks.reset();
-    snowTrample.reset();
-    snowEntities.reset();
-    snowEntityMesh.reset();
     motionBlur.reset();
     originNanos = 0L;
-    lastFrameNanos = 0L;
     anchorInit = false;
     lastWorldId = null;
-    snowSimulationActive = false;
+  }
+
+  public FramePlan prepareCustomSkyPass(
+      Settings settings,
+      AtmosphereWorldAccess world,
+      int width,
+      int height,
+      double camX,
+      double camY,
+      double camZ,
+      float[] viewRotationColMajor,
+      float[] projectionColMajor,
+      int reversedDepth) {
+    if (settings == null || world == null || width <= 1 || height <= 1
+        || viewRotationColMajor == null || projectionColMajor == null
+        || viewRotationColMajor.length < 16 || projectionColMajor.length < 16
+        || !Double.isFinite(camX) || !Double.isFinite(camY) || !Double.isFinite(camZ)) {
+      return null;
+    }
+    if (!isCustomSkyActive(settings, world.isOverworld())) {
+      return null;
+    }
+    Object worldId = world.worldIdentity();
+    if (worldId == null) {
+      return null;
+    }
+    if (worldId != lastWorldId) {
+      anchorInit = false;
+      lastWorldId = worldId;
+    }
+
+    multiplyMat4(projectionColMajor, viewRotationColMajor, viewProj);
+    if (!invertMat4(viewProj, invViewProj)) {
+      return null;
+    }
+
+    long now = System.nanoTime();
+    if (originNanos == 0L) {
+      originNanos = now;
+    }
+    double timeSec = (double) (now - originNanos) * 1.0e-9;
+    float timeFloat = (float) (timeSec % 86400.0);
+
+    if (!anchorInit
+        || Math.abs(camX - anchorX) > ANCHOR_HYSTERESIS
+        || Math.abs(camZ - anchorZ) > ANCHOR_HYSTERESIS) {
+      anchorX = Math.rint(camX / ANCHOR_QUANTUM) * ANCHOR_QUANTUM;
+      anchorZ = Math.rint(camZ / ANCHOR_QUANTUM) * ANCHOR_QUANTUM;
+      anchorInit = true;
+    }
+    float anchoredCamX = (float) (camX - anchorX);
+    float anchoredCamY = (float) camY;
+    float anchoredCamZ = (float) (camZ - anchorZ);
+
+    prepareCustomSkyFrame(
+        settings.customSky,
+        world,
+        anchoredCamX,
+        anchoredCamY,
+        anchoredCamZ,
+        timeFloat,
+        reversedDepth,
+        1.0f);
+    return plan;
   }
 
   public FramePlan prepareFrame(
@@ -242,11 +234,8 @@ public final class AtmosphereEngine {
     plan.uploadColumns = false;
     plan.runBokeh = false;
     plan.drawPrecip = false;
+    plan.precipNeedsScene = false;
     plan.precipVertexCount = 0;
-    plan.drawSnowMesh = false;
-    plan.snowVisibleChunkCount = 0;
-    plan.uploadSnowTrample = false;
-    plan.drawSnowEntities = false;
 
     if (settings == null || world == null || width <= 1 || height <= 1
         || viewRotationColMajor == null || projectionColMajor == null
@@ -263,7 +252,6 @@ public final class AtmosphereEngine {
     if (!mbOn) {
       motionBlur.reset();
     }
-    if (!atmoOn || !"snow".equals(cfg.mode)) pauseSnowSimulation();
     if (!atmoOn && !skyOn && !mbOn) {
       return plan;
     }
@@ -273,7 +261,6 @@ public final class AtmosphereEngine {
       return plan;
     }
     if (worldId != lastWorldId) {
-      pauseSnowSimulation();
       anchorInit = false;
       lastWorldId = worldId;
     }
@@ -288,11 +275,6 @@ public final class AtmosphereEngine {
     if (originNanos == 0L) {
       originNanos = now;
     }
-    float dtSec =
-        lastFrameNanos == 0L
-            ? (1.0f / 60.0f)
-            : AtmospherePresets.clamp((float) ((now - lastFrameNanos) * 1.0e-9), 0.001f, 0.12f);
-    lastFrameNanos = now;
     double timeSec = (double) (now - originNanos) * 1.0e-9;
     float timeFloat = (float) (timeSec % 86400.0);
 
@@ -333,7 +315,8 @@ public final class AtmosphereEngine {
           anchoredCamY,
           anchoredCamZ,
           timeFloat,
-          reversedDepth);
+          reversedDepth,
+          0.0f);
       plan.drawCustomSky = true;
     }
 
@@ -368,7 +351,7 @@ public final class AtmosphereEngine {
     int kind = preset.kind;
     plan.moodKind = kind;
 
-    columns.update(world, camX, camY, camZ, kind == AtmospherePresets.KIND_SNOW);
+    columns.update(world, camX, camY, camZ);
     plan.uploadColumns = columns.consumeDirty();
 
     long dayTime = world.dayTime();
@@ -380,7 +363,6 @@ public final class AtmosphereEngine {
         cfg,
         preset,
         world,
-        worldId,
         width,
         height,
         camX,
@@ -390,7 +372,6 @@ public final class AtmosphereEngine {
         anchoredCamY,
         anchoredCamZ,
         timeFloat,
-        dtSec,
         pixelWorld,
         celAngle,
         nightFactor,
@@ -427,8 +408,8 @@ public final class AtmosphereEngine {
 
     float[] palZenith = palZenithScratch;
     float[] palFogWarm = palFogWarmScratch;
-    AtmospherePresets.oklabMix(sr, sg, sb, 0.16f, 0.19f, 0.38f, 0.14f, palZenith);
-    AtmospherePresets.oklabMix(sr, sg, sb, 0.95f, 0.55f, 0.63f, 0.42f, palFogWarm);
+    AtmospherePresets.oklabMix(0.16f, 0.19f, 0.38f, sr, sg, sb, 0.14f, palZenith);
+    AtmospherePresets.oklabMix(0.95f, 0.55f, 0.63f, sr, sg, sb, 0.42f, palFogWarm);
 
     float fogDensity = AtmospherePresets.clamp(cfg.density, 0.05f, 0.80f);
     float fogMaxHeight = cfg.scatterHeight;
@@ -476,7 +457,8 @@ public final class AtmosphereEngine {
       float camPosY,
       float camPosZ,
       float timeFloat,
-      int reversedDepth) {
+      int reversedDepth,
+      float skyPassMode) {
     int styleKind;
     int atlasTile;
     float[] top = skyTopScratch;
@@ -573,7 +555,7 @@ public final class AtmosphereEngine {
     putVec4(b, horizon[0], horizon[1], horizon[2], (float) atlasTile);
     putVec4(b, accent[0], accent[1], accent[2], horizonGlow);
     putVec4(b, celTint[0], celTint[1], celTint[2], celGlow);
-    putVec4(b, celSize, cs.celestial ? 1.0f : 0.0f, submerged, 0.0f);
+    putVec4(b, celSize, cs.celestial ? 1.0f : 0.0f, submerged, skyPassMode);
     b.flip();
   }
 
@@ -581,7 +563,6 @@ public final class AtmosphereEngine {
       Settings.Atmosphere cfg,
       AtmospherePresets.MoodPreset preset,
       AtmosphereWorldAccess world,
-      Object worldId,
       int width,
       int height,
       double camX,
@@ -591,7 +572,6 @@ public final class AtmosphereEngine {
       float camPosY,
       float camPosZ,
       float timeFloat,
-      float dtSec,
       float pixelWorld,
       float celAngle,
       float nightFactor,
@@ -602,7 +582,6 @@ public final class AtmosphereEngine {
     float groundY = columns.groundYSmooth();
     float viewDistance = Math.max(2.0f, (float) world.renderDistanceChunks()) * 16.0f;
 
-    float densityFrac = cfg.amount / 100.0f;
     float speed = cfg.speed / 100.0f;
     float haze = (cfg.haze / 100.0f) * preset.hazeScale * 2.0f;
     float grade = cfg.grade / 100.0f;
@@ -618,7 +597,7 @@ public final class AtmosphereEngine {
     float skyMix = preset.skyMix;
     float relight = preset.relight;
     float occlusion = preset.occlusion;
-    float snowCover = preset.snowCover;
+    float groundCover = preset.groundCover;
 
     float[] skyTop = copy3(preset.skyTop, skyTopScratch);
     float[] skyHorizon = copy3(preset.skyHorizon, skyHorizonScratch);
@@ -643,34 +622,8 @@ public final class AtmosphereEngine {
     float lightDirZ = preset.useSunAsLightDir ? sunZ : 0.0f;
 
     Arrays.fill(moodDetail, 0.0f);
-    float blizzardWind = 0.0f;
 
-    if (kind == AtmospherePresets.KIND_SNOW) {
-      float bKnob = cfg.snowfall.wind / 100.0f;
-      blizzardWind =
-          (bKnob <= 0.3f ? (bKnob / 0.3f) : (1.0f + ((bKnob - 0.3f) / 0.7f) * 7.0f)) - 1.0f;
-      moodDetail[0] = cfg.snowCover.cornerFrost ? (cfg.snowCover.frost / 100.0f) : 0.0f;
-      moodDetail[1] = cfg.snowCover.shelter / 100.0f;
-      moodDetail[2] = cfg.snowCover.coldShadows / 100.0f;
-      moodDetail[3] = cfg.snowCover.drifts / 100.0f;
-
-      moodDetail[4] = (cfg.snowCover.thickness / 100.0f) * 2.0f - 1.0f;
-      moodDetail[5] = cfg.snowCover.texture / 100.0f;
-      moodDetail[6] = (cfg.snowCover.sparkle / 100.0f) * 2.0f - 1.0f;
-      moodDetail[7] = cfg.snowCover.leaves / 100.0f;
-
-      moodDetail[8] = cfg.snowCover.ice / 100.0f;
-      moodDetail[9] = (cfg.snowfall.farSnow / 100.0f) * densityFrac * 2.0f;
-      moodDetail[10] = cfg.snowCover.cloudShadows / 100.0f;
-      moodDetail[11] = blizzardWind;
-
-      if (!cfg.snowCover.daytime) {
-        float ov = 1.0f - columns.caveFactor();
-        lerp3(skyTop, 0.045f, 0.055f, 0.095f, ov);
-        lerp3(skyHorizon, 0.10f, 0.11f, 0.16f, ov);
-        lerp3(hazeColor, 0.11f, 0.12f, 0.17f, ov);
-      }
-    } else if (kind == AtmospherePresets.KIND_SAKURA) {
+    if (kind == AtmospherePresets.KIND_SAKURA) {
       lightDirX = 0.0181f;
       lightDirY = 0.3873f;
       lightDirZ = 0.9218f;
@@ -705,8 +658,8 @@ public final class AtmosphereEngine {
       moodDetail[6] = cfg.autumnGround.puddles / 100.0f;
       moodDetail[7] = cfg.autumnGround.dew / 100.0f;
 
-      moodDetail[8] = cfg.autumnSky.birds / 100.0f;
-      moodDetail[9] = cfg.autumnSky.clouds / 100.0f;
+      moodDetail[8] = cfg.autumnSky.clouds / 100.0f;
+      moodDetail[9] = cfg.autumnSky.birds / 100.0f;
       moodDetail[10] = cfg.autumnSky.farForest ? 1.0f : 0.0f;
       moodDetail[11] = cfg.autumnSky.mist / 100.0f;
 
@@ -715,7 +668,7 @@ public final class AtmosphereEngine {
 
     if (submerged) {
       haze *= 0.25f;
-      snowCover = 0.0f;
+      groundCover = 0.0f;
       lights = 0.0f;
     }
 
@@ -754,7 +707,7 @@ public final class AtmosphereEngine {
     putVec4(mb, sunScreen[0], sunScreen[1], sunScreen[2], amount);
     putVec4(mb, speed, haze, grade, lights);
     putVec4(mb, vignette, rays, skyMix, relight);
-    putVec4(mb, occlusion, snowCover, ground, hasMap ? 1.0f : 0.0f);
+    putVec4(mb, occlusion, groundCover, ground, hasMap ? 1.0f : 0.0f);
     putVec4(mb, mapOriginX, 0.0f, mapOriginZ, (float) reversedDepth);
     putVec4(mb, skyTop[0], skyTop[1], skyTop[2], BOKEH_FOCUS);
     putVec4(mb, skyHorizon[0], skyHorizon[1], skyHorizon[2], 0.0f);
@@ -776,34 +729,6 @@ public final class AtmosphereEngine {
     }
     mb.flip();
 
-    if (kind == AtmospherePresets.KIND_SNOW) {
-      prepareSnowVolumetricStage(
-          cfg,
-          world,
-          worldId,
-          camX,
-          camY,
-          camZ,
-          timeFloat,
-          dtSec,
-          pixelWorld,
-          ground,
-          densityFrac,
-          blizzardWind,
-          nightFactor,
-          sunX,
-          sunY,
-          sunZ,
-          skyTop,
-          skyHorizon,
-          shadowTint,
-          lightTint,
-          hazeColor,
-          relight,
-          submerged,
-          reversedDepth);
-    }
-
     if (hasMap && !submerged) {
       packPrecipStage(
           cfg,
@@ -819,207 +744,13 @@ public final class AtmosphereEngine {
           haze,
           vignette,
           ground,
-          snowCover,
+          groundCover,
           sunX,
           sunY,
           sunZ,
-          skyHorizon,
           hazeColor,
-          blizzardWind,
           nightFactor,
           reversedDepth);
-    }
-  }
-
-  private final class SnowEntityBridge implements SnowWorldAccess.EntityConsumer {
-    double camX;
-    double camY;
-    double camZ;
-    float dtSec;
-    float snowfallRate;
-    float footprintStrength;
-    float entityStrength;
-    float shelterFactor;
-    float warmMeltFactor;
-    boolean allowPlayers;
-
-    @Override
-    public void accept(
-        int entityId,
-        double x,
-        double y,
-        double z,
-        float bbWidth,
-        float bbHeight,
-        float yawDeg,
-        boolean onGround,
-        boolean inWaterOrFire,
-        boolean isPlayer,
-        boolean eligibleForEntitySnow,
-        int archetype,
-        int skyLight,
-        int blockLight) {
-      if (footprintStrength > 0.005f) {
-        snowTrample.recordEntityStep(
-            entityId, x, y, z, bbWidth, yawDeg, onGround, inWaterOrFire,
-            SnowEntityTracker.footprintArchetype(archetype), 1.0f);
-      }
-      if (eligibleForEntitySnow && entityStrength > 0.005f) {
-        snowEntities.observeEntity(
-            entityId,
-            x,
-            y,
-            z,
-            bbWidth,
-            bbHeight,
-            yawDeg,
-            inWaterOrFire,
-            isPlayer,
-            allowPlayers,
-            archetype,
-            skyLight,
-            blockLight,
-            camX,
-            camY,
-            camZ,
-            dtSec,
-            snowfallRate,
-            shelterFactor,
-            warmMeltFactor);
-      }
-    }
-  }
-
-  private void prepareSnowVolumetricStage(
-      Settings.Atmosphere cfg,
-      AtmosphereWorldAccess world,
-      Object worldId,
-      double camX,
-      double camY,
-      double camZ,
-      float timeFloat,
-      float dtSec,
-      float pixelWorld,
-      float ground,
-      float densityFrac,
-      float blizzardWind,
-      float nightFactor,
-      float sunX,
-      float sunY,
-      float sunZ,
-      float[] skyTop,
-      float[] skyHorizon,
-      float[] shadowTint,
-      float[] lightTint,
-      float[] hazeColor,
-      float relight,
-      boolean submerged,
-      int reversedDepth) {
-    snowSimulationActive = true;
-    SnowChunkManager.extractFrustumPlanes(viewProj, frustumPlanes);
-
-    float thickness = AtmospherePresets.clamp01(cfg.snowCover.thickness / 100.0f);
-    float footprintStrength = submerged || ground <= 0.005f || thickness <= 0.0f
-        ? 0.0f : AtmospherePresets.clamp01(cfg.snowCover.footprints / 100.0f);
-    float entityStrength = submerged ? 0.0f : AtmospherePresets.clamp01(cfg.snowCover.entities / 100.0f);
-    float coldShadows = AtmospherePresets.clamp01(cfg.snowCover.coldShadows / 100.0f);
-    float shelter = AtmospherePresets.clamp01(cfg.snowCover.shelter / 100.0f);
-    float warmMelt = AtmospherePresets.clamp01(cfg.snowCover.warmMelt / 100.0f);
-    float drifts = AtmospherePresets.clamp01(cfg.snowCover.drifts / 100.0f);
-    float texture = AtmospherePresets.clamp01(cfg.snowCover.texture / 100.0f);
-    float sparkle = AtmospherePresets.clamp01(cfg.snowCover.sparkle / 100.0f) * 2.0f;
-    float leaves = AtmospherePresets.clamp01(cfg.snowCover.leaves / 100.0f);
-    float ice = AtmospherePresets.clamp01(cfg.snowCover.ice / 100.0f);
-    float cloudShadows = AtmospherePresets.clamp01(cfg.snowCover.cloudShadows / 100.0f);
-
-    int visibleChunks = 0;
-    if (world instanceof SnowWorldAccess) {
-      SnowWorldAccess snowWorld = (SnowWorldAccess) world;
-      if (footprintStrength > 0.005f) {
-        snowTrample.beginFrame(camX, camY, camZ, dtSec, densityFrac);
-      } else {
-        snowTrample.pause();
-      }
-      snowEntities.beginFrame();
-      if (!submerged && (footprintStrength > 0.005f || entityStrength > 0.005f)) {
-        entityBridge.camX = camX;
-        entityBridge.camY = camY;
-        entityBridge.camZ = camZ;
-        entityBridge.dtSec = dtSec;
-        entityBridge.snowfallRate = densityFrac;
-        entityBridge.footprintStrength = footprintStrength;
-        entityBridge.entityStrength = entityStrength;
-        entityBridge.shelterFactor = shelter;
-        entityBridge.warmMeltFactor = warmMelt;
-        entityBridge.allowPlayers = cfg.snowCover.playerSnow;
-        snowWorld.collectSnowEntities(camX, camY, camZ, 44.0f, entityBridge);
-      }
-
-      if (!submerged && ground > 0.005f) {
-        visibleChunks =
-            snowChunks.updateAndPrepareDraws(
-                worldId,
-                snowWorld,
-                camX,
-                camY,
-                camZ,
-                frustumPlanes,
-                ground,
-                thickness,
-                drifts,
-                shelter,
-                leaves,
-                warmMelt,
-                ice,
-                plan.snowChunkUbo);
-      }
-    } else {
-      snowEntities.beginFrame();
-    }
-
-    plan.uploadSnowTrample =
-        visibleChunks > 0 && footprintStrength > 0.005f && snowTrample.hasDirtyTexels();
-
-    int builtEntities =
-        (!submerged && ground > 0.005f && entityStrength > 0.01f)
-            ? snowEntities.buildEntitySnowMesh(snowEntityMesh, entityStrength, frustumPlanes)
-            : 0;
-    plan.drawSnowEntities = builtEntities > 0 && snowEntityMesh.hasGeometry();
-
-    if (visibleChunks > 0 || plan.drawSnowEntities) {
-      if (plan.drawSnowEntities) {
-        int entSliceOff = visibleChunks * SNOW_CHUNK_UBO_STRIDE;
-        plan.snowChunkUbo.limit(entSliceOff + SNOW_CHUNK_UBO_STRIDE);
-        plan.snowChunkUbo.position(entSliceOff);
-        plan.snowChunkUbo.putFloat(0.0f);
-        plan.snowChunkUbo.putFloat(0.0f);
-        plan.snowChunkUbo.putFloat(0.0f);
-        plan.snowChunkUbo.putFloat(-1.0f);
-        plan.snowChunkUbo.putFloat(0.0f);
-        plan.snowChunkUbo.putFloat(0.0f);
-        plan.snowChunkUbo.putFloat(0.0f);
-        plan.snowChunkUbo.putFloat(0.0f);
-        plan.snowChunkUbo.position(0);
-      }
-      ByteBuffer fb = plan.snowFrameUbo;
-      fb.clear();
-      putMat4(fb, viewProj);
-      float printedSnow = snowTrample.hasMarks() ? footprintStrength : 0.0f;
-      putVec4(fb, timeFloat, pixelWorld, snowTrample.referenceBaseY(), printedSnow);
-      putVec4(fb, timeFloat * (cfg.speed / 100.0f), coldShadows, texture, sparkle);
-      putVec4(fb, cloudShadows, warmMelt, thickness, ground);
-      putVec4(fb, skyTop[0], skyTop[1], skyTop[2], cfg.snowCover.daytime ? nightFactor : 0.0f);
-      putVec4(fb, skyHorizon[0], skyHorizon[1], skyHorizon[2], blizzardWind);
-      putVec4(fb, shadowTint[0], shadowTint[1], shadowTint[2], relight);
-      putVec4(fb, lightTint[0], lightTint[1], lightTint[2], SnowChunkManager.FADE_START);
-      putVec4(fb, hazeColor[0], hazeColor[1], hazeColor[2], SnowChunkManager.FADE_END);
-      putVec4(fb, sunX, sunY, sunZ, (float) reversedDepth);
-      putVec4(fb, leaves, drifts, 0.0f, 0.0f);
-      putVec4(fb, 0.0f, 0.0f, 0.0f, 0.0f);
-      putVec4(fb, 0.0f, 0.0f, 0.0f, 0.0f);
-      fb.flip();
-      plan.drawSnowMesh = true;
-      plan.snowVisibleChunkCount = visibleChunks;
     }
   }
 
@@ -1037,13 +768,11 @@ public final class AtmosphereEngine {
       float haze,
       float vignette,
       float ground,
-      float snowCover,
+      float groundCover,
       float sunX,
       float sunY,
       float sunZ,
-      float[] skyHorizon,
       float[] hazeColor,
-      float blizzardWind,
       float nightFactor,
       int reversedDepth) {
     int kind = preset.kind;
@@ -1051,53 +780,40 @@ public final class AtmosphereEngine {
     Arrays.fill(fallDetail, 0.0f);
 
     int particleCount = 0;
+    boolean needsScene = false;
     float boxSize = 28.0f;
     float tintR = preset.particleColor[0];
     float tintG = preset.particleColor[1];
     float tintB = preset.particleColor[2];
 
-    if (kind == AtmospherePresets.KIND_SNOW) {
-      int base = Math.round(densityFrac * 14000.0f);
-      int drifts = Math.round((cfg.snowfall.spindrift / 100.0f) * 2000.0f);
-      particleCount = base + drifts;
-      boxSize = 48.0f;
-
-      fallDetail[0] = cfg.snowfall.flakeSize / 100.0f - 1.0f;
-      fallDetail[1] = cfg.snowfall.clumps / 100.0f;
-      fallDetail[2] = blizzardWind;
-      fallDetail[3] = cfg.snowfall.spindrift / 100.0f;
-
-      fallDetail[4] = (float) base;
-      fallDetail[5] = cfg.snowCover.cornerFrost ? (cfg.snowCover.frost / 100.0f) : 0.0f;
-      fallDetail[6] = haze * 0.012f;
-      fallDetail[7] =
-          AtmospherePresets.luminance(skyHorizon[0], skyHorizon[1], skyHorizon[2]);
-    } else if (kind == AtmospherePresets.KIND_SAKURA) {
+    if (kind == AtmospherePresets.KIND_SAKURA) {
+      needsScene = true;
       int base = Math.round(densityFrac * 3200.0f);
       float tree = cfg.sakura.nearTrees / 100.0f;
       float gust = cfg.sakura.gusts / 100.0f;
-      particleCount = Math.round((float) base * (1.0f + 1.5f * tree) * (1.0f + gust));
+      particleCount = Math.round((float) base * (1.0f + 1.5f * gust) * (1.0f + tree));
       boxSize = 44.0f;
 
       int petalArgb = cfg.sakura.blossomColor;
-      tintR *= ((petalArgb >>> 16) & 255) / 246.0f;
-      tintG *= ((petalArgb >>> 8) & 255) / 195.0f;
-      tintB *= (petalArgb & 255) / 213.0f;
+      tintR = 1.00f * (((petalArgb >>> 16) & 255) / 246.0f);
+      tintG = 0.62f * (((petalArgb >>> 8) & 255) / 195.0f);
+      tintB = 0.80f * ((petalArgb & 255) / 213.0f);
 
       fallDetail[0] = 0.0f;
       fallDetail[1] = cfg.sakura.wholeFlowers / 100.0f;
-      fallDetail[2] = tree;
-      fallDetail[3] = gust;
+      fallDetail[2] = gust;
+      fallDetail[3] = tree;
 
-      fallDetail[4] = 1.5f * tree;
+      fallDetail[4] = 1.5f * gust;
     } else if (kind == AtmospherePresets.KIND_AUTUMN) {
       float gc = AtmospherePresets.clamp(ground, 0.0f, 2.0f);
       int falling = Math.round(densityFrac * 2600.0f);
       int rolling = Math.round((cfg.autumnAir.skitter / 100.0f) * 300.0f * gc);
       int threads = Math.round((cfg.autumnAir.gossamer / 100.0f) * 160.0f);
+      needsScene = threads > 0;
       int spores = cfg.autumnAir.whirls > 0.01f ? Math.round(90.0f * Math.min(1.0f, gc)) : 0;
       int movingLeavesAndAir = falling + rolling + threads + spores;
-      int groundSide = gc > 0.0f && snowCover > 0.0f ? AUTUMN_GROUND_SIDE : 0;
+      int groundSide = gc > 0.0f && groundCover > 0.0f ? AUTUMN_GROUND_SIDE : 0;
       particleCount = movingLeavesAndAir + groundSide * groundSide * AUTUMN_GROUND_SITES_PER_COLUMN;
       boxSize = 44.0f;
 
@@ -1158,6 +874,7 @@ public final class AtmosphereEngine {
     pb.flip();
 
     plan.drawPrecip = true;
+    plan.precipNeedsScene = needsScene;
     plan.precipVertexCount = particleCount * 6;
   }
 
@@ -1239,8 +956,6 @@ public final class AtmosphereEngine {
   }
 
   private static void ensureSubObjects(Settings.Atmosphere a) {
-    if (a.snowCover == null) a.snowCover = new Settings.Atmosphere.SnowCover();
-    if (a.snowfall == null) a.snowfall = new Settings.Atmosphere.Snowfall();
     if (a.sakura == null) a.sakura = new Settings.Atmosphere.Sakura();
     if (a.sakuraWater == null) a.sakuraWater = new Settings.Atmosphere.SakuraWater();
     if (a.sakuraSky == null) a.sakuraSky = new Settings.Atmosphere.SakuraSky();
@@ -1248,12 +963,6 @@ public final class AtmosphereEngine {
     if (a.autumnGround == null) a.autumnGround = new Settings.Atmosphere.AutumnGround();
     if (a.autumnAir == null) a.autumnAir = new Settings.Atmosphere.AutumnAir();
     if (a.autumnSky == null) a.autumnSky = new Settings.Atmosphere.AutumnSky();
-  }
-
-  private static void lerp3(float[] dst, float tr, float tg, float tb, float k) {
-    dst[0] += (tr - dst[0]) * k;
-    dst[1] += (tg - dst[1]) * k;
-    dst[2] += (tb - dst[2]) * k;
   }
 
   private static void putMat4(ByteBuffer buf, float[] m) {

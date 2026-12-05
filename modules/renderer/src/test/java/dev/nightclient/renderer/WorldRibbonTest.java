@@ -55,4 +55,44 @@ class WorldRibbonTest {
     for (double[] quad : sink.quads)
       for (double coordinate : quad) assertTrue(Double.isFinite(coordinate));
   }
+  @Test
+  void gradientCapableSinkUsesThreeQuadsWithSmoothFade() {
+    final List<int[]> colorPairs = new ArrayList<int[]>();
+    WorldRibbon.Quads gradSink = new WorldRibbon.Quads() {
+      @Override
+      public boolean supportsGradientQuad() {
+        return true;
+      }
+      @Override
+      public void quad(double ax, double ay, double az, double bx, double by, double bz,
+          double cx, double cy, double cz, double dx, double dy, double dz, int color) {
+        colorPairs.add(new int[] {color, color});
+      }
+      @Override
+      public void quad(double ax, double ay, double az, double bx, double by, double bz,
+          double cx, double cy, double cz, double dx, double dy, double dz, int colorAB,
+          int colorCD) {
+        colorPairs.add(new int[] {colorAB, colorCD});
+      }
+    };
+    WorldRibbon.View view = new WorldRibbon.View(0, 0, 0, 0, 0, 70, 16 / 9f, 1600, 900);
+    WorldRibbon.line(gradSink, view, -1, 0, 4, 1, 0, 4, 2, 0xffa99aff);
+    assertEquals(3, colorPairs.size());
+    assertEquals(0xffa99aff, colorPairs.get(0)[0]);
+    assertEquals(0xffa99aff, colorPairs.get(0)[1]);
+    assertEquals(0xffa99aff, colorPairs.get(1)[0]);
+    assertEquals(0x00a99aff, colorPairs.get(1)[1]);
+    assertEquals(0x00a99aff, colorPairs.get(2)[0]);
+    assertEquals(0xffa99aff, colorPairs.get(2)[1]);
+
+    colorPairs.clear();
+    WorldRibbon.groundRing(gradSink, view, 0, 0, 8, 4.0, 2.0f, 0xd8ff4444, 64);
+    assertEquals(3 * 64, colorPairs.size());
+    assertEquals(0x00ff4444, colorPairs.get(0)[0]);
+    assertEquals(0xd8ff4444, colorPairs.get(0)[1]);
+    assertEquals(0xd8ff4444, colorPairs.get(64)[0]);
+    assertEquals(0xd8ff4444, colorPairs.get(64)[1]);
+    assertEquals(0xd8ff4444, colorPairs.get(128)[0]);
+    assertEquals(0x00ff4444, colorPairs.get(128)[1]);
+  }
 }

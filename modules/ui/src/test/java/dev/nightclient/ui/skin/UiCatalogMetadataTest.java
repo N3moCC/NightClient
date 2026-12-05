@@ -33,7 +33,7 @@ class UiCatalogMetadataTest {
   }
 
   @Test
-  void TweaksyIsOneParentCardWithOnlyNoHurtCamOnByDefault() {
+  void TweaksyIsOneParentCardWithOnlyPureFixesAndStandaloneFullBright() {
     Settings settings = new Settings();
     UiCatalog catalog = new UiCatalog(settings);
     UiCatalog.Module tweaksy = catalog.module("tweaksy");
@@ -42,24 +42,27 @@ class UiCatalogMetadataTest {
     assertTrue(tweaksy.hasControls);
     assertTrue(catalog.modules(false).stream().noneMatch(module
         -> module.id.equals("commandfix") || module.id.equals("noFluid")
-            || module.id.equals("fullBright") || module.id.equals("cursorFix")));
-    assertEquals(8, catalog.controls("tweaksy").size());
+            || module.id.equals("cursorFix")));
+    assertEquals(3, catalog.controls("tweaksy").size());
     assertEquals("tweaksy.enabled", tweaksy.bind);
     assertTrue(settings.tweaksy.mainLeftFix.enabled);
     assertTrue(settings.tweaksy.commandFix.enabled);
     assertTrue(settings.tweaksy.cursorFix.enabled);
-    assertTrue(settings.tweaksy.fullBright.enabled);
-    assertTrue(settings.tweaksy.ownNametag.enabled);
-    assertTrue(settings.tweaksy.invisibleArmorNametag.enabled);
-    assertTrue(settings.tweaksy.invisibleArmorNametag.hitbox);
     assertNotNull(catalog.control("tweaksy.cursorFix.enabled"));
-    SkinBindings bindings = new SkinBindings(settings);
-    UiCatalog.Control strength = catalog.control("tweaksy.fullBright.strength");
-    assertTrue(catalog.visible(strength, bindings, Collections.emptyMap()));
-    settings.tweaksy.fullBright.enabled = false;
-    assertFalse(catalog.visible(strength, bindings, Collections.emptyMap()));
-    settings.tweaksy.fullBright.enabled = true;
-    assertTrue(catalog.visible(strength, bindings, Collections.emptyMap()));
+
+    UiCatalog.Module fullBright = catalog.module("fullBright");
+    assertNotNull(fullBright);
+    assertEquals("render", fullBright.category);
+    assertEquals("fullBright.enabled", fullBright.bind);
+    assertTrue(settings.fullBright.enabled);
+    assertEquals(1, catalog.controls("fullBright").size());
+    assertNotNull(catalog.control("fullBright.strength"));
+
+    assertTrue(settings.nametags.enabled);
+    assertTrue(settings.nametags.ownNametag);
+    assertTrue(settings.nametags.invisibleArmorNametag);
+    assertTrue(settings.hitbox.invisibleArmored);
+    assertNotNull(catalog.control("hitbox.invisibleArmored"));
   }
 
   @Test
@@ -196,16 +199,17 @@ class UiCatalogMetadataTest {
   }
 
   @Test
-  void VisualEditorOnlyModulesKeepTheirSemanticIdentityWithoutASecondFeatureCard() {
+  void ViewmodelIsVisibleInCameraWithEditorControlsAndAllHudModulesRemainVisible() {
     UiCatalog catalog = new UiCatalog(new Settings());
     UiCatalog.Module viewmodel = catalog.module("viewmodel");
     assertNotNull(viewmodel);
     assertEquals("viewmodel", viewmodel.id);
+    assertEquals("camera", viewmodel.category);
     assertEquals("viewmodel.enabled", viewmodel.bind);
-    assertFalse(viewmodel.menuVisible);
+    assertTrue(viewmodel.menuVisible);
     assertFalse(viewmodel.icon.isEmpty());
     assertFalse(viewmodel.label.isEmpty());
-    assertTrue(catalog.modules(false).stream().noneMatch(module -> module.id.equals("viewmodel")));
+    assertTrue(catalog.modules(false).stream().anyMatch(module -> module.id.equals("viewmodel")));
     assertNotNull(catalog.control("viewmodel.main.rotateY"));
     assertTrue(catalog.editorControls("viewmodel")
             .stream()
@@ -344,15 +348,17 @@ class UiCatalogMetadataTest {
     assertNotNull(catalog.control("crosshair.targetAnimate"));
     assertNotNull(catalog.control("crosshair.targetAnimSpeed"));
 
-    UiCatalog.Module playerPing = catalog.module("playerPing");
-    assertEquals("world", playerPing.category);
-    assertEquals("playerPing.enabled", playerPing.bind);
-    assertTrue(catalog.controls("playerPing").size() >= 10);
-    assertNotNull(catalog.control("playerPing.inWorld"));
-    assertNotNull(catalog.control("playerPing.inTab"));
-    assertNotNull(catalog.control("playerPing.tabKeepBars"));
-    assertEquals("playerPing.inTab", catalog.control("playerPing.tabKeepBars").condition);
-    assertEquals("playerPing.inWorld", catalog.control("playerPing.style").condition);
+    UiCatalog.Module nametags = catalog.module("nametags");
+    assertEquals("world", nametags.category);
+    assertEquals("nametags.enabled", nametags.bind);
+    assertTrue(catalog.controls("nametags").size() >= 15);
+    assertNotNull(catalog.control("nametags.showHealth"));
+    assertNotNull(catalog.control("nametags.showTotems"));
+    assertNotNull(catalog.control("nametags.showPing"));
+    assertNotNull(catalog.control("nametags.pingInTab"));
+    assertNotNull(catalog.control("nametags.pingTabKeepBars"));
+    assertEquals("nametags.pingInTab", catalog.control("nametags.pingTabKeepBars").condition);
+    assertEquals("nametags.showPing", catalog.control("nametags.pingStyle").condition);
 
     UiCatalog.Module safeCt = catalog.module("safeCtLeave");
     assertEquals("player", safeCt.category);
@@ -366,8 +372,10 @@ class UiCatalogMetadataTest {
     assertTrue(catalog.visible(outsideCombat, ctBindings, Collections.emptyMap()));
     assertFalse(catalog.visible(windowClose, ctBindings, Collections.emptyMap()));
     settings.safeCtLeave.mode = "extended";
-    assertFalse(catalog.visible(outsideCombat, ctBindings, Collections.emptyMap()));
+    assertTrue(catalog.visible(outsideCombat, ctBindings, Collections.emptyMap()));
     assertTrue(catalog.visible(windowClose, ctBindings, Collections.emptyMap()));
+    settings.safeCtLeave.blockCommands = false;
+    assertFalse(catalog.visible(outsideCombat, ctBindings, Collections.emptyMap()));
 
     UiCatalog.Module betterChat = catalog.module("betterChat");
     assertEquals("hud", betterChat.category);
@@ -388,7 +396,7 @@ class UiCatalogMetadataTest {
     assertTrue(catalog.modules(false).stream().noneMatch(m -> "trapTimer".equals(m.id)));
     assertTrue(catalog.modules(true).stream().noneMatch(m -> "trapTimer".equals(m.id)));
 
-    for (String id : new String[] {"soundControl", "effectAlert", "tapeMouse"}) {
+    for (String id : new String[] {"soundControl", "tapeMouse"}) {
       UiCatalog.Module m = catalog.module(id);
       assertNotNull(m, id);
       assertEquals(id, m.id);
@@ -396,6 +404,11 @@ class UiCatalogMetadataTest {
       assertFalse(m.hud);
       assertTrue(m.hasControls, id);
     }
+    UiCatalog.Module effectAlert = catalog.module("effectAlert");
+    assertNotNull(effectAlert);
+    assertEquals("hud", effectAlert.category);
+    assertTrue(effectAlert.hud);
+    assertTrue(effectAlert.hasControls);
     assertTrue(catalog.modules(false).stream().noneMatch(m -> "cursorFix".equals(m.id)));
     assertNotNull(catalog.control("tweaksy.cursorFix.enabled"));
 
@@ -502,5 +515,240 @@ class UiCatalogMetadataTest {
     assertTrue(settings.optimization.itemClustering);
     assertTrue(settings.optimization.leafCulling);
     assertTrue(settings.optimization.vanillaHudCache);
+  }
+
+  @Test
+  void TargetEspCatalogIsRegisteredLocalizedConditionalAndLegit() {
+    Settings settings = new Settings();
+    assertTrue(FeaturePolicy.REGISTERED_FEATURES.contains("targetEsp"));
+    UiCatalog catalog = new UiCatalog(settings);
+    UiCatalog.Module mod = catalog.module("targetEsp");
+    assertNotNull(mod);
+    assertEquals("world", mod.category);
+    assertEquals("Target ESP", mod.label);
+    assertEquals("targetEsp.enabled", mod.bind);
+    assertTrue(mod.hasControls);
+
+    // Legit policy: never expose wall-penetrating target ESP options
+    assertNull(catalog.control("targetEsp.throughWalls"));
+    assertTrue(catalog.controls("targetEsp").stream().noneMatch(
+        c -> c.bind.contains("throughWalls") || c.bind.contains("wall")));
+
+    // All 22 controls resolve with translated labels in both RU and EN
+    List<UiCatalog.Control> ruControls = catalog.controls("targetEsp");
+    assertEquals(22, ruControls.size());
+    for (UiCatalog.Control c : ruControls) {
+      assertNotEquals(c.labelKey, c.label, "Missing RU translation for " + c.bind);
+    }
+    settings.language = "en";
+    UiCatalog enCatalog = new UiCatalog(settings);
+    assertEquals("Target ESP", enCatalog.module("targetEsp").label);
+    for (UiCatalog.Control c : enCatalog.controls("targetEsp")) {
+      assertNotEquals(c.labelKey, c.label, "Missing EN translation for " + c.bind);
+    }
+
+    // Mode-conditional visibility works cleanly for all 4 curated modes
+    SkinBindings bindings = new SkinBindings(settings);
+    UiCatalog.Control sigilStyle = catalog.control("targetEsp.sigilStyle");
+    UiCatalog.Control shardCount = catalog.control("targetEsp.shardCount");
+    UiCatalog.Control ribbonCount = catalog.control("targetEsp.ribbonCount");
+    UiCatalog.Control ribbonLength = catalog.control("targetEsp.ribbonLength");
+    UiCatalog.Control sealBeams = catalog.control("targetEsp.sealBeams");
+
+    settings.targetEsp.mode = "eclipse";
+    assertTrue(catalog.visible(sigilStyle, bindings, Collections.emptyMap()));
+    assertFalse(catalog.visible(shardCount, bindings, Collections.emptyMap()));
+    assertFalse(catalog.visible(ribbonCount, bindings, Collections.emptyMap()));
+    assertFalse(catalog.visible(sealBeams, bindings, Collections.emptyMap()));
+
+    settings.targetEsp.mode = "shards";
+    assertFalse(catalog.visible(sigilStyle, bindings, Collections.emptyMap()));
+    assertTrue(catalog.visible(shardCount, bindings, Collections.emptyMap()));
+
+    settings.targetEsp.mode = "ribbons";
+    assertTrue(catalog.visible(ribbonCount, bindings, Collections.emptyMap()));
+    assertTrue(catalog.visible(ribbonLength, bindings, Collections.emptyMap()));
+
+    settings.targetEsp.mode = "seal";
+    assertTrue(catalog.visible(sealBeams, bindings, Collections.emptyMap()));
+
+    // Settings.validate() clamps invalid values safely
+    settings.targetEsp.mode = "invalid_mode";
+    settings.targetEsp.sigilStyle = "invalid";
+    settings.targetEsp.trigger = "invalid";
+    settings.targetEsp.colorMode = "invalid";
+    settings.targetEsp.maxDistance = 999f;
+    settings.targetEsp.scale = -5f;
+    settings.targetEsp.bloom = Float.NaN;
+    settings.targetEsp.shardCount = 99;
+    settings.targetEsp.ribbonCount = 0;
+    settings.validate();
+    assertEquals("eclipse", settings.targetEsp.mode);
+    assertEquals("lunar", settings.targetEsp.sigilStyle);
+    assertEquals("both", settings.targetEsp.trigger);
+    assertEquals("theme", settings.targetEsp.colorMode);
+    assertEquals(64f, settings.targetEsp.maxDistance);
+    assertEquals(0.5f, settings.targetEsp.scale);
+    assertEquals(1.0f, settings.targetEsp.bloom);
+    assertEquals(10, settings.targetEsp.shardCount);
+    assertEquals(2, settings.targetEsp.ribbonCount);
+  }
+
+  @Test
+  void InstantReplayCatalogIsRegisteredLocalizedAndValidated() {
+    Settings settings = new Settings();
+    assertEquals(dev.nightclient.config.BuildCapabilities.INSTANT_REPLAY,
+        FeaturePolicy.REGISTERED_FEATURES.contains("replay"));
+    UiCatalog catalog = new UiCatalog(settings);
+    if (!dev.nightclient.config.BuildCapabilities.INSTANT_REPLAY) {
+      UiCatalog.Module resolved = catalog.module("replay");
+      assertTrue(resolved == null || !"replay".equals(resolved.id));
+      assertFalse(catalog.modules(false).stream().anyMatch(m -> "replay".equals(m.id)));
+      assertTrue(catalog.controls("replay").isEmpty());
+      assertTrue(FeaturePolicy.isBlocked("replay"));
+    } else {
+      UiCatalog.Module mod = catalog.module("replay");
+      assertNotNull(mod);
+      assertEquals("player", mod.category);
+      assertEquals("Instant Replay", mod.label);
+      assertEquals("replay.enabled", mod.bind);
+      assertTrue(mod.hasControls);
+
+      List<UiCatalog.Control> ruControls = catalog.controls("replay");
+      assertEquals(13, ruControls.size());
+      for (UiCatalog.Control c : ruControls) {
+        assertNotEquals(c.labelKey, c.label, "Missing RU translation for " + c.bind);
+      }
+      settings.language = "en";
+      UiCatalog enCatalog = new UiCatalog(settings);
+      assertEquals("Instant Replay", enCatalog.module("replay").label);
+      for (UiCatalog.Control c : enCatalog.controls("replay")) {
+        assertNotEquals(c.labelKey, c.label, "Missing EN translation for " + c.bind);
+      }
+
+      SkinBindings bindings = new SkinBindings(settings);
+      UiCatalog.Control audioVol = catalog.control("replay.audioVolume");
+      UiCatalog.Control autoCd = catalog.control("replay.autoClipCooldownSec");
+      assertTrue(catalog.visible(audioVol, bindings, Collections.emptyMap()));
+      settings.replay.gameAudio = false;
+      assertFalse(catalog.visible(audioVol, bindings, Collections.emptyMap()));
+      assertFalse(catalog.visible(autoCd, bindings, Collections.emptyMap()));
+      settings.replay.autoClipKill = true;
+      assertTrue(catalog.visible(autoCd, bindings, Collections.emptyMap()));
+    }
+
+    settings.replay.durationSeconds = 9999;
+    settings.replay.fps = 999;
+    settings.replay.bitrateMbps = 500;
+    settings.replay.resolution = "bad";
+    settings.replay.codec = "bad";
+    settings.replay.storage = "bad";
+    settings.replay.audioVolume = Float.NaN;
+    settings.validate();
+    assertEquals(600, settings.replay.durationSeconds);
+    assertEquals(120, settings.replay.fps);
+    assertEquals(80, settings.replay.bitrateMbps);
+    assertEquals("native", settings.replay.resolution);
+    assertEquals("auto", settings.replay.codec);
+    assertEquals("auto", settings.replay.storage);
+    assertEquals(1.0f, settings.replay.audioVolume);
+  }
+
+  @Test
+  void HolidayDecorCatalogIsRegisteredLocalizedAndValidated() {
+    Settings settings = new Settings();
+    assertTrue(FeaturePolicy.REGISTERED_FEATURES.contains("holidayDecor"));
+    UiCatalog catalog = new UiCatalog(settings);
+    UiCatalog.Module mod = catalog.module("holidayDecor");
+    assertNotNull(mod);
+    assertEquals("render", mod.category);
+    assertEquals("holidayDecor.enabled", mod.bind);
+    assertTrue(mod.hasControls);
+    assertEquals("Новогодний декор", mod.label);
+
+    List<UiCatalog.Control> ruControls = catalog.controls("holidayDecor");
+    assertEquals(12, ruControls.size());
+    for (UiCatalog.Control c : ruControls) {
+      assertNotEquals(c.labelKey, c.label, "Missing RU translation for " + c.bind);
+    }
+    settings.language = "en";
+    UiCatalog enCatalog = new UiCatalog(settings);
+    assertEquals("New Year Decor", enCatalog.module("holidayDecor").label);
+    for (UiCatalog.Control c : enCatalog.controls("holidayDecor")) {
+      assertNotEquals(c.labelKey, c.label, "Missing EN translation for " + c.bind);
+    }
+
+    SkinBindings bindings = new SkinBindings(settings);
+    UiCatalog.Control snowDensity = catalog.control("holidayDecor.snowDensity");
+    UiCatalog.Control palette = catalog.control("holidayDecor.garlandPalette");
+    UiCatalog.Control hudGarland = catalog.control("holidayDecor.hudGarland");
+    assertTrue(catalog.visible(snowDensity, bindings, Collections.emptyMap()));
+    settings.holidayDecor.snowfall = false;
+    assertFalse(catalog.visible(snowDensity, bindings, Collections.emptyMap()));
+    settings.holidayDecor.snowfall = true;
+    settings.holidayDecor.scope = "hud";
+    assertFalse(catalog.visible(snowDensity, bindings, Collections.emptyMap()));
+    assertTrue(catalog.visible(hudGarland, bindings, Collections.emptyMap()));
+    settings.holidayDecor.scope = "clickgui";
+    assertFalse(catalog.visible(hudGarland, bindings, Collections.emptyMap()));
+    assertTrue(catalog.visible(palette, bindings, Collections.emptyMap()));
+    settings.holidayDecor.garland = false;
+    assertFalse(catalog.visible(palette, bindings, Collections.emptyMap()));
+
+    settings.holidayDecor.scope = "invalid";
+    settings.holidayDecor.mode = "invalid";
+    settings.holidayDecor.garlandPalette = "invalid";
+    settings.holidayDecor.garlandStyle = "invalid";
+    settings.holidayDecor.snowDensity = Float.NaN;
+    settings.holidayDecor.intensity = 99f;
+    settings.validate();
+    assertEquals("both", settings.holidayDecor.scope);
+    assertEquals("auto", settings.holidayDecor.mode);
+    assertEquals("warm", settings.holidayDecor.garlandPalette);
+    assertEquals("wave", settings.holidayDecor.garlandStyle);
+    assertEquals(0.7f, settings.holidayDecor.snowDensity, 0.001f);
+    assertEquals(1.25f, settings.holidayDecor.intensity, 0.001f);
+  }
+
+  @Test
+  void AppearanceTabExposesHolidayDecorToggleAndScopeSelector() {
+    Settings settings = new Settings();
+    settings.menu.animationSpeed = 1000000f;
+    SkinView view = new SkinView(
+        dev.nightclient.skin.DefaultSkin.document(), settings, new SkinViewTest.Actions());
+    view.page("settings");
+    view.renderMenu(new SkinViewTest.Sink(), 1000, 700, 0, 0, 0);
+    float[] listBox = view.layoutBounds("settings-list");
+    assertNotNull(listBox);
+    // Scroll Appearance down to bring the Holiday Decor card fully into the viewport
+    for (int i = 0; i < 8; i++) {
+      view.mouseScrolled(listBox[0] + listBox[2] / 2f, listBox[1] + listBox[3] / 2f, -1.0);
+    }
+    view.renderMenu(new SkinViewTest.Sink(), 1000, 700, 0, 0, 0.05);
+    assertNotNull(view.layoutBounds("appearance-holiday-card"),
+        "Settings -> Appearance must expose the Holiday Decor card");
+    float[] enabledBtn = view.elementBounds("appearance-holiday-enabled");
+    assertNotNull(enabledBtn, "Settings -> Appearance must expose master On/Off toggle");
+    float[] clickGuiBtn = view.elementBounds("option.appearance-holiday-scope.clickgui");
+    assertNotNull(clickGuiBtn, "Settings -> Appearance must expose ClickGUI-only button");
+    assertNotNull(view.elementBounds("option.appearance-holiday-scope.hud"));
+    assertNotNull(view.elementBounds("option.appearance-holiday-scope.both"));
+
+    // Clicking "ClickGUI only" must update settings.holidayDecor.scope
+    assertTrue(view.mouseClicked(
+        clickGuiBtn[0] + clickGuiBtn[2] / 2f, clickGuiBtn[1] + clickGuiBtn[3] / 2f, 0));
+    view.mouseReleased(
+        clickGuiBtn[0] + clickGuiBtn[2] / 2f, clickGuiBtn[1] + clickGuiBtn[3] / 2f, 0);
+    assertEquals("clickgui", settings.holidayDecor.scope);
+
+    // Clicking master toggle must completely turn off Holiday Decor & collapse sub-controls
+    assertTrue(view.mouseClicked(
+        enabledBtn[0] + enabledBtn[2] / 2f, enabledBtn[1] + enabledBtn[3] / 2f, 0));
+    view.mouseReleased(
+        enabledBtn[0] + enabledBtn[2] / 2f, enabledBtn[1] + enabledBtn[3] / 2f, 0);
+    assertFalse(settings.holidayDecor.enabled);
+    view.renderMenu(new SkinViewTest.Sink(), 1000, 700, 0, 0, 0.1);
+    assertNull(view.elementBounds("option.appearance-holiday-scope.clickgui"),
+        "Sub-controls collapse cleanly when Holiday Decor is turned off");
   }
 }

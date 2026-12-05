@@ -13,8 +13,8 @@ import net.minecraft.client.Minecraft;
 @@CM_NATIVE_IMPORTS@@
 
 public final class CustomModelBackend {
-  private static final int MAX_CACHED_MESHES = 16;
-  private static final int MAX_UBO_SLOTS = 256;
+  private static final int MAX_CACHED_MESHES = 40;
+  private static final int MAX_UBO_SLOTS = 1024;
 
   private static final class GpuMesh {
     int meshId;
@@ -188,6 +188,12 @@ public final class CustomModelBackend {
     RenderPipeline pipeAdditiveActive = @@CM_PIPE_ADDITIVE@@;
 
     try (RenderPass pass = @@CM_CREATE_PASS@@) {
+      RenderPipeline lastPipe = null;
+      GpuTextureView lastTexView = null;
+      boolean lastClamp = false;
+      GpuBuffer lastVbo = null;
+      GpuBuffer lastIbo = null;
+      boolean projBound = false;
       for (int p = 0; p < 3; p++) {
         boolean isAdditive = p == CosmeticModelMesh.BLEND_ADDITIVE;
         for (int i = 0; i < count; i++) {
@@ -212,15 +218,35 @@ public final class CustomModelBackend {
               activePipe = pipeAdditiveActive;
             }
 
-            @@CM_SET_PIPE@@
-            pass.setUniform("Projection", projSlice);
+            if (activePipe != lastPipe) {
+              @@CM_SET_PIPE@@
+              lastPipe = activePipe;
+              projBound = false;
+              lastTexView = null;
+              lastVbo = null;
+              lastIbo = null;
+            }
+            if (!projBound) {
+              pass.setUniform("Projection", projSlice);
+              projBound = true;
+            }
             pass.setUniform(
                 "NightModelDraw",
                 drawUbo.slice(
                     uboSlot * CustomModelBridge.UBO_STRIDE, CustomModelBridge.UBO_STRIDE));
-            @@CM_BIND_TEXTURE@@
-            @@CM_BIND_VERTEX@@
-            @@CM_BIND_INDEX@@
+            if (gpu.texView != lastTexView || mesh.clampTexture != lastClamp) {
+              @@CM_BIND_TEXTURE@@
+              lastTexView = gpu.texView;
+              lastClamp = mesh.clampTexture;
+            }
+            if (gpu.vbo != lastVbo) {
+              @@CM_BIND_VERTEX@@
+              lastVbo = gpu.vbo;
+            }
+            if (gpu.ibo != lastIbo) {
+              @@CM_BIND_INDEX@@
+              lastIbo = gpu.ibo;
+            }
             @@CM_DRAW_INDEXED@@
           }
         }

@@ -24,10 +24,10 @@ use nl_content::{
     scan_screenshots, search_modrinth, toggle_mod_enabled,
 };
 use nl_core::{
-    CrashFixAction, CreateInstanceParams, DetectedLauncher, InstanceRecord, InstanceSort,
-    InstanceStatus, LaunchEvent, LaunchOptions, LaunchRequest, LaunchStage, LauncherConfig,
-    LoaderKind, LoaderVersionOption, ManifestVersionEntry, MigrationResult, MigrationSelection,
-    SavedServer, ThemeMode, clone_instance, create_instance, delete_instance,
+    CrashFixAction, CreateInstanceParams, DetectedLauncher, InstanceConfig, InstanceRecord,
+    InstanceSort, InstanceStatus, LaunchEvent, LaunchOptions, LaunchRequest, LaunchStage,
+    LauncherConfig, LoaderKind, LoaderVersionOption, ManifestVersionEntry, MigrationResult,
+    MigrationSelection, SavedServer, ThemeMode, clone_instance, create_instance, delete_instance,
     discover_external_launchers, execute_migration, fetch_loader_versions, fetch_version_manifest,
     inspect_custom_folder, load_config, prepare_and_launch_instance, read_servers_dat,
     rename_instance, save_config, save_instance_config, scan_instances, switch_instance_loader,
@@ -40,15 +40,16 @@ use nl_night::{
     NightClientManifest, VisualsCompatibility, default_embedded_manifest,
     detect_duplicate_nightclient_jars, download_and_apply_launcher_update, evaluate_compatibility,
     fetch_github_releases_bundle, find_cached_jar, has_nightclient_mod, install_mod_jar,
-    install_nc_theme_file, list_installed_themes, remove_all_nightclient_mods,
+    install_nc_theme_file, list_installed_themes, parse_nc_tokens, remove_all_nightclient_mods,
 };
 #[cfg(target_os = "linux")]
 use nl_platform::GpuPreference;
 use nl_platform::{
     DeepLink, LauncherPaths, SecretBackend, SecretStore, copy_image_to_clipboard,
-    install_app_shortcut, terminate_process, total_memory_mb,
+    install_app_shortcut, read_json_with_backup, sanitize_filename, terminate_process,
+    total_memory_mb,
 };
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -223,6 +224,12 @@ pub struct DroppedFilesSummary {
 }
 
 #[derive(Debug, Clone)]
+pub struct TaggedLaunchEvent {
+    pub run_id: u64,
+    pub event: LaunchEvent,
+}
+
+#[derive(Debug, Clone)]
 pub enum Message {
     TitleBarPressed,
     MinimizeWindow,
@@ -248,6 +255,10 @@ pub enum Message {
     CloseModal,
     RequestDelete(PendingDelete),
     ConfirmDeleteExecute,
+    InstanceDeleted {
+        id: String,
+        result: Result<(), String>,
+    },
     ToggleAccountPopover,
     CloseAccountPopover,
 
@@ -312,7 +323,7 @@ pub enum Message {
         id: String,
         force: bool,
     },
-    LaunchStreamBatch(Vec<LaunchEvent>),
+    LaunchStreamBatch(Vec<TaggedLaunchEvent>),
     Tick,
     DismissCrash(String),
     UploadCrashLog(String),
@@ -335,11 +346,11 @@ pub enum Message {
     BrowseQueryChanged(String),
     BrowseSortChanged(ModrinthSort),
     BrowseSearchSubmit,
-    BrowseSearchFinished(Result<Vec<ModrinthSearchHit>, String>),
+    BrowseSearchFinished(u64, Result<Vec<ModrinthSearchHit>, String>),
     ProjectIconLoaded(String, Option<PathBuf>),
     BrowseOpenProject(String),
-    BrowseProjectLoaded(Result<ModrinthProjectDetails, String>),
-    BrowseVersionsLoaded(String, Result<Vec<ModrinthVersion>, String>),
+    BrowseProjectLoaded(u64, Result<ModrinthProjectDetails, String>),
+    BrowseVersionsLoaded(u64, String, Result<Vec<ModrinthVersion>, String>),
     BrowseSelectDetailTab(ModDetailsTab),
     BrowseSelectGalleryIndex(usize),
     BrowseToggleMarkdownDetails(usize),
@@ -351,7 +362,8 @@ pub enum Message {
         version: ModrinthVersion,
         kind: ContentKind,
     },
-    BrowseInstallFinished(String, Result<Vec<String>, String>),
+    BrowseInstallFinished(Vec<String>, Result<Vec<String>, String>),
+    ModpackBrowseInstallFinished(String, Result<InstanceRecord, String>),
     MarkdownLinkClicked(String),
 
     RefreshScreenshots,
@@ -367,6 +379,7 @@ pub enum Message {
     ToggleSyncUiWithTheme(bool),
     ImportNcThemePick,
     ImportNcThemePicked(Option<PathBuf>),
+    DeepLinkThemeInstalled(Result<InstalledNcTheme, String>),
 
     SelectAccount(String),
     OfflineNameChanged(String),
@@ -374,8 +387,8 @@ pub enum Message {
     StartMicrosoftBrowserLogin,
     StartMicrosoftDeviceLogin,
     CancelMicrosoftLogin,
-    DeviceCodeReady(Result<DeviceCodePrompt, String>),
-    MicrosoftLoginFinished(Result<(Account, SecretBackend), String>),
+    DeviceCodeReady(u64, Result<DeviceCodePrompt, String>),
+    MicrosoftLoginFinished(u64, Result<(Account, SecretBackend), String>),
     AvatarLoaded(String, Option<Vec<u8>>),
 
     SelectLocale(LocaleMeta),
@@ -398,6 +411,8 @@ pub enum Message {
     SetNightClientChannel(NightClientChannel),
     CheckLauncherUpdates(bool),
     GitHubReleasesLoaded {
+        seq: u64,
+        channel: NightClientChannel,
         bundle: GitHubReleaseBundle,
         manual: bool,
     },
@@ -408,8 +423,13 @@ pub enum Message {
     LauncherUpdateProgress(f32),
     LauncherUpdateFinished(Result<PathBuf, String>),
     SetProxyUrl(String),
+    ApplyProxyUrl(u64),
     InstallJavaMajor(u32),
-    JavaInstalled(u32, Result<JavaRuntime, String>),
+    JavaInstalled {
+        major: u32,
+        assign_instance_id: Option<String>,
+        result: Result<JavaRuntime, String>,
+    },
     InstallDesktopShortcut,
     OpenDataFolder,
     OpenLocalesFolder,
@@ -430,16 +450,16 @@ pub enum Message {
     WelcomeBackToIntro,
     WelcomeSkip,
     WelcomeStartScan,
-    WelcomeScanFinished(Vec<DetectedLauncher>),
+    WelcomeScanFinished(u64, Vec<DetectedLauncher>),
     WelcomeBrowseFolder,
-    WelcomeFolderPicked(Option<PathBuf>),
-    WelcomeFolderInspected(Option<DetectedLauncher>),
+    WelcomeFolderPicked(u64, Option<PathBuf>),
+    WelcomeFolderInspected(u64, Option<DetectedLauncher>),
     WelcomeSelectLauncher(usize),
     WelcomeSelectProfile(usize),
     WelcomeCustomNameChanged(String),
     WelcomeToggleOption(&'static str),
     WelcomeStartImport,
-    WelcomeImportFinished(Result<(InstanceRecord, MigrationResult), String>),
+    WelcomeImportFinished(u64, Result<(InstanceRecord, MigrationResult), String>),
     WelcomeImportAnother,
     WelcomeFinish,
 }
@@ -460,7 +480,8 @@ pub struct App {
     pub window_size: Size,
     pub corner_radius: f32,
     pub is_maximized: bool,
-    pub last_titlebar_click: Instant,
+    pub last_titlebar_click: Option<Instant>,
+    closing: bool,
 
     pub instances: Vec<InstanceRecord>,
     pub selected_instance_id: Option<String>,
@@ -476,10 +497,15 @@ pub struct App {
     pub loader_versions_cache: HashMap<(LoaderKind, String), Vec<LoaderVersionOption>>,
     pub loader_versions_loading: HashSet<(LoaderKind, String)>,
 
-    launch_tx: mpsc::UnboundedSender<LaunchEvent>,
-    launch_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<LaunchEvent>>>>,
+    launch_tx: mpsc::UnboundedSender<TaggedLaunchEvent>,
+    launch_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<TaggedLaunchEvent>>>>,
     #[cfg(target_os = "linux")]
     dnd_rx: Arc<Mutex<Option<mpsc::UnboundedReceiver<smithay_clipboard::WaylandDndEvent>>>>,
+    next_launch_run_id: u64,
+    active_launch_runs: HashMap<String, u64>,
+    launch_locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    deleting_instances: HashSet<String>,
+    pending_boot_launch: Option<(String, Option<String>)>,
     prepare_cancels: HashMap<String, CancellationToken>,
     running_pids: HashMap<String, u32>,
     running_has_nightclient: HashSet<String>,
@@ -493,13 +519,16 @@ pub struct App {
     pub installed_packs: Vec<InstalledMod>,
     pub installed_shaders: Vec<InstalledMod>,
     pub screenshots: Vec<ScreenshotEntry>,
+    loaded_content_instance_id: Option<String>,
     installed_registry_ids: BTreeSet<String>,
     refresh_seq: u64,
-    last_focus_refresh: Instant,
+    last_focus_refresh: Option<Instant>,
     pub checking_updates: bool,
     pub installing_fps_pack: bool,
 
     pub browse_content_active: bool,
+    browse_seq: u64,
+    browse_detail_seq: u64,
     pub browse_query: String,
     pub browse_sort: ModrinthSort,
     pub browse_hits: Vec<ModrinthSearchHit>,
@@ -514,8 +543,10 @@ pub struct App {
     pub browse_detail_gallery_idx: usize,
     pub project_icons: HashMap<String, PathBuf>,
     pub remote_images: HashMap<String, RemoteImage>,
+    remote_images_order: VecDeque<String>,
     remote_images_inflight: HashSet<String>,
     pub installing_projects: HashMap<String, bool>,
+    installing_key_counts: HashMap<String, usize>,
 
     pub account_book: AccountBook,
     pub avatar_handles: HashMap<String, image::Handle>,
@@ -525,6 +556,7 @@ pub struct App {
     pub ms_login_busy: bool,
     pub device_code_prompt: Option<DeviceCodePrompt>,
     ms_login_cancel: Option<CancellationToken>,
+    ms_login_seq: u64,
     pub secret_backend: SecretBackend,
 
     pub java_runtimes: Vec<JavaRuntime>,
@@ -536,16 +568,24 @@ pub struct App {
     pub installed_themes: Vec<InstalledNcTheme>,
     pub launcher_update: Option<LauncherUpdateInfo>,
     pub checking_launcher_update: bool,
+    github_fetch_seq: u64,
+    github_fetch_cancel: Option<CancellationToken>,
     pub update_changelog_blocks: Vec<MdBlock>,
     pub update_changelog_expanded: HashSet<usize>,
     pub installing_launcher_update: bool,
     pub launcher_update_progress: f32,
     pub launcher_update_error: Option<String>,
     update_cancel: Option<CancellationToken>,
+    applied_proxy_url: Option<String>,
+    proxy_apply_seq: u64,
 
     pub modal: Option<ActiveModal>,
     pub servers_popover_open: bool,
     pub welcome: Option<WelcomeState>,
+    welcome_scan_seq: u64,
+    welcome_browse_seq: u64,
+    welcome_browse_busy: bool,
+    welcome_import_seq: u64,
     pub toast: Option<Toast>,
     pub dragging_files: bool,
     discord_rpc: DiscordRpcHandle,
@@ -566,8 +606,17 @@ impl App {
             config.locale = meta.code;
         }
 
-        let net = NetClient::new(config.net.clone())
-            .unwrap_or_else(|_| NetClient::new(Default::default()).unwrap());
+        let (net, boot_proxy_error) = match NetClient::new(config.net.clone()) {
+            Ok(client) => (client, None),
+            Err(err) => {
+                let invalid = config.net.proxy_url.take();
+                let fallback = NetClient::new(config.net.clone())
+                    .unwrap_or_else(|_| NetClient::new(Default::default()).unwrap());
+                let msg = invalid.map(|bad| format!("Invalid saved proxy '{bad}': {err}"));
+                (fallback, msg)
+            }
+        };
+        let applied_proxy_url = net.config().proxy_url.clone();
 
         let mut instances = scan_instances(&paths);
         if !config.onboarding_completed && !instances.is_empty() && !force_welcome {
@@ -583,7 +632,9 @@ impl App {
 
         let account_book = load_accounts(&paths);
         let secret_backend = SecretStore::new(paths.vault_file()).detect_backend();
-        let night_manifest = default_embedded_manifest();
+        let night_manifest =
+            read_json_with_backup::<NightClientManifest>(&paths.nightclient_manifest_cache())
+                .unwrap_or_else(default_embedded_manifest);
         let installed_themes = list_installed_themes(&paths.nightclient_themes_dir());
 
         let active_tokens = installed_themes
@@ -630,7 +681,8 @@ impl App {
             window_size: Size::new(1120.0, 720.0),
             corner_radius: 12.0,
             is_maximized: false,
-            last_titlebar_click: Instant::now() - Duration::from_secs(5),
+            last_titlebar_click: None,
+            closing: false,
             instances: Vec::new(),
             selected_instance_id,
             sidebar_filter: String::new(),
@@ -646,6 +698,11 @@ impl App {
             launch_rx: Arc::new(Mutex::new(Some(launch_rx))),
             #[cfg(target_os = "linux")]
             dnd_rx,
+            next_launch_run_id: 0,
+            active_launch_runs: HashMap::new(),
+            launch_locks: HashMap::new(),
+            deleting_instances: HashSet::new(),
+            pending_boot_launch: None,
             prepare_cancels: HashMap::new(),
             running_pids: HashMap::new(),
             running_has_nightclient: HashSet::new(),
@@ -658,12 +715,15 @@ impl App {
             installed_packs: Vec::new(),
             installed_shaders: Vec::new(),
             screenshots: Vec::new(),
+            loaded_content_instance_id: None,
             installed_registry_ids: BTreeSet::new(),
             refresh_seq: 0,
-            last_focus_refresh: Instant::now() - Duration::from_secs(10),
+            last_focus_refresh: None,
             checking_updates: false,
             installing_fps_pack: false,
             browse_content_active: false,
+            browse_seq: 0,
+            browse_detail_seq: 0,
             browse_query: String::new(),
             browse_sort: ModrinthSort::Downloads,
             browse_hits: Vec::new(),
@@ -678,8 +738,10 @@ impl App {
             browse_detail_gallery_idx: 0,
             project_icons: HashMap::new(),
             remote_images: HashMap::new(),
+            remote_images_order: VecDeque::new(),
             remote_images_inflight: HashSet::new(),
             installing_projects: HashMap::new(),
+            installing_key_counts: HashMap::new(),
             account_book,
             avatar_handles,
             default_avatar_handle,
@@ -688,6 +750,7 @@ impl App {
             ms_login_busy: false,
             device_code_prompt: None,
             ms_login_cancel: None,
+            ms_login_seq: 0,
             secret_backend,
             java_runtimes: Vec::new(),
             installing_java_major: None,
@@ -697,13 +760,17 @@ impl App {
             night_manifest,
             installed_themes,
             launcher_update: None,
-            checking_launcher_update: true,
+            checking_launcher_update: false,
+            github_fetch_seq: 0,
+            github_fetch_cancel: None,
             update_changelog_blocks: Vec::new(),
             update_changelog_expanded: HashSet::new(),
             installing_launcher_update: false,
             launcher_update_progress: 0.0,
             launcher_update_error: None,
             update_cancel: None,
+            applied_proxy_url,
+            proxy_apply_seq: 0,
             modal: None,
             servers_popover_open: false,
             welcome: if show_welcome {
@@ -711,10 +778,19 @@ impl App {
             } else {
                 None
             },
+            welcome_scan_seq: 0,
+            welcome_browse_seq: 0,
+            welcome_browse_busy: false,
+            welcome_import_seq: 0,
             toast: None,
             dragging_files: false,
             discord_rpc: DiscordRpcHandle::spawn(None),
         };
+
+        if let Some(err) = boot_proxy_error {
+            let msg = app.tr_fmt("toast.error_prefix", &[("err", &err)]);
+            app.show_toast(msg, true);
+        }
 
         let mut tasks = Vec::new();
         instances.sort_by_key(|a| std::cmp::Reverse(a.config.last_played_at));
@@ -758,20 +834,7 @@ impl App {
             Message::MojangVersionsLoaded,
         ));
 
-        let net_n = app.net.clone();
-        let paths_n = app.paths.clone();
-        let ch_n = app.config.nightclient_channel;
-        let cur_ver = env!("CARGO_PKG_VERSION");
-        tasks.push(Task::perform(
-            async move {
-                let cancel = CancellationToken::new();
-                fetch_github_releases_bundle(&net_n, &paths_n, ch_n, cur_ver, &cancel).await
-            },
-            |bundle| Message::GitHubReleasesLoaded {
-                bundle,
-                manual: false,
-            },
-        ));
+        tasks.push(app.spawn_github_releases_check(false, true));
 
         for acc in app.account_book.accounts.clone() {
             let net_a = app.net.clone();
@@ -810,23 +873,36 @@ impl App {
                         i.config.id == target || i.config.name.eq_ignore_ascii_case(&target)
                     }) {
                         let id = inst.config.id.clone();
-                        tasks.push(Task::done(Message::LaunchInstance {
-                            id,
-                            quick_play: None,
-                        }));
+                        if inst.config.nightclient_enabled {
+                            app.pending_boot_launch = Some((id, None));
+                        } else {
+                            tasks.push(Task::done(Message::LaunchInstance {
+                                id,
+                                quick_play: None,
+                            }));
+                        }
                     }
                 }
                 DeepLink::JoinServer(addr) => {
                     if let Some(inst) = app.selected_instance() {
                         let id = inst.config.id.clone();
-                        tasks.push(Task::done(Message::LaunchInstance {
-                            id,
-                            quick_play: Some(addr),
-                        }));
+                        if inst.config.nightclient_enabled {
+                            app.pending_boot_launch = Some((id, Some(addr)));
+                        } else {
+                            tasks.push(Task::done(Message::LaunchInstance {
+                                id,
+                                quick_play: Some(addr),
+                            }));
+                        }
                     }
                 }
                 DeepLink::InstallTheme(url) => {
-                    app.show_toast(url, false);
+                    let net_t = app.net.clone();
+                    let paths_t = app.paths.clone();
+                    tasks.push(Task::perform(
+                        install_theme_from_deep_link(net_t, paths_t, url),
+                        Message::DeepLinkThemeInstalled,
+                    ));
                 }
             }
         }
@@ -948,17 +1024,30 @@ impl App {
         } else {
             self.tr("options.java_auto").to_string()
         };
+        let current_trimmed = current_path.map(str::trim).filter(|s| !s.is_empty());
         let mut opts = vec![auto_label.clone()];
-        let mut selected = auto_label;
+        let mut selected = None;
         for rt in &self.java_runtimes {
-            let label = format!("Java {} ({})", rt.major, rt.path.to_string_lossy());
-            if current_path == Some(rt.path.to_string_lossy().as_ref()) {
-                selected = label.clone();
+            let rt_path = rt.path.to_string_lossy();
+            let label = format!("Java {} ({})", rt.major, rt_path);
+            if current_trimmed == Some(rt_path.as_ref()) {
+                selected = Some(label.clone());
             }
             if !opts.contains(&label) {
                 opts.push(label);
             }
         }
+        let selected = match (selected, current_trimmed) {
+            (Some(label), _) => label,
+            (None, Some(path)) => {
+                let custom_label = format!("Custom ({path})");
+                if !opts.contains(&custom_label) {
+                    opts.insert(1, custom_label.clone());
+                }
+                custom_label
+            }
+            (None, None) => auto_label,
+        };
         (opts, selected)
     }
 
@@ -969,11 +1058,47 @@ impl App {
                 return Some(rt.path.to_string_lossy().to_string());
             }
         }
-        None
+        label
+            .strip_prefix("Custom (")
+            .and_then(|s| s.strip_suffix(')'))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
     }
 
     fn persist_config(&self) {
-        let _ = save_config(&self.paths, &self.config);
+        let mut to_save = self.config.clone();
+        to_save.net.proxy_url = self.applied_proxy_url.clone();
+        let _ = save_config(&self.paths, &to_save);
+    }
+
+    fn apply_pending_proxy_url(&mut self) -> bool {
+        self.proxy_apply_seq = self.proxy_apply_seq.wrapping_add(1);
+        let desired = self.config.net.proxy_url.clone();
+        if desired == self.applied_proxy_url {
+            return true;
+        }
+        let mut candidate_net = self.config.net.clone();
+        candidate_net.proxy_url = desired.clone();
+        match NetClient::new(candidate_net) {
+            Ok(client) => {
+                self.net = client;
+                self.applied_proxy_url = desired;
+                self.persist_config();
+                true
+            }
+            Err(err) => {
+                let msg = self.tr_fmt("toast.error_prefix", &[("err", &err.to_string())]);
+                self.show_toast(msg, true);
+                false
+            }
+        }
+    }
+
+    fn finalize_proxy_url(&mut self) {
+        if !self.apply_pending_proxy_url() {
+            self.config.net.proxy_url = self.applied_proxy_url.clone();
+        }
     }
 
     fn refresh_palette(&mut self) {
@@ -1054,16 +1179,194 @@ impl App {
         )
     }
 
+    fn clear_loaded_instance_content(&mut self) {
+        self.loaded_content_instance_id = None;
+        self.installed_mods.clear();
+        self.installed_packs.clear();
+        self.installed_shaders.clear();
+        self.screenshots.clear();
+        self.installed_registry_ids.clear();
+        self.hovered_content_file = None;
+    }
+
+    fn reset_browse_state(&mut self) {
+        self.browse_seq = self.browse_seq.wrapping_add(1);
+        self.browse_detail_seq = self.browse_detail_seq.wrapping_add(1);
+        self.browse_content_active = false;
+        self.browse_loading = false;
+        self.browse_hits.clear();
+        self.browse_detail = None;
+        self.browse_detail_loading = false;
+        self.browse_detail_blocks.clear();
+        self.browse_detail_versions.clear();
+        self.browse_detail_versions_loading = false;
+        self.browse_detail_expanded.clear();
+        self.browse_detail_gallery_idx = 0;
+        self.browse_detail_tab = ModDetailsTab::Description;
+        self.content_filter.clear();
+        self.clear_remote_images_if_unused();
+    }
+
+    fn clear_remote_images_if_unused(&mut self) {
+        if self.browse_detail.is_none()
+            && !self.browse_detail_loading
+            && !matches!(self.modal, Some(ActiveModal::LauncherUpdate))
+        {
+            self.remote_images.clear();
+            self.remote_images_order.clear();
+        }
+    }
+
+    fn insert_remote_image(&mut self, url: String, img: RemoteImage) {
+        if let Some(slot) = self.remote_images.get_mut(&url) {
+            *slot = img;
+            if let Some(pos) = self.remote_images_order.iter().position(|u| u == &url) {
+                self.remote_images_order.remove(pos);
+            }
+            self.remote_images_order.push_back(url);
+            return;
+        }
+        while self.remote_images.len() >= MAX_REMOTE_IMAGES_CACHED {
+            if let Some(oldest) = self.remote_images_order.pop_front() {
+                self.remote_images.remove(&oldest);
+            } else {
+                self.remote_images.clear();
+                break;
+            }
+        }
+        self.remote_images.insert(url.clone(), img);
+        self.remote_images_order.push_back(url);
+    }
+
+    fn mark_installing_keys(&mut self, keys: &[String]) {
+        for key in keys {
+            let count = self.installing_key_counts.entry(key.clone()).or_insert(0);
+            *count += 1;
+            self.installing_projects.insert(key.clone(), true);
+        }
+    }
+
+    fn unmark_installing_keys(&mut self, keys: &[String]) {
+        for key in keys {
+            if let Some(count) = self.installing_key_counts.get_mut(key) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    self.installing_key_counts.remove(key);
+                    self.installing_projects.remove(key);
+                }
+            } else {
+                self.installing_projects.remove(key);
+            }
+        }
+    }
+
+    fn spawn_github_releases_check(&mut self, manual: bool, force: bool) -> Task<Message> {
+        if !force && self.checking_launcher_update {
+            return Task::none();
+        }
+        if let Some(prev) = self.github_fetch_cancel.take() {
+            prev.cancel();
+        }
+        self.github_fetch_seq = self.github_fetch_seq.wrapping_add(1).max(1);
+        let seq = self.github_fetch_seq;
+        let cancel = CancellationToken::new();
+        self.github_fetch_cancel = Some(cancel.clone());
+        self.checking_launcher_update = true;
+        self.launcher_update_error = None;
+        let net = self.net.clone();
+        let paths = self.paths.clone();
+        let channel = self.config.nightclient_channel;
+        let cur_ver = self.launcher_version();
+        Task::perform(
+            async move {
+                fetch_github_releases_bundle(&net, &paths, channel, cur_ver, &cancel).await
+            },
+            move |bundle| Message::GitHubReleasesLoaded {
+                seq,
+                channel,
+                bundle,
+                manual,
+            },
+        )
+    }
+
+    fn spawn_install_java(
+        &mut self,
+        major: u32,
+        assign_instance_id: Option<String>,
+    ) -> Task<Message> {
+        if let Some(ref inst_id) = assign_instance_id
+            && let Some(existing) = self
+                .java_runtimes
+                .iter()
+                .find(|r| r.major == major && r.path.is_file())
+                .cloned()
+        {
+            if let Some(inst) = self.instances.iter_mut().find(|i| &i.config.id == inst_id) {
+                inst.config.java_path_override = Some(existing.path.to_string_lossy().to_string());
+                let _ = save_instance_config(&inst.dir, &inst.config);
+            }
+            let msg = self.tr_fmt("toast.java_installed", &[("major", &major.to_string())]);
+            self.show_toast(msg, false);
+            return Task::none();
+        }
+        if self.installing_java_major.is_some() {
+            return Task::none();
+        }
+        self.installing_java_major = Some(major);
+        let net = self.net.clone();
+        let runtimes_dir = self.paths.runtimes_dir();
+        Task::perform(
+            async move {
+                let cancel = CancellationToken::new();
+                install_java_runtime(&net, &runtimes_dir, major, &cancel, |_, _| {})
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            move |result| Message::JavaInstalled {
+                major,
+                assign_instance_id,
+                result,
+            },
+        )
+    }
+
+    fn handle_mrpack_imported(&mut self, res: Result<InstanceRecord, String>) -> Task<Message> {
+        match res {
+            Ok(rec) => {
+                let name = rec.config.name.clone();
+                let id = rec.config.id.clone();
+                self.instances.insert(0, rec);
+                self.sort_instances();
+                self.selected_instance_id = Some(id.clone());
+                self.config.selected_instance_id = Some(id);
+                self.reset_browse_state();
+                self.persist_config();
+                self.sync_options_loader_draft();
+                let msg = self.tr_fmt("toast.mrpack_imported", &[("name", &name)]);
+                self.show_toast(msg, false);
+                return self.spawn_refresh_selected_instance();
+            }
+            Err(e) => {
+                if !e.eq_ignore_ascii_case("login cancelled") {
+                    let msg = self.tr_fmt("toast.error_prefix", &[("err", &e)]);
+                    self.show_toast(msg, true);
+                }
+            }
+        }
+        Task::none()
+    }
+
     pub fn spawn_refresh_selected_instance(&mut self) -> Task<Message> {
         let Some(inst) = self.selected_instance().cloned() else {
             self.refresh_seq = self.refresh_seq.wrapping_add(1);
-            self.installed_mods.clear();
-            self.installed_packs.clear();
-            self.installed_shaders.clear();
-            self.screenshots.clear();
-            self.installed_registry_ids.clear();
+            self.clear_loaded_instance_content();
             return Task::none();
         };
+
+        if self.loaded_content_instance_id.as_deref() != Some(inst.config.id.as_str()) {
+            self.clear_loaded_instance_content();
+        }
 
         self.refresh_seq = self.refresh_seq.wrapping_add(1);
         let seq = self.refresh_seq;
@@ -1082,9 +1385,23 @@ impl App {
                     let shaders = scan_simple_pack_dir(&inst_dir.join("shaderpacks"));
                     let screenshots = scan_screenshots(&inst_dir, &thumbs_dir);
                     let servers = read_servers_dat(&inst_dir);
+                    let mut existing_files: HashSet<&str> = HashSet::new();
+                    for item in mods.iter().chain(packs.iter()).chain(shaders.iter()) {
+                        existing_files.insert(item.filename.as_str());
+                        if let Some(stripped) = item.filename.strip_suffix(".disabled") {
+                            existing_files.insert(stripped);
+                        }
+                    }
                     let mut registry_ids = BTreeSet::new();
                     let reg = ContentRegistry::load(&inst_dir);
                     for (pid, entry) in reg.entries {
+                        let entry_base = entry
+                            .filename
+                            .strip_suffix(".disabled")
+                            .unwrap_or(&entry.filename);
+                        if entry_base.is_empty() || !existing_files.contains(entry_base) {
+                            continue;
+                        }
                         if !pid.is_empty() {
                             registry_ids.insert(pid);
                         }
@@ -1122,7 +1439,8 @@ impl App {
     }
 
     pub fn should_animate_home_bg(&self) -> bool {
-        self.page == Page::Home
+        !self.closing
+            && self.page == Page::Home
             && self.welcome.is_none()
             && self.modal.is_none()
             && !self.ms_login_busy
@@ -1139,7 +1457,7 @@ impl App {
     }
 
     fn compute_discord_presence(&self) -> Option<LauncherPresence> {
-        if !self.config.discord_rpc_enabled {
+        if self.closing || !self.config.discord_rpc_enabled {
             return None;
         }
         let large_text = format!("NightClient Launcher v{}", self.launcher_version());
@@ -1229,9 +1547,14 @@ impl App {
         match message {
             Message::TitleBarPressed => {
                 let now = Instant::now();
-                let prev = self.last_titlebar_click;
-                self.last_titlebar_click = now;
-                if now.duration_since(prev) < Duration::from_millis(360) {
+                let is_double_click = self
+                    .last_titlebar_click
+                    .replace(now)
+                    .is_some_and(|prev| {
+                        now.saturating_duration_since(prev) < Duration::from_millis(360)
+                    });
+                if is_double_click {
+                    self.last_titlebar_click = None;
                     return window::latest().and_then(window::toggle_maximize);
                 }
                 window::latest().and_then(window::drag)
@@ -1241,15 +1564,22 @@ impl App {
             }
             Message::MaximizeWindow => window::latest().and_then(window::toggle_maximize),
             Message::CloseWindow => {
+                self.apply_pending_proxy_url();
+                self.closing = true;
                 self.discord_rpc.update(None);
+                self.ms_login_seq = self.ms_login_seq.wrapping_add(1);
                 if let Some(c) = self.ms_login_cancel.take() {
                     c.cancel();
                 }
                 if let Some(c) = self.update_cancel.take() {
                     c.cancel();
                 }
-                for (_, c) in self.prepare_cancels.drain() {
+                if let Some(c) = self.github_fetch_cancel.take() {
                     c.cancel();
+                }
+                for (id, c) in self.prepare_cancels.drain() {
+                    c.cancel();
+                    self.active_launch_runs.remove(&id);
                 }
                 window::latest().and_then(window::close)
             }
@@ -1285,6 +1615,9 @@ impl App {
             Message::BlurApplied | Message::NoOp => Task::none(),
 
             Message::SelectPage(page) => {
+                if self.page == Page::Settings && page != Page::Settings {
+                    self.finalize_proxy_url();
+                }
                 if page != Page::Settings {
                     self.last_non_settings_page = page;
                 }
@@ -1294,20 +1627,16 @@ impl App {
                 Task::none()
             }
             Message::SelectInstance(id) => {
+                if self.page == Page::Settings {
+                    self.finalize_proxy_url();
+                }
                 self.page = Page::Workspace;
                 self.last_non_settings_page = Page::Workspace;
                 self.account_popover_open = false;
                 self.servers_popover_open = false;
                 self.selected_instance_id = Some(id.clone());
                 self.config.selected_instance_id = Some(id);
-                self.browse_content_active = false;
-                self.browse_hits.clear();
-                self.browse_detail = None;
-                self.browse_detail_loading = false;
-                self.browse_detail_blocks.clear();
-                self.browse_detail_versions.clear();
-                self.browse_detail_expanded.clear();
-                self.content_filter.clear();
+                self.reset_browse_state();
                 self.persist_config();
                 self.sync_options_loader_draft();
                 let mut tasks = vec![self.spawn_refresh_selected_instance()];
@@ -1326,6 +1655,7 @@ impl App {
                 self.servers_popover_open = false;
                 self.selected_instance_id = Some(id.clone());
                 self.config.selected_instance_id = Some(id);
+                self.reset_browse_state();
                 self.persist_config();
                 self.sync_options_loader_draft();
                 self.spawn_refresh_selected_instance()
@@ -1336,14 +1666,7 @@ impl App {
             }
             Message::SelectInstanceTab(tab) => {
                 self.instance_tab = tab;
-                self.browse_content_active = false;
-                self.browse_hits.clear();
-                self.browse_detail = None;
-                self.browse_detail_loading = false;
-                self.browse_detail_blocks.clear();
-                self.browse_detail_versions.clear();
-                self.browse_detail_expanded.clear();
-                self.content_filter.clear();
+                self.reset_browse_state();
                 let mut tasks = vec![self.spawn_refresh_selected_instance()];
                 if tab == InstanceTab::Options
                     && let Some(inst) = self.selected_instance().cloned()
@@ -1374,9 +1697,32 @@ impl App {
             Message::RefreshAll => {
                 self.instances = scan_instances(&self.paths);
                 self.sort_instances();
+                let next_selected = self
+                    .selected_instance_id
+                    .clone()
+                    .filter(|id| self.instances.iter().any(|i| &i.config.id == id))
+                    .or_else(|| self.instances.first().map(|i| i.config.id.clone()));
+                let selection_changed = next_selected != self.selected_instance_id;
+                if selection_changed {
+                    self.selected_instance_id = next_selected.clone();
+                    self.config.selected_instance_id = next_selected;
+                    self.reset_browse_state();
+                    self.persist_config();
+                }
+                self.sync_options_loader_draft();
                 self.installed_themes =
                     list_installed_themes(&self.paths.nightclient_themes_dir());
-                self.spawn_refresh_selected_instance()
+                let mut tasks = vec![self.spawn_refresh_selected_instance()];
+                if selection_changed
+                    && let Some(inst) = self.selected_instance().cloned()
+                    && inst.config.loader != LoaderKind::Vanilla
+                {
+                    tasks.push(self.ensure_loader_versions_task(
+                        inst.config.loader,
+                        inst.config.mc_version,
+                    ));
+                }
+                Task::batch(tasks)
             }
 
             Message::OpenCreateModal => {
@@ -1400,7 +1746,11 @@ impl App {
                 Task::none()
             }
             Message::CloseModal => {
+                let was_update_modal = matches!(self.modal, Some(ActiveModal::LauncherUpdate));
                 self.modal = None;
+                if was_update_modal {
+                    self.clear_remote_images_if_unused();
+                }
                 Task::none()
             }
             Message::RequestDelete(pending) => {
@@ -1414,86 +1764,218 @@ impl App {
                 };
                 match pending {
                     PendingDelete::Instance { id, .. } => {
-                        if let Some(tok) = self.prepare_cancels.remove(&id) {
-                            tok.cancel();
+                        let Some(dir) = self
+                            .instances
+                            .iter()
+                            .find(|i| i.config.id == id)
+                            .map(|i| i.dir.clone())
+                        else {
+                            return Task::none();
+                        };
+                        if !self.deleting_instances.insert(id.clone()) {
+                            return Task::none();
                         }
+                        if self
+                            .pending_boot_launch
+                            .as_ref()
+                            .is_some_and(|(pending_id, _)| pending_id == &id)
+                        {
+                            self.pending_boot_launch = None;
+                        }
+                        let had_prepare = if let Some(tok) = self.prepare_cancels.get(&id) {
+                            tok.cancel();
+                            true
+                        } else {
+                            false
+                        };
                         if let Some(flag) = self.user_stopped_flags.get(&id) {
                             flag.store(true, Ordering::SeqCst);
                         }
-                        let mut was_running = false;
-                        if let Some(pid) = self.running_pids.remove(&id) {
-                            was_running = true;
-                            terminate_process(pid, true);
+                        let running_pid = self.running_pids.get(&id).copied();
+                        if running_pid.is_some() {
+                            self.statuses.insert(id.clone(), InstanceStatus::Stopping);
                         }
-                        self.running_started.remove(&id);
-                        self.statuses.remove(&id);
+                        let was_busy = running_pid.is_some() || had_prepare;
 
-                        if let Some(pos) = self.instances.iter().position(|i| i.config.id == id) {
-                            let dir = self.instances[pos].dir.clone();
-                            let mut delete_res = delete_instance(&dir);
-                            if delete_res.is_err() && was_running {
-                                for _ in 0..10 {
-                                    std::thread::sleep(Duration::from_millis(150));
-                                    delete_res = delete_instance(&dir);
-                                    if delete_res.is_ok() {
-                                        break;
+                        return Task::perform(
+                            async move {
+                                if let Some(pid) = running_pid {
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        terminate_process(pid, true)
+                                    })
+                                    .await;
+                                }
+                                let mut delete_res = {
+                                    let d = dir.clone();
+                                    tokio::task::spawn_blocking(move || delete_instance(&d))
+                                        .await
+                                        .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())))
+                                };
+                                if delete_res.is_err() && was_busy {
+                                    for _ in 0..10 {
+                                        tokio::time::sleep(Duration::from_millis(150)).await;
+                                        let d = dir.clone();
+                                        delete_res = tokio::task::spawn_blocking(move || {
+                                            delete_instance(&d)
+                                        })
+                                        .await
+                                        .unwrap_or_else(|e| {
+                                            Err(std::io::Error::other(e.to_string()))
+                                        });
+                                        if delete_res.is_ok() {
+                                            break;
+                                        }
                                     }
                                 }
-                            }
-                            if let Err(e) = delete_res {
-                                let msg = self.tr_fmt("toast.error_prefix", &[("err", &e.to_string())]);
-                                self.show_toast(msg, true);
+                                (id, delete_res.map_err(|e| e.to_string()))
+                            },
+                            |(id, result)| Message::InstanceDeleted { id, result },
+                        );
+                    }
+                    PendingDelete::ContentFile { path, name } => {
+                        let Some(inst_dir) = self
+                            .selected_instance()
+                            .filter(|inst| path.starts_with(&inst.dir))
+                            .map(|inst| inst.dir.clone())
+                        else {
+                            return Task::none();
+                        };
+                        let delete_res =
+                            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+                                std::fs::remove_dir_all(&path)
                             } else {
-                                self.instances.remove(pos);
-                                if self.selected_instance_id.as_deref() == Some(id.as_str()) {
-                                    self.selected_instance_id =
-                                        self.instances.first().map(|i| i.config.id.clone());
-                                    self.config.selected_instance_id =
-                                        self.selected_instance_id.clone();
-                                    self.persist_config();
+                                delete_mod_file(&path)
+                            };
+                        match delete_res {
+                            Ok(()) => {
+                                if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+                                    let base = fname.strip_suffix(".disabled").unwrap_or(fname);
+                                    let mut reg = ContentRegistry::load(&inst_dir);
+                                    let before = reg.entries.len();
+                                    reg.entries.retain(|_, entry| {
+                                        let entry_base = entry
+                                            .filename
+                                            .strip_suffix(".disabled")
+                                            .unwrap_or(&entry.filename);
+                                        entry_base != base
+                                    });
+                                    if reg.entries.len() != before {
+                                        let _ = reg.save(&inst_dir);
+                                    }
                                 }
-                                self.sync_options_loader_draft();
-                                self.show_toast(self.tr("toast.instance_deleted").to_string(), false);
+                                let msg = self.tr_fmt("toast.file_deleted", &[("name", &name)]);
+                                self.show_toast(msg, false);
                                 return self.spawn_refresh_selected_instance();
+                            }
+                            Err(e) => {
+                                let msg =
+                                    self.tr_fmt("toast.error_prefix", &[("err", &e.to_string())]);
+                                self.show_toast(msg, true);
                             }
                         }
                     }
-                    PendingDelete::ContentFile { path, name } => match delete_mod_file(&path) {
-                        Ok(()) => {
-                            let msg = self.tr_fmt("toast.file_deleted", &[("name", &name)]);
-                            self.show_toast(msg, false);
-                            return self.spawn_refresh_selected_instance();
+                    PendingDelete::Screenshot { path, name } => {
+                        if !self
+                            .selected_instance()
+                            .is_some_and(|inst| path.starts_with(&inst.dir))
+                        {
+                            return Task::none();
                         }
-                        Err(e) => {
-                            let msg = self.tr_fmt("toast.error_prefix", &[("err", &e.to_string())]);
-                            self.show_toast(msg, true);
+                        match std::fs::remove_file(&path) {
+                            Ok(()) => {
+                                let msg = self.tr_fmt("toast.file_deleted", &[("name", &name)]);
+                                self.show_toast(msg, false);
+                                return self.spawn_refresh_selected_instance();
+                            }
+                            Err(e) => {
+                                let msg =
+                                    self.tr_fmt("toast.error_prefix", &[("err", &e.to_string())]);
+                                self.show_toast(msg, true);
+                            }
                         }
-                    },
-                    PendingDelete::Screenshot { path, name } => match std::fs::remove_file(&path) {
-                        Ok(()) => {
-                            let msg = self.tr_fmt("toast.file_deleted", &[("name", &name)]);
-                            self.show_toast(msg, false);
-                            return self.spawn_refresh_selected_instance();
-                        }
-                        Err(e) => {
-                            let msg = self.tr_fmt("toast.error_prefix", &[("err", &e.to_string())]);
-                            self.show_toast(msg, true);
-                        }
-                    },
+                    }
                     PendingDelete::Account { id, .. } => {
                         let secrets = SecretStore::new(self.paths.vault_file());
                         remove_account_secrets(&secrets, &id);
                         self.account_book.accounts.retain(|a| a.id != id);
                         self.avatar_handles.remove(&id);
+                        let avatar_tasks: Vec<Task<Message>> = self
+                            .sync_refreshed_accounts_from_disk()
+                            .into_iter()
+                            .map(|acc| self.spawn_avatar_fetch_task(acc))
+                            .collect();
                         if self.account_book.active_account_id.as_deref() == Some(id.as_str()) {
                             self.account_book.active_account_id =
                                 self.account_book.accounts.first().map(|a| a.id.clone());
                         }
                         let _ = save_accounts(&self.paths, &self.account_book);
                         self.show_toast(self.tr("toast.account_deleted").to_string(), false);
+                        if !avatar_tasks.is_empty() {
+                            return Task::batch(avatar_tasks);
+                        }
                     }
                 }
                 Task::none()
+            }
+            Message::InstanceDeleted { id, result } => {
+                self.deleting_instances.remove(&id);
+                match result {
+                    Ok(()) => {
+                        self.active_launch_runs.remove(&id);
+                        if let Some(tok) = self.prepare_cancels.remove(&id) {
+                            tok.cancel();
+                        }
+                        self.running_pids.remove(&id);
+                        self.running_has_nightclient.remove(&id);
+                        self.running_started.remove(&id);
+                        self.user_stopped_flags.remove(&id);
+                        self.statuses.remove(&id);
+                        self.logs.remove(&id);
+                        self.servers.remove(&id);
+                        self.launch_locks.remove(&id);
+                        self.instances.retain(|i| i.config.id != id);
+                        let selection_changed =
+                            self.selected_instance_id.as_deref() == Some(id.as_str());
+                        if selection_changed {
+                            self.selected_instance_id =
+                                self.instances.first().map(|i| i.config.id.clone());
+                            self.config.selected_instance_id = self.selected_instance_id.clone();
+                            self.reset_browse_state();
+                            self.persist_config();
+                        }
+                        self.sync_options_loader_draft();
+                        self.show_toast(self.tr("toast.instance_deleted").to_string(), false);
+                        let mut tasks = vec![self.spawn_refresh_selected_instance()];
+                        if selection_changed
+                            && let Some(inst) = self.selected_instance().cloned()
+                            && inst.config.loader != LoaderKind::Vanilla
+                        {
+                            tasks.push(self.ensure_loader_versions_task(
+                                inst.config.loader,
+                                inst.config.mc_version,
+                            ));
+                        }
+                        Task::batch(tasks)
+                    }
+                    Err(e) => {
+                        if !self.running_pids.contains_key(&id)
+                            && self
+                                .prepare_cancels
+                                .get(&id)
+                                .is_some_and(CancellationToken::is_cancelled)
+                        {
+                            self.prepare_cancels.remove(&id);
+                            self.active_launch_runs.remove(&id);
+                            self.user_stopped_flags.remove(&id);
+                            if self.instances.iter().any(|i| i.config.id == id) {
+                                self.statuses.insert(id, InstanceStatus::Idle);
+                            }
+                        }
+                        let msg = self.tr_fmt("toast.error_prefix", &[("err", &e)]);
+                        self.show_toast(msg, true);
+                        Task::none()
+                    }
+                }
             }
             Message::ToggleAccountPopover => {
                 self.account_popover_open = !self.account_popover_open;
@@ -1650,6 +2132,7 @@ impl App {
                         self.modal = None;
                         self.page = Page::Workspace;
                         self.last_non_settings_page = Page::Workspace;
+                        self.reset_browse_state();
                         self.persist_config();
                         self.sync_options_loader_draft();
                         self.show_toast(self.tr("toast.instance_created").to_string(), false);
@@ -1870,30 +2353,39 @@ impl App {
                         let copy_verbatim = !form.migrate_mods
                             || (source.config.mc_version == form.target_mc
                                 && source.config.loader == form.target_loader);
-                        let mut new_inst = clone_instance(
-                            &paths,
-                            &source,
-                            form.new_name,
-                            Some(form.target_mc.clone()),
-                            Some(form.target_loader),
-                            copy_verbatim,
-                        )
-                        .map_err(|e| e.to_string())?;
-                        if resolved_lv.is_some() {
-                            let _ = switch_instance_loader(
-                                &mut new_inst,
-                                form.target_loader,
-                                resolved_lv,
-                            );
-                        }
-                        if form.migrate_mods && !copy_verbatim {
+                        let source_dir = source.dir.clone();
+                        let target_mc = form.target_mc.clone();
+                        let target_loader = form.target_loader;
+                        let migrate_mods = form.migrate_mods;
+                        let new_inst = tokio::task::spawn_blocking(move || {
+                            let mut inst = clone_instance(
+                                &paths,
+                                &source,
+                                form.new_name,
+                                Some(form.target_mc),
+                                Some(form.target_loader),
+                                copy_verbatim,
+                            )
+                            .map_err(|e| e.to_string())?;
+                            if resolved_lv.is_some() {
+                                let _ = switch_instance_loader(
+                                    &mut inst,
+                                    form.target_loader,
+                                    resolved_lv,
+                                );
+                            }
+                            Ok::<InstanceRecord, String>(inst)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())??;
+                        if migrate_mods && !copy_verbatim {
                             let cancel = CancellationToken::new();
                             let _ = migrate_mods_to_version(
                                 &net,
-                                &source.dir,
+                                &source_dir,
                                 &new_inst.dir,
-                                &form.target_mc,
-                                form.target_loader.id(),
+                                &target_mc,
+                                target_loader.id(),
                                 &cancel,
                             )
                             .await;
@@ -1911,6 +2403,7 @@ impl App {
                         self.sort_instances();
                         self.selected_instance_id = Some(id.clone());
                         self.config.selected_instance_id = Some(id);
+                        self.reset_browse_state();
                         self.persist_config();
                         self.sync_options_loader_draft();
                         self.show_toast(self.tr("toast.instance_created").to_string(), false);
@@ -1989,6 +2482,7 @@ impl App {
             Message::ToggleInstanceTurbo(id, turbo) => {
                 if let Some(inst) = self.instances.iter_mut().find(|i| i.config.id == id) {
                     inst.config.turbo_mode = turbo;
+                    inst.config.turbo_mode_override = Some(turbo);
                     let _ = save_instance_config(&inst.dir, &inst.config);
                 }
                 Task::none()
@@ -2105,30 +2599,7 @@ impl App {
                 }
                 Task::none()
             }
-            Message::MrpackImported(res) => {
-                match res {
-                    Ok(rec) => {
-                        let name = rec.config.name.clone();
-                        let id = rec.config.id.clone();
-                        self.instances.insert(0, rec);
-                        self.sort_instances();
-                        self.selected_instance_id = Some(id.clone());
-                        self.config.selected_instance_id = Some(id);
-                        self.persist_config();
-                        self.sync_options_loader_draft();
-                        let msg = self.tr_fmt("toast.mrpack_imported", &[("name", &name)]);
-                        self.show_toast(msg, false);
-                        return self.spawn_refresh_selected_instance();
-                    }
-                    Err(e) => {
-                        if !e.eq_ignore_ascii_case("login cancelled") {
-                            let msg = self.tr_fmt("toast.error_prefix", &[("err", &e)]);
-                            self.show_toast(msg, true);
-                        }
-                    }
-                }
-                Task::none()
-            }
+            Message::MrpackImported(res) => self.handle_mrpack_imported(res),
 
             Message::LaunchInstance { id, quick_play } => {
                 self.modal = None;
@@ -2138,8 +2609,14 @@ impl App {
             Message::CancelPrepare(id) => {
                 if let Some(tok) = self.prepare_cancels.remove(&id) {
                     tok.cancel();
+                    self.active_launch_runs.remove(&id);
+                    if let Some(flag) = self.user_stopped_flags.remove(&id) {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                    if self.instances.iter().any(|i| i.config.id == id) {
+                        self.statuses.insert(id, InstanceStatus::Idle);
+                    }
                 }
-                self.statuses.insert(id, InstanceStatus::Idle);
                 Task::none()
             }
             Message::StopInstance { id, force } => {
@@ -2164,15 +2641,36 @@ impl App {
             }
             Message::LaunchStreamBatch(events) => {
                 let mut should_refresh = false;
-                for ev in events {
+                let mut sync_accounts_from_disk = false;
+                for tagged in events {
+                    let run_id = tagged.run_id;
+                    let ev = tagged.event;
+                    let ev_instance_id = launch_event_instance_id(&ev);
+                    let is_active_run = self.active_launch_runs.get(ev_instance_id) == Some(&run_id)
+                        && self.instances.iter().any(|i| i.config.id == ev_instance_id);
+                    if !is_active_run {
+                        if let LaunchEvent::Started { pid, .. } = ev
+                            && pid > 0
+                        {
+                            drop(tokio::task::spawn_blocking(move || {
+                                terminate_process(pid, true);
+                            }));
+                        }
+                        continue;
+                    }
+
                     match ev {
                         LaunchEvent::Progress {
                             instance_id,
                             stage,
                             progress,
                         } => {
-                            self.statuses
-                                .insert(instance_id, InstanceStatus::Preparing { stage, progress });
+                            if self.prepare_cancels.contains_key(&instance_id) {
+                                self.statuses.insert(
+                                    instance_id,
+                                    InstanceStatus::Preparing { stage, progress },
+                                );
+                            }
                         }
                         LaunchEvent::LogLine { instance_id, line } => {
                             let buf = self.logs.entry(instance_id).or_default();
@@ -2183,9 +2681,22 @@ impl App {
                             }
                         }
                         LaunchEvent::Started { instance_id, pid } => {
+                            sync_accounts_from_disk = true;
                             self.prepare_cancels.remove(&instance_id);
                             self.running_pids.insert(instance_id.clone(), pid);
-                            if let Some(inst) = self.instances.iter().find(|i| i.config.id == instance_id) {
+                            if let Some(inst) = self
+                                .instances
+                                .iter_mut()
+                                .find(|i| i.config.id == instance_id)
+                            {
+                                if inst.config.nightclient_enabled
+                                    && let Some(disk) = read_json_with_backup::<InstanceConfig>(
+                                        &inst.dir.join(nl_core::instance::INSTANCE_FILE_NAME),
+                                    )
+                                    && let Some(jar) = disk.nightclient_managed_jar
+                                {
+                                    inst.config.nightclient_managed_jar = Some(jar);
+                                }
                                 let compat = evaluate_compatibility(
                                     &self.night_manifest,
                                     self.config.nightclient_channel,
@@ -2217,19 +2728,57 @@ impl App {
                             playtime_secs,
                             diagnosis,
                         } => {
+                            sync_accounts_from_disk = true;
+                            self.active_launch_runs.remove(&instance_id);
                             self.prepare_cancels.remove(&instance_id);
                             self.running_pids.remove(&instance_id);
                             self.running_has_nightclient.remove(&instance_id);
                             self.running_started.remove(&instance_id);
                             self.user_stopped_flags.remove(&instance_id);
+                            let mut sync_draft = false;
                             if let Some(inst) = self
                                 .instances
                                 .iter_mut()
                                 .find(|i| i.config.id == instance_id)
                             {
-                                inst.config.playtime_secs += playtime_secs;
+                                let disk_cfg = read_json_with_backup::<InstanceConfig>(
+                                    &inst.dir.join(nl_core::instance::INSTANCE_FILE_NAME),
+                                );
+                                inst.config.playtime_secs =
+                                    inst.config.playtime_secs.saturating_add(playtime_secs);
                                 inst.config.last_played_at = Some(chrono::Utc::now());
+                                if let Some(disk) = disk_cfg {
+                                    let loader_unset = inst
+                                        .config
+                                        .loader_version
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .is_none_or(str::is_empty);
+                                    if inst.config.loader == disk.loader
+                                        && inst.config.loader != LoaderKind::Vanilla
+                                        && loader_unset
+                                        && disk.loader_version.is_some()
+                                    {
+                                        inst.config.loader_version = disk.loader_version;
+                                        sync_draft = self.selected_instance_id.as_deref()
+                                            == Some(instance_id.as_str());
+                                    }
+                                    if inst.config.nightclient_enabled
+                                        && let Some(jar) = disk.nightclient_managed_jar
+                                    {
+                                        inst.config.nightclient_managed_jar = Some(jar);
+                                    }
+                                    if disk.playtime_secs > inst.config.playtime_secs {
+                                        inst.config.playtime_secs = disk.playtime_secs;
+                                    }
+                                    if disk.last_played_at > inst.config.last_played_at {
+                                        inst.config.last_played_at = disk.last_played_at;
+                                    }
+                                }
                                 let _ = save_instance_config(&inst.dir, &inst.config);
+                            }
+                            if sync_draft {
+                                self.sync_options_loader_draft();
                             }
                             if let Some(diag) = diagnosis {
                                 self.statuses.insert(
@@ -2247,6 +2796,7 @@ impl App {
                             }
                         }
                         LaunchEvent::RepairCompleted { instance_id, .. } => {
+                            self.active_launch_runs.remove(&instance_id);
                             self.prepare_cancels.remove(&instance_id);
                             self.user_stopped_flags.remove(&instance_id);
                             self.statuses.insert(instance_id, InstanceStatus::Idle);
@@ -2256,6 +2806,8 @@ impl App {
                             instance_id,
                             message,
                         } => {
+                            sync_accounts_from_disk = true;
+                            self.active_launch_runs.remove(&instance_id);
                             self.prepare_cancels.remove(&instance_id);
                             self.running_pids.remove(&instance_id);
                             self.running_has_nightclient.remove(&instance_id);
@@ -2267,10 +2819,20 @@ impl App {
                         }
                     }
                 }
-                if should_refresh {
-                    return self.spawn_refresh_selected_instance();
+                let mut tasks = Vec::new();
+                if sync_accounts_from_disk {
+                    for acc in self.sync_refreshed_accounts_from_disk() {
+                        tasks.push(self.spawn_avatar_fetch_task(acc));
+                    }
                 }
-                Task::none()
+                if should_refresh {
+                    tasks.push(self.spawn_refresh_selected_instance());
+                }
+                if tasks.is_empty() {
+                    Task::none()
+                } else {
+                    Task::batch(tasks)
+                }
             }
             Message::UploadCrashLog(id) => {
                 let text = self
@@ -2311,8 +2873,8 @@ impl App {
                     self.update(Message::SetInstanceMemory(id, Some(target_mb)))
                 }
                 CrashFixAction::InstallAndUseJava { major } => {
-                    self.statuses.insert(id, InstanceStatus::Idle);
-                    self.update(Message::InstallJavaMajor(major))
+                    self.statuses.insert(id.clone(), InstanceStatus::Idle);
+                    self.spawn_install_java(major, Some(id))
                 }
                 CrashFixAction::RemoveDuplicateNightClient => {
                     if let Some(inst) = self.instances.iter().find(|i| i.config.id == id) {
@@ -2338,6 +2900,7 @@ impl App {
                 {
                     return Task::none();
                 }
+                self.loaded_content_instance_id = Some(snap.instance_id.clone());
                 self.installed_mods = snap.mods;
                 self.installed_packs = snap.packs;
                 self.installed_shaders = snap.shaders;
@@ -2407,6 +2970,12 @@ impl App {
                 Task::none()
             }
             Message::ToggleContentFile(path) => {
+                if !self
+                    .selected_instance()
+                    .is_some_and(|inst| path.starts_with(&inst.dir))
+                {
+                    return Task::none();
+                }
                 if let Err(e) = toggle_mod_enabled(&path) {
                     let msg = self.tr_fmt("toast.error_prefix", &[("err", &e.to_string())]);
                     self.show_toast(msg, true);
@@ -2434,6 +3003,9 @@ impl App {
                 Task::none()
             }
             Message::CheckContentUpdates(id) => {
+                if self.checking_updates {
+                    return Task::none();
+                }
                 let Some(inst) = self.instances.iter().find(|i| i.config.id == id).cloned() else {
                     return Task::none();
                 };
@@ -2453,7 +3025,7 @@ impl App {
                         .map_err(|e| e.to_string())?;
                         let mut updated = 0usize;
                         for cand in candidates {
-                            if install_modrinth_project(
+                            if let Ok(installed_files) = install_modrinth_project(
                                 &net,
                                 &inst.dir,
                                 &cand.project_id,
@@ -2463,8 +3035,24 @@ impl App {
                                 &cancel,
                             )
                             .await
-                            .is_ok()
                             {
+                                let old_name = &cand.current_filename;
+                                let same_name = installed_files.iter().any(|f| {
+                                    if cfg!(any(target_os = "windows", target_os = "macos")) {
+                                        f.eq_ignore_ascii_case(old_name)
+                                    } else {
+                                        f == old_name
+                                    }
+                                });
+                                if !old_name.is_empty()
+                                    && !installed_files.is_empty()
+                                    && !same_name
+                                {
+                                    let _ = tokio::fs::remove_file(
+                                        inst.dir.join("mods").join(old_name),
+                                    )
+                                    .await;
+                                }
                                 updated += 1;
                             }
                         }
@@ -2493,6 +3081,9 @@ impl App {
                 self.spawn_refresh_selected_instance()
             }
             Message::InstallFpsPack(id) => {
+                if self.installing_fps_pack {
+                    return Task::none();
+                }
                 let Some(inst) = self.instances.iter().find(|i| i.config.id == id).cloned() else {
                     return Task::none();
                 };
@@ -2525,13 +3116,18 @@ impl App {
             }
 
             Message::SetBrowseModrinth(active) => {
+                self.browse_detail_seq = self.browse_detail_seq.wrapping_add(1);
                 self.browse_content_active = active;
                 self.browse_detail = None;
                 self.browse_detail_loading = false;
                 self.browse_detail_blocks.clear();
                 self.browse_detail_versions.clear();
+                self.browse_detail_versions_loading = false;
                 self.browse_detail_expanded.clear();
+                self.clear_remote_images_if_unused();
                 if !active {
+                    self.browse_seq = self.browse_seq.wrapping_add(1);
+                    self.browse_loading = false;
                     self.content_filter.clear();
                     return self.spawn_refresh_selected_instance();
                 } else if self.browse_hits.is_empty() {
@@ -2548,7 +3144,10 @@ impl App {
                 self.trigger_modrinth_search()
             }
             Message::BrowseSearchSubmit => self.trigger_modrinth_search(),
-            Message::BrowseSearchFinished(res) => {
+            Message::BrowseSearchFinished(seq, res) => {
+                if seq != self.browse_seq || !self.browse_content_active {
+                    return Task::none();
+                }
                 self.browse_loading = false;
                 match res {
                     Ok(hits) => {
@@ -2593,7 +3192,11 @@ impl App {
                 Task::none()
             }
             Message::BrowseOpenProject(pid) => {
+                self.browse_detail_seq = self.browse_detail_seq.wrapping_add(1);
+                let detail_seq = self.browse_detail_seq;
                 self.browse_detail = None;
+                self.browse_detail_loading = false;
+                self.clear_remote_images_if_unused();
                 self.browse_detail_loading = true;
                 self.browse_detail_blocks.clear();
                 self.browse_detail_versions.clear();
@@ -2611,7 +3214,7 @@ impl App {
                             .await
                             .map_err(|e| e.to_string())
                     },
-                    Message::BrowseProjectLoaded,
+                    move |res| Message::BrowseProjectLoaded(detail_seq, res),
                 );
 
                 let kind = self.current_content_kind();
@@ -2643,25 +3246,31 @@ impl App {
                         .map_err(|e| e.to_string());
                         (pid_v, res)
                     },
-                    |(p, res)| Message::BrowseVersionsLoaded(p, res),
+                    move |(p, res)| Message::BrowseVersionsLoaded(detail_seq, p, res),
                 );
 
                 Task::batch([detail_task, versions_task])
             }
-            Message::BrowseProjectLoaded(res) => {
+            Message::BrowseProjectLoaded(seq, res) => {
+                if seq != self.browse_detail_seq || !self.browse_content_active {
+                    return Task::none();
+                }
                 self.browse_detail_loading = false;
                 match res {
                     Ok(detail) => {
                         let blocks = parse_modrinth_markdown(&detail.body);
-                        let mut urls_to_fetch: Vec<String> = extract_image_urls(&blocks);
-                        if let Some(ref icon_url) = detail.icon_url
-                            && !urls_to_fetch.contains(icon_url)
-                        {
+                        let mut urls_to_fetch: Vec<String> = Vec::new();
+                        if let Some(ref icon_url) = detail.icon_url {
                             urls_to_fetch.push(icon_url.clone());
                         }
                         for g in detail.gallery.iter().take(10) {
                             if !urls_to_fetch.contains(&g.url) {
                                 urls_to_fetch.push(g.url.clone());
+                            }
+                        }
+                        for url in extract_image_urls(&blocks) {
+                            if !urls_to_fetch.contains(&url) {
+                                urls_to_fetch.push(url);
                             }
                         }
                         self.browse_detail_blocks = blocks;
@@ -2678,7 +3287,10 @@ impl App {
                 }
                 Task::none()
             }
-            Message::BrowseVersionsLoaded(pid, res) => {
+            Message::BrowseVersionsLoaded(seq, pid, res) => {
+                if seq != self.browse_detail_seq || !self.browse_content_active {
+                    return Task::none();
+                }
                 self.browse_detail_versions_loading = false;
                 if self
                     .browse_detail
@@ -2692,11 +3304,18 @@ impl App {
             }
             Message::BrowseSelectDetailTab(tab) => {
                 self.browse_detail_tab = tab;
-                Task::none()
+                match tab {
+                    ModDetailsTab::Gallery => self.queue_browse_detail_gallery_fetches(),
+                    ModDetailsTab::Description => {
+                        let urls = extract_image_urls(&self.browse_detail_blocks);
+                        Task::batch(self.queue_remote_image_fetches(urls))
+                    }
+                    ModDetailsTab::Versions => Task::none(),
+                }
             }
             Message::BrowseSelectGalleryIndex(idx) => {
                 self.browse_detail_gallery_idx = idx;
-                Task::none()
+                self.queue_browse_detail_gallery_fetches()
             }
             Message::BrowseToggleMarkdownDetails(id) => {
                 if !self.browse_detail_expanded.remove(&id) {
@@ -2706,8 +3325,14 @@ impl App {
             }
             Message::RemoteImageLoaded(url, loaded) => {
                 self.remote_images_inflight.remove(&url);
+                let still_needed = self.browse_detail.is_some()
+                    || self.browse_detail_loading
+                    || matches!(self.modal, Some(ActiveModal::LauncherUpdate));
+                if !still_needed {
+                    return Task::none();
+                }
                 if let Some((bytes, width, height)) = loaded {
-                    self.remote_images.insert(
+                    self.insert_remote_image(
                         url,
                         RemoteImage {
                             handle: image::Handle::from_bytes(bytes),
@@ -2719,25 +3344,32 @@ impl App {
                 Task::none()
             }
             Message::BrowseCloseProject => {
+                self.browse_detail_seq = self.browse_detail_seq.wrapping_add(1);
                 self.browse_detail = None;
                 self.browse_detail_loading = false;
                 self.browse_detail_blocks.clear();
                 self.browse_detail_versions.clear();
+                self.browse_detail_versions_loading = false;
                 self.browse_detail_expanded.clear();
                 self.browse_detail_gallery_idx = 0;
                 self.browse_detail_tab = ModDetailsTab::Description;
+                self.clear_remote_images_if_unused();
                 Task::none()
             }
             Message::BrowseInstallProject(pid, kind) => {
+                if self.installing_projects.get(&pid).copied().unwrap_or(false) {
+                    return Task::none();
+                }
                 let Some(inst) = self.selected_instance().cloned() else {
                     return Task::none();
                 };
-                self.installing_projects.insert(pid.clone(), true);
+                self.mark_installing_keys(std::slice::from_ref(&pid));
                 let net = self.net.clone();
                 if kind == ContentKind::Modpack {
                     let cache_dir = self.paths.cache_dir();
                     let paths = self.paths.clone();
                     let pid_clone = pid.clone();
+                    let pid_done = pid;
                     return Task::perform(
                         async move {
                             let cancel = CancellationToken::new();
@@ -2756,7 +3388,7 @@ impl App {
                             let _ = std::fs::remove_file(&mrpack);
                             rec
                         },
-                        Message::MrpackImported,
+                        move |res| Message::ModpackBrowseInstallFinished(pid_done, res),
                     );
                 }
 
@@ -2775,9 +3407,9 @@ impl App {
                         )
                         .await
                         .map_err(|e| e.to_string());
-                        (pid_out, res)
+                        (vec![pid_out], res)
                     },
-                    |(pid, res)| Message::BrowseInstallFinished(pid, res),
+                    |(keys, res)| Message::BrowseInstallFinished(keys, res),
                 )
             }
             Message::BrowseInstallVersion {
@@ -2785,12 +3417,23 @@ impl App {
                 version,
                 kind,
             } => {
+                if self
+                    .installing_projects
+                    .get(&version.id)
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    return Task::none();
+                }
                 let Some(inst) = self.selected_instance().cloned() else {
                     return Task::none();
                 };
-                let key = version.id.clone();
-                self.installing_projects.insert(project_id.clone(), true);
-                self.installing_projects.insert(key.clone(), true);
+                let keys = if project_id == version.id {
+                    vec![project_id]
+                } else {
+                    vec![project_id, version.id.clone()]
+                };
+                self.mark_installing_keys(&keys);
                 let net = self.net.clone();
                 Task::perform(
                     async move {
@@ -2806,16 +3449,13 @@ impl App {
                         )
                         .await
                         .map_err(|e| e.to_string());
-                        (key, res)
+                        (keys, res)
                     },
-                    |(k, res)| Message::BrowseInstallFinished(k, res),
+                    |(keys, res)| Message::BrowseInstallFinished(keys, res),
                 )
             }
-            Message::BrowseInstallFinished(pid, res) => {
-                self.installing_projects.remove(&pid);
-                if let Some(ref detail) = self.browse_detail {
-                    self.installing_projects.remove(&detail.id);
-                }
+            Message::BrowseInstallFinished(keys, res) => {
+                self.unmark_installing_keys(&keys);
                 match res {
                     Ok(files) => {
                         if let Some(first) = files.first() {
@@ -2831,6 +3471,10 @@ impl App {
                     }
                 }
                 self.spawn_refresh_selected_instance()
+            }
+            Message::ModpackBrowseInstallFinished(pid, res) => {
+                self.unmark_installing_keys(&[pid]);
+                self.handle_mrpack_imported(res)
             }
             Message::MarkdownLinkClicked(url) => {
                 open_url_safe(url);
@@ -2941,12 +3585,40 @@ impl App {
                 }
                 Task::none()
             }
+            Message::DeepLinkThemeInstalled(res) => {
+                match res {
+                    Ok(th) => {
+                        let name = th.name.clone();
+                        self.installed_themes =
+                            list_installed_themes(&self.paths.nightclient_themes_dir());
+                        self.config.active_theme_id = th.id;
+                        self.refresh_palette();
+                        self.persist_config();
+                        let msg = self.tr_fmt("toast.theme_imported", &[("name", &name)]);
+                        self.show_toast(msg, false);
+                    }
+                    Err(e) => {
+                        let msg = self.tr_fmt("toast.error_prefix", &[("err", &e)]);
+                        self.show_toast(msg, true);
+                    }
+                }
+                Task::none()
+            }
 
             Message::SelectAccount(id) => {
+                let avatar_tasks: Vec<Task<Message>> = self
+                    .sync_refreshed_accounts_from_disk()
+                    .into_iter()
+                    .map(|acc| self.spawn_avatar_fetch_task(acc))
+                    .collect();
                 self.account_book.active_account_id = Some(id);
                 let _ = save_accounts(&self.paths, &self.account_book);
                 self.account_popover_open = false;
-                Task::none()
+                if avatar_tasks.is_empty() {
+                    Task::none()
+                } else {
+                    Task::batch(avatar_tasks)
+                }
             }
             Message::OfflineNameChanged(name) => {
                 self.offline_name_input = name;
@@ -2956,32 +3628,19 @@ impl App {
                 match create_offline_account(&self.offline_name_input) {
                     Ok(acc) => {
                         let name = acc.username.clone();
-                        let id = acc.id.clone();
                         let acc_clone = acc.clone();
-                        self.upsert_account(acc);
+                        let extra_avatars = self.upsert_account(acc);
                         self.offline_name_input.clear();
                         self.account_popover_open = false;
                         let msg = self.tr_fmt("toast.account_added", &[("name", &name)]);
                         self.show_toast(msg, false);
-                        let net = self.net.clone();
-                        let skins = self.paths.skins_cache_dir();
-                        return Task::perform(
-                            async move {
-                                let cancel = CancellationToken::new();
-                                let p = fetch_avatar_png(&net, &skins, &acc_clone, &cancel).await;
-                                let bytes = match p {
-                                    Some(path) => tokio::task::spawn_blocking(move || {
-                                        std::fs::read(&path).ok()
-                                    })
-                                    .await
-                                    .ok()
-                                    .flatten(),
-                                    None => None,
-                                };
-                                (id, bytes)
-                            },
-                            |(id, bytes)| Message::AvatarLoaded(id, bytes),
+                        let mut tasks = vec![self.spawn_avatar_fetch_task(acc_clone)];
+                        tasks.extend(
+                            extra_avatars
+                                .into_iter()
+                                .map(|a| self.spawn_avatar_fetch_task(a)),
                         );
+                        return Task::batch(tasks);
                     }
                     Err(e) => {
                         let msg = self.tr_fmt("toast.error_prefix", &[("err", &e.to_string())]);
@@ -2995,6 +3654,11 @@ impl App {
                     self.show_toast(self.tr("toast.ms_client_id_missing").to_string(), true);
                     return Task::none();
                 };
+                if let Some(prev) = self.ms_login_cancel.take() {
+                    prev.cancel();
+                }
+                self.ms_login_seq = self.ms_login_seq.wrapping_add(1).max(1);
+                let seq = self.ms_login_seq;
                 self.account_popover_open = false;
                 self.ms_login_busy = true;
                 self.device_code_prompt = None;
@@ -3016,7 +3680,7 @@ impl App {
                         .await
                         .map_err(|e| e.to_string())
                     },
-                    Message::MicrosoftLoginFinished,
+                    move |res| Message::MicrosoftLoginFinished(seq, res),
                 )
             }
             Message::StartMicrosoftDeviceLogin => {
@@ -3024,8 +3688,14 @@ impl App {
                     self.show_toast(self.tr("toast.ms_client_id_missing").to_string(), true);
                     return Task::none();
                 };
+                if let Some(prev) = self.ms_login_cancel.take() {
+                    prev.cancel();
+                }
+                self.ms_login_seq = self.ms_login_seq.wrapping_add(1).max(1);
+                let seq = self.ms_login_seq;
                 self.account_popover_open = false;
                 self.ms_login_busy = true;
+                self.device_code_prompt = None;
                 let cancel = CancellationToken::new();
                 self.ms_login_cancel = Some(cancel.clone());
                 let net = self.net.clone();
@@ -3035,10 +3705,11 @@ impl App {
                             .await
                             .map_err(|e| e.to_string())
                     },
-                    Message::DeviceCodeReady,
+                    move |res| Message::DeviceCodeReady(seq, res),
                 )
             }
             Message::CancelMicrosoftLogin => {
+                self.ms_login_seq = self.ms_login_seq.wrapping_add(1);
                 if let Some(c) = self.ms_login_cancel.take() {
                     c.cancel();
                 }
@@ -3046,32 +3717,56 @@ impl App {
                 self.device_code_prompt = None;
                 Task::none()
             }
-            Message::DeviceCodeReady(res) => match res {
-                Ok(prompt) => {
-                    self.device_code_prompt = Some(prompt.clone());
-                    let Some(cid) = resolve_client_id(self.config.ms_client_id.as_deref()) else {
-                        return Task::none();
-                    };
-                    let cancel = self.ms_login_cancel.clone().unwrap_or_default();
-                    let net = self.net.clone();
-                    let secrets = SecretStore::new(self.paths.vault_file());
-                    Task::perform(
-                        async move {
-                            complete_device_code_login(&net, &secrets, &cid, &prompt, &cancel)
-                                .await
-                                .map_err(|e| e.to_string())
-                        },
-                        Message::MicrosoftLoginFinished,
-                    )
+            Message::DeviceCodeReady(seq, res) => {
+                if seq != self.ms_login_seq || !self.ms_login_busy {
+                    return Task::none();
                 }
-                Err(e) => {
-                    self.ms_login_busy = false;
-                    let msg = self.tr_fmt("toast.error_prefix", &[("err", &e)]);
-                    self.show_toast(msg, true);
-                    Task::none()
+                match res {
+                    Ok(prompt) => {
+                        let Some(cancel) = self
+                            .ms_login_cancel
+                            .clone()
+                            .filter(|c| !c.is_cancelled())
+                        else {
+                            self.ms_login_busy = false;
+                            self.device_code_prompt = None;
+                            return Task::none();
+                        };
+                        let Some(cid) = resolve_client_id(self.config.ms_client_id.as_deref())
+                        else {
+                            self.ms_login_busy = false;
+                            self.device_code_prompt = None;
+                            self.ms_login_cancel = None;
+                            return Task::none();
+                        };
+                        self.device_code_prompt = Some(prompt.clone());
+                        let net = self.net.clone();
+                        let secrets = SecretStore::new(self.paths.vault_file());
+                        Task::perform(
+                            async move {
+                                complete_device_code_login(&net, &secrets, &cid, &prompt, &cancel)
+                                    .await
+                                    .map_err(|e| e.to_string())
+                            },
+                            move |res| Message::MicrosoftLoginFinished(seq, res),
+                        )
+                    }
+                    Err(e) => {
+                        self.ms_login_busy = false;
+                        self.device_code_prompt = None;
+                        self.ms_login_cancel = None;
+                        if !e.eq_ignore_ascii_case("login cancelled") {
+                            let msg = self.tr_fmt("toast.error_prefix", &[("err", &e)]);
+                            self.show_toast(msg, true);
+                        }
+                        Task::none()
+                    }
                 }
-            },
-            Message::MicrosoftLoginFinished(res) => {
+            }
+            Message::MicrosoftLoginFinished(seq, res) => {
+                if seq != self.ms_login_seq {
+                    return Task::none();
+                }
                 self.ms_login_busy = false;
                 self.device_code_prompt = None;
                 self.ms_login_cancel = None;
@@ -3079,30 +3774,17 @@ impl App {
                     Ok((acc, backend)) => {
                         self.secret_backend = backend;
                         let name = acc.username.clone();
-                        let id = acc.id.clone();
                         let acc_clone = acc.clone();
-                        self.upsert_account(acc);
+                        let extra_avatars = self.upsert_account(acc);
                         let msg = self.tr_fmt("toast.account_added", &[("name", &name)]);
                         self.show_toast(msg, false);
-                        let net = self.net.clone();
-                        let skins = self.paths.skins_cache_dir();
-                        return Task::perform(
-                            async move {
-                                let cancel = CancellationToken::new();
-                                let p = fetch_avatar_png(&net, &skins, &acc_clone, &cancel).await;
-                                let bytes = match p {
-                                    Some(path) => tokio::task::spawn_blocking(move || {
-                                        std::fs::read(&path).ok()
-                                    })
-                                    .await
-                                    .ok()
-                                    .flatten(),
-                                    None => None,
-                                };
-                                (id, bytes)
-                            },
-                            |(id, bytes)| Message::AvatarLoaded(id, bytes),
+                        let mut tasks = vec![self.spawn_avatar_fetch_task(acc_clone)];
+                        tasks.extend(
+                            extra_avatars
+                                .into_iter()
+                                .map(|a| self.spawn_avatar_fetch_task(a)),
                         );
+                        return Task::batch(tasks);
                     }
                     Err(e) => {
                         if !e.eq_ignore_ascii_case("login cancelled") {
@@ -3206,30 +3888,36 @@ impl App {
                 Task::none()
             }
             Message::SetNightClientChannel(ch) => {
-                self.config.nightclient_channel = ch;
-                self.persist_config();
-                self.update(Message::CheckLauncherUpdates(false))
-            }
-            Message::CheckLauncherUpdates(manual) => {
-                if self.checking_launcher_update {
+                if self.config.nightclient_channel == ch {
                     return Task::none();
                 }
-                self.checking_launcher_update = true;
-                self.launcher_update_error = None;
-                let net = self.net.clone();
-                let paths = self.paths.clone();
-                let ch = self.config.nightclient_channel;
-                let cur_ver = self.launcher_version();
-                Task::perform(
-                    async move {
-                        let cancel = CancellationToken::new();
-                        fetch_github_releases_bundle(&net, &paths, ch, cur_ver, &cancel).await
-                    },
-                    move |bundle| Message::GitHubReleasesLoaded { bundle, manual },
-                )
+                if self.config.net.proxy_url != self.applied_proxy_url {
+                    self.apply_pending_proxy_url();
+                }
+                self.config.nightclient_channel = ch;
+                self.persist_config();
+                self.launcher_update = None;
+                self.update_changelog_blocks.clear();
+                self.update_changelog_expanded.clear();
+                self.spawn_github_releases_check(false, true)
             }
-            Message::GitHubReleasesLoaded { bundle, manual } => {
+            Message::CheckLauncherUpdates(manual) => {
+                if self.config.net.proxy_url != self.applied_proxy_url {
+                    self.apply_pending_proxy_url();
+                }
+                self.spawn_github_releases_check(manual, false)
+            }
+            Message::GitHubReleasesLoaded {
+                seq,
+                channel,
+                bundle,
+                manual,
+            } => {
+                if seq != self.github_fetch_seq || channel != self.config.nightclient_channel {
+                    return Task::none();
+                }
                 self.checking_launcher_update = false;
+                self.github_fetch_cancel = None;
                 self.night_manifest = bundle.manifest;
                 self.launcher_update = bundle.launcher_update;
                 self.update_changelog_expanded.clear();
@@ -3271,22 +3959,38 @@ impl App {
                         self.show_toast(msg, false);
                     }
                 }
-                Task::none()
+                let mut tasks = Vec::new();
+                if matches!(self.modal, Some(ActiveModal::LauncherUpdate))
+                    && !self.update_changelog_blocks.is_empty()
+                {
+                    let urls = extract_image_urls(&self.update_changelog_blocks);
+                    tasks.extend(self.queue_remote_image_fetches(urls));
+                }
+                if let Some((id, quick_play)) = self.pending_boot_launch.take() {
+                    tasks.push(self.start_launch_or_repair(id, quick_play, false));
+                }
+                Task::batch(tasks)
             }
             Message::OpenLauncherUpdateModal => {
                 self.account_popover_open = false;
                 self.launcher_update_error = None;
                 self.modal = Some(ActiveModal::LauncherUpdate);
-                if self.launcher_update.is_none() && !self.checking_launcher_update {
-                    return self.update(Message::CheckLauncherUpdates(false));
+                let mut tasks = Vec::new();
+                if !self.update_changelog_blocks.is_empty() {
+                    let urls = extract_image_urls(&self.update_changelog_blocks);
+                    tasks.extend(self.queue_remote_image_fetches(urls));
                 }
-                Task::none()
+                if self.launcher_update.is_none() && !self.checking_launcher_update {
+                    tasks.push(self.spawn_github_releases_check(false, false));
+                }
+                Task::batch(tasks)
             }
             Message::DismissLauncherUpdate(tag) => {
                 self.config.dismissed_update_tag = Some(tag);
                 self.persist_config();
                 if matches!(self.modal, Some(ActiveModal::LauncherUpdate)) {
                     self.modal = None;
+                    self.clear_remote_images_if_unused();
                 }
                 Task::none()
             }
@@ -3344,12 +4048,22 @@ impl App {
                 self.installing_launcher_update = false;
                 self.update_cancel = None;
                 match res {
-                    Ok(exe) => {
-                        let _ = std::process::Command::new(&exe)
-                            .arg("--restarted")
-                            .spawn();
-                        std::process::exit(0);
-                    }
+                    Ok(exe) => match std::process::Command::new(&exe)
+                        .arg("--restarted")
+                        .spawn()
+                    {
+                        Ok(_) => std::process::exit(0),
+                        Err(spawn_err) => {
+                            let err = format!(
+                                "Update installed, but failed to restart {}: {spawn_err}",
+                                exe.display()
+                            );
+                            self.launcher_update_error = Some(err.clone());
+                            let msg = self.tr_fmt("toast.error_prefix", &[("err", &err)]);
+                            self.show_toast(msg, true);
+                            Task::none()
+                        }
+                    },
                     Err(err) => {
                         self.launcher_update_error = Some(err.clone());
                         let msg = self.tr_fmt("toast.error_prefix", &[("err", &err)]);
@@ -3360,35 +4074,51 @@ impl App {
             }
             Message::SetProxyUrl(url) => {
                 let trimmed = url.trim().to_string();
-                self.config.net.proxy_url = if trimmed.is_empty() { None } else { Some(trimmed) };
-                if let Ok(client) = NetClient::new(self.config.net.clone()) {
-                    self.net = client;
+                let next_proxy = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed)
+                };
+                if self.config.net.proxy_url == next_proxy {
+                    return Task::none();
                 }
-                self.persist_config();
-                Task::none()
-            }
-            Message::InstallJavaMajor(major) => {
-                self.installing_java_major = Some(major);
-                let net = self.net.clone();
-                let runtimes_dir = self.paths.runtimes_dir();
+                self.config.net.proxy_url = next_proxy;
+                self.proxy_apply_seq = self.proxy_apply_seq.wrapping_add(1).max(1);
+                let seq = self.proxy_apply_seq;
                 Task::perform(
                     async move {
-                        let cancel = CancellationToken::new();
-                        let res = install_java_runtime(&net, &runtimes_dir, major, &cancel, |_, _| {})
-                            .await
-                            .map_err(|e| e.to_string());
-                        (major, res)
+                        tokio::time::sleep(Duration::from_millis(350)).await;
+                        seq
                     },
-                    |(major, res)| Message::JavaInstalled(major, res),
+                    Message::ApplyProxyUrl,
                 )
             }
-            Message::JavaInstalled(major, res) => {
+            Message::ApplyProxyUrl(seq) => {
+                if seq == self.proxy_apply_seq {
+                    self.apply_pending_proxy_url();
+                }
+                Task::none()
+            }
+            Message::InstallJavaMajor(major) => self.spawn_install_java(major, None),
+            Message::JavaInstalled {
+                major,
+                assign_instance_id,
+                result,
+            } => {
                 self.installing_java_major = None;
-                match res {
+                match result {
                     Ok(rt) => {
+                        let rt_path = rt.path.to_string_lossy().to_string();
                         if !self.java_runtimes.iter().any(|r| r.path == rt.path) {
                             self.java_runtimes.push(rt);
                             self.java_runtimes.sort_by_key(|a| std::cmp::Reverse(a.major));
+                        }
+                        if let Some(inst_id) = assign_instance_id
+                            && let Some(inst) =
+                                self.instances.iter_mut().find(|i| i.config.id == inst_id)
+                        {
+                            inst.config.java_path_override = Some(rt_path);
+                            let _ = save_instance_config(&inst.dir, &inst.config);
                         }
                         let msg = self.tr_fmt(
                             "toast.java_installed",
@@ -3446,8 +4176,11 @@ impl App {
                     self.update(Message::WindowResized(size))
                 }
                 Event::Window(window::Event::Focused) => {
-                    if self.last_focus_refresh.elapsed() >= Duration::from_millis(1500) {
-                        self.last_focus_refresh = Instant::now();
+                    if self
+                        .last_focus_refresh
+                        .is_none_or(|prev| prev.elapsed() >= Duration::from_millis(1500))
+                    {
+                        self.last_focus_refresh = Some(Instant::now());
                         return self.spawn_refresh_selected_instance();
                     }
                     Task::none()
@@ -3468,10 +4201,17 @@ impl App {
                     key: keyboard::Key::Named(keyboard::key::Named::ArrowLeft),
                     ..
                 }) => {
+                    if self.welcome.is_some() {
+                        return Task::none();
+                    }
                     if matches!(self.modal, Some(ActiveModal::ScreenshotLightbox(_))) {
                         return self.update(Message::StepLightboxScreenshot(-1));
                     }
-                    if self.browse_detail.is_some()
+                    if self.modal.is_none()
+                        && !self.account_popover_open
+                        && !self.servers_popover_open
+                        && self.page == Page::Workspace
+                        && self.browse_content_active
                         && self.browse_detail_tab == ModDetailsTab::Gallery
                         && let Some(ref d) = self.browse_detail
                         && d.gallery.len() > 1
@@ -3479,6 +4219,7 @@ impl App {
                         let len = d.gallery.len();
                         let next = (self.browse_detail_gallery_idx + len - 1) % len;
                         self.browse_detail_gallery_idx = next;
+                        return self.queue_browse_detail_gallery_fetches();
                     }
                     Task::none()
                 }
@@ -3486,10 +4227,17 @@ impl App {
                     key: keyboard::Key::Named(keyboard::key::Named::ArrowRight),
                     ..
                 }) => {
+                    if self.welcome.is_some() {
+                        return Task::none();
+                    }
                     if matches!(self.modal, Some(ActiveModal::ScreenshotLightbox(_))) {
                         return self.update(Message::StepLightboxScreenshot(1));
                     }
-                    if self.browse_detail.is_some()
+                    if self.modal.is_none()
+                        && !self.account_popover_open
+                        && !self.servers_popover_open
+                        && self.page == Page::Workspace
+                        && self.browse_content_active
                         && self.browse_detail_tab == ModDetailsTab::Gallery
                         && let Some(ref d) = self.browse_detail
                         && d.gallery.len() > 1
@@ -3497,6 +4245,7 @@ impl App {
                         let len = d.gallery.len();
                         let next = (self.browse_detail_gallery_idx + 1) % len;
                         self.browse_detail_gallery_idx = next;
+                        return self.queue_browse_detail_gallery_fetches();
                     }
                     Task::none()
                 }
@@ -3504,20 +4253,31 @@ impl App {
                     key: keyboard::Key::Named(keyboard::key::Named::Escape),
                     ..
                 }) => {
+                    if self.welcome.is_some() {
+                        return Task::none();
+                    }
                     if self.modal.is_some() {
+                        let was_update_modal =
+                            matches!(self.modal, Some(ActiveModal::LauncherUpdate));
                         self.modal = None;
+                        if was_update_modal {
+                            self.clear_remote_images_if_unused();
+                        }
                     } else if self.ms_login_busy {
                         return self.update(Message::CancelMicrosoftLogin);
                     } else if self.servers_popover_open {
                         self.servers_popover_open = false;
                     } else if self.account_popover_open {
                         self.account_popover_open = false;
-                    } else if self.browse_detail.is_some() || self.browse_detail_loading {
-                        return self.update(Message::BrowseCloseProject);
-                    } else if self.browse_content_active {
-                        return self.update(Message::SetBrowseModrinth(false));
                     } else if self.page == Page::Settings {
+                        self.finalize_proxy_url();
                         self.page = self.last_non_settings_page;
+                    } else if self.page == Page::Workspace
+                        && (self.browse_detail.is_some() || self.browse_detail_loading)
+                    {
+                        return self.update(Message::BrowseCloseProject);
+                    } else if self.page == Page::Workspace && self.browse_content_active {
+                        return self.update(Message::SetBrowseModrinth(false));
                     }
                     Task::none()
                 }
@@ -3563,9 +4323,23 @@ impl App {
             }
 
             Message::OpenMigrationWizard => {
+                if self
+                    .welcome
+                    .as_ref()
+                    .is_some_and(|w| matches!(w.step, WelcomeStep::Importing { .. }))
+                {
+                    return Task::none();
+                }
+                if self.page == Page::Settings {
+                    self.finalize_proxy_url();
+                }
                 self.account_popover_open = false;
                 self.servers_popover_open = false;
                 self.modal = None;
+                self.welcome_scan_seq = self.welcome_scan_seq.wrapping_add(1).max(1);
+                self.welcome_browse_seq = self.welcome_browse_seq.wrapping_add(1).max(1);
+                self.welcome_browse_busy = false;
+                let seq = self.welcome_scan_seq;
                 let mut st = WelcomeState::intro();
                 st.step = WelcomeStep::Scanning;
                 self.welcome = Some(st);
@@ -3575,16 +4349,31 @@ impl App {
                             .await
                             .unwrap_or_default()
                     },
-                    Message::WelcomeScanFinished,
+                    move |detected| Message::WelcomeScanFinished(seq, detected),
                 )
             }
             Message::WelcomeBackToIntro => {
-                if let Some(ref mut w) = self.welcome {
+                if let Some(ref mut w) = self.welcome
+                    && !matches!(w.step, WelcomeStep::Importing { .. })
+                {
+                    self.welcome_scan_seq = self.welcome_scan_seq.wrapping_add(1);
+                    self.welcome_browse_seq = self.welcome_browse_seq.wrapping_add(1);
+                    self.welcome_browse_busy = false;
                     w.step = WelcomeStep::Intro;
                 }
                 Task::none()
             }
             Message::WelcomeSkip => {
+                if self
+                    .welcome
+                    .as_ref()
+                    .is_some_and(|w| matches!(w.step, WelcomeStep::Importing { .. }))
+                {
+                    return Task::none();
+                }
+                self.welcome_scan_seq = self.welcome_scan_seq.wrapping_add(1);
+                self.welcome_browse_seq = self.welcome_browse_seq.wrapping_add(1);
+                self.welcome_browse_busy = false;
                 self.welcome = None;
                 if !self.config.onboarding_completed {
                     self.config.onboarding_completed = true;
@@ -3593,20 +4382,33 @@ impl App {
                 Task::none()
             }
             Message::WelcomeStartScan => {
-                if let Some(ref mut w) = self.welcome {
-                    w.step = WelcomeStep::Scanning;
+                let Some(ref mut w) = self.welcome else {
+                    return Task::none();
+                };
+                if !matches!(w.step, WelcomeStep::Intro | WelcomeStep::Pick) {
+                    return Task::none();
                 }
+                self.welcome_scan_seq = self.welcome_scan_seq.wrapping_add(1).max(1);
+                self.welcome_browse_seq = self.welcome_browse_seq.wrapping_add(1);
+                self.welcome_browse_busy = false;
+                let seq = self.welcome_scan_seq;
+                w.step = WelcomeStep::Scanning;
                 Task::perform(
                     async move {
                         tokio::task::spawn_blocking(discover_external_launchers)
                             .await
                             .unwrap_or_default()
                     },
-                    Message::WelcomeScanFinished,
+                    move |detected| Message::WelcomeScanFinished(seq, detected),
                 )
             }
-            Message::WelcomeScanFinished(detected) => {
-                if let Some(ref mut w) = self.welcome {
+            Message::WelcomeScanFinished(seq, detected) => {
+                if seq != self.welcome_scan_seq {
+                    return Task::none();
+                }
+                if let Some(ref mut w) = self.welcome
+                    && matches!(w.step, WelcomeStep::Scanning)
+                {
                     w.detected = detected;
                     w.selected_launcher = if w.detected.is_empty() { None } else { Some(0) };
                     w.selected_profile = w
@@ -3618,17 +4420,42 @@ impl App {
                 }
                 Task::none()
             }
-            Message::WelcomeBrowseFolder => Task::perform(
-                async move {
-                    rfd::AsyncFileDialog::new()
-                        .pick_folder()
-                        .await
-                        .map(|h| h.path().to_path_buf())
-                },
-                Message::WelcomeFolderPicked,
-            ),
-            Message::WelcomeFolderPicked(path) => {
+            Message::WelcomeBrowseFolder => {
+                if self.welcome_browse_busy
+                    || !self
+                        .welcome
+                        .as_ref()
+                        .is_some_and(|w| matches!(w.step, WelcomeStep::Pick))
+                {
+                    return Task::none();
+                }
+                self.welcome_browse_seq = self.welcome_browse_seq.wrapping_add(1).max(1);
+                let seq = self.welcome_browse_seq;
+                self.welcome_browse_busy = true;
+                Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .pick_folder()
+                            .await
+                            .map(|h| h.path().to_path_buf())
+                    },
+                    move |path| Message::WelcomeFolderPicked(seq, path),
+                )
+            }
+            Message::WelcomeFolderPicked(seq, path) => {
+                if seq != self.welcome_browse_seq {
+                    return Task::none();
+                }
+                if !self
+                    .welcome
+                    .as_ref()
+                    .is_some_and(|w| matches!(w.step, WelcomeStep::Pick))
+                {
+                    self.welcome_browse_busy = false;
+                    return Task::none();
+                }
                 let Some(path) = path else {
+                    self.welcome_browse_busy = false;
                     return Task::none();
                 };
                 Task::perform(
@@ -3638,12 +4465,17 @@ impl App {
                             .ok()
                             .flatten()
                     },
-                    Message::WelcomeFolderInspected,
+                    move |found| Message::WelcomeFolderInspected(seq, found),
                 )
             }
-            Message::WelcomeFolderInspected(found) => {
+            Message::WelcomeFolderInspected(seq, found) => {
+                if seq != self.welcome_browse_seq {
+                    return Task::none();
+                }
+                self.welcome_browse_busy = false;
                 if let Some(det) = found
                     && let Some(ref mut w) = self.welcome
+                    && matches!(w.step, WelcomeStep::Pick)
                 {
                     let idx = w.detected.len();
                     w.detected.push(det);
@@ -3653,12 +4485,12 @@ impl App {
                         .get(idx)
                         .and_then(|l| if l.profiles.is_empty() { None } else { Some(0) });
                     w.sync_selection_from_current();
-                    w.step = WelcomeStep::Pick;
                 }
                 Task::none()
             }
             Message::WelcomeSelectLauncher(idx) => {
                 if let Some(ref mut w) = self.welcome
+                    && matches!(w.step, WelcomeStep::Pick)
                     && idx < w.detected.len()
                 {
                     w.selected_launcher = Some(idx);
@@ -3673,6 +4505,7 @@ impl App {
             }
             Message::WelcomeSelectProfile(pi) => {
                 if let Some(ref mut w) = self.welcome
+                    && matches!(w.step, WelcomeStep::Pick)
                     && let Some(li) = w.selected_launcher
                     && let Some(launcher) = w.detected.get(li)
                     && pi < launcher.profiles.len()
@@ -3683,13 +4516,17 @@ impl App {
                 Task::none()
             }
             Message::WelcomeCustomNameChanged(name) => {
-                if let Some(ref mut w) = self.welcome {
+                if let Some(ref mut w) = self.welcome
+                    && matches!(w.step, WelcomeStep::Pick)
+                {
                     w.selection.custom_name = name;
                 }
                 Task::none()
             }
             Message::WelcomeToggleOption(key) => {
-                if let Some(ref mut w) = self.welcome {
+                if let Some(ref mut w) = self.welcome
+                    && matches!(w.step, WelcomeStep::Pick)
+                {
                     match key {
                         "mods" => w.selection.copy_mods = !w.selection.copy_mods,
                         "config" => w.selection.copy_config = !w.selection.copy_config,
@@ -3714,14 +4551,19 @@ impl App {
                 Task::none()
             }
             Message::WelcomeStartImport => {
-                let Some((prof, mut sel)) = self.welcome.as_ref().and_then(|w| {
-                    let prof = w
-                        .selected_launcher
-                        .and_then(|li| w.detected.get(li))
-                        .and_then(|l| w.selected_profile.and_then(|pi| l.profiles.get(pi)))
-                        .cloned()?;
-                    Some((prof, w.selection.clone()))
-                }) else {
+                let Some((prof, mut sel)) = self
+                    .welcome
+                    .as_ref()
+                    .filter(|w| matches!(w.step, WelcomeStep::Pick))
+                    .and_then(|w| {
+                        let prof = w
+                            .selected_launcher
+                            .and_then(|li| w.detected.get(li))
+                            .and_then(|l| w.selected_profile.and_then(|pi| l.profiles.get(pi)))
+                            .cloned()?;
+                        Some((prof, w.selection.clone()))
+                    })
+                else {
                     return Task::none();
                 };
                 if !self.is_visuals_eligible(prof.loader, &prof.mc_version) {
@@ -3732,6 +4574,11 @@ impl App {
                 } else {
                     sel.custom_name.trim().to_string()
                 };
+                self.welcome_scan_seq = self.welcome_scan_seq.wrapping_add(1);
+                self.welcome_browse_seq = self.welcome_browse_seq.wrapping_add(1);
+                self.welcome_browse_busy = false;
+                self.welcome_import_seq = self.welcome_import_seq.wrapping_add(1).max(1);
+                let seq = self.welcome_import_seq;
                 if let Some(ref mut w) = self.welcome {
                     w.step = WelcomeStep::Importing { name: display_name };
                 }
@@ -3744,41 +4591,59 @@ impl App {
                         .await
                         .unwrap_or_else(|e| Err(e.to_string()))
                     },
-                    Message::WelcomeImportFinished,
+                    move |res| Message::WelcomeImportFinished(seq, res),
                 )
             }
-            Message::WelcomeImportFinished(res) => match res {
-                Ok((rec, report)) => {
-                    let id = rec.config.id.clone();
-                    self.instances.insert(0, rec);
-                    self.sort_instances();
-                    self.selected_instance_id = Some(id.clone());
-                    self.config.selected_instance_id = Some(id.clone());
-                    self.config.onboarding_completed = true;
-                    self.persist_config();
-                    self.sync_options_loader_draft();
-                    if let Some(ref mut w) = self.welcome {
-                        w.last_imported_id = Some(id);
-                        w.step = WelcomeStep::Done(report);
-                    }
-                    self.spawn_refresh_selected_instance()
+            Message::WelcomeImportFinished(seq, res) => {
+                if seq != self.welcome_import_seq {
+                    return Task::none();
                 }
-                Err(err) => {
-                    if let Some(ref mut w) = self.welcome {
-                        w.step = WelcomeStep::Pick;
+                match res {
+                    Ok((rec, report)) => {
+                        let id = rec.config.id.clone();
+                        self.instances.insert(0, rec);
+                        self.sort_instances();
+                        self.selected_instance_id = Some(id.clone());
+                        self.config.selected_instance_id = Some(id.clone());
+                        self.config.onboarding_completed = true;
+                        self.reset_browse_state();
+                        self.persist_config();
+                        self.sync_options_loader_draft();
+                        if let Some(ref mut w) = self.welcome {
+                            w.last_imported_id = Some(id);
+                            w.step = WelcomeStep::Done(report);
+                        }
+                        self.spawn_refresh_selected_instance()
                     }
-                    let msg = self.tr_fmt("toast.error_prefix", &[("err", &err)]);
-                    self.show_toast(msg, true);
-                    Task::none()
+                    Err(err) => {
+                        if let Some(ref mut w) = self.welcome {
+                            w.step = WelcomeStep::Pick;
+                        }
+                        let msg = self.tr_fmt("toast.error_prefix", &[("err", &err)]);
+                        self.show_toast(msg, true);
+                        Task::none()
+                    }
                 }
-            },
+            }
             Message::WelcomeImportAnother => {
-                if let Some(ref mut w) = self.welcome {
+                if let Some(ref mut w) = self.welcome
+                    && matches!(w.step, WelcomeStep::Done(_))
+                {
                     w.step = WelcomeStep::Pick;
                 }
                 Task::none()
             }
             Message::WelcomeFinish => {
+                if self
+                    .welcome
+                    .as_ref()
+                    .is_some_and(|w| matches!(w.step, WelcomeStep::Importing { .. }))
+                {
+                    return Task::none();
+                }
+                self.welcome_scan_seq = self.welcome_scan_seq.wrapping_add(1);
+                self.welcome_browse_seq = self.welcome_browse_seq.wrapping_add(1);
+                self.welcome_browse_busy = false;
                 self.welcome = None;
                 self.page = Page::Home;
                 self.last_non_settings_page = Page::Home;
@@ -3791,8 +4656,10 @@ impl App {
         }
     }
 
-    fn upsert_account(&mut self, acc: Account) {
+    fn upsert_account(&mut self, acc: Account) -> Vec<Account> {
+        let mut refreshed = self.sync_refreshed_accounts_from_disk();
         let id = acc.id.clone();
+        refreshed.retain(|a| a.id != id);
         if let Some(existing) = self.account_book.accounts.iter_mut().find(|a| a.id == id) {
             *existing = acc;
         } else {
@@ -3800,6 +4667,33 @@ impl App {
         }
         self.account_book.active_account_id = Some(id);
         let _ = save_accounts(&self.paths, &self.account_book);
+        refreshed
+    }
+
+    fn sync_refreshed_accounts_from_disk(&mut self) -> Vec<Account> {
+        let disk_book = load_accounts(&self.paths);
+        merge_refreshed_account_book(&mut self.account_book, &disk_book)
+    }
+
+    fn spawn_avatar_fetch_task(&self, acc: Account) -> Task<Message> {
+        let net = self.net.clone();
+        let skins = self.paths.skins_cache_dir();
+        let id = acc.id.clone();
+        Task::perform(
+            async move {
+                let cancel = CancellationToken::new();
+                let p = fetch_avatar_png(&net, &skins, &acc, &cancel).await;
+                let bytes = match p {
+                    Some(path) => tokio::task::spawn_blocking(move || std::fs::read(&path).ok())
+                        .await
+                        .ok()
+                        .flatten(),
+                    None => None,
+                };
+                (id, bytes)
+            },
+            |(id, bytes)| Message::AvatarLoaded(id, bytes),
+        )
     }
 
     fn start_launch_or_repair(
@@ -3808,7 +4702,8 @@ impl App {
         quick_play: Option<String>,
         repair_only: bool,
     ) -> Task<Message> {
-        if self.statuses.get(&id).is_some_and(InstanceStatus::is_busy)
+        if self.deleting_instances.contains(&id)
+            || self.statuses.get(&id).is_some_and(InstanceStatus::is_busy)
             || self.prepare_cancels.contains_key(&id)
             || self.running_pids.contains_key(&id)
         {
@@ -3817,6 +4712,13 @@ impl App {
         let Some(inst) = self.instances.iter().find(|i| i.config.id == id).cloned() else {
             return Task::none();
         };
+        if self
+            .pending_boot_launch
+            .as_ref()
+            .is_some_and(|(pending_id, _)| pending_id == &id)
+        {
+            self.pending_boot_launch = None;
+        }
         let Some(acc) = self.active_account().cloned() else {
             self.account_popover_open = true;
             self.show_toast(self.tr("toast.no_account").to_string(), true);
@@ -3828,6 +4730,10 @@ impl App {
             .iter()
             .find(|t| t.id == self.config.active_theme_id)
             .and_then(|t| t.path.clone());
+
+        self.next_launch_run_id = self.next_launch_run_id.wrapping_add(1).max(1);
+        let run_id = self.next_launch_run_id;
+        self.active_launch_runs.insert(id.clone(), run_id);
 
         let cancel = CancellationToken::new();
         self.prepare_cancels.insert(id.clone(), cancel.clone());
@@ -3843,12 +4749,20 @@ impl App {
             .insert(id.clone(), user_stopped.clone());
         self.logs.entry(id.clone()).or_default().clear();
 
+        let launch_lock = self
+            .launch_locks
+            .entry(id.clone())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone();
+
         let paths = self.paths.clone();
         let net = self.net.clone();
-        let req = LaunchRequest {
+        let mut launch_config = self.config.clone();
+        launch_config.net.proxy_url = self.applied_proxy_url.clone();
+        let mut req = LaunchRequest {
             instance: inst,
             account: acc,
-            config: self.config.clone(),
+            config: launch_config,
             night_manifest: self.night_manifest.clone(),
             options: LaunchOptions {
                 quick_play_server: quick_play,
@@ -3857,9 +4771,64 @@ impl App {
                 repair_only,
             },
         };
-        let tx = self.launch_tx.clone();
+        let (inner_tx, mut inner_rx) = mpsc::unbounded_channel::<LaunchEvent>();
+        let outer_tx = self.launch_tx.clone();
+        let cancel_fwd = cancel.clone();
+        let user_stopped_fwd = user_stopped.clone();
         tokio::spawn(async move {
-            prepare_and_launch_instance(paths, net, req, cancel, user_stopped, tx).await;
+            while let Some(ev) = inner_rx.recv().await {
+                if cancel_fwd.is_cancelled() {
+                    if let LaunchEvent::Started { pid, .. } = &ev {
+                        user_stopped_fwd.store(true, Ordering::SeqCst);
+                        if *pid > 0 {
+                            let kill_pid = *pid;
+                            drop(tokio::task::spawn_blocking(move || {
+                                terminate_process(kill_pid, true);
+                            }));
+                        }
+                    }
+                    continue;
+                }
+                if outer_tx
+                    .send(TaggedLaunchEvent { run_id, event: ev })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
+        let cur_ver = self.launcher_version();
+        tokio::spawn(async move {
+            let _run_guard = tokio::select! {
+                _ = cancel.cancelled() => return,
+                guard = launch_lock.lock_owned() => guard,
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            let needs_manifest = !req.options.repair_only
+                && req.instance.config.nightclient_enabled
+                && req
+                    .night_manifest
+                    .channels
+                    .get(req.config.nightclient_channel.key())
+                    .is_none_or(|r| r.jar_url.trim().is_empty());
+            if needs_manifest {
+                let bundle = fetch_github_releases_bundle(
+                    &net,
+                    &paths,
+                    req.config.nightclient_channel,
+                    cur_ver,
+                    &cancel,
+                )
+                .await;
+                if cancel.is_cancelled() {
+                    return;
+                }
+                req.night_manifest = bundle.manifest;
+            }
+            prepare_and_launch_instance(paths, net, req, cancel, user_stopped, inner_tx).await;
         });
 
         if !repair_only && self.config.minimize_on_launch {
@@ -3869,6 +4838,8 @@ impl App {
     }
 
     fn trigger_modrinth_search(&mut self) -> Task<Message> {
+        self.browse_seq = self.browse_seq.wrapping_add(1);
+        let seq = self.browse_seq;
         self.browse_loading = true;
         let kind = self.current_content_kind();
         let query_text = self.browse_query.clone();
@@ -3904,7 +4875,7 @@ impl App {
                 .await
                 .map_err(|e| e.to_string())
             },
-            Message::BrowseSearchFinished,
+            move |res| Message::BrowseSearchFinished(seq, res),
         )
     }
 
@@ -3916,10 +4887,17 @@ impl App {
         if files.is_empty() {
             return Task::none();
         }
-        let target_inst_dir = explicit_instance_id
-            .and_then(|id| self.instances.iter().find(|i| i.config.id == id))
-            .or_else(|| self.selected_instance())
-            .map(|i| i.dir.clone());
+        let target_inst_dir = match explicit_instance_id {
+            Some(id) => self
+                .instances
+                .iter()
+                .find(|i| i.config.id == id && !self.deleting_instances.contains(&i.config.id))
+                .map(|i| i.dir.clone()),
+            None => self
+                .selected_instance()
+                .filter(|i| !self.deleting_instances.contains(&i.config.id))
+                .map(|i| i.dir.clone()),
+        };
         let themes_dir = self.paths.nightclient_themes_dir();
 
         Task::perform(
@@ -3946,12 +4924,48 @@ impl App {
         )
     }
 
+    fn queue_browse_detail_gallery_fetches(&mut self) -> Task<Message> {
+        let Some(ref detail) = self.browse_detail else {
+            return Task::none();
+        };
+        if detail.gallery.is_empty() {
+            return Task::none();
+        }
+        let total = detail.gallery.len();
+        let start = self.browse_detail_gallery_idx.min(total - 1);
+        let count = total.min(10);
+        let urls: Vec<String> = (0..count)
+            .map(|offset| detail.gallery[(start + offset) % total].url.clone())
+            .collect();
+        Task::batch(self.queue_remote_image_fetches(urls))
+    }
+
     fn queue_remote_image_fetches(&mut self, urls: Vec<String>) -> Vec<Task<Message>> {
         let mut tasks = Vec::new();
-        for url in urls.into_iter().take(24) {
-            if self.remote_images.contains_key(&url)
-                || !self.remote_images_inflight.insert(url.clone())
+        for url in urls {
+            let trimmed = url.trim();
+            if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+                continue;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            if lower.ends_with(".svg")
+                || lower.contains(".svg?")
+                || lower.ends_with(".gif")
+                || lower.contains(".gif?")
             {
+                continue;
+            }
+            if self.remote_images.contains_key(&url) {
+                if let Some(pos) = self.remote_images_order.iter().position(|u| u == &url) {
+                    self.remote_images_order.remove(pos);
+                }
+                self.remote_images_order.push_back(url);
+                continue;
+            }
+            if tasks.len() >= 24 {
+                continue;
+            }
+            if !self.remote_images_inflight.insert(url.clone()) {
                 continue;
             }
             let net = self.net.clone();
@@ -4144,18 +5158,33 @@ fn scan_simple_pack_dir(dir: &Path) -> Vec<InstalledMod> {
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_file() {
+        let is_dir = path.is_dir();
+        let is_file = !is_dir && path.is_file();
+        if !is_dir && !is_file {
             continue;
         }
         let filename = entry.file_name().to_string_lossy().to_string();
+        if filename.starts_with('.') {
+            continue;
+        }
         let enabled = !filename.ends_with(".disabled");
         let clean = filename.strip_suffix(".disabled").unwrap_or(&filename);
-        let name = clean
-            .strip_suffix(".zip")
-            .or_else(|| clean.strip_suffix(".ZIP"))
-            .unwrap_or(clean)
-            .to_string();
-        let file_size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        if clean.is_empty() {
+            continue;
+        }
+        let name = if is_dir {
+            clean.to_string()
+        } else {
+            if !clean.to_ascii_lowercase().ends_with(".zip") {
+                continue;
+            }
+            clean[..clean.len() - 4].to_string()
+        };
+        let file_size = if is_file {
+            entry.metadata().map(|m| m.len()).unwrap_or(0)
+        } else {
+            0
+        };
         out.push(InstalledMod {
             mod_id: String::new(),
             name,
@@ -4191,7 +5220,7 @@ fn open_detached(target: impl Into<std::ffi::OsString>) {
 
 fn filter_system_event(
     ev: Event,
-    _status: iced::event::Status,
+    status: iced::event::Status,
     _window: window::Id,
 ) -> Option<Message> {
     match ev {
@@ -4210,7 +5239,7 @@ fn filter_system_event(
                     | keyboard::key::Named::ArrowRight,
                 ),
             ..
-        }) => Some(Message::SystemEvent(ev)),
+        }) if status == iced::event::Status::Ignored => Some(Message::SystemEvent(ev)),
         _ => None,
     }
 }
@@ -4230,26 +5259,46 @@ fn copy_text_to_clipboard_blocking(text: &str) {
         use std::io::Write;
         use std::process::{Command, Stdio};
         let try_cmd = |prog: &str, args: &[&str]| -> bool {
-            if let Ok(mut child) = Command::new(prog)
+            let Ok(mut child) = Command::new(prog)
                 .args(args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-            {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(text.as_bytes());
-                    drop(stdin);
-                }
+            else {
+                return false;
+            };
+            let write_ok = child
+                .stdin
+                .take()
+                .is_some_and(|mut stdin| stdin.write_all(text.as_bytes()).is_ok());
+            if !write_ok {
+                let _ = child.kill();
                 let _ = child.wait();
-                return true;
+                return false;
             }
-            false
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => return status.success(),
+                    Ok(None) => {
+                        if Instant::now() >= deadline {
+                            return true;
+                        }
+                        std::thread::sleep(Duration::from_millis(15));
+                    }
+                    Err(_) => return false,
+                }
+            }
         };
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() && try_cmd("wl-copy", &[]) {
+        let has_wayland = std::env::var_os("WAYLAND_DISPLAY")
+            .is_some_and(|v| !v.is_empty() && v.to_str().is_none_or(|s| !s.trim().is_empty()));
+        if has_wayland && try_cmd("wl-copy", &[]) {
             return;
         }
-        let _ = try_cmd("xclip", &["-selection", "clipboard"]);
+        if !try_cmd("xclip", &["-selection", "clipboard"]) {
+            let _ = try_cmd("xsel", &["--clipboard", "--input"]);
+        }
     }
     #[cfg(target_os = "macos")]
     {
@@ -4330,8 +5379,220 @@ fn set_windows_clipboard_unicode(text: &str) {
     }
 }
 
+const MAX_REMOTE_IMAGES_CACHED: usize = 32;
+const MAX_DEEP_LINK_THEME_BYTES: usize = 2 * 1024 * 1024;
+
+async fn install_theme_from_deep_link(
+    net: NetClient,
+    paths: LauncherPaths,
+    payload: String,
+) -> Result<InstalledNcTheme, String> {
+    let trimmed = payload.trim();
+    if trimmed.is_empty() {
+        return Err("Empty theme link".to_string());
+    }
+    let target = if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        trimmed.to_string()
+    } else {
+        percent_decode(trimmed)
+    };
+
+    let themes_dir = paths.nightclient_themes_dir();
+    if target.starts_with("https://") || target.starts_with("http://") {
+        let cancel = CancellationToken::new();
+        let bytes = net
+            .fetch_bytes(&target, &cancel)
+            .await
+            .map_err(|e| e.to_string())?;
+        if bytes.is_empty() {
+            return Err("Downloaded theme file is empty".to_string());
+        }
+        if bytes.len() > MAX_DEEP_LINK_THEME_BYTES {
+            return Err("Theme file exceeds 2 MiB size limit".to_string());
+        }
+        let content =
+            String::from_utf8(bytes).map_err(|_| "Theme file is not valid UTF-8".to_string())?;
+        validate_nc_theme_source(&content)?;
+        let filename = theme_filename_from_url(&target, &content);
+        let stage_dir = paths
+            .cache_dir()
+            .join(format!("theme-import-{}", uuid::Uuid::new_v4().simple()));
+        tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
+            let staged_path = stage_dir.join(&filename);
+            let res = std::fs::write(&staged_path, content.as_bytes())
+                .map_err(|e| e.to_string())
+                .and_then(|()| install_nc_theme_file(&staged_path, &themes_dir));
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            res
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    } else {
+        let local_str = strip_file_uri_prefix(&target).unwrap_or(&target);
+        let local_path = PathBuf::from(local_str);
+        tokio::task::spawn_blocking(move || {
+            if !local_path.is_file() {
+                return Err("Theme file does not exist".to_string());
+            }
+            let is_nc = local_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("nc"));
+            if !is_nc {
+                return Err("Theme file must have a .nc extension".to_string());
+            }
+            let meta = std::fs::metadata(&local_path).map_err(|e| e.to_string())?;
+            if meta.len() > MAX_DEEP_LINK_THEME_BYTES as u64 {
+                return Err("Theme file exceeds 2 MiB size limit".to_string());
+            }
+            let content = std::fs::read_to_string(&local_path).map_err(|e| e.to_string())?;
+            validate_nc_theme_source(&content)?;
+            install_nc_theme_file(&local_path, &themes_dir)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
+fn validate_nc_theme_source(content: &str) -> Result<(), String> {
+    let has_defaults = content.lines().any(|raw_line| {
+        let line = raw_line.split("//").next().unwrap_or("").trim();
+        line.starts_with("defaults") && line.contains('{')
+    });
+    if !has_defaults {
+        return Err("Invalid NightClient theme file: missing defaults block".to_string());
+    }
+    Ok(())
+}
+
+fn theme_filename_from_url(url: &str, content: &str) -> String {
+    let without_query = url.split(['?', '#']).next().unwrap_or("");
+    let path_only = without_query
+        .strip_prefix("https://")
+        .or_else(|| without_query.strip_prefix("http://"))
+        .and_then(|after_scheme| after_scheme.split_once('/').map(|(_, p)| p))
+        .unwrap_or("");
+    let raw_seg = path_only
+        .rsplit('/')
+        .next()
+        .map(percent_decode)
+        .unwrap_or_default();
+    let mut base = sanitize_filename(&raw_seg);
+    if base.is_empty() || base == "instance" {
+        let parsed_name = parse_nc_tokens(content).theme_name;
+        let sanitized_name = sanitize_filename(&parsed_name);
+        base = if sanitized_name.is_empty() || sanitized_name == "instance" {
+            "imported-theme".to_string()
+        } else {
+            sanitized_name
+        };
+    }
+    if let Some((stem, _)) = base
+        .rsplit_once('.')
+        .filter(|(s, ext)| !s.is_empty() && ext.eq_ignore_ascii_case("nc"))
+    {
+        format!("{stem}.nc")
+    } else {
+        format!("{base}.nc")
+    }
+}
+
+fn strip_file_uri_prefix(raw: &str) -> Option<&str> {
+    let rest = raw
+        .strip_prefix("file://localhost")
+        .or_else(|| raw.strip_prefix("file://"))?;
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+    {
+        Some(&rest[1..])
+    } else {
+        Some(rest)
+    }
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn merge_refreshed_account_book(
+    local_book: &mut AccountBook,
+    disk_book: &AccountBook,
+) -> Vec<Account> {
+    let mut avatar_refresh = Vec::new();
+    for local in &mut local_book.accounts {
+        let Some(disk) = disk_book
+            .accounts
+            .iter()
+            .find(|a| a.id == local.id && a.kind == local.kind)
+        else {
+            continue;
+        };
+        let fresher_token = disk.token_expires_at > local.token_expires_at;
+        let fresher_used = disk.last_used_at > local.last_used_at;
+        let not_older_token = disk.token_expires_at >= local.token_expires_at;
+        if fresher_token || (fresher_used && not_older_token) {
+            let skin_changed = disk.skin_url != local.skin_url
+                || (disk.skin_url.is_none() && disk.username != local.username);
+            local.username.clone_from(&disk.username);
+            local.skin_url.clone_from(&disk.skin_url);
+            if fresher_token {
+                local.token_expires_at = disk.token_expires_at;
+            }
+            if fresher_used {
+                local.last_used_at = disk.last_used_at;
+            }
+            if skin_changed {
+                avatar_refresh.push(local.clone());
+            }
+        }
+    }
+    avatar_refresh
+}
+
+fn launch_event_instance_id(ev: &LaunchEvent) -> &str {
+    match ev {
+        LaunchEvent::Progress { instance_id, .. }
+        | LaunchEvent::LogLine { instance_id, .. }
+        | LaunchEvent::RepairCompleted { instance_id, .. }
+        | LaunchEvent::Started { instance_id, .. }
+        | LaunchEvent::Exited { instance_id, .. }
+        | LaunchEvent::Failed { instance_id, .. } => instance_id.as_str(),
+    }
+}
+
 #[derive(Clone)]
-struct LaunchStreamKey(usize, Arc<Mutex<Option<mpsc::UnboundedReceiver<LaunchEvent>>>>);
+struct LaunchStreamKey(
+    usize,
+    Arc<Mutex<Option<mpsc::UnboundedReceiver<TaggedLaunchEvent>>>>,
+);
 
 impl std::hash::Hash for LaunchStreamKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
@@ -4348,7 +5609,7 @@ fn build_launch_stream(
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
             if let Some(mut rx) = rx_opt {
                 while let Some(first) = rx.recv().await {
-                    let is_log = matches!(first, LaunchEvent::LogLine { .. });
+                    let is_log = matches!(first.event, LaunchEvent::LogLine { .. });
                     let mut batch = vec![first];
 
                     if is_log {
@@ -4356,7 +5617,7 @@ fn build_launch_stream(
                         while batch.len() < 128 {
                             match rx.try_recv() {
                                 Ok(ev) => {
-                                    let stop = !matches!(ev, LaunchEvent::LogLine { .. });
+                                    let stop = !matches!(ev.event, LaunchEvent::LogLine { .. });
                                     batch.push(ev);
                                     if stop {
                                         break;
@@ -4365,7 +5626,8 @@ fn build_launch_stream(
                                 Err(mpsc::error::TryRecvError::Empty) => {
                                     match tokio::time::timeout_at(deadline, rx.recv()).await {
                                         Ok(Some(ev)) => {
-                                            let stop = !matches!(ev, LaunchEvent::LogLine { .. });
+                                            let stop =
+                                                !matches!(ev.event, LaunchEvent::LogLine { .. });
                                             batch.push(ev);
                                             if stop {
                                                 break;
@@ -4424,4 +5686,76 @@ fn build_dnd_stream(
             std::future::pending::<()>().await;
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration as ChronoDuration, Utc};
+    use nl_auth::AccountKind;
+
+    #[test]
+    fn merge_refreshed_account_book_updates_fresher_metadata_and_flags_skin_change() {
+        let old_exp = Utc::now() - ChronoDuration::hours(1);
+        let new_exp = Utc::now() + ChronoDuration::hours(24);
+        let used_now = Utc::now();
+
+        let mut local_book = AccountBook {
+            schema_version: 1,
+            active_account_id: Some("other".to_string()),
+            accounts: vec![Account {
+                id: "ms-1".to_string(),
+                username: "OldName".to_string(),
+                kind: AccountKind::Microsoft,
+                added_at: old_exp,
+                last_used_at: None,
+                skin_url: Some("https://textures.minecraft.net/old.png".to_string()),
+                token_expires_at: Some(old_exp),
+            }],
+        };
+
+        let disk_book = AccountBook {
+            schema_version: 1,
+            active_account_id: Some("ms-1".to_string()),
+            accounts: vec![Account {
+                id: "ms-1".to_string(),
+                username: "NewName".to_string(),
+                kind: AccountKind::Microsoft,
+                added_at: old_exp,
+                last_used_at: Some(used_now),
+                skin_url: Some("https://textures.minecraft.net/new.png".to_string()),
+                token_expires_at: Some(new_exp),
+            }],
+        };
+
+        let refreshed = merge_refreshed_account_book(&mut local_book, &disk_book);
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(refreshed[0].id, "ms-1");
+        assert_eq!(local_book.active_account_id.as_deref(), Some("other"));
+        assert_eq!(local_book.accounts[0].username, "NewName");
+        assert_eq!(
+            local_book.accounts[0].skin_url.as_deref(),
+            Some("https://textures.minecraft.net/new.png")
+        );
+        assert_eq!(local_book.accounts[0].token_expires_at, Some(new_exp));
+        assert_eq!(local_book.accounts[0].last_used_at, Some(used_now));
+
+        let stale_disk = AccountBook {
+            schema_version: 1,
+            active_account_id: Some("ms-1".to_string()),
+            accounts: vec![Account {
+                id: "ms-1".to_string(),
+                username: "StaleName".to_string(),
+                kind: AccountKind::Microsoft,
+                added_at: old_exp,
+                last_used_at: Some(used_now + ChronoDuration::seconds(5)),
+                skin_url: Some("https://textures.minecraft.net/stale.png".to_string()),
+                token_expires_at: Some(old_exp),
+            }],
+        };
+        let stale_refreshed = merge_refreshed_account_book(&mut local_book, &stale_disk);
+        assert!(stale_refreshed.is_empty());
+        assert_eq!(local_book.accounts[0].username, "NewName");
+        assert_eq!(local_book.accounts[0].token_expires_at, Some(new_exp));
+    }
 }

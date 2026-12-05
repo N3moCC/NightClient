@@ -79,4 +79,20 @@ class DisplayProtectionTest {
     assertSame(name, DisplayProtection.maskNickname(name, name, p));
     assertSame(command, DisplayProtection.maskPasswordInput(command, p));
   }
+
+  @Test
+  void containsNicknameMatchesMaskNicknameAcrossColorCodesAndBoundaries() {
+    assertTrue(DisplayProtection.containsNickname(new StringBuilder("Alice"), "Alice"));
+    assertTrue(DisplayProtection.containsNickname(new StringBuilder("[alice] joined"), "Alice"));
+    assertTrue(DisplayProtection.containsNickname(new StringBuilder("§aAl§bice§r joined"), "Alice"));
+    assertTrue(DisplayProtection.containsNickname(new StringBuilder("hit ALICE!"), "Alice"));
+    assertFalse(DisplayProtection.containsNickname(new StringBuilder("Malice and Alice123"), "Alice"));
+    assertFalse(DisplayProtection.containsNickname(new StringBuilder("Not§aAlice"), "Alice"));
+    assertFalse(DisplayProtection.containsNickname(new StringBuilder("Alice§aBoss"), "Alice"));
+    assertFalse(DisplayProtection.containsNickname(new StringBuilder(""), "Alice"));
+    assertFalse(DisplayProtection.containsNickname(null, "Alice"));
+    assertFalse(DisplayProtection.containsNickname("Alice", ""));
+    assertEquals(9, DisplayProtection.findNicknameEnd(new StringBuilder("§aAl§bice§r"), 2, "Alice"));
+    assertEquals(-1, DisplayProtection.findNicknameEnd(new StringBuilder("AliceBoss"), 0, "Alice"));
+  }
 }

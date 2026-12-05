@@ -33,8 +33,8 @@ public final class NcParser {
       "player-preview", "cape-preview", "account-face", "button", "toggle", "switch", "slider", "input", "repeat", "item",
       "progress", "spacer", "crosshair", "rect", "circle", "line", "cooldowns", "inventory", "tnt",
       "waypoints", "armor", "potions", "food", "target", "scoreboard", "keystrokes", "coordinates",
-      "ping", "fps", "betterChat", "minimap", "music", "choice", "color", "pixel-grid",
-      "color-plane", "hue-strip", "alpha-strip", "color-swatch"));
+      "ping", "fps", "betterChat", "minimap", "music", "effectAlert", "choice", "color",
+      "pixel-grid", "nametag-layout", "color-plane", "hue-strip", "alpha-strip", "color-swatch"));
   private static final Set<String> ATTRIBUTES = new LinkedHashSet<String>(Arrays.asList("id",
       "auto-layout", "style", "class", "bind", "commit", "action", "dismiss-action",
       "secondary-action", "middle-action", "src", "source", "as", "key", "scope", "selection-state",
@@ -87,7 +87,7 @@ public final class NcParser {
       Map<String, String> state = new LinkedHashMap<String, String>();
       Map<Integer, Map<String, String>> themeStates =
           new LinkedHashMap<Integer, Map<String, String>>();
-      boolean themeSeen = false, defaultsSeen = false;
+      boolean themeSeen = false, defaultsSeen = false, stateSeen = false;
       separators();
       while (!peek().is("EOF")) {
         Token start = peek();
@@ -101,6 +101,12 @@ public final class NcParser {
           if (!block.states.isEmpty())
             throw error(start, "Defaults cannot have interaction states");
           defaults.putAll(block.values);
+          try {
+            SkinDocument.resolveVariables(defaults);
+            new ThemePatch(defaults);
+          } catch (IOException failure) {
+            throw error(start, nativeMessage(failure.getMessage()));
+          }
         } else if (start.isWord("theme")) {
           if (themeSeen) throw error(start, "Only one theme is allowed");
           themeSeen = true;
@@ -111,6 +117,7 @@ public final class NcParser {
           theme.putAll(block.values);
           themeStates.putAll(block.states);
         } else if (start.isWord("state")) {
+          stateSeen = true;
           next();
           newlines();
           expect("{");
@@ -150,21 +157,61 @@ public final class NcParser {
           throw error(start, "Expected defaults, theme, style, menu, hud or component");
         separators();
       }
-      if (!themeSeen && !defaultsSeen && children.isEmpty() && rules.isEmpty())
+      if (!themeSeen && !defaultsSeen && !stateSeen && children.isEmpty() && rules.isEmpty())
         throw error(peek(), "Empty skin");
       SkinDocument.Node root =
           new SkinDocument.Node("nightclient", state, "", children, theme, themeStates, 1, 1);
 
+      int themeStateVarMask = 0;
+      for (Map.Entry<Integer, Map<String, String>> variant : themeStates.entrySet()) {
+        for (String key : variant.getValue().keySet()) {
+          if (key.startsWith("--")) {
+            themeStateVarMask |= variant.getKey();
+            break;
+          }
+        }
+      }
+      Map<String, List<RuleSource>> rulesByTarget = new LinkedHashMap<String, List<RuleSource>>();
       for (RuleSource entry : ruleSources) {
-        Map<String, String> scope = new LinkedHashMap<String, String>();
-        for (Map.Entry<String, String> value : theme.entrySet())
-          if (value.getKey().startsWith("--")) scope.put(value.getKey(), value.getValue());
-        scope.putAll(entry.values);
-        try {
-          SkinDocument.resolveVariables(scope);
-          new ThemePatch(scope);
-        } catch (IOException failure) {
-          throw error(entry.start, nativeMessage(failure.getMessage()));
+        List<RuleSource> list = rulesByTarget.get(entry.target);
+        if (list == null) {
+          list = new ArrayList<RuleSource>();
+          rulesByTarget.put(entry.target, list);
+        }
+        list.add(entry);
+      }
+      for (List<RuleSource> targetRules : rulesByTarget.values()) {
+        int activeMask = themeStateVarMask;
+        for (RuleSource entry : targetRules) activeMask |= entry.state;
+        for (int mask = 0; mask < 8; mask++) {
+          if ((mask & ~activeMask) != 0) continue;
+          Map<String, String> scope = new LinkedHashMap<String, String>();
+          for (Map.Entry<String, String> value : theme.entrySet())
+            if (value.getKey().startsWith("--")) scope.put(value.getKey(), value.getValue());
+          for (int bits = 1; bits <= 3; bits++)
+            for (Map.Entry<Integer, Map<String, String>> variant : themeStates.entrySet())
+              if (Integer.bitCount(variant.getKey()) == bits
+                  && (mask & variant.getKey()) == variant.getKey())
+                for (Map.Entry<String, String> value : variant.getValue().entrySet())
+                  if (value.getKey().startsWith("--")) scope.put(value.getKey(), value.getValue());
+          Token errorToken = null;
+          int errorOrder = -1;
+          for (int bits = 0; bits <= 3; bits++)
+            for (RuleSource entry : targetRules)
+              if (Integer.bitCount(entry.state) == bits && (mask & entry.state) == entry.state) {
+                scope.putAll(entry.values);
+                if (entry.order > errorOrder) {
+                  errorOrder = entry.order;
+                  errorToken = entry.start;
+                }
+              }
+          if (errorToken == null) continue;
+          try {
+            SkinDocument.resolveVariables(scope);
+            new ThemePatch(scope);
+          } catch (IOException failure) {
+            throw error(errorToken, nativeMessage(failure.getMessage()));
+          }
         }
       }
       try {
@@ -194,8 +241,9 @@ public final class NcParser {
     private void addRule(String kind, String name, int state, Map<String, String> values,
         Token start) throws IOException {
       if (rules.size() >= MAX_RULES) throw error(start, "Skin exceeds 1024 style rules");
-      rules.add(SkinStylesheet.nativeRule(kind, name, state, values, rules.size()));
-      ruleSources.add(new RuleSource(values, start));
+      int order = rules.size();
+      rules.add(SkinStylesheet.nativeRule(kind, name, state, values, order));
+      ruleSources.add(new RuleSource(kind + ":" + name, state, order, values, start));
     }
 
     private SkinDocument.Node node(int depth, boolean top) throws IOException {
@@ -215,15 +263,18 @@ public final class NcParser {
       if (depth > MAX_DEPTH) throw error(start, "Skin exceeds 32 levels");
       Map<String, String> attributes = new LinkedHashMap<String, String>();
       String text = "";
+      boolean hasText = false;
       if ("component".equals(tag)) {
         Token name = value();
         validateIdentifier(name, true);
         attributes.put("name", name.text);
-      } else if (peek().kind.equals("STRING"))
+      } else if (peek().kind.equals("STRING")) {
         text = next().text;
+        hasText = true;
+      }
       if (peek().is("(")) parameters(attributes);
-      if (peek().kind.equals("STRING")) {
-        if (!text.isEmpty()) throw error(peek(), "An element can have one text label");
+      if (!"component".equals(tag) && peek().kind.equals("STRING")) {
+        if (hasText) throw error(peek(), "An element can have one text label");
         text = next().text;
       }
       Map<String, String> styles = Collections.emptyMap();
@@ -450,10 +501,15 @@ public final class NcParser {
   }
 
   private static final class RuleSource {
+    final String target;
+    final int state, order;
     final Map<String, String> values;
     final Token start;
 
-    RuleSource(Map<String, String> values, Token start) {
+    RuleSource(String target, int state, int order, Map<String, String> values, Token start) {
+      this.target = target;
+      this.state = state;
+      this.order = order;
       this.values = values;
       this.start = start;
     }
@@ -542,6 +598,7 @@ public final class NcParser {
       advance();
       StringBuilder out = new StringBuilder();
       while (at < source.length()) {
+        int charLine = line, charColumn = column;
         char c = source.charAt(at);
         advance();
         if (c == quote) return new Token("STRING", out.toString(), startLine, startColumn);
@@ -550,6 +607,7 @@ public final class NcParser {
               "Unclosed string; use \\n for a text line break");
         if (c == '\\') {
           if (at == source.length()) break;
+          int escapeLine = line, escapeColumn = column;
           c = source.charAt(at);
           advance();
           if (c == 'n')
@@ -567,10 +625,10 @@ public final class NcParser {
             c = (char) Integer.parseInt(digits, 16);
             for (int i = 0; i < 4; i++) advance();
           } else if (c != '\\' && c != '"' && c != '\'')
-            throw error(new Token("", "", line, column - 1), "Unsupported string escape");
+            throw error(new Token("", "", escapeLine, escapeColumn), "Unsupported string escape");
         } else if (Character.isISOControl(c))
           throw error(
-              new Token("", "", line, column - 1), "Unexpected control character in string");
+              new Token("", "", charLine, charColumn), "Unexpected control character in string");
         out.append(c);
         if (out.length() > MAX_VALUE)
           throw error(new Token("", "", startLine, startColumn), "A value exceeds 4096 characters");

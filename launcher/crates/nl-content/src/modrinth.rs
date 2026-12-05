@@ -1,13 +1,210 @@
+use crate::cache::{is_valid_cached_png, save_png_atomic};
 use nl_net::{DownloadItem, ExpectedHash, NetClient, NetError, compute_sha1_file};
 use nl_platform::{read_json_with_backup, write_json_atomic};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
 const MODRINTH_API: &str = "https://api.modrinth.com/v2";
+
+type InstanceLockMap = Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>;
+
+static REGISTRY_LOCKS: OnceLock<InstanceLockMap> = OnceLock::new();
+
+fn registry_lock_for(instance_dir: &Path) -> Arc<Mutex<()>> {
+    let key = fs::canonicalize(instance_dir).unwrap_or_else(|_| instance_dir.to_path_buf());
+    let map_mutex = REGISTRY_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = map_mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(map.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
+}
+
+fn update_content_registry<F, R>(instance_dir: &Path, mutate: F) -> R
+where
+    F: FnOnce(&mut ContentRegistry) -> (bool, R),
+{
+    let lock = registry_lock_for(instance_dir);
+    let _guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut registry = ContentRegistry::load(instance_dir);
+    let (dirty, out) = mutate(&mut registry);
+    if dirty {
+        let _ = registry.save(instance_dir);
+    }
+    out
+}
+
+fn refers_to_same_file(
+    prev_path: &Path,
+    dest_path: &Path,
+    prev_name: &str,
+    new_name: &str,
+) -> bool {
+    if prev_name == new_name {
+        return true;
+    }
+    if cfg!(any(target_os = "windows", target_os = "macos"))
+        && prev_name.eq_ignore_ascii_case(new_name)
+    {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (fs::symlink_metadata(prev_path), fs::symlink_metadata(dest_path))
+            && a.dev() == b.dev()
+            && a.ino() == b.ino()
+        {
+            return true;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if let (Ok(a), Ok(b)) = (fs::canonicalize(prev_path), fs::canonicalize(dest_path))
+            && a == b
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn remove_previous_file_if_distinct(
+    target_dir: &Path,
+    prev_name: &str,
+    new_name: &str,
+    dest: &Path,
+) {
+    if validate_remote_filename(prev_name).is_err() {
+        return;
+    }
+    let prev_path = target_dir.join(prev_name);
+    if refers_to_same_file(&prev_path, dest, prev_name, new_name) {
+        return;
+    }
+    let _ = fs::remove_file(prev_path);
+}
+
+fn record_installed_content(
+    instance_dir: &Path,
+    target_dir: &Path,
+    version: &ModrinthVersion,
+    safe_name: &str,
+    sha1: String,
+    parent_project_id: Option<&str>,
+) {
+    let dest = target_dir.join(safe_name);
+    update_content_registry(instance_dir, |registry| {
+        let prev_filename = registry
+            .entries
+            .get(&version.project_id)
+            .map(|e| e.filename.clone());
+
+        let entry = registry
+            .entries
+            .entry(version.project_id.clone())
+            .or_insert_with(|| InstalledContentEntry {
+                project_id: version.project_id.clone(),
+                version_id: version.id.clone(),
+                filename: safe_name.to_string(),
+                sha1: sha1.clone(),
+                explicit: parent_project_id.is_none(),
+                required_by: Vec::new(),
+            });
+        entry.version_id = version.id.clone();
+        entry.filename = safe_name.to_string();
+        entry.sha1 = sha1;
+        if let Some(parent) = parent_project_id {
+            if parent != version.project_id && !entry.required_by.iter().any(|p| p == parent) {
+                entry.required_by.push(parent.to_string());
+            }
+        } else {
+            entry.explicit = true;
+        }
+
+        if let Some(prev) = prev_filename {
+            remove_previous_file_if_distinct(target_dir, &prev, safe_name, &dest);
+        }
+        (true, ())
+    });
+}
+
+fn record_dependency_link(
+    instance_dir: &Path,
+    project_id: &str,
+    parent_project_id: Option<&str>,
+) {
+    update_content_registry(instance_dir, |registry| {
+        let Some(entry) = registry.entries.get_mut(project_id) else {
+            return (false, ());
+        };
+        let changed = if let Some(parent) = parent_project_id {
+            if parent != project_id && !entry.required_by.iter().any(|p| p == parent) {
+                entry.required_by.push(parent.to_string());
+                true
+            } else {
+                false
+            }
+        } else if !entry.explicit {
+            entry.explicit = true;
+            true
+        } else {
+            false
+        };
+        (changed, ())
+    });
+}
+
+fn modrinth_update_loaders(loader: &str) -> Vec<&str> {
+    if loader.eq_ignore_ascii_case("quilt") {
+        vec!["quilt", "fabric"]
+    } else {
+        vec![loader]
+    }
+}
+
+async fn post_version_files_update(
+    net: &NetClient,
+    hashes: Vec<String>,
+    mc_version: &str,
+    loader: &str,
+    cancel: &CancellationToken,
+) -> Result<BTreeMap<String, ModrinthVersion>, ModrinthError> {
+    if cancel.is_cancelled() {
+        return Err(ModrinthError::Net(NetError::Cancelled));
+    }
+    let url = format!("{MODRINTH_API}/version_files/update");
+    let payload = serde_json::json!({
+        "hashes": hashes,
+        "algorithm": "sha1",
+        "loaders": modrinth_update_loaders(loader),
+        "game_versions": [mc_version],
+    });
+
+    let req = net.inner().post(&url).json(&payload);
+    let resp = tokio::select! {
+        _ = cancel.cancelled() => return Err(ModrinthError::Net(NetError::Cancelled)),
+        r = req.send() => r?,
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(ModrinthError::Net(NetError::HttpStatus {
+            status: status.as_u16(),
+            url,
+        }));
+    }
+    let bytes = tokio::select! {
+        _ = cancel.cancelled() => return Err(ModrinthError::Net(NetError::Cancelled)),
+        b = resp.bytes() => b?,
+    };
+    serde_json::from_slice(&bytes).map_err(|e| ModrinthError::Net(NetError::Json(e)))
+}
 
 pub const OPTIMIZATION_PACK_SLUGS: &[&str] = &[
     "sodium",
@@ -362,15 +559,31 @@ pub async fn fetch_project_icon(
     cancel: &CancellationToken,
 ) -> Option<PathBuf> {
     let dest = icons_dir.join(format!("mr_{}.png", nl_platform::sanitize_filename(project_id)));
-    if dest.is_file() {
+    let dest_check = dest.clone();
+    if tokio::task::spawn_blocking(move || is_valid_cached_png(&dest_check))
+        .await
+        .unwrap_or(false)
+    {
         return Some(dest);
     }
     let bytes = net.fetch_bytes(icon_url, cancel).await.ok()?;
-    let img = image::load_from_memory(&bytes).ok()?;
-    let _ = fs::create_dir_all(icons_dir);
-    let resized = img.thumbnail(64, 64);
-    resized.save(&dest).ok()?;
-    Some(dest)
+    if cancel.is_cancelled() {
+        return None;
+    }
+    let dest_out = dest.clone();
+    let saved = tokio::task::spawn_blocking(move || {
+        if is_valid_cached_png(&dest_out) {
+            return true;
+        }
+        let Ok(img) = image::load_from_memory(&bytes) else {
+            return false;
+        };
+        let resized = img.thumbnail(64, 64);
+        save_png_atomic(&resized, &dest_out).is_ok()
+    })
+    .await
+    .unwrap_or(false);
+    saved.then_some(dest)
 }
 
 pub async fn download_modpack_mrpack(
@@ -442,19 +655,35 @@ pub async fn fetch_remote_image(
     use sha2::{Digest, Sha256};
     let hash = hex::encode(&Sha256::digest(trimmed.as_bytes())[..12]);
     let dest = cache_dir.join(format!("img_{hash}.png"));
-    if dest.is_file() {
+    let dest_check = dest.clone();
+    if tokio::task::spawn_blocking(move || is_valid_cached_png(&dest_check))
+        .await
+        .unwrap_or(false)
+    {
         return Some(dest);
     }
     let bytes = net.fetch_bytes(trimmed, cancel).await.ok()?;
-    let img = image::load_from_memory(&bytes).ok()?;
-    let _ = fs::create_dir_all(cache_dir);
-    let final_img = if img.width() > max_dim || img.height() > max_dim {
-        img.thumbnail(max_dim, max_dim)
-    } else {
-        img
-    };
-    final_img.save(&dest).ok()?;
-    Some(dest)
+    if cancel.is_cancelled() {
+        return None;
+    }
+    let dest_out = dest.clone();
+    let saved = tokio::task::spawn_blocking(move || {
+        if is_valid_cached_png(&dest_out) {
+            return true;
+        }
+        let Ok(img) = image::load_from_memory(&bytes) else {
+            return false;
+        };
+        let final_img = if max_dim > 0 && (img.width() > max_dim || img.height() > max_dim) {
+            img.thumbnail(max_dim, max_dim)
+        } else {
+            img
+        };
+        save_png_atomic(&final_img, &dest_out).is_ok()
+    })
+    .await
+    .unwrap_or(false);
+    saved.then_some(dest)
 }
 
 pub async fn fetch_project_versions(
@@ -519,12 +748,6 @@ pub async fn install_modrinth_version(
     let target_dir = instance_dir.join(kind.install_subdir());
     fs::create_dir_all(&target_dir)?;
 
-    let mut registry = ContentRegistry::load(instance_dir);
-    let prev_filename = registry
-        .entries
-        .get(&version.project_id)
-        .map(|e| e.filename.clone());
-
     let safe_name = validate_remote_filename(&primary_file.filename)?;
     let dest = target_dir.join(safe_name);
     let item = DownloadItem {
@@ -536,37 +759,15 @@ pub async fn install_modrinth_version(
     };
     net.download_file(&item, cancel, |_| {}).await?;
 
-    if let Some(prev) = prev_filename
-        && prev != safe_name
-        && validate_remote_filename(&prev).is_ok()
-    {
-        let _ = fs::remove_file(target_dir.join(&prev));
-    }
-
     let sha1 = primary_file
         .hashes
         .sha1
         .clone()
         .unwrap_or_else(|| compute_sha1_file(&dest).unwrap_or_default());
 
-    let entry = registry
-        .entries
-        .entry(version.project_id.clone())
-        .or_insert_with(|| InstalledContentEntry {
-            project_id: version.project_id.clone(),
-            version_id: version.id.clone(),
-            filename: primary_file.filename.clone(),
-            sha1: sha1.clone(),
-            explicit: true,
-            required_by: Vec::new(),
-        });
-    entry.version_id = version.id.clone();
-    entry.filename = primary_file.filename.clone();
-    entry.sha1 = sha1;
-    entry.explicit = true;
-    let _ = registry.save(instance_dir);
+    record_installed_content(instance_dir, &target_dir, version, safe_name, sha1, None);
 
-    let mut installed_files = vec![primary_file.filename.clone()];
+    let mut installed_files = vec![safe_name.to_string()];
     if kind == ContentKind::Mod {
         let mut ctx = InstallCtx {
             net,
@@ -574,8 +775,11 @@ pub async fn install_modrinth_version(
             mc_version,
             loader,
             cancel,
-            registry,
             visited: BTreeSet::from([version.project_id.clone()]),
+            resolved_ids: BTreeMap::from([(
+                version.project_id.clone(),
+                version.project_id.clone(),
+            )]),
             installed_files: Vec::new(),
         };
         for dep in &version.dependencies {
@@ -605,7 +809,6 @@ pub async fn install_modrinth_version(
                 .await;
             }
         }
-        let _ = ctx.registry.save(instance_dir);
         installed_files.extend(ctx.installed_files);
     }
 
@@ -636,14 +839,13 @@ pub async fn install_modrinth_project(
         mc_version,
         loader,
         cancel,
-        registry: ContentRegistry::load(instance_dir),
         visited: BTreeSet::new(),
+        resolved_ids: BTreeMap::new(),
         installed_files: Vec::new(),
     };
 
     install_recursive(&mut ctx, project_id_or_slug, kind, None).await?;
 
-    let _ = ctx.registry.save(instance_dir);
     Ok(ctx.installed_files)
 }
 
@@ -653,8 +855,8 @@ struct InstallCtx<'a> {
     mc_version: &'a str,
     loader: &'a str,
     cancel: &'a CancellationToken,
-    registry: ContentRegistry,
     visited: BTreeSet<String>,
+    resolved_ids: BTreeMap<String, String>,
     installed_files: Vec<String>,
 }
 
@@ -666,6 +868,9 @@ fn install_recursive<'ctx, 'a: 'ctx>(
 ) -> futures_box::BoxFuture<'ctx, Result<(), ModrinthError>> {
     Box::pin(async move {
         if !ctx.visited.insert(project_id_or_slug.to_string()) {
+            if let Some(resolved_pid) = ctx.resolved_ids.get(project_id_or_slug) {
+                record_dependency_link(ctx.instance_dir, resolved_pid, parent_project_id);
+            }
             return Ok(());
         }
 
@@ -687,6 +892,16 @@ fn install_recursive<'ctx, 'a: 'ctx>(
                 loader: ctx.loader.to_string(),
             })?;
 
+        let resolved_pid = chosen.project_id.clone();
+        ctx.resolved_ids
+            .insert(project_id_or_slug.to_string(), resolved_pid.clone());
+        ctx.resolved_ids
+            .insert(resolved_pid.clone(), resolved_pid.clone());
+        if resolved_pid != project_id_or_slug && !ctx.visited.insert(resolved_pid.clone()) {
+            record_dependency_link(ctx.instance_dir, &resolved_pid, parent_project_id);
+            return Ok(());
+        }
+
         let primary_file = chosen
             .files
             .iter()
@@ -701,12 +916,6 @@ fn install_recursive<'ctx, 'a: 'ctx>(
         let target_dir = ctx.instance_dir.join(kind.install_subdir());
         fs::create_dir_all(&target_dir)?;
 
-        let prev_filename = ctx
-            .registry
-            .entries
-            .get(&chosen.project_id)
-            .map(|e| e.filename.clone());
-
         let safe_name = validate_remote_filename(&primary_file.filename)?;
         let dest = target_dir.join(safe_name);
         let item = DownloadItem {
@@ -718,14 +927,7 @@ fn install_recursive<'ctx, 'a: 'ctx>(
         };
         ctx.net.download_file(&item, ctx.cancel, |_| {}).await?;
 
-        if let Some(prev) = prev_filename
-            && prev != safe_name
-            && validate_remote_filename(&prev).is_ok()
-        {
-            let _ = fs::remove_file(target_dir.join(&prev));
-        }
-
-        ctx.installed_files.push(primary_file.filename.clone());
+        ctx.installed_files.push(safe_name.to_string());
 
         let sha1 = primary_file
             .hashes
@@ -733,31 +935,16 @@ fn install_recursive<'ctx, 'a: 'ctx>(
             .clone()
             .unwrap_or_else(|| compute_sha1_file(&dest).unwrap_or_default());
 
-        let entry = ctx
-            .registry
-            .entries
-            .entry(chosen.project_id.clone())
-            .or_insert_with(|| InstalledContentEntry {
-                project_id: chosen.project_id.clone(),
-                version_id: chosen.id.clone(),
-                filename: primary_file.filename.clone(),
-                sha1: sha1.clone(),
-                explicit: parent_project_id.is_none(),
-                required_by: Vec::new(),
-            });
-        entry.version_id = chosen.id.clone();
-        entry.filename = primary_file.filename.clone();
-        entry.sha1 = sha1;
-        if let Some(parent) = parent_project_id {
-            if !entry.required_by.iter().any(|p| p == parent) {
-                entry.required_by.push(parent.to_string());
-            }
-        } else {
-            entry.explicit = true;
-        }
+        record_installed_content(
+            ctx.instance_dir,
+            &target_dir,
+            &chosen,
+            safe_name,
+            sha1,
+            parent_project_id,
+        );
 
         if kind == ContentKind::Mod {
-            let current_pid = chosen.project_id.clone();
             for dep in chosen.dependencies {
                 if dep.dependency_type != "required" {
                     continue;
@@ -781,7 +968,7 @@ fn install_recursive<'ctx, 'a: 'ctx>(
                         ctx,
                         &pid,
                         ContentKind::Mod,
-                        Some(&current_pid),
+                        Some(&resolved_pid),
                     )
                     .await;
                 }
@@ -853,26 +1040,7 @@ pub async fn check_mod_updates(
     }
 
     let hashes: Vec<String> = hash_to_file.keys().cloned().collect();
-    let payload = serde_json::json!({
-        "hashes": hashes,
-        "algorithm": "sha1",
-        "loaders": [loader],
-        "game_versions": [mc_version],
-    });
-
-    let req = net
-        .inner()
-        .post(format!("{MODRINTH_API}/version_files/update"))
-        .json(&payload);
-
-    let resp = tokio::select! {
-        _ = cancel.cancelled() => return Err(ModrinthError::Net(NetError::Cancelled)),
-        r = req.send() => r?,
-    };
-    if !resp.status().is_success() {
-        return Ok(Vec::new());
-    }
-    let map: BTreeMap<String, ModrinthVersion> = resp.json().await.unwrap_or_default();
+    let map = post_version_files_update(net, hashes, mc_version, loader, cancel).await?;
 
     let mut updates = Vec::new();
     for (old_sha1, latest) in map {
@@ -882,8 +1050,10 @@ pub async fn check_mod_updates(
             .find(|f| f.primary)
             .or_else(|| latest.files.first())
             .and_then(|f| f.hashes.sha1.as_deref());
-        if latest_sha1 != Some(old_sha1.as_str())
-            && let Some(current_filename) = hash_to_file.get(&old_sha1)
+        if latest_sha1.is_none_or(|h| !h.eq_ignore_ascii_case(&old_sha1))
+            && let Some(current_filename) = hash_to_file
+                .get(&old_sha1)
+                .or_else(|| hash_to_file.get(&old_sha1.to_ascii_lowercase()))
         {
             updates.push(ModrinthUpdateCandidate {
                 current_filename: current_filename.clone(),
@@ -903,6 +1073,9 @@ pub async fn migrate_mods_to_version(
     target_loader: &str,
     cancel: &CancellationToken,
 ) -> Result<MigrationReport, ModrinthError> {
+    if cancel.is_cancelled() {
+        return Err(ModrinthError::Net(NetError::Cancelled));
+    }
     let mut report = MigrationReport::default();
     let src_mods = src_instance.join("mods");
     let dst_mods = dst_instance.join("mods");
@@ -926,25 +1099,13 @@ pub async fn migrate_mods_to_version(
     }
 
     let hashes: Vec<String> = hash_to_path.keys().cloned().collect();
-    let payload = serde_json::json!({
-        "hashes": hashes,
-        "algorithm": "sha1",
-        "loaders": [target_loader],
-        "game_versions": [target_mc],
-    });
-    let resp = net
-        .inner()
-        .post(format!("{MODRINTH_API}/version_files/update"))
-        .json(&payload)
-        .send()
-        .await?;
-    let matched: BTreeMap<String, ModrinthVersion> = if resp.status().is_success() {
-        resp.json().await.unwrap_or_default()
-    } else {
-        BTreeMap::new()
-    };
+    let matched = post_version_files_update(net, hashes, target_mc, target_loader, cancel).await?;
+    let src_registry = ContentRegistry::load(src_instance);
 
     for (sha1, src_path) in hash_to_path {
+        if cancel.is_cancelled() {
+            return Err(ModrinthError::Net(NetError::Cancelled));
+        }
         let orig_name = src_path
             .file_name()
             .and_then(|n| n.to_str())
@@ -954,16 +1115,72 @@ pub async fn migrate_mods_to_version(
             && let Some(file) = ver.files.iter().find(|f| f.primary).or_else(|| ver.files.first())
             && let Ok(safe_name) = validate_remote_filename(&file.filename)
         {
+            let dest = dst_mods.join(safe_name);
             let item = DownloadItem {
                 urls: vec![file.url.clone()],
-                dest: dst_mods.join(safe_name),
+                dest: dest.clone(),
                 expected_hash: file.hashes.sha1.clone().map(ExpectedHash::Sha1),
                 expected_size: Some(file.size),
                 label: safe_name.to_string(),
             };
-            if net.download_file(&item, cancel, |_| {}).await.is_ok() {
-                report.migrated.push(safe_name.to_string());
-                continue;
+            match net.download_file(&item, cancel, |_| {}).await {
+                Ok(_) => {
+                    let installed_sha1 = file
+                        .hashes
+                        .sha1
+                        .clone()
+                        .unwrap_or_else(|| compute_sha1_file(&dest).unwrap_or_default());
+                    let src_entry = src_registry.entries.get(&ver.project_id);
+                    let explicit = src_entry.is_none_or(|e| e.explicit);
+                    let required_by = src_entry
+                        .map(|e| e.required_by.clone())
+                        .unwrap_or_default();
+                    update_content_registry(dst_instance, |registry| {
+                        let prev = registry
+                            .entries
+                            .get(&ver.project_id)
+                            .map(|e| e.filename.clone());
+                        let entry = registry
+                            .entries
+                            .entry(ver.project_id.clone())
+                            .or_insert_with(|| InstalledContentEntry {
+                                project_id: ver.project_id.clone(),
+                                version_id: ver.id.clone(),
+                                filename: safe_name.to_string(),
+                                sha1: installed_sha1.clone(),
+                                explicit,
+                                required_by: required_by.clone(),
+                            });
+                        entry.version_id = ver.id.clone();
+                        entry.filename = safe_name.to_string();
+                        entry.sha1 = installed_sha1;
+                        entry.explicit |= explicit;
+                        for req in required_by {
+                            if req != ver.project_id && !entry.required_by.contains(&req) {
+                                entry.required_by.push(req);
+                            }
+                        }
+                        if let Some(prev_name) = prev {
+                            remove_previous_file_if_distinct(&dst_mods, &prev_name, safe_name, &dest);
+                        }
+                        (true, ())
+                    });
+                    report.migrated.push(safe_name.to_string());
+                    continue;
+                }
+                Err(NetError::Cancelled) => {
+                    return Err(ModrinthError::Net(NetError::Cancelled));
+                }
+                Err(err) => {
+                    if cancel.is_cancelled() {
+                        return Err(ModrinthError::Net(NetError::Cancelled));
+                    }
+                    tracing::warn!(
+                        "Failed to download migrated mod {} ({}): {err}",
+                        orig_name,
+                        safe_name
+                    );
+                }
             }
         }
         report.incompatible.push(orig_name);
@@ -991,5 +1208,212 @@ mod tests {
         assert!(validate_remote_filename("C:evil.jar").is_err());
         assert!(validate_remote_filename("").is_err());
         assert!(validate_remote_filename("..").is_err());
+    }
+
+    #[test]
+    fn quilt_update_loaders_include_fabric_fallback() {
+        assert_eq!(modrinth_update_loaders("quilt"), vec!["quilt", "fabric"]);
+        assert_eq!(modrinth_update_loaders("Quilt"), vec!["quilt", "fabric"]);
+        assert_eq!(modrinth_update_loaders("fabric"), vec!["fabric"]);
+        assert_eq!(modrinth_update_loaders("neoforge"), vec!["neoforge"]);
+    }
+
+    #[test]
+    fn concurrent_registry_updates_preserve_all_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let inst_dir = dir.path().to_path_buf();
+                std::thread::spawn(move || {
+                    let pid = format!("proj_{i}");
+                    update_content_registry(&inst_dir, |reg| {
+                        reg.entries.insert(
+                            pid.clone(),
+                            InstalledContentEntry {
+                                project_id: pid,
+                                version_id: format!("ver_{i}"),
+                                filename: format!("mod_{i}.jar"),
+                                sha1: format!("{i:040x}"),
+                                explicit: true,
+                                required_by: Vec::new(),
+                            },
+                        );
+                        (true, ())
+                    });
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let loaded = ContentRegistry::load(dir.path());
+        assert_eq!(loaded.entries.len(), 8);
+        for i in 0..8 {
+            assert!(loaded.entries.contains_key(&format!("proj_{i}")));
+        }
+    }
+
+    #[test]
+    fn diamond_dependency_records_all_parents_and_skips_self_edge() {
+        let dir = tempfile::tempdir().unwrap();
+        let mods_dir = dir.path().join("mods");
+        fs::create_dir_all(&mods_dir).unwrap();
+
+        let make_ver = |pid: &str, vid: &str| ModrinthVersion {
+            id: vid.to_string(),
+            project_id: pid.to_string(),
+            name: String::new(),
+            version_number: String::new(),
+            version_type: String::new(),
+            date_published: String::new(),
+            downloads: 0,
+            game_versions: Vec::new(),
+            loaders: Vec::new(),
+            files: Vec::new(),
+            dependencies: Vec::new(),
+        };
+
+        record_installed_content(
+            dir.path(),
+            &mods_dir,
+            &make_ver("PA", "VA"),
+            "a.jar",
+            "111".into(),
+            None,
+        );
+        record_installed_content(
+            dir.path(),
+            &mods_dir,
+            &make_ver("PB", "VB"),
+            "b.jar",
+            "222".into(),
+            Some("PA"),
+        );
+        record_installed_content(
+            dir.path(),
+            &mods_dir,
+            &make_ver("PC", "VC"),
+            "c.jar",
+            "333".into(),
+            Some("PB"),
+        );
+
+        // Second diamond visit to C from A should append PA to C.required_by.
+        record_dependency_link(dir.path(), "PC", Some("PA"));
+        // Self-dependency edge should be ignored.
+        record_dependency_link(dir.path(), "PA", Some("PA"));
+
+        let reg = ContentRegistry::load(dir.path());
+        assert_eq!(reg.entries["PC"].required_by, vec!["PB", "PA"]);
+        assert!(reg.entries["PA"].required_by.is_empty());
+        assert!(reg.orphaned_dependencies_if_removed("PB").is_empty());
+        let orphans_a: Vec<&str> = reg
+            .orphaned_dependencies_if_removed("PA")
+            .into_iter()
+            .map(|e| e.project_id.as_str())
+            .collect();
+        assert_eq!(orphans_a, vec!["PB"]);
+    }
+
+    #[test]
+    fn previous_file_cleanup_preserves_same_file_and_removes_distinct_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mods_dir = dir.path().join("mods");
+        fs::create_dir_all(&mods_dir).unwrap();
+
+        let old_path = mods_dir.join("old-1.0.jar");
+        let new_path = mods_dir.join("new-2.0.jar");
+        fs::write(&old_path, b"old").unwrap();
+        fs::write(&new_path, b"new").unwrap();
+        remove_previous_file_if_distinct(&mods_dir, "old-1.0.jar", "new-2.0.jar", &new_path);
+        assert!(!old_path.exists());
+        assert!(new_path.is_file());
+
+        // Same filename is preserved.
+        remove_previous_file_if_distinct(&mods_dir, "new-2.0.jar", "new-2.0.jar", &new_path);
+        assert!(new_path.is_file());
+
+        // Same underlying file (hard-link / case-insensitive alias) must not be unlinked.
+        let alias_path = mods_dir.join("NEW-2.0.jar");
+        if fs::hard_link(&new_path, &alias_path).is_ok() {
+            remove_previous_file_if_distinct(&mods_dir, "NEW-2.0.jar", "new-2.0.jar", &new_path);
+            assert!(alias_path.is_file());
+            assert!(new_path.is_file());
+        }
+    }
+
+    #[tokio::test]
+    async fn corrupt_cached_icons_and_images_are_not_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let net = NetClient::new(nl_net::NetConfig::default()).unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+
+        let corrupt_icon = dir.path().join("mr_proj1.png");
+        fs::write(&corrupt_icon, b"").unwrap();
+        assert!(
+            fetch_project_icon(
+                &net,
+                dir.path(),
+                "proj1",
+                "https://cdn.modrinth.com/icon.png",
+                &cancel
+            )
+            .await
+            .is_none()
+        );
+
+        let url = "https://cdn.modrinth.com/gallery.png";
+        use sha2::{Digest, Sha256};
+        let hash = hex::encode(&Sha256::digest(url.as_bytes())[..12]);
+        let corrupt_img = dir.path().join(format!("img_{hash}.png"));
+        fs::write(&corrupt_img, b"\x89PNG\r\n\x1a\ntruncated").unwrap();
+        assert!(
+            fetch_remote_image(&net, dir.path(), url, 960, &cancel)
+                .await
+                .is_none()
+        );
+
+        // Valid cached PNG is served immediately even when cancelled.
+        let valid_img = image::DynamicImage::new_rgba8(4, 4);
+        save_png_atomic(&valid_img, &corrupt_icon).unwrap();
+        assert_eq!(
+            fetch_project_icon(
+                &net,
+                dir.path(),
+                "proj1",
+                "https://cdn.modrinth.com/icon.png",
+                &cancel
+            )
+            .await,
+            Some(corrupt_icon)
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelled_update_check_and_migration_return_cancelled_error() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let src_mods = src.path().join("mods");
+        fs::create_dir_all(&src_mods).unwrap();
+        fs::write(src_mods.join("sample.jar"), b"dummy-jar").unwrap();
+
+        let net = NetClient::new(nl_net::NetConfig::default()).unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+
+        let upd = check_mod_updates(&net, src.path(), "1.21.4", "quilt", &cancel).await;
+        assert!(matches!(upd, Err(ModrinthError::Net(NetError::Cancelled))));
+
+        let mig = migrate_mods_to_version(
+            &net,
+            src.path(),
+            dst.path(),
+            "1.21.4",
+            "quilt",
+            &cancel,
+        )
+        .await;
+        assert!(matches!(mig, Err(ModrinthError::Net(NetError::Cancelled))));
     }
 }

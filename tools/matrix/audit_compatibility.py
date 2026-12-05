@@ -50,6 +50,9 @@ class Reader:
     def u4(self):
         return struct.unpack('>I', self.take(4))[0]
 
+    def i4(self):
+        return struct.unpack('>i', self.take(4))[0]
+
 class JavaClass:
     def __init__(self, data):
         reader = Reader(data)
@@ -64,8 +67,10 @@ class JavaClass:
             tag = reader.u1()
             if tag == 1:
                 value = reader.take(reader.u2()).decode('utf-8', errors='replace')
-            elif tag in (3, 4):
-                value = reader.u4()
+            elif tag == 3:
+                value = reader.i4()
+            elif tag == 4:
+                value = struct.unpack('>f', reader.take(4))[0]
             elif tag in (5, 6):
                 value = reader.take(8)
             elif tag in (7, 8, 16, 19, 20):
@@ -189,7 +194,15 @@ class Classpath:
         self.paths = []
         self.cache = dict(own)
         java_home = os.environ.get('JAVA_HOME')
-        self.javap = str(Path(java_home) / 'bin/javap') if java_home else shutil.which('javap')
+        javap = None
+        if java_home:
+            bin_dir = Path(java_home) / 'bin'
+            for exe in (('javap.exe', 'javap') if os.name == 'nt' else ('javap',)):
+                candidate = bin_dir / exe
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    javap = str(candidate)
+                    break
+        self.javap = javap or shutil.which('javap')
         for path in paths:
             path = Path(path)
             if path.is_dir():
@@ -225,34 +238,83 @@ class Classpath:
     def jdk_class(self, name):
         if not name.startswith('java/') or not self.javap:
             return None
-        result = subprocess.run([self.javap, '-p', '-s', name.replace('/', '.')],
-                                capture_output=True, text=True)
+        try:
+            result = subprocess.run([self.javap, '-p', '-s', name.replace('/', '.')],
+                                    capture_output=True, text=True)
+        except OSError:
+            return None
         if result.returncode:
             return None
+        mod_flags = {
+            'public': 0x0001,
+            'private': 0x0002,
+            'protected': 0x0004,
+            'static': 0x0008,
+            'final': 0x0010,
+            'synchronized': 0x0020,
+            'volatile': 0x0040,
+            'transient': 0x0080,
+            'native': 0x0100,
+            'abstract': 0x0400,
+            'strictfp': 0x0800,
+            'default': 0,
+            'sealed': 0,
+            'non-sealed': 0,
+        }
+
+        def parse_access(decl):
+            flags = 0
+            for token in decl.split():
+                if token in mod_flags:
+                    flags |= mod_flags[token]
+                else:
+                    break
+            return flags
+
         fields, methods = [], []
         parent = None if name == 'java/lang/Object' else 'java/lang/Object'
         interfaces = []
+        cls_access = 0
         previous = ''
         for line in result.stdout.splitlines():
             stripped = line.strip()
-            if stripped.endswith('{') and (' class ' in stripped or ' interface ' in stripped):
+            header_match = (
+                re.match(
+                    r'^(?:(?:public|protected|private|abstract|static|final|strictfp|sealed|non-sealed)\s+)*(class|interface)\s+',
+                    stripped,
+                )
+                if stripped.endswith('{')
+                else None
+            )
+            if header_match:
                 header = stripped
                 while re.search(r'<[^<>]*>', header):
                     header = re.sub(r'<[^<>]*>', '', header)
-                match = re.search(r'extends\s+([\w.$]+)', header)
-                if match:
-                    parent = match.group(1).replace('.', '/')
+                is_interface = header_match.group(1) == 'interface'
+                cls_access = parse_access(header) | (0x0200 if is_interface else 0)
+                header_body = re.sub(r'\s+\bpermits\b.*$', '', header[:-1]).strip()
+                ext_match = re.search(r'\bextends\s+(.+?)(?=\s+\bimplements\b|$)', header_body)
+                if ext_match:
+                    ext_types = [t.strip().replace('.', '/') for t in ext_match.group(1).split(',') if t.strip()]
+                    if is_interface:
+                        interfaces.extend(ext_types)
+                    elif ext_types:
+                        parent = ext_types[0]
+                impl_match = re.search(r'\bimplements\s+(.+)$', header_body)
+                if impl_match:
+                    interfaces.extend(t.strip().replace('.', '/') for t in impl_match.group(1).split(',') if t.strip())
             elif stripped.startswith('descriptor:'):
                 descriptor = stripped.split(':', 1)[1].strip()
+                member_access = parse_access(previous)
                 if '(' in previous:
                     member = previous.split('(', 1)[0].split()[-1]
                     if member == name.replace('/', '.'):
                         member = '<init>'
-                    methods.append({'name': member, 'descriptor': descriptor, 'attributes': {}})
+                    methods.append({'access': member_access, 'name': member, 'descriptor': descriptor, 'attributes': {}})
                 elif previous.endswith(';') and previous != 'static {};':
-                    fields.append({'name': previous[:-1].split()[-1], 'descriptor': descriptor})
+                    fields.append({'access': member_access, 'name': previous[:-1].split()[-1], 'descriptor': descriptor, 'attributes': {}})
             previous = stripped or previous
-        return SimpleNamespace(name=name, parent=parent, interfaces=interfaces,
+        return SimpleNamespace(name=name, access=cls_access, parent=parent, interfaces=interfaces,
                                fields=fields, methods=methods)
 
     def find_member(self, owner, name, descriptor, field=False):
@@ -269,6 +331,8 @@ class Classpath:
             for member in cls.fields if field else cls.methods:
                 if member['name'] == name and (descriptor is None or member['descriptor'] == descriptor):
                     return cls, member
+            if not field and name in ('<init>', '<clinit>'):
+                break
             if cls.parent:
                 queue.append(cls.parent)
             queue.extend(cls.interfaces)
@@ -276,10 +340,18 @@ class Classpath:
 
 def architecture_audit():
     errors = []
+    strip_pattern = re.compile(
+        r'/\*.*?\*/'
+        r'|//[^\r\n]*'
+        r'|"""[ \t\f]*(?:\r\n|\r|\n)(?:\\.|"(?!"")|[^\\"])*"""'
+        r'|"(?:\\[^\r\n]|[^\\"\r\n])*"'
+        r"|'(?:\\[^\r\n]|[^\\'\r\n])*'",
+        flags=re.S,
+    )
     pattern = re.compile(r'\b(?:net\.minecraft|net\.fabricmc|org\.lwjgl|com\.mojang\.(?:blaze3d|renderpearl))\b')
     for module in COMMON:
         for source in (ROOT / 'modules' / module / 'src').rglob('*.java'):
-            text = re.sub(r'/\*.*?\*/|//[^\n]*', '', source.read_text(), flags=re.S)
+            text = strip_pattern.sub(' ', source.read_text(encoding='utf-8'))
             if pattern.search(text):
                 errors.append(str(source.relative_to(ROOT)) + ': common code references a platform API')
     return errors
@@ -385,12 +457,41 @@ def mixin_audit(cls, resolver, errors):
                                 errors.append(f'{cls.name}: unsupported invoke selector {invoke}')
                                 continue
                             owner, name, descriptor = match.groups()
-                            hits = sum(1 for method_target in methods for ref in target_class.code_refs(method_target)
-                                       if ref[1:] == (owner, name, descriptor))
-                            if hits == 0:
-                                errors.append(f'{cls.name}: invoke absent inside injection method: {invoke}')
-                            else:
-                                count += 1
+                            ordinal = at.get('ordinal', -1)
+                            member_instructions_fn = getattr(target_class, 'member_instructions', None)
+                            code_refs_fn = getattr(target_class, 'code_refs', None)
+                            for target_method in methods:
+                                if member_instructions_fn is not None:
+                                    instructions = member_instructions_fn(target_method)
+                                    hits = [instruction for instruction in instructions
+                                            if instruction['reference'][1:] == (owner, name, descriptor)]
+                                    if not hits or (ordinal >= 0 and ordinal >= len(hits)):
+                                        errors.append(f'{cls.name}: invoke/ordinal absent inside injection method: {invoke}')
+                                    else:
+                                        count += 1
+                                    if kind.endswith('/Redirect;') and hits:
+                                        handler_args = argument_types(method['descriptor'])
+                                        handler_return = method['descriptor'].split(')', 1)[1]
+                                        target_args = argument_types(target_method['descriptor'])
+                                        checked_hits = [hits[ordinal]] if 0 <= ordinal < len(hits) else hits
+                                        for instruction in checked_hits:
+                                            expected = argument_types(descriptor)
+                                            if instruction['opcode'] != 0xB8:
+                                                expected = [f'L{owner};'] + expected
+                                            result_type = descriptor.split(')', 1)[1]
+                                            captured = handler_args[len(expected):]
+                                            if (handler_args[:len(expected)] != expected
+                                                    or len(captured) > len(target_args)
+                                                    or captured != target_args[:len(captured)]
+                                                    or handler_return != result_type):
+                                                errors.append(f'{cls.name}: invoke redirect handler descriptor mismatch: {invoke}')
+                                elif code_refs_fn is not None:
+                                    hit_count = sum(1 for ref in code_refs_fn(target_method)
+                                                    if ref[1:] == (owner, name, descriptor))
+                                    if hit_count == 0 or (ordinal >= 0 and ordinal >= hit_count):
+                                        errors.append(f'{cls.name}: invoke/ordinal absent inside injection method: {invoke}')
+                                    else:
+                                        count += 1
                             if kind.endswith('/ModifyArg;'):
                                 args=argument_types(method['descriptor']);returned=method['descriptor'].split(')',1)[1]
                                 invoked=argument_types(descriptor);index=annotation.get('index',-1)
@@ -400,17 +501,6 @@ def mixin_audit(cls, resolver, errors):
                                 args=argument_types(method['descriptor']);returned=method['descriptor'].split(')',1)[1]
                                 if not args or args[0]!='Lorg/spongepowered/asm/mixin/injection/invoke/arg/Args;' or returned!='V':
                                     errors.append(f'{cls.name}: ModifyArgs handler descriptor mismatch: {invoke}')
-                            if kind.endswith('/Redirect;'):
-                                handler_args=argument_types(method['descriptor'])
-                                handler_return=method['descriptor'].split(')',1)[1]
-                                for target_method in methods:
-                                    for instruction in target_class.member_instructions(target_method):
-                                        if instruction['reference'][1:]!=(owner,name,descriptor):continue
-                                        expected=argument_types(descriptor)
-                                        if instruction['opcode']!=0xB8:expected=[f'L{owner};']+expected
-                                        result_type=descriptor.split(')',1)[1]
-                                        if handler_args[:len(expected)]!=expected or handler_return!=result_type:
-                                            errors.append(f'{cls.name}: invoke redirect handler descriptor mismatch: {invoke}')
                         elif at.get('value') == 'FIELD' and invoke:
                             match = re.fullmatch(r'L([^;]+);([^:]+):(.+)', invoke)
                             if not match:
@@ -420,42 +510,51 @@ def mixin_audit(cls, resolver, errors):
                             opcode = at.get('opcode', -1)
                             if not resolver.find_member(owner, name, descriptor, field=True):
                                 errors.append(f'{cls.name}: unavailable injection field: {invoke}')
-                            for target_method in methods:
-                                instructions = target_class.member_instructions(target_method)
-                                hits = [instruction for instruction in instructions
-                                        if instruction['reference'][1:] == (owner, name, descriptor)
-                                        and (opcode == -1 or instruction['opcode'] == opcode)]
-                                ordinal = at.get('ordinal', -1)
-                                if not hits or (ordinal >= 0 and ordinal >= len(hits)):
-                                    errors.append(f'{cls.name}: field access/opcode/ordinal absent in target: {invoke}')
-                                else:
-                                    count += 1
-                                if kind.endswith('/Redirect;') and hits:
-                                    handler_args=argument_types(method['descriptor'])
-                                    handler_return=method['descriptor'].split(')',1)[1]
-                                    for instruction in hits:
-                                        operation=instruction['opcode']
-                                        expected_args=([f'L{owner};'] if operation in (0xB4,0xB5) else [])
-                                        if operation in (0xB3,0xB5):expected_args.append(descriptor)
-                                        expected_return=descriptor if operation in (0xB2,0xB4) else 'V'
-                                        if (handler_return!=expected_return or handler_args[:len(expected_args)]!=expected_args):
-                                            errors.append(f'{cls.name}: field redirect handler descriptor mismatch: {invoke}')
-                                    required=annotation.get('require',-1)
-                                    if required>0 and len(hits)<required:
-                                        errors.append(f'{cls.name}: field redirect has fewer sites than require={required}: {invoke}')
-                                if cls.name.endswith('/SaturationMixin') and name == 'hideGui':
-                                    if len(hits) != 1 or opcode != 0xB4:
-                                        errors.append(f'{cls.name}: Saturation requires one exact GETFIELD hideGui before HUD branching')
-                                        continue
-                                    point = hits[0]['offset']
-                                    before = [instruction for instruction in instructions
-                                              if instruction['reference'][2] in ('renderLevel', 'renderConfusionOverlay')
-                                              or instruction['reference'][1:3] == ('net/minecraft/client/renderer/PostChain', 'process')]
-                                    after = [instruction for instruction in instructions
-                                             if instruction['reference'][2] == 'renderItemActivationAnimation'
-                                             or instruction['reference'][1:3] == ('net/minecraft/client/gui/Gui', 'render')]
-                                    if not before or not after or any(i['offset'] >= point for i in before) or any(i['offset'] <= point for i in after):
-                                        errors.append(f'{cls.name}: colour pass must follow world/post effects and precede item animation/HUD')
+                            member_instructions_fn = getattr(target_class, 'member_instructions', None)
+                            if member_instructions_fn is not None:
+                                for target_method in methods:
+                                    instructions = member_instructions_fn(target_method)
+                                    hits = [instruction for instruction in instructions
+                                            if instruction['reference'][1:] == (owner, name, descriptor)
+                                            and (opcode == -1 or instruction['opcode'] == opcode)]
+                                    ordinal = at.get('ordinal', -1)
+                                    if not hits or (ordinal >= 0 and ordinal >= len(hits)):
+                                        errors.append(f'{cls.name}: field access/opcode/ordinal absent in target: {invoke}')
+                                    else:
+                                        count += 1
+                                    if kind.endswith('/Redirect;') and hits:
+                                        handler_args = argument_types(method['descriptor'])
+                                        handler_return = method['descriptor'].split(')', 1)[1]
+                                        target_args = argument_types(target_method['descriptor'])
+                                        checked_hits = [hits[ordinal]] if 0 <= ordinal < len(hits) else hits
+                                        for instruction in checked_hits:
+                                            operation = instruction['opcode']
+                                            expected_args = [f'L{owner};'] if operation in (0xB4, 0xB5) else []
+                                            if operation in (0xB3, 0xB5):
+                                                expected_args.append(descriptor)
+                                            expected_return = descriptor if operation in (0xB2, 0xB4) else 'V'
+                                            captured = handler_args[len(expected_args):]
+                                            if (handler_return != expected_return
+                                                    or handler_args[:len(expected_args)] != expected_args
+                                                    or len(captured) > len(target_args)
+                                                    or captured != target_args[:len(captured)]):
+                                                errors.append(f'{cls.name}: field redirect handler descriptor mismatch: {invoke}')
+                                        required=annotation.get('require',-1)
+                                        if required>0 and len(hits)<required:
+                                            errors.append(f'{cls.name}: field redirect has fewer sites than require={required}: {invoke}')
+                                    if cls.name.endswith('/SaturationMixin') and name == 'hideGui':
+                                        if len(hits) != 1 or opcode != 0xB4:
+                                            errors.append(f'{cls.name}: Saturation requires one exact GETFIELD hideGui before HUD branching')
+                                            continue
+                                        point = hits[0]['offset']
+                                        before = [instruction for instruction in instructions
+                                                  if instruction['reference'][2] in ('renderLevel', 'renderConfusionOverlay')
+                                                  or instruction['reference'][1:3] == ('net/minecraft/client/renderer/PostChain', 'process')]
+                                        after = [instruction for instruction in instructions
+                                                 if instruction['reference'][2] == 'renderItemActivationAnimation'
+                                                 or instruction['reference'][1:3] == ('net/minecraft/client/gui/Gui', 'render')]
+                                        if not before or not after or any(i['offset'] >= point for i in before) or any(i['offset'] <= point for i in after):
+                                            errors.append(f'{cls.name}: colour pass must follow world/post effects and precede item animation/HUD')
                     if methods:
                         count += len(methods)
                     if kind.endswith('/Inject;') and 'locals' not in annotation:

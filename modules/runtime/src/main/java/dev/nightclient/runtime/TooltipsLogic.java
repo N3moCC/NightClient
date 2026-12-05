@@ -126,9 +126,9 @@ public final class TooltipsLogic {
   }
 
   private static final Pattern COLOR_CODES =
-      Pattern.compile("(?:§[0-9a-fk-orxA-FK-ORX]|&[0-9a-fk-orA-FK-OR])");
+      Pattern.compile("(?:[§&]#[0-9a-fA-F]{6}|[§&][0-9a-fk-orxA-FK-ORX])");
   private static final Pattern PRICE_LINE = Pattern.compile(
-      "(?:цена|стоимость|выкуп|ставка|price|cost|buy)\\s*[:\\-]?\\s*([0-9][0-9\\s.,_']*\\s*(?:кк|kk|млн|млрд|[kKmMbBкКмМ])?)\\s*([₽$€]|монет\\w*|coins?|руб\\w*|сапфир\\w*|токин\\w*|токен\\w*)?",
+      "(?:цена|стоимость|выкуп|ставка|price|cost|buy)\\s*[:\\-]?\\s*([0-9](?:[0-9\\s.,_']*[0-9])?(?:\\s*(?:млрд|млн|кк|kk|[kKmMbBкКмМ])(?![\\p{L}\\p{Nd}_]))?)\\s*([¤₽$€]|\\|❘\\||монет\\p{L}*|коин\\p{L}*|coins?|руб\\p{L}*|сапфир\\p{L}*|токин\\p{L}*|токен\\p{L}*)?",
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern VANILLA_SHULKER_COUNT =
       Pattern.compile("^.+\\s+x\\d+$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -201,19 +201,20 @@ public final class TooltipsLogic {
       return new HwItemInfo(Category.SPHERE, 0xffc07cff, "tooltips.badge.sphere", 0f);
     }
 
-    if (cleanName.contains("талисман") || cleanName.contains("talisman")
-        || containsAny(text, "талисман карателя", "талисман крушителя", "талисман грани",
-            "талисман гармонии", "талисман феникса", "талисман стихий", "талисман эгиды",
-            "талисман тритона", "талисман ехидны", "талисман демона")) {
+    if (!cleanName.contains("талисманный")
+        && (cleanName.contains("талисман") || cleanName.contains("talisman")
+            || containsAny(text, "талисман карателя", "талисман крушителя", "талисман грани",
+                "талисман гармонии", "талисман феникса", "талисман стихий", "талисман эгиды",
+                "талисман тритона", "талисман ехидны", "талисман демона"))) {
       return new HwItemInfo(Category.TALISMAN, 0xffffbe3b, "tooltips.badge.talisman", 0f);
     }
 
     if (id.contains("tnt") || cleanName.contains("c4") || cleanName.contains("с4")
         || cleanName.contains("взрывная волна") || cleanName.contains("пластид")
         || cleanName.contains("динами")) {
-      ExplosionRingLogic.TntSpec spec = ExplosionRingLogic.inferFromText(cleanName, text);
-      if (spec.custom) {
-        return new HwItemInfo(Category.RAID, 0xffff4d6d, "tooltips.badge.raid", spec.radius);
+      float raidRadius = inferRaidExplosiveRadius(cleanName, text);
+      if (raidRadius > 0f) {
+        return new HwItemInfo(Category.RAID, 0xffff4d6d, "tooltips.badge.raid", raidRadius);
       }
     }
 
@@ -440,13 +441,15 @@ public final class TooltipsLogic {
     if (captured != null && !captured.trim().isEmpty()) {
       String c = captured.trim();
       String l = c.toLowerCase(Locale.ROOT);
-      if (l.startsWith("монет") || l.startsWith("coin")) return "__coins__";
+      if (l.startsWith("монет") || l.startsWith("коин") || l.startsWith("coin")) return "__coins__";
       if (l.startsWith("руб") || c.equals("₽")) return "₽";
       if (l.startsWith("сапфир")) return "__sapphires__";
       return c;
     }
+    if (fullLine.contains("¤")) return "¤";
     if (fullLine.contains("$")) return "$";
     if (fullLine.contains("₽")) return "₽";
+    if (fullLine.contains("€")) return "€";
     if (fullLine.contains("|❘|")) return "|❘|";
     return "$";
   }
@@ -468,13 +471,13 @@ public final class TooltipsLogic {
   public static final int SPAWNER_HIGHLIGHT_NO_FARMER = 0x66FF0000;
 
   private static final Pattern EXCHANGE_UNIT_PATTERN = Pattern.compile(
-      "(?:курс|цена|за\\s*1\\s*коин)[^0-9]*([0-9][0-9\\s.,_']*(?:[kKmMbBкКмМ]|млн|млрд)?)",
+      "(?:(?:курс|цена)(?:[^0-9]*за\\s*1\\s*коин)?+|за\\s*1\\s*коин)[^0-9]*([0-9](?:[0-9\\s.,_']*[0-9])?(?:\\s*(?:млрд|млн|кк|kk|[kKmMbBкКмМ])(?![\\p{L}\\p{Nd}_]))?)",
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern EXCHANGE_PER_COIN_PREFIX = Pattern.compile(
-      "([0-9][0-9\\s.,_']*(?:[kKmMbBкКмМ]|млн|млрд)?)\\s*(?:¤|монет\\w*)?\\s*за\\s*1\\s*коин",
+      "([0-9](?:[0-9\\s.,_']*[0-9])?(?:\\s*(?:млрд|млн|кк|kk|[kKmMbBкКмМ])(?![\\p{L}\\p{Nd}_]))?)\\s*(?:¤|монет\\p{L}*)?\\s*за\\s*1\\s*коин",
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern EXCHANGE_AMOUNT_PATTERN = Pattern.compile(
-      "(?:доступно|ожидается|количество|коинов|объ[её]м)[^0-9]*([0-9][0-9\\s.,_']*)",
+      "(?:доступно|ожидается|количество|коинов|объ[её]м)[^0-9]*([0-9](?:[0-9\\s.,_']*[0-9])?)",
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern KNOCKBACK_LINE_PATTERN = Pattern.compile(
       "^(?:[▪•·\\-*+]\\s*)?(?:отдача|knockback)(?:\\s+[ivx0-9]+)?\\s*$",
@@ -644,60 +647,67 @@ public final class TooltipsLogic {
           JsonObject root = rootEl.getAsJsonObject();
           swordId = readJsonString(root, "id");
           if (swordId.isEmpty()) swordId = readJsonString(root, "type");
-          if (!swordId.isEmpty() || root.has("components") || root.has("tag") || root.has("meta")) {
+          boolean isAir = isAirItemId(swordId);
+          boolean emptyCount = (root.has("count") && readJsonInt(root, "count", 1) <= 0)
+              || (root.has("Count") && readJsonInt(root, "Count", 1) <= 0)
+              || (root.has("amount") && readJsonInt(root, "amount", 1) <= 0);
+          if (isAir || emptyCount) {
+            swordId = "";
+          } else if (!swordId.isEmpty() || root.has("components") || root.has("tag")
+              || root.has("meta")) {
             hasSword = true;
-          }
 
-          JsonObject components = readJsonObject(root, "components");
-          if (components != null) {
-            if (components.has("minecraft:custom_name")) {
-              swordName = extractComponentPlainText(components.get("minecraft:custom_name"));
+            JsonObject components = readJsonObject(root, "components");
+            if (components != null) {
+              if (components.has("minecraft:custom_name")) {
+                swordName = extractComponentPlainText(components.get("minecraft:custom_name"));
+              }
+              JsonObject enchObj = readJsonObject(components, "minecraft:enchantments");
+              if (enchObj != null) {
+                JsonObject levels = readJsonObject(enchObj, "levels");
+                collectEnchantMap(levels != null ? levels : enchObj, false, enchants);
+              }
+              JsonObject customData = readJsonObject(components, "minecraft:custom_data");
+              if (customData != null) {
+                hasFarmer |= collectBukkitCustomEnchants(customData, enchants);
+              }
             }
-            JsonObject enchObj = readJsonObject(components, "minecraft:enchantments");
-            if (enchObj != null) {
-              JsonObject levels = readJsonObject(enchObj, "levels");
-              collectEnchantMap(levels != null ? levels : enchObj, false, enchants);
-            }
-            JsonObject customData = readJsonObject(components, "minecraft:custom_data");
-            if (customData != null) {
-              hasFarmer |= collectBukkitCustomEnchants(customData, enchants);
-            }
-          }
 
-          JsonObject tag = readJsonObject(root, "tag");
-          if (tag != null) {
-            JsonObject display = readJsonObject(tag, "display");
-            if (swordName.isEmpty() && display != null && display.has("Name")) {
-              swordName = extractComponentPlainText(display.get("Name"));
-            }
-            if (tag.has("Enchantments") && tag.get("Enchantments").isJsonArray()) {
-              for (JsonElement el : tag.getAsJsonArray("Enchantments")) {
-                if (el != null && el.isJsonObject()) {
-                  JsonObject eo = el.getAsJsonObject();
-                  String eid = normalizeEnchantKey(readJsonString(eo, "id"));
-                  int lvl = readJsonInt(eo, "lvl", 1);
-                  if (!eid.isEmpty()) {
-                    enchants.add(new SpawnerEnchant(eid, lvl, false, false));
+            JsonObject tag = readJsonObject(root, "tag");
+            if (tag != null) {
+              JsonObject display = readJsonObject(tag, "display");
+              if (swordName.isEmpty() && display != null && display.has("Name")) {
+                swordName = extractComponentPlainText(display.get("Name"));
+              }
+              if (tag.has("Enchantments") && tag.get("Enchantments").isJsonArray()) {
+                for (JsonElement el : tag.getAsJsonArray("Enchantments")) {
+                  if (el != null && el.isJsonObject()) {
+                    JsonObject eo = el.getAsJsonObject();
+                    String eid = normalizeEnchantKey(readJsonString(eo, "id"));
+                    int lvl = readJsonInt(eo, "lvl", 1);
+                    if (!eid.isEmpty()) {
+                      enchants.add(new SpawnerEnchant(eid, lvl, false, false));
+                    }
                   }
                 }
               }
+              hasFarmer |= collectBukkitCustomEnchants(tag, enchants);
             }
-            hasFarmer |= collectBukkitCustomEnchants(tag, enchants);
-          }
 
-          JsonObject meta = readJsonObject(root, "meta");
-          if (meta != null) {
-            if (swordName.isEmpty() && meta.has("display-name")) {
-              swordName = extractComponentPlainText(meta.get("display-name"));
+            JsonObject meta = readJsonObject(root, "meta");
+            if (meta != null) {
+              if (swordName.isEmpty() && meta.has("display-name")) {
+                swordName = extractComponentPlainText(meta.get("display-name"));
+              }
+              JsonObject metaEnch = readJsonObject(meta, "enchants");
+              if (metaEnch != null) {
+                collectEnchantMap(metaEnch, false, enchants);
+              }
+              hasFarmer |= collectBukkitCustomEnchants(meta, enchants);
             }
-            JsonObject metaEnch = readJsonObject(meta, "enchants");
-            if (metaEnch != null) {
-              collectEnchantMap(metaEnch, false, enchants);
+            if (!hasFarmer && swordJson.toLowerCase(Locale.ROOT).contains("mob-farmer-enchant")) {
+              hasFarmer = true;
             }
-            hasFarmer |= collectBukkitCustomEnchants(meta, enchants);
-          }
-          if (!hasFarmer && swordJson.toLowerCase(Locale.ROOT).contains("mob-farmer-enchant")) {
-            hasFarmer = true;
           }
         }
       } catch (Throwable ignored) {
@@ -850,9 +860,11 @@ public final class TooltipsLogic {
           }
         }
       }
-      if (coinAmount <= 0.0
+      if (rateLineIdx != i
+          && coinAmount <= 0.0
           && (lower.contains("доступно") || lower.contains("ожидается")
-              || lower.contains("количество") || lower.contains("коинов"))) {
+              || lower.contains("количество") || lower.contains("коинов")
+              || lower.contains("объем") || lower.contains("объём"))) {
         Matcher mAmt = EXCHANGE_AMOUNT_PATTERN.matcher(clean);
         if (mAmt.find()) {
           double val = parseHumanNumber(mAmt.group(1));
@@ -910,7 +922,9 @@ public final class TooltipsLogic {
       String rawKey = entry.getKey();
       if (rawKey == null) continue;
       String shortKey = normalizeEnchantKey(rawKey);
-      if (shortKey.equals("custom-enchantments") && entry.getValue() != null) {
+      if (shortKey.equals("custom-enchantments")
+          && entry.getValue() != null
+          && !entry.getValue().isJsonNull()) {
         String val = entry.getValue().isJsonPrimitive()
             ? entry.getValue().getAsString()
             : entry.getValue().toString();
@@ -939,6 +953,7 @@ public final class TooltipsLogic {
         if (el != null && el.isJsonObject()) {
           for (Map.Entry<String, JsonElement> e : el.getAsJsonObject().entrySet()) {
             String k = normalizeEnchantKey(e.getKey());
+            if (k.isEmpty()) continue;
             int lvl = e.getValue() != null && e.getValue().isJsonPrimitive()
                 ? safeParseInt(e.getValue().getAsString(), 1)
                 : 1;
@@ -951,18 +966,96 @@ public final class TooltipsLogic {
       } catch (Throwable ignored) {
       }
     }
+    if (s.startsWith("[")) {
+      try {
+        JsonElement el = new JsonParser().parse(s);
+        if (el != null && el.isJsonArray()) {
+          for (JsonElement item : el.getAsJsonArray()) {
+            if (item == null || item.isJsonNull()) continue;
+            if (item.isJsonObject()) {
+              JsonObject obj = item.getAsJsonObject();
+              String rawId = readJsonString(obj, "id");
+              if (rawId.isEmpty()) rawId = readJsonString(obj, "minecraft:type");
+              if (rawId.isEmpty()) rawId = readJsonString(obj, "type");
+              if (rawId.isEmpty()) rawId = readJsonString(obj, "name");
+              if (!rawId.isEmpty()) {
+                String k = normalizeEnchantKey(rawId);
+                if (!k.isEmpty()) {
+                  int lvl = readJsonInt(obj, "lvl", Integer.MIN_VALUE);
+                  if (lvl == Integer.MIN_VALUE) lvl = readJsonInt(obj, "level", Integer.MIN_VALUE);
+                  if (lvl == Integer.MIN_VALUE) lvl = readJsonInt(obj, "minecraft:level", 1);
+                  boolean farmer = k.equals("mob-farmer-enchant");
+                  if (farmer) foundFarmer = true;
+                  out.add(new SpawnerEnchant(k, lvl, true, farmer));
+                }
+              } else {
+                for (Map.Entry<String, JsonElement> e : obj.entrySet()) {
+                  String k = normalizeEnchantKey(e.getKey());
+                  if (k.isEmpty()) continue;
+                  int lvl = e.getValue() != null && e.getValue().isJsonPrimitive()
+                      ? safeParseInt(e.getValue().getAsString(), 1)
+                      : 1;
+                  boolean farmer = k.equals("mob-farmer-enchant");
+                  if (farmer) foundFarmer = true;
+                  out.add(new SpawnerEnchant(k, lvl, true, farmer));
+                }
+              }
+            } else if (item.isJsonPrimitive()) {
+              foundFarmer |= parseCustomEnchantEntry(item.getAsString(), out);
+            }
+          }
+          return foundFarmer;
+        }
+      } catch (Throwable ignored) {
+      }
+    }
     String[] parts = s.split("[,;\\n]");
     for (String part : parts) {
-      String p = part.trim();
-      if (p.isEmpty()) continue;
-      String[] kv = p.split("[:=]");
-      String k = normalizeEnchantKey(kv[0]);
-      int lvl = kv.length > 1 ? safeParseInt(kv[1].trim(), 1) : 1;
-      boolean farmer = k.equals("mob-farmer-enchant");
-      if (farmer) foundFarmer = true;
-      out.add(new SpawnerEnchant(k, lvl, true, farmer));
+      foundFarmer |= parseCustomEnchantEntry(part, out);
     }
     return foundFarmer;
+  }
+
+  private static boolean parseCustomEnchantEntry(String raw, List<SpawnerEnchant> out) {
+    if (raw == null) return false;
+    String p = raw.trim();
+    if (p.isEmpty()) return false;
+    String keyPart = p;
+    int lvl = 1;
+    int eq = p.indexOf('=');
+    if (eq >= 0) {
+      keyPart = p.substring(0, eq).trim();
+      String valPart = p.substring(eq + 1).trim();
+      if (!valPart.isEmpty()) {
+        lvl = safeParseInt(valPart, 1);
+      }
+    } else {
+      int lastColon = p.lastIndexOf(':');
+      if (lastColon >= 0) {
+        String left = p.substring(0, lastColon).trim();
+        String right = p.substring(lastColon + 1).trim();
+        if (right.isEmpty()) {
+          keyPart = left;
+        } else {
+          int parsedLvl = safeParseInt(right, Integer.MIN_VALUE);
+          if (parsedLvl != Integer.MIN_VALUE) {
+            keyPart = left;
+            lvl = parsedLvl;
+          }
+        }
+      }
+    }
+    String k = normalizeEnchantKey(keyPart);
+    if (k.isEmpty()) return false;
+    boolean farmer = k.equals("mob-farmer-enchant");
+    out.add(new SpawnerEnchant(k, lvl, true, farmer));
+    return farmer;
+  }
+
+  private static boolean isAirItemId(String id) {
+    if (id == null || id.isEmpty()) return false;
+    String norm = normalizeEnchantKey(id);
+    return "air".equals(norm) || "cave_air".equals(norm) || "void_air".equals(norm);
   }
 
   private static void collectEnchantMap(JsonObject obj, boolean custom, List<SpawnerEnchant> out) {
@@ -981,8 +1074,8 @@ public final class TooltipsLogic {
     if (raw == null) return "";
     String s = raw.trim().toLowerCase(Locale.ROOT);
     int colon = s.lastIndexOf(':');
-    if (colon >= 0 && colon + 1 < s.length()) {
-      s = s.substring(colon + 1);
+    if (colon >= 0) {
+      s = s.substring(colon + 1).trim();
     }
     return s;
   }
@@ -1099,6 +1192,88 @@ public final class TooltipsLogic {
     JsonElement el = obj.get(key);
     if (el == null || !el.isJsonPrimitive()) return fallback;
     return safeParseInt(el.getAsString(), fallback);
+  }
+
+  private static final Pattern RAID_EXPLICIT_RADIUS =
+      Pattern.compile("(?:радиус|radius|rad|дальн\\w*)\\s*[:=\\-]?\\s*(\\d+(?:[.,]\\d+)?)",
+          Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS);
+  private static final Pattern RAID_AREA_NXN =
+      Pattern.compile("(\\d{1,2})\\s*[xх×]\\s*(\\d{1,2})(?:\\s*[xх×]\\s*(\\d{1,2}))?",
+          Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  private static final Pattern RAID_POWER_MULT =
+      Pattern.compile("(?:^|[\\s(\\[])([xх×]\\s*(\\d+(?:[.,]\\d+)?))(?=$|[\\s)\\]])",
+          Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  private static final Pattern RAID_NON_ALNUM = Pattern.compile("[^a-zа-яё0-9]+");
+
+  private static float inferRaidExplosiveRadius(String cleanName, String extraText) {
+    String combined = ((cleanName == null ? "" : cleanName) + " "
+        + (extraText == null ? "" : extraText)).trim().toLowerCase(Locale.ROOT);
+    if (combined.isEmpty()) return 0f;
+    Matcher radMatch = RAID_EXPLICIT_RADIUS.matcher(combined);
+    if (radMatch.find()) {
+      float r = parseRaidFloat(radMatch.group(1), 8.0f);
+      if (r >= 2.0f && r <= 32.0f) return Math.max(3.0f, Math.min(24.0f, r));
+    }
+    if (combined.contains("взрывная волна") || combined.contains("ударная волна")
+        || combined.contains("blast wave") || combined.contains("shockwave")) {
+      return 12.0f;
+    }
+    if (combined.contains("c4") || combined.contains("с4") || combined.contains("си-4")
+        || combined.contains("си4") || combined.contains("пластид")) {
+      return 10.0f;
+    }
+    if (combined.contains("ядер") || combined.contains("nuke") || combined.contains("атом")
+        || combined.contains("mega") || combined.contains("мега")
+        || combined.contains("тир 3") || combined.contains("tier 3") || combined.contains("lvl 3")
+        || combined.contains("3 уровень") || combined.contains("iii")) {
+      return 14.0f;
+    }
+    if (combined.contains("тир 2") || combined.contains("tier 2") || combined.contains("lvl 2")
+        || combined.contains("2 уровень") || combined.contains("усилен")
+        || combined.contains("black tnt") || combined.contains("черн")) {
+      return 10.5f;
+    }
+    if (combined.contains("тир 1") || combined.contains("tier 1") || combined.contains("lvl 1")
+        || combined.contains("1 уровень")) {
+      return 9.0f;
+    }
+    if (combined.contains("обсидиан") || combined.contains("obsidian") || combined.contains("рейд")
+        || combined.contains("raid") || combined.contains("разруш") || combined.contains("детонатор")) {
+      return 10.0f;
+    }
+    Matcher areaMatch = RAID_AREA_NXN.matcher(combined);
+    if (areaMatch.find()) {
+      float a = parseRaidFloat(areaMatch.group(1), 0f);
+      float b = parseRaidFloat(areaMatch.group(2), 0f);
+      String third = areaMatch.group(3);
+      float c = third != null ? parseRaidFloat(third, 0f) : 0f;
+      float span = Math.max(Math.max(a, b), c);
+      if (span >= 5.0f && span <= 40.0f) return Math.max(4.0f, Math.min(24.0f, span * 0.65f));
+    }
+    Matcher multMatch = RAID_POWER_MULT.matcher(combined);
+    if (multMatch.find()) {
+      float m = parseRaidFloat(multMatch.group(2), 1.0f);
+      if (m > 1.05f && m <= 6.0f) {
+        float power = Math.max(4.0f, Math.min(12.0f, 4.0f * (float) Math.sqrt(m)));
+        return Math.max(3.0f, Math.min(24.0f, power * 2.0f));
+      }
+    }
+    String sig = RAID_NON_ALNUM.matcher(cleanName == null ? "" : cleanName.toLowerCase(Locale.ROOT))
+        .replaceAll(" ").trim();
+    if (!sig.isEmpty() && !"tnt".equals(sig) && !"динамита".equals(sig)
+        && !"динамит".equals(sig) && !"primed tnt".equals(sig)) {
+      return 8.0f;
+    }
+    return 0f;
+  }
+
+  private static float parseRaidFloat(String raw, float fallback) {
+    if (raw == null || raw.isEmpty()) return fallback;
+    try {
+      return Float.parseFloat(raw.replace(',', '.'));
+    } catch (NumberFormatException ignored) {
+      return fallback;
+    }
   }
 
   private static int safeParseInt(String raw, int fallback) {

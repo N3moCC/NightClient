@@ -1,4 +1,7 @@
-const int PARTICLE_CELLS=30;
+const int PARTICLE_CELLS=18;
+const vec2 POISSON4[4]=vec2[4](
+vec2(-0.326,-0.406),vec2(-0.696,0.457),vec2(0.962,-0.195),vec2(0.473,0.767)
+);
 const vec2 POISSON[8]=vec2[8](
 vec2(-0.326,-0.406),vec2(-0.840,-0.074),vec2(-0.696,0.457),vec2(-0.203,0.621),
 vec2(0.962,-0.195),vec2(0.473,-0.480),vec2(0.519,0.767),vec2(0.185,-0.893)
@@ -104,12 +107,8 @@ vec3 surfaceTangent(vec2 uv,vec2 stepUv,float depth,vec3 pos) {
     float plus=textureLod(Sampler1,plusUv,0.0).r;
     float minus=textureLod(Sampler1,minusUv,0.0).r;
     float stepSize=length(stepUv)*0.5;
-    float plusScore=1.0e6;
-    float minusScore=1.0e6;
-    if (length(plusUv - uv) > stepSize)
-        plusScore=tangentScore(depth,plus,textureLod(Sampler1,clamp(uv + 2.0*stepUv,edge,1.0 - edge),0.0).r);
-    if (length(minusUv - uv) > stepSize)
-        minusScore=tangentScore(depth,minus,textureLod(Sampler1,clamp(uv - 2.0*stepUv,edge,1.0 - edge),0.0).r);
+    float plusScore=length(plusUv - uv) > stepSize && !depthIsFar(plus) ? abs(plus - depth) : 1.0e6;
+    float minusScore=length(minusUv - uv) > stepSize && !depthIsFar(minus) ? abs(minus - depth) : 1.0e6;
     if (min(plusScore,minusScore) >= 1.0e6) return vec3(0.0);
     return plusScore <= minusScore?worldPosFromDepth(plusUv,plus) - pos:pos - worldPosFromDepth(minusUv,minus);
 }
@@ -125,18 +124,25 @@ vec3 surfaceNormal(vec2 uv,vec3 pos,float depth,vec3 rd) {
 }
 float supportOcclusion(vec3 hit,float footprint,float planeWeight);
 float ambientOcclusion(vec2 uv,vec3 pos,vec3 normal,float dist,float planeWeight) {
+if (planeWeight >= 0.999) {
+return supportOcclusion(pos,dist*PixelWorld,planeWeight);
+}
 float radiusPx=clamp(0.55/(dist*PixelWorld),3.0,22.0);
 vec2 px=vec2(radiusPx)/max(Resolution,vec2(1.0));
+float bayer=(mod(floor(gl_FragCoord.x),2.0) + 2.0*mod(floor(gl_FragCoord.y),2.0))*1.5707963;
+float ca=cos(bayer);
+float sa=sin(bayer);
+mat2 rot=mat2(ca,sa,-sa,ca);
 float occluded=0.0;
-for (int i=0;i < 8;i++) {
-vec2 s=clamp(uv + POISSON[i]*px,vec2(0.002),vec2(0.998));
+for (int i=0;i < 4;i++) {
+vec2 s=clamp(uv + (rot*POISSON4[i])*px,vec2(0.002),vec2(0.998));
 vec3 toTap=worldAt(s) - pos;
 float reach=length(toTap);
 float minReach=smoothstep(0.035,0.12,reach);
 float rise=dot(toTap,normal)/max(reach,0.0001);
 occluded +=saturate((rise - 0.18)/0.52)*(1.0 - smoothstep(0.65,1.55,reach))*minReach;
 }
-float ssao=occluded/8.0;
+float ssao=occluded*0.25;
 if (planeWeight > 0.001) {
 float stable=supportOcclusion(pos,dist*PixelWorld,planeWeight);
 return mix(ssao,stable,planeWeight);
@@ -174,29 +180,32 @@ float godRaysMask(vec2 uv, vec2 sunUv, float jitter) {
     float sunDist = length(toSun);
     vec2 dir = toSun / max(sunDist, 0.0001);
     float marchDist = min(sunDist, 0.72);
-    vec2 stepUv = dir * (marchDist / 16.0);
+    vec2 stepUv = dir * (marchDist / 10.0);
     vec2 pos = uv + stepUv * jitter;
     float sum = 0.0;
     float weight = 1.0;
     float total = 0.0;
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 10; i++) {
         vec2 s = clamp(pos, vec2(0.001), vec2(0.999));
         sum += (depthIsFar(textureLod(Sampler1, s, 0.0).r) ? 1.0 : 0.0) * weight;
         total += weight;
-        weight *= 0.925;
+        weight *= 0.8827;
         pos += stepUv;
     }
     return sum / max(total, 0.0001);
 }
-vec3 sampleSceneSoft(vec2 uv,float radiusPx,float depth,float viewZ) {
-vec3 center=textureLod(Sampler0,uv,0.0).rgb;
+vec3 sampleSceneSoft(vec2 uv,vec3 center,float radiusPx,float depth,float viewZ) {
 if (radiusPx <= 0.25) return center;
 vec2 px=vec2(radiusPx)/max(Resolution,vec2(1.0));
+float bayer=(mod(floor(gl_FragCoord.x),2.0) + 2.0*mod(floor(gl_FragCoord.y),2.0))*1.5707963;
+float ca=cos(bayer);
+float sa=sin(bayer);
+mat2 rot=mat2(ca,sa,-sa,ca);
 vec3 acc=center*0.2;
 float weightSum=0.2;
-for (int i=0;i < 8;i++) {
-vec2 s=clamp(uv + POISSON[i]*px,vec2(0.001),vec2(0.999));
-float weight=0.1*depthMatch(s,depth,viewZ);
+for (int i=0;i < 4;i++) {
+vec2 s=clamp(uv + (rot*POISSON4[i])*px,vec2(0.001),vec2(0.999));
+float weight=0.2*depthMatch(s,depth,viewZ);
 acc +=textureLod(Sampler0,s,0.0).rgb*weight;
 weightSum+=weight;
 }
@@ -287,7 +296,8 @@ vec4 fuji(vec3 rd) {
     vec3 light = vec3(0.78, 0.80, 0.98) * lit * 0.95 + SkyTop * 1.15
         + vec3(0.34, 0.19, 0.28) * (0.6 - 0.4 * n.y);
     vec3 col = albedo * light;
-    float alpineVeil = exp(-pow((relH - 0.28) / 0.12, 2.0)) * (0.35 + 0.35 * vnoise(p / 350.0 + vec2(Time * 0.02, 0.0)));
+    float veilBand = (relH - 0.28) / 0.12;
+    float alpineVeil = exp(-veilBand * veilBand) * (0.35 + 0.35 * vnoise(p / 350.0 + vec2(Time * 0.02, 0.0)));
     col = mix(col, mix(SkyHorizon, vec3(0.74, 0.64, 0.82), 0.4), saturate(alpineVeil * 0.45));
     return vec4(mix(col, SkyHorizon * 0.88, 0.16 + 0.42 * (1.0 - relH)), alpha);
 }
@@ -427,13 +437,6 @@ grad +=vec3(1.0,0.92,0.96)*(1.0 - smoothstep(0.0,0.35,length(sp - at)))
 }
 return grad;
 }
-vec3 snowSky(vec3 rd,vec3 grad) {
-if (rd.y <=0.0) return grad;
-vec2 p=rd.xz/(rd.y + 0.18)*1.1 + vec2(Time*0.02,Time*0.007);
-float c=snoise(vec3(p,Time*0.03))*0.6 + snoise(vec3(p*2.6,5.0 - Time*0.04))*0.4;
-float cloud=smoothstep(-0.35,0.55,c)*smoothstep(0.0,0.12,rd.y);
-return mix(grad,grad*vec3(0.80,0.82,0.86),cloud*0.55);
-}
 vec3 moodSky(vec3 rd,float mu) {
 float up=saturate(rd.y);
 float sunOn=saturate(luminance(SkySun)*4.0);
@@ -447,7 +450,6 @@ float angSq=max(2.0*(1.0 - mu),0.0);
 grad +=SkySun*exp(-angSq*3500.0)*1.3*sunOn;
 }
 grad=mix(grad,SkyHorizon*0.55,saturate(-rd.y)*0.85);
-if (Kind==1) return snowSky(rd,grad);
 if (Kind==3) return sakuraSky(rd,grad,up);
 return grad;
 }
@@ -556,8 +558,8 @@ bool mapHasColumn(vec3 hit) {
     return mapAt(renderedBlockProbe(hit)).a > 0.5;
 }
 float surfaceMapFade(vec3 hit) {
-    vec2 distance=abs(hit.xz - CamPos.xz);
-    return 1.0 - smoothstep(25.0,30.5,max(distance.x,distance.y));
+    float distance=length(hit.xz - CamPos.xz);
+    return 1.0 - smoothstep(20.0,30.0,distance);
 }
 float supportPlaneWeight(vec3 hit,ivec2 cell,vec4 column,float footprint) {
     if (HasMap == 0 || column.a < 0.5 || !ncGroundCoverAllowed(Sampler3,cell)
@@ -735,7 +737,7 @@ float banks=0.5 + 0.5*vnoise(probe.xz*0.09 + vec2(Time*0.025,Time*0.01));
 return 1.0 - exp(-0.05*thick*banks*integ);
 }
 float waterAt(vec3 hit,vec3 normal,vec3 material,float dist,float groundPlane) {
-    if (SnowCover <= 0.0 || normal.y <= 0.9 || groundPlane >= 0.5) return 0.0;
+    if (GroundCover <= 0.0 || normal.y <= 0.9 || groundPlane >= 0.5) return 0.0;
     vec4 column=mapAt(hit);
     if (column.b == 6.0 || (column.b == 3.0 && mapCanopyContains(hit))) return 0.0;
     float still=(1.0 - smoothstep(0.003,0.006,abs(fract(hit.y) - 0.88789)))
@@ -816,175 +818,9 @@ if (detail > 0.0) {
 vec4 petal=lyingPetal(at,9.0,fill,max(2.0*groundPixel,0.001),tint);
 laid=mix(laid,mix(under,petal.rgb*light,petal.a),detail);
 }
-scene=mix(scene,laid,0.88*water*(1.0 - smoothstep(ViewDistance*0.55,ViewDistance*0.95,dist)));
+scene=mix(scene,laid,0.88*water*(1.0 - smoothstep(32.0,48.0,dist))*(1.0 - smoothstep(ViewDistance*0.55,ViewDistance*0.95,dist)));
 sceneLum=luminance(scene);
 }
-}
-const vec2 SNOW_WIND=vec2(0.8944272,0.4472136);
-const vec3 SNOW_LIGHT=vec3(0.4506,0.8211,0.3505);
-void snowIce(inout vec3 scene,vec3 hit,vec3 rd,float dist,float water,float level) {
-float k=MoodDetail[2].x;
-if (k <=0.0) return;
-vec3 snowWhite=mix(vec3(0.22,0.25,0.33),vec3(0.93,0.95,1.0),level);
-float frozen=1.0;
-if (k < 0.999) {
-float sheet=vnoise(hit.xz*0.09)*0.5 + 0.5 + 0.12*vnoise(hit.xz*0.6);
-frozen=smoothstep(1.0 - 1.15*k,1.12 - 1.15*k,sheet);
-if (frozen <=0.0) return;
-}
-vec3 ice=mix(scene*vec3(0.5,0.72,0.9),vec3(0.6,0.74,0.84)*mix(0.22,1.0,level),0.72);
-vec3 refl=reflect(rd,vec3(0.0,1.0,0.0));
-vec3 sky=mix(SkyHorizon,SkyTop,sqrt(saturate(refl.y)))*mix(0.3,1.0,level);
-float fresnel=0.03 + 0.97*pow(1.0 - saturate(-rd.y),5.0);
-ice=mix(ice,sky,fresnel*0.75);
-if (dist < 40.0) {
-vec2 p=hit.xz*0.45;
-p +=vec2(vnoise(p*1.7),vnoise(p*1.7 + 3.1))*0.3;
-vec2 n=floor(p);
-vec2 f=p - n;
-float d1=8.0;
-float d2=8.0;
-for (int j=-1;j <=1;++j) {
-for (int i=-1;i <=1;++i) {
-vec2 cell=vec2(float(i),float(j));
-vec2 at=cell + vec2(hash12(n + cell),hash12(n + cell + 17.3)) - f;
-float d=dot(at,at);
-if (d < d1) {
-d2=d1;
-d1=d;
-} else if (d < d2) {
-d2=d;
-}
-}
-}
-float edge=sqrt(d2) - sqrt(d1);
-float width=max(0.02,1.2*dist*PixelWorld*0.45);
-float crack=(1.0 - smoothstep(0.0,width,edge))*smoothstep(0.15,0.45,vnoise(p*0.6 + 4.0))
-*(1.0 - smoothstep(24.0,40.0,dist));
-ice=mix(ice,snowWhite*0.9,crack*0.5);
-}
-float powder=vnoise(hit.xz*0.35)*0.6 + vnoise(hit.xz*1.4 + 5.0)*0.4;
-ice=mix(ice,snowWhite,smoothstep(0.1,0.55,powder)*0.9);
-scene=mix(scene,ice,frozen*water);
-}
-float snowClouds(vec3 hit) {
-float k=MoodDetail[2].z;
-if (k <=0.0) return 1.0;
-vec2 p=hit.xz/48.0 - SNOW_WIND*(Time*Speed*0.05*max(1.0 + MoodDetail[2].w,0.3));
-return 1.0 + k*(0.06 - 0.2*smoothstep(-0.35,0.55,vnoise(p)));
-}
-void snowFoliageTransform(inout vec3 scene,vec3 material,vec3 hit,vec3 normal,float dist,float dayLevel) {
-float k=MoodDetail[1].w;
-if (k <=0.01) return;
-float matLum=luminance(material);
-float leaf=foliageGreenScore(material,true);
-if (leaf <=0.02) return;
-
-float foliageWeight=0.0;
-if (HasMap != 0 && dist < 44.0 && mapCanopyContains(hit)) {
-    foliageWeight=surfaceMapFade(hit) * leaf;
-} else if (dist > 26.0) {
-    float farFade=smoothstep(26.0,38.0,dist)*(1.0 - smoothstep(ViewDistance*0.72,ViewDistance*0.98,dist));
-    float aboveGround=smoothstep(GroundY + 0.8,GroundY + 2.8,hit.y);
-    foliageWeight=farFade*aboveGround*leaf;
-}
-if (foliageWeight <=0.01) return;
-
-float needleVar=smoothstep(0.02,0.26,matLum);
-float blockTop=smoothstep(0.04,0.85,fract(hit.y));
-float upBias=smoothstep(-0.35,0.65,normal.y);
-float boughClump=0.5 + 0.5*vnoise(mod(hit.xz*2.8 + hit.y*2.4,256.0));
-float fineRime=0.5 + 0.5*vnoise(mod(hit.xz*7.5 - hit.y*6.2,256.0));
-
-float leafLit=mix(smoothstep(0.008,0.22,luminance(scene)),dayLevel,0.74);
-vec3 snowBright=mix(vec3(0.22,0.27,0.38),vec3(0.95,0.98,1.00),leafLit);
-vec3 snowShadow=mix(vec3(0.14,0.19,0.29),vec3(0.70,0.80,0.94),leafLit);
-vec3 frostedNeedle=mix(scene*vec3(0.74,0.84,0.96),snowShadow,0.58);
-
-float snowLoad=saturate(0.08 + 0.29*upBias + 0.18*blockTop + 0.34*boughClump + 0.13*fineRime);
-float finalBlend=saturate(snowLoad*k*(0.68 + 0.32*needleVar))*foliageWeight;
-vec3 snowTone=mix(snowShadow,snowBright,saturate(0.32 + 0.42*upBias + 0.26*needleVar + 0.14*boughClump));
-vec3 winterLeaf=mix(frostedNeedle,snowTone,saturate(0.45 + 0.55*snowLoad));
-scene=mix(scene,winterLeaf,min(finalBlend,0.84));
-}
-void snowPlantFrost(inout vec3 scene,vec3 material,vec3 hit,float dist,float water,float dayLevel) {
-if (HasMap == 0 || Ground <=0.01 || water > 0.5 || dist > 44.0) return;
-float green=foliageGreenScore(material,false);
-if (green <=0.12) return;
-ivec2 cell=columnCell(hit.xz);
-float plantHeight=ncSnowPlantHeight(Sampler3,cell);
-if (plantHeight < 0.5) return;
-vec4 column=ncColumnAt(Sampler3,cell);
-float height=hit.y - ceil(column.g - 0.001);
-if (height < 0.025 || height > plantHeight || mapCanopyContains(hit)) return;
-
-float tipFrac=smoothstep(0.10,0.72,height / plantHeight);
-float frostPatch=0.5 + 0.5*vnoise(mod(hit.xz*4.5 + hit.y*3.2,256.0));
-float distFade=surfaceMapFade(hit);
-float coverAmt=saturate(Ground)*SnowCover;
-
-float plantLit=mix(smoothstep(0.012,0.28,luminance(scene)),dayLevel,0.68);
-vec3 winterSage=mix(vec3(0.16,0.21,0.26),vec3(0.56,0.67,0.73),plantLit);
-vec3 frostWhite=mix(vec3(0.22,0.27,0.38),vec3(0.93,0.97,1.00),plantLit);
-
-float tipSnow=smoothstep(0.22,0.88,tipFrac*0.72 + frostPatch*0.42);
-vec3 targetCol=mix(winterSage,frostWhite,0.34 + 0.62*tipSnow);
-float blend=green*coverAmt*distFade*(0.52 + 0.36*tipSnow);
-scene=mix(scene,targetCol,min(blend,0.86));
-}
-void snowDistantHorizon(inout vec3 scene,vec3 hit,vec3 normal,float horizDist,float water,float dayLevel) {
-if (Ground <=0.01 || water > 0.5) return;
-float height=0.5 + 0.5*MoodDetail[1].x;
-float farBlend=smoothstep(48.0,64.0,horizDist)*smoothstep(0.0,0.12,height);
-if (farBlend <=0.001) return;
-float upFace=smoothstep(0.62,0.88,normal.y);
-if (upFace <=0.001) return;
-float thaw=Ground < 0.9?smoothstep(1.0 - 1.15*Ground,1.15 - 1.15*Ground,0.5 + 0.5*vnoise(hit.xz*0.10)):1.0;
-vec3 snowWhite=mix(vec3(0.20,0.24,0.34),vec3(0.93,0.96,1.0),dayLevel);
-vec3 drift=driftNoise(hit.xz*0.5);
-float lit=0.78 + 0.22*saturate(0.5 + 0.5*drift.x);
-scene=mix(scene,snowWhite*lit,farBlend*upFace*thaw*SnowCover*0.92);
-}
-void snowPostSurface(inout vec3 scene,inout float sceneLum,vec2 uv,vec3 hit,vec3 relHit,
-vec3 materialColor,vec3 normal,vec3 rd,float depth,float viewZ,float dist,float water) {
-float level=smoothstep(0.02,0.5,sceneLum);
-float dayLevel=saturate(max(level,luminance(HazeColor)*1.30));
-if (water > 0.0) snowIce(scene,hit,rd,dist,water,level);
-snowFoliageTransform(scene,materialColor,hit,normal,dist,dayLevel);
-snowPlantFrost(scene,materialColor,hit,dist,water,dayLevel);
-snowDistantHorizon(scene,hit,normal,length(relHit.xz),water,dayLevel);
-scene*=snowClouds(hit);
-sceneLum=luminance(scene);
-}
-const float SNOW_SHELL[3]=float[3](14.0,21.0,31.0);
-const float SNOW_SHELL_CELL[3]=float[3](0.9,1.2,1.6);
-vec3 snowCurtain(vec3 color,vec3 ro,vec3 rd,float dist,float sigma,float thickness) {
-float amount=MoodDetail[2].y;
-float across=length(rd.xz);
-if (amount <=0.0 || across < 0.05) return color;
-float wind=1.0 + MoodDetail[2].w;
-vec3 shift=vec3(0.4*wind,-1.3,0.2*wind)*(Time*Speed);
-float lit=max(min(luminance(HazeColor)*1.1,1.0),0.15 + 0.85*luminance(color));
-for (int i=0;i < 3;++i) {
-float t=SNOW_SHELL[i]/across;
-if (t > dist || t > 120.0) break;
-float cell=SNOW_SHELL_CELL[i];
-vec3 c=floor((ro + rd*t - shift)/cell);
-if (hash13(c + float(i)*31.0) >=0.45*amount) continue;
-vec3 h3=hash33(c + 5.0);
-vec3 centre=(c + 0.5 + (h3 - 0.5)*0.7)*cell + shift;
-float along=dot(centre - ro,rd);
-if (along >=dist) continue;
-float r=max(0.03,1.3*along*PixelWorld);
-float body=1.0 - smoothstep(r*0.35,r,length(ro + rd*along - centre));
-if (body <=0.0) continue;
-float air=exp(-sigma*heightIntegral(ro,rd,along,GroundY - 2.0,thickness));
-color=mix(color,ParticleColor*lit,body*air*(0.55 + 0.35*h3.x));
-}
-return color;
-}
-vec3 snowAir(vec3 color,vec3 ro,vec3 rd,float dist,float sigma,float thickness,float fog) {
-return snowCurtain(color,ro,rd,dist,sigma,thickness);
 }
 float groundSpecks(vec3 hit,vec3 normal,float dist,float water,float fine,float share,
 out float face,out float tint) {
@@ -1018,7 +854,7 @@ laid=mix(laid,mix(scene,petal.rgb*light,petal.a),detail);
 }
 float carpet=saturate(Ground - 1.0)*0.35*(0.4 + 0.6*heap);
 laid=mix(laid,average,carpet);
-scene=mix(scene,laid,face*min(SnowCover*1.3,1.0));
+scene=mix(scene,laid,face*min(GroundCover*1.3,1.0));
 sceneLum=luminance(scene);
 }
 vec3 autumnTone(float pick) {
@@ -1322,10 +1158,10 @@ vec4 column=mapAt(vec3(xz.x,0.0,xz.y));
 return column.a > 0.5 && abs(column.b - 3.0) < 0.5?1.0:0.0;
 }
 float autumnUnderTrees(vec3 hit) {
-vec2 p=hit.xz*0.5 - 0.5;
+vec2 p=(hit.xz - 1.5)*0.5;
 vec2 i=floor(p);
 vec2 f=smoothstep(0.0,1.0,p - i);
-vec2 at=i*2.0 + 1.0;
+vec2 at=i*2.0 + 1.5;
 return mix(mix(autumnLeafTopped(at),autumnLeafTopped(at + vec2(2.0,0.0)),f.x),
 mix(autumnLeafTopped(at + vec2(0.0,2.0)),autumnLeafTopped(at + vec2(2.0)),f.x),f.y);
 }
@@ -1404,7 +1240,7 @@ float water,float materialLum,GroundFootprint groundSamples) {
     bool afloat = water > 0.5;
     float surface = afloat ? smoothstep(0.90,0.99,normal.y) : groundCoverSurface(hit,dist*PixelWorld);
     if (surface <= 0.0) return;
-    float opacity = surface*saturate(SnowCover*1.5);
+    float opacity = surface*saturate(GroundCover*1.5);
     if (!afloat && ncBroadGroundCover(Sampler3,columnCell(hit.xz))) {
         opacity *= 1.0 - ncAutumnGroundDetail(hit - CamPos,PixelWorld);
     }
@@ -1452,30 +1288,6 @@ float autumnMistDepth(vec3 ro,vec3 rd,float dist) {
     float banks = 0.45 + 0.55*smoothstep(-0.5,0.5,vnoise(probe.xz*0.05 + vec2(Time*0.02,Time*0.008)));
     return 0.031*amount*banks*integ;
 }
-float snowFrostCover(vec2 frameUv,float knob,out float crystal) {
-    crystal=0.0;
-    if (knob <= 0.001) return 0.0;
-    float r=length(frameUv);
-    float reach=saturate(knob*1.35)*(0.94 + 0.06*sin(Time*0.21));
-    float startR=mix(1.06,0.76,saturate(knob));
-    float edge=pow(smoothstep(startR,1.42,r),1.25)*reach;
-    if (edge <= 0.002) return 0.0;
-    vec2 angDir=normalize(frameUv + vec2(0.0001));
-    float fern=abs(snoise(vec3(frameUv*5.8 + angDir*1.1,3.7)));
-    float facet=1.0 - abs(snoise(vec3(frameUv*17.5,9.1)));
-    crystal=(1.0 - fern)*0.58 + facet*0.42 - 0.48;
-    return smoothstep(0.06,0.88,saturate(edge*(0.88 + crystal*0.62)));
-}
-vec3 snowFrost(vec3 color,vec2 frameUv) {
-    float knob=MoodDetail[0].x;
-    if (SnowCover <=0.0 || knob <=0.001) return color;
-    float crystal;
-    float frost=snowFrostCover(frameUv,knob,crystal);
-    if (frost <=0.001) return color;
-    float air=luminance(HazeColor);
-    vec3 frosted=mix(color,HazeColor*1.06,0.58) + vec3(crystal*0.09*air);
-    return mix(color,frosted,frost*0.85);
-}
 GroundFootprint groundFootprint(vec3 rd,vec3 rayDx,vec3 rayDy,float dist) {
 float ry=rd.y < 0.0?min(rd.y,-0.015):max(rd.y,0.015);
 vec2 planeDx=rayDx.xz - rd.xz*(rayDx.y/ry);
@@ -1507,10 +1319,7 @@ float skyMask=isSky?1.0:0.0;
 float dist=length(offset);
 float viewZ=1.0/max(unprojectAtmosphere(uv,depth).w,0.000001);
 float up=saturate(rd.y);
-GroundFootprint footprint=GroundFootprint(0.0,0.001,vec2(0.0));
-if (Kind==3 || Kind==4) {
-footprint=groundFootprint(rd,dFdx(rd),dFdy(rd),dist);
-}
+GroundFootprint footprint=groundFootprint(rd,dFdx(rd),dFdy(rd),dist);
 float groundPixel=footprint.radius;
 vec3 sun=normalize(SunDir);
 float mu=dot(rd,sun);
@@ -1523,42 +1332,36 @@ float optical=sigma*integ*(1.0 + 0.6*farHaze);
 if (Kind==4) optical=optical*0.72 + autumnMistDepth(ro,rd,dist);
 float fogAmount=saturate(1.0 - exp(-optical));
 fogAmount*=mix(1.0,1.0 - 0.85*pow(up,0.6),skyMask);
+vec3 materialRaw=textureLod(Sampler0,uv,0.0).rgb;
 float softPx=3.5*saturate(fogAmount*1.4)*(1.0 - skyMask);
-vec3 scene=sampleSceneSoft(uv,Kind==1?softPx*0.6:softPx,depth,viewZ);
+vec3 scene=sampleSceneSoft(uv,materialRaw,softPx,depth,viewZ);
 float sceneLum=luminance(scene);
 float near=1.0 - smoothstep(ViewDistance*0.65,ViewDistance*1.0,dist);
-if (!isSky && (Relight > 0.0 || Occlusion > 0.0 || SnowCover > 0.0)) {
+if (!isSky && (Relight > 0.0 || Occlusion > 0.0 || GroundCover > 0.0)) {
 ivec2 groundCell=columnCell(hit.xz);
 vec4 groundColumn=ncColumnAt(Sampler3,groundCell);
 vec3 rawNormal=surfaceNormal(uv,hit,depth,rd);
 float horizMask=smoothstep(0.55,0.85,rawNormal.y);
-float groundPlane=(Kind == 1)
-    ? 0.0
-    : supportPlaneWeight(hit,groundCell,groundColumn,dist*PixelWorld)*horizMask;
+float groundPlane=supportPlaneWeight(hit,groundCell,groundColumn,dist*PixelWorld)*horizMask;
 vec3 groundNormal=vec3(0.0,1.0,0.0);
 vec3 normal=groundPlane > 0.999?groundNormal:normalize(mix(rawNormal,groundNormal,groundPlane));
 if (groundPlane > 0.999) hit=exactSupportHit(hit,ro,rd,groundCell,groundColumn);
-vec3 materialColor=textureLod(Sampler0,uv,0.0).rgb;
+vec3 materialColor=materialRaw;
 float water=waterAt(hit,normal,materialColor,dist,groundPlane);
 if (Kind==3) sakuraSurface(scene,sceneLum,materialColor,hit,normal,rd,sun,dist,water,groundPixel);
 else if (Kind==4) autumnSurface(scene,sceneLum,materialColor,hit,normal,rd,sun,dist,water,groundPixel);
-float closeFade=(Kind == 1) ? smoothstep(0.25,0.90,dist) : smoothstep(0.18,0.65,dist);
+float closeFade=smoothstep(0.18,0.65,dist);
 float facing=max(dot(normal,normalize(LightDir)),0.0);
-vec3 light=(Kind == 1)
-    ? (1.0 + Relight*near*closeFade*(LightGain*facing))
-    : (1.0 + Relight*near*closeFade*(LightGain*facing - 0.30*(1.0 - facing)));
+vec3 light=1.0 + Relight*near*closeFade*(LightGain*facing - 0.30*(1.0 - facing));
 scene*=light;
 float occluded=0.0;
-if (Occlusion > 0.0 && near > 0.0 && closeFade > 0.001) {
+if (Occlusion*near*closeFade > 0.005) {
 occluded=ambientOcclusion(uv,hit,normal,dist,groundPlane);
 scene*=1.0 - Occlusion*near*closeFade*occluded*0.75;
 }
-if (SnowCover > 0.0) {
-if (Kind==1) snowPostSurface(scene,sceneLum,uv,hit,hit - CamPos,materialColor,normal,rd,depth,viewZ,dist,water);
-else if (Ground > 0.0) {
+if (GroundCover > 0.0 && Ground > 0.0) {
 if (Kind==3) sakuraSettle(scene,sceneLum,hit,dist,water,groundPixel);
 else if (Kind==4) autumnSettle(scene,sceneLum,hit,normal,dist,water,luminance(materialColor),footprint);
-}
 }
 }
 vec3 skyCol=isSky?moodSky(rd,mu):vec3(0.0);
@@ -1577,20 +1380,24 @@ float hazeSun=sunOn > 0.0?henyeyGreenstein(mu,0.7)*0.035*sunOn:0.0;
 hazeTint +=SkySun*hazeSun;
 hazeTint +=glow*1.5;
 color=mix(color,hazeTint,fogAmount);
-if (Kind==1) color=snowAir(color,ro,rd,dist,sigma,thickness,fogAmount);
-else if (Kind==3) color=mix(color,mix(hazeTint,vec3(0.62,0.64,0.80),0.4),sakuraMist(ro,rd,dist));
+if (Kind==3) color=mix(color,mix(hazeTint,vec3(0.62,0.64,0.80),0.4),sakuraMist(ro,rd,dist));
 float sunRad=length(SunScreen.xy - vec2(0.5));
 float sunOnScreen=SunScreen.z*(1.0 - smoothstep(1.1,2.6,sunRad));
 if (sunOnScreen > 0.001 && Rays > 0.001) {
-sunOnScreen*=skySourceVisibility(SunScreen.xy,3.0/Resolution);
+float offScreen=max(max(-SunScreen.x,SunScreen.x - 1.0),max(-SunScreen.y,SunScreen.y - 1.0));
+float edgeVis=skySourceVisibility(clamp(SunScreen.xy,vec2(0.0),vec2(1.0)),3.0/Resolution);
+sunOnScreen*=mix(edgeVis,1.0,smoothstep(0.0,0.25,offScreen));
 }
 if (Rays > 0.001 && sunOnScreen > 0.001 && sunOn > 0.0) {
 float jitter=hash12(gl_FragCoord.yx + vec2(17.0,59.0));
 float mask=godRaysMask(uv,SunScreen.xy,jitter);
+float rays=0.0;
+if (mask > 0.001) {
 float angular=pow(saturate(mu*0.5 + 0.5),3.0);
 float texture3=0.75 + 0.25*snoise(vec3(rd*6.0 + vec3(0.0,Time*0.1,0.0)));
-float rays=mask*angular*sunOnScreen*Rays*texture3;
+rays=mask*angular*sunOnScreen*Rays*texture3;
 rays*=mix(fogAmount,1.0,skyMask);
+}
 float dy=rd.y - sun.y;
 float angSq=max(2.0*(1.0 - mu),0.0);
 float disc=exp(-angSq*2600.0);
@@ -1606,7 +1413,6 @@ if (Kind==3 && Amount > 0.001) {
 color +=hotaru(ro,rd,dist);
 }
 vec2 frameUv=(uv - 0.5)*2.0;
-if (Kind==1) color=snowFrost(color,frameUv);
 float edge2=dot(frameUv,frameUv)*0.5;
 float vigCurve=edge2*edge2;
 color*=1.0 - Vignette*0.48*vigCurve;

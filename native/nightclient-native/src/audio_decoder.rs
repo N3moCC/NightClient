@@ -36,53 +36,28 @@ fn extension_for_hint(format_hint: i32) -> Option<&'static str> {
     }
 }
 
-pub fn open_stream(init_bytes: &[u8], seg_bytes: &[u8], format_hint: i32) -> Option<(i64, AudioMeta)> {
-    if init_bytes.is_empty() && seg_bytes.is_empty() {
-        return None;
-    }
-    let mut combined = Vec::with_capacity(init_bytes.len().saturating_add(seg_bytes.len()));
-    combined.extend_from_slice(init_bytes);
-    combined.extend_from_slice(seg_bytes);
-
-    let probed = {
-        let mss = MediaSourceStream::new(Box::new(Cursor::new(combined.clone())), Default::default());
-        let mut hint = Hint::new();
-        if let Some(ext) = extension_for_hint(format_hint) {
-            hint.with_extension(ext);
-        }
-        match symphonia::default::get_probe().format(
-            &hint,
+fn try_open_with_hint(combined: Vec<u8>, hint: &Hint) -> Option<(AudioStreamSession, u32)> {
+    let mss = MediaSourceStream::new(Box::new(Cursor::new(combined)), Default::default());
+    let probed = symphonia::default::get_probe()
+        .format(
+            hint,
             mss,
             &FormatOptions::default(),
             &MetadataOptions::default(),
-        ) {
-            Ok(p) => p,
-            Err(_) if extension_for_hint(format_hint).is_some() => {
-                let fallback_mss =
-                    MediaSourceStream::new(Box::new(Cursor::new(combined)), Default::default());
-                symphonia::default::get_probe()
-                    .format(
-                        &Hint::new(),
-                        fallback_mss,
-                        &FormatOptions::default(),
-                        &MetadataOptions::default(),
-                    )
-                    .ok()?
-            }
-            Err(_) => return None,
-        }
-    };
+        )
+        .ok()?;
     let format = probed.format;
 
-    let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)?;
-    let track_id = track.id;
-    let sample_rate = track.codec_params.sample_rate.unwrap_or(44100);
-    let decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
-        .ok()?;
+    let codecs = symphonia::default::get_codecs();
+    let (track_id, sample_rate, decoder) = format.tracks().iter().find_map(|t| {
+        if t.codec_params.codec == CODEC_TYPE_NULL {
+            return None;
+        }
+        let decoder = codecs
+            .make(&t.codec_params, &DecoderOptions::default())
+            .ok()?;
+        Some((t.id, t.codec_params.sample_rate.unwrap_or(44100), decoder))
+    })?;
 
     let mut session = AudioStreamSession {
         format,
@@ -94,7 +69,29 @@ pub fn open_stream(init_bytes: &[u8], seg_bytes: &[u8], format_hint: i32) -> Opt
     };
 
     let mut resolved_rate = sample_rate;
-    let _ = session.decode_next_packet(&mut resolved_rate);
+    if !session.decode_next_packet(&mut resolved_rate) {
+        return None;
+    }
+
+    Some((session, resolved_rate))
+}
+
+pub fn open_stream(init_bytes: &[u8], seg_bytes: &[u8], format_hint: i32) -> Option<(i64, AudioMeta)> {
+    if init_bytes.is_empty() && seg_bytes.is_empty() {
+        return None;
+    }
+    let mut combined = Vec::with_capacity(init_bytes.len().saturating_add(seg_bytes.len()));
+    combined.extend_from_slice(init_bytes);
+    combined.extend_from_slice(seg_bytes);
+
+    let (session, resolved_rate) = if let Some(ext) = extension_for_hint(format_hint) {
+        let mut hint = Hint::new();
+        hint.with_extension(ext);
+        try_open_with_hint(combined.clone(), &hint)
+            .or_else(|| try_open_with_hint(combined, &Hint::new()))?
+    } else {
+        try_open_with_hint(combined, &Hint::new())?
+    };
 
     let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
     let mut guard = SESSIONS.lock();
@@ -166,6 +163,27 @@ pub fn close_stream(handle: i64) {
 }
 
 impl AudioStreamSession {
+    fn rebind_decoder(&mut self, resolved_rate: &mut u32) -> bool {
+        let codecs = symphonia::default::get_codecs();
+        let Some((track_id, sample_rate, decoder)) = self.format.tracks().iter().find_map(|t| {
+            if t.codec_params.codec == CODEC_TYPE_NULL {
+                return None;
+            }
+            let decoder = codecs
+                .make(&t.codec_params, &DecoderOptions::default())
+                .ok()?;
+            Some((t.id, t.codec_params.sample_rate, decoder))
+        }) else {
+            return false;
+        };
+        self.track_id = track_id;
+        self.decoder = decoder;
+        if let Some(rate) = sample_rate.filter(|&r| r > 0) {
+            *resolved_rate = rate;
+        }
+        true
+    }
+
     fn decode_next_packet(&mut self, resolved_rate: &mut u32) -> bool {
         loop {
             let packet = match self.format.next_packet() {
@@ -176,7 +194,9 @@ impl AudioStreamSession {
                     return false;
                 }
                 Err(SymphoniaError::ResetRequired) => {
-                    self.decoder.reset();
+                    if !self.rebind_decoder(resolved_rate) {
+                        return false;
+                    }
                     continue;
                 }
                 Err(_) => return false,

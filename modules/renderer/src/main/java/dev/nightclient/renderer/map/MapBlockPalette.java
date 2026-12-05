@@ -145,9 +145,12 @@ public final class MapBlockPalette {
         || "small_dripleaf".equals(p) || "hanging_moss".equals(p) || "pale_hanging_moss".equals(p)) {
       return true;
     }
-    return p.contains("torch") || p.endsWith("_button") || p.endsWith("_rail") || "rail".equals(p)
+    return "torch".equals(p) || p.endsWith("_torch")
+        || p.endsWith("_button") || p.endsWith("_rail") || "rail".equals(p)
         || p.endsWith("_sapling") || p.endsWith("_sign") || p.endsWith("_banner")
-        || p.endsWith("_pressure_plate") || p.endsWith("_candle") || p.endsWith("lantern")
+        || p.endsWith("_pressure_plate") || p.endsWith("_candle")
+        || (("lantern".equals(p) || p.endsWith("_lantern"))
+            && !"sea_lantern".equals(p) && !"jack_o_lantern".equals(p))
         || p.endsWith("_bud") || p.endsWith("_cluster") || p.startsWith("potted_");
   }
 
@@ -199,6 +202,9 @@ public final class MapBlockPalette {
   }
 
   private static String[] textureCandidates(String p) {
+    if (p.startsWith("waxed_") && p.length() > 6) {
+      p = p.substring(6);
+    }
     if ("grass_block".equals(p)) return new String[] { "grass_block_top" };
     if ("dirt_path".equals(p)) return new String[] { "dirt_path_top" };
     if ("podzol".equals(p)) return new String[] { "podzol_top" };
@@ -244,11 +250,6 @@ public final class MapBlockPalette {
     if ("infested_cobblestone".equals(p)) return new String[] { "cobblestone" };
     if ("infested_stone_bricks".equals(p)) return new String[] { "stone_bricks" };
     if ("infested_deepslate".equals(p)) return new String[] { "deepslate_top", "deepslate" };
-    if ("waxed_copper_block".equals(p)) return new String[] { "copper_block" };
-    if (p.startsWith("waxed_")) {
-      String un = p.substring(6);
-      return new String[] { un + "_top", un };
-    }
     if (p.endsWith("_wood")) {
       String base = p.substring(0, p.length() - 5);
       return new String[] { base + "_log", p };
@@ -289,12 +290,17 @@ public final class MapBlockPalette {
     for (int i = 0; i < suffixes.length; i++) {
       String suf = suffixes[i];
       if (p.endsWith(suf) && p.length() > suf.length()) {
-        String root = p.substring(0, p.length() - suf.length());
-        if (root.startsWith("waxed_")) root = root.substring(6);
-        return root;
+        return p.substring(0, p.length() - suf.length());
       }
     }
     return null;
+  }
+
+  private static final double[] GAMMA_TO_LIN = new double[256];
+  static {
+    for (int i = 0; i < 256; i++) {
+      GAMMA_TO_LIN[i] = Math.pow(i / 255.0, 1.6);
+    }
   }
 
   public static int averageTopRgb(MapEntityIconComposer.DecodedImage img) {
@@ -302,6 +308,7 @@ public final class MapBlockPalette {
     int w = img.width;
     int h = img.height > w ? w : img.height;
     double sumR = 0.0, sumG = 0.0, sumB = 0.0, weightSum = 0.0;
+    double[] lut = GAMMA_TO_LIN;
     for (int y = 0; y < h; y++) {
       int row = y * w;
       for (int x = 0; x < w; x++) {
@@ -309,12 +316,9 @@ public final class MapBlockPalette {
         int a = (argb >>> 24) & 0xFF;
         if (a < 48) continue;
         double wt = a / 255.0;
-        double r = ((argb >>> 16) & 0xFF) / 255.0;
-        double g = ((argb >>> 8) & 0xFF) / 255.0;
-        double b = (argb & 0xFF) / 255.0;
-        sumR += Math.pow(r, 1.6) * wt;
-        sumG += Math.pow(g, 1.6) * wt;
-        sumB += Math.pow(b, 1.6) * wt;
+        sumR += lut[(argb >>> 16) & 0xFF] * wt;
+        sumG += lut[(argb >>> 8) & 0xFF] * wt;
+        sumB += lut[argb & 0xFF] * wt;
         weightSum += wt;
       }
     }

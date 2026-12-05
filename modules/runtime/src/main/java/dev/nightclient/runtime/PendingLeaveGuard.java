@@ -60,6 +60,8 @@ public final class PendingLeaveGuard {
   private long baselineUnattributedHurtNanos;
   private long baselinePacketCtNanos;
   private long baselineNettyDamageNanos;
+  private boolean hasAbsorbedNonPvp;
+  private long absorbedNonPvpNanos;
 
   public static long computeWindowMs(int pingMs) {
     long clampedPing = Math.max(0L, Math.min(400L, pingMs));
@@ -90,6 +92,8 @@ public final class PendingLeaveGuard {
     this.baselineUnattributedHurtNanos = baseline.lastUnattributedHurtNanos;
     this.baselinePacketCtNanos = baseline.lastPacketCtNanos;
     this.baselineNettyDamageNanos = baseline.lastNettyDamageNanos;
+    this.hasAbsorbedNonPvp = false;
+    this.absorbedNonPvpNanos = 0L;
   }
 
   public Runnable takeReplay() {
@@ -110,6 +114,8 @@ public final class PendingLeaveGuard {
     this.baselineUnattributedHurtNanos = 0L;
     this.baselinePacketCtNanos = 0L;
     this.baselineNettyDamageNanos = 0L;
+    this.hasAbsorbedNonPvp = false;
+    this.absorbedNonPvpNanos = 0L;
   }
 
   public Outcome poll(long nowNanos, Snapshot current) {
@@ -123,10 +129,6 @@ public final class PendingLeaveGuard {
     if (current.shiftBypassHeld) {
       return Outcome.EXECUTE;
     }
-    boolean freshNonPvp =
-        current.lastConfirmedNonPvpNanos >= startNanos
-            && (nowNanos - current.lastConfirmedNonPvpNanos) < 250_000_000L;
-
     if (current.combatActive
         || (current.lastPacketCtNanos != baselinePacketCtNanos
             && current.lastPacketCtNanos >= startNanos)) {
@@ -139,16 +141,37 @@ public final class PendingLeaveGuard {
       clear();
       return Outcome.ABORTED_HIT;
     }
-    if (!freshNonPvp
-        && (current.totalHealth < baselineHealth - 0.05f || current.hurtTime > baselineHurtTime)) {
-      clear();
-      return Outcome.ABORTED_HIT;
-    }
 
     boolean unclassifiedNettyDamage =
         current.lastNettyDamageNanos != baselineNettyDamageNanos
             && current.lastNettyDamageNanos >= startNanos
             && current.lastConfirmedNonPvpNanos < current.lastNettyDamageNanos;
+    boolean confirmedNonPvp = current.lastConfirmedNonPvpNanos >= startNanos;
+    boolean newNonPvp =
+        confirmedNonPvp
+            && (!hasAbsorbedNonPvp || current.lastConfirmedNonPvpNanos != absorbedNonPvpNanos);
+    boolean freshNonPvp =
+        newNonPvp
+            || (confirmedNonPvp && (nowNanos - current.lastConfirmedNonPvpNanos) < 250_000_000L);
+    if (freshNonPvp) {
+      if (!unclassifiedNettyDamage) {
+        hasAbsorbedNonPvp = true;
+        absorbedNonPvpNanos = current.lastConfirmedNonPvpNanos;
+        if (current.totalHealth < baselineHealth) {
+          baselineHealth = current.totalHealth;
+        }
+        if (current.hurtTime > baselineHurtTime) {
+          baselineHurtTime = current.hurtTime;
+        }
+      }
+    } else if (current.totalHealth < baselineHealth - 0.05f || current.hurtTime > baselineHurtTime) {
+      clear();
+      return Outcome.ABORTED_HIT;
+    }
+    if (current.hurtTime < baselineHurtTime) {
+      baselineHurtTime = current.hurtTime;
+    }
+
     if (unclassifiedNettyDamage) {
       if ((nowNanos - current.lastNettyDamageNanos) < 90_000_000L) {
         return Outcome.WAITING;

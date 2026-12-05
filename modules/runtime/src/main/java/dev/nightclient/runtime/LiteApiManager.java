@@ -43,6 +43,9 @@ public final class LiteApiManager {
       }
       return;
     }
+    if (!inMultiplayer && FeaturePolicy.clear() && onPolicyChanged != null) {
+      onPolicyChanged.run();
+    }
     inMultiplayer = true;
     long elapsed = nowMs - lastRequestSentMs;
     if (lastRequestSentMs == 0L || elapsed >= MIN_REQUEST_INTERVAL_MS) {
@@ -80,7 +83,7 @@ public final class LiteApiManager {
   }
 
   public synchronized void onIncomingPayload(byte[] data, long nowMs) {
-    if (data == null || data.length == 0) return;
+    if (!inMultiplayer || data == null || data.length == 0) return;
     String json = new String(data, StandardCharsets.UTF_8).trim();
     if (json.isEmpty()) return;
     JsonElement rootElem;
@@ -119,7 +122,7 @@ public final class LiteApiManager {
     String error = root.has("error") && root.get("error").isJsonPrimitive()
         ? root.get("error").getAsString()
         : "";
-    if ("RATE_LIMITED".equals(error) && inMultiplayer) {
+    if ("RATE_LIMITED".equals(error)) {
       nextRetryAtMs = Math.max(nextRetryAtMs, nowMs + RATE_LIMIT_RETRY_MS);
     }
   }

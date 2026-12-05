@@ -1,5 +1,8 @@
 package dev.nightclient.platform;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.function.Predicate;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -13,6 +16,20 @@ import net.minecraft.world.level.lighting.LayerLightEventListener;
 public final class TerrainFaceBuckets {
   public static volatile long bufferGen = 1L;
   public static volatile long visibleGen = 1L;
+  private static final VarHandle BUFFER_GEN = createBufferGenHandle();
+
+  private static VarHandle createBufferGenHandle() {
+    try {
+      return MethodHandles.lookup()
+          .findStaticVarHandle(TerrainFaceBuckets.class, "bufferGen", long.class);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
+  }
+
+  public static long bumpBufferGen() {
+    return (long) BUFFER_GEN.getAndAdd(1L) + 1L;
+  }
 
   public interface SliceCacheHolder {
     Object[] nightclient$getCachedSlices();
@@ -30,7 +47,7 @@ public final class TerrainFaceBuckets {
 
     private final long[] keys = new long[SKY_SIZE];
     private final byte[] vals = new byte[SKY_SIZE];
-    private Object lastWorld;
+    private WeakReference<Object> lastWorld;
     private long lastClearFrame = -1000L;
 
     public SkyEmptyCache() {
@@ -38,11 +55,21 @@ public final class TerrainFaceBuckets {
     }
 
     public void beginFrame(Object world, long frameIndex) {
-      if (world != lastWorld || (frameIndex - lastClearFrame) >= 40L) {
+      Object prev = lastWorld != null ? lastWorld.get() : null;
+      if (world != prev) {
         Arrays.fill(keys, EMPTY_KEY);
-        lastWorld = world;
+        lastWorld = world != null ? new WeakReference<Object>(world) : null;
+        lastClearFrame = frameIndex;
+      } else if ((frameIndex - lastClearFrame) >= 40L) {
+        Arrays.fill(keys, EMPTY_KEY);
         lastClearFrame = frameIndex;
       }
+    }
+
+    public void clear() {
+      Arrays.fill(keys, EMPTY_KEY);
+      lastWorld = null;
+      lastClearFrame = -1000L;
     }
 
     public boolean isSealedUnderground(
@@ -59,8 +86,9 @@ public final class TerrainFaceBuckets {
       }
 
       boolean sealed = false;
-      DataLayer sky = skyListener.getDataLayerData(SectionPos.of(sectionNode));
-      if (sky == null || sky.isEmpty()) {
+      DataLayer sky =
+          skyListener != null ? skyListener.getDataLayerData(SectionPos.of(sectionNode)) : null;
+      if (sky != null && sky.isEmpty()) {
         if (oy < 0) {
           sealed = true;
         } else {
@@ -68,8 +96,13 @@ public final class TerrainFaceBuckets {
           if (chunk != null) {
             LevelChunkSection[] secs = chunk.getSections();
             int idx = level.getSectionIndexFromSectionY(oy >> 4);
-            boolean waterHere = idx >= 0 && idx < secs.length && secs[idx].maybeHas(HAS_FLUID);
-            boolean waterAbove = (idx + 1) >= 0 && (idx + 1) < secs.length && secs[idx + 1].maybeHas(HAS_FLUID);
+            boolean waterHere =
+                idx >= 0 && idx < secs.length && secs[idx] != null && secs[idx].maybeHas(HAS_FLUID);
+            boolean waterAbove =
+                (idx + 1) >= 0
+                    && (idx + 1) < secs.length
+                    && secs[idx + 1] != null
+                    && secs[idx + 1].maybeHas(HAS_FLUID);
             sealed = !waterHere && !waterAbove;
           }
         }

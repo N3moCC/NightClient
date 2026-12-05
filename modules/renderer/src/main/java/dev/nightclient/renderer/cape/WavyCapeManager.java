@@ -22,6 +22,14 @@ public final class WavyCapeManager {
   private long lastPruneNanos;
 
   public synchronized WavyCapeMesh updateAndBuild(WavyCapePose pose, WavyCapeConfig config) {
+    return entryFor(pose, config).simulation.updateAndBuild(pose, config);
+  }
+
+  public synchronized WavyCapeMesh updateAndBuildDeferred(WavyCapePose pose, WavyCapeConfig config) {
+    return entryFor(pose, config).simulation.updateAndBuildDeferred(pose, config);
+  }
+
+  private Entry entryFor(WavyCapePose pose, WavyCapeConfig config) {
     long now = pose.timeNanos;
     if (now - lastPruneNanos > PRUNE_INTERVAL_NANOS || now < lastPruneNanos) {
       prune(now);
@@ -34,7 +42,7 @@ public final class WavyCapeManager {
     } else {
       entry.lastSeenNanos = now;
     }
-    return entry.simulation.updateAndBuild(pose, config);
+    return entry;
   }
 
   public synchronized int activeCount() {

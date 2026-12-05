@@ -5,10 +5,9 @@ import dev.nightclient.config.Settings;
 import dev.nightclient.config.Waypoint;
 import dev.nightclient.i18n.I18n;
 import dev.nightclient.runtime.ClientRuntime;
+import dev.nightclient.ui.form.WaypointsFormModel;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -25,11 +24,6 @@ public final class NightWaypointsScreen extends Screen {
     private static final int MODE_EDIT = 2;
     private static final int ROW_HEIGHT = 26;
 
-    private static final int[] PALETTE = {
-            0xFF38BDF8, 0xFF4ADE80, 0xFFFACC15, 0xFFF97316, 0xFFEF4444, 0xFFE879F9,
-            0xFFA855F7, 0xFF6366F1, 0xFF14B8A6, 0xFFF472B6, 0xFFFFFFFF, 0xFF94A3B8
-    };
-
     private final Screen parent;
     private final boolean closeAfterForm;
     private int mode = MODE_LIST;
@@ -45,7 +39,7 @@ public final class NightWaypointsScreen extends Screen {
     private String draftX = "0";
     private String draftY = "64";
     private String draftZ = "0";
-    private int draftColor = PALETTE[0];
+    private int draftColor = WaypointsFormModel.PALETTE[0];
     private boolean draftTemp;
 
     private String statusText = "";
@@ -91,7 +85,7 @@ public final class NightWaypointsScreen extends Screen {
         ClientRuntime rt = ClientRuntime.get();
         int count = (rt != null && rt.settings() != null && rt.settings().waypoints != null)
                 ? rt.settings().waypoints.points.size() : 0;
-        screen.draftColor = PALETTE[count % PALETTE.length];
+        screen.draftColor = WaypointsFormModel.defaultColorForCount(count);
         screen.draftTemp = false;
         return screen;
     }
@@ -327,8 +321,9 @@ public final class NightWaypointsScreen extends Screen {
         addControl(zBox);
 
         swatchGap = 4;
-        swatchSize = Math.min(16, Math.max(10, (fieldW - swatchGap * (PALETTE.length - 1)) / PALETTE.length));
-        int totalSw = PALETTE.length * swatchSize + (PALETTE.length - 1) * swatchGap;
+        int palLen = WaypointsFormModel.PALETTE.length;
+        swatchSize = Math.min(16, Math.max(10, (fieldW - swatchGap * (palLen - 1)) / palLen));
+        int totalSw = palLen * swatchSize + (palLen - 1) * swatchGap;
         swatchLeft = leftX + (fieldW - totalSw) / 2;
         swatchTop = centerY + 20;
 
@@ -374,7 +369,7 @@ public final class NightWaypointsScreen extends Screen {
         draftX = Integer.toString((int) Math.round(px));
         draftY = Integer.toString((int) Math.round(py));
         draftZ = Integer.toString((int) Math.round(pz));
-        draftColor = PALETTE[count % PALETTE.length];
+        draftColor = WaypointsFormModel.defaultColorForCount(count);
         draftTemp = false;
         rebuildScreen();
     }
@@ -396,34 +391,11 @@ public final class NightWaypointsScreen extends Screen {
     private void submitForm() {
         ClientRuntime rt = ClientRuntime.get();
         if (rt == null || rt.settings() == null) return;
-        double x = parseDouble(draftX, 0.0);
-        double y = parseDouble(draftY, 64.0);
-        double z = parseDouble(draftZ, 0.0);
-        String name = draftName == null ? "" : draftName.trim();
-        if (name.isEmpty()) name = Math.round(x) + ", " + Math.round(z);
-
         rt.checkpoint();
-        rt.settings().waypoints.enabled = true;
-        if (editingId.isEmpty()) {
-            Waypoint wp = rt.settings().waypoints.add(name, x, y, z,
-                    rt.currentDimension(), rt.currentWorldId(), rt.currentWorldLabel());
-            if (wp != null) {
-                wp.color = draftColor | 0xFF000000;
-                wp.temp = draftTemp;
-                selectedId = wp.id;
-            }
-        } else {
-            Waypoint wp = rt.settings().waypoints.find(editingId);
-            if (wp != null) {
-                wp.label = name;
-                wp.x = x;
-                wp.y = y;
-                wp.z = z;
-                wp.color = draftColor | 0xFF000000;
-                wp.temp = draftTemp;
-            }
-        }
-        rt.settings().validate();
+        String savedId = WaypointsFormModel.saveDraft(rt.settings(), editingId, draftName, draftX,
+                draftY, draftZ, draftColor, draftTemp, rt.currentDimension(), rt.currentWorldId(),
+                rt.currentWorldLabel());
+        if (savedId != null && !savedId.isEmpty()) selectedId = savedId;
         rt.changed();
 
         if (closeAfterForm) {
@@ -451,57 +423,21 @@ public final class NightWaypointsScreen extends Screen {
             refreshButtonStates();
             return;
         }
-        String curWorld = rt.currentWorldId();
-        String curDim = rt.currentDimension();
-        String needle = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
-        List<Waypoint> all = rt.settings().waypoints.points;
-        for (int i = 0; i < all.size(); i++) {
-            Waypoint wp = all.get(i);
-            if (wp == null) continue;
-            if (!allWorlds) {
-                if (curDim != null && !curDim.isEmpty() && wp.dimension != null
-                        && !curDim.equalsIgnoreCase(wp.dimension)) {
-                    continue;
-                }
-                if (curWorld != null && !curWorld.isEmpty() && !wp.matchesWorld(curWorld)) continue;
-            }
-            if (!needle.isEmpty()) {
-                String hay = (wp.displayName() + " " + Math.round(wp.x) + " " + Math.round(wp.z))
-                        .toLowerCase(Locale.ROOT);
-                if (!hay.contains(needle)) continue;
-            }
-            rows.add(wp);
-        }
-
-        boolean found = false;
-        for (int i = 0; i < rows.size(); i++) {
-            if (rows.get(i).id.equals(selectedId)) {
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            selectedId = rows.isEmpty() ? "" : rows.get(0).id;
-        }
+        rows.addAll(WaypointsFormModel.filter(rt.settings(), allWorlds, rt.currentWorldId(),
+                rt.currentDimension(), searchQuery));
+        selectedId = WaypointsFormModel.ensureValidSelection(rows, selectedId);
         clampScroll();
         refreshButtonStates();
     }
 
     private Waypoint selectedWaypoint() {
-        for (int i = 0; i < rows.size(); i++) {
-            if (rows.get(i).id.equals(selectedId)) return rows.get(i);
-        }
-        return rows.isEmpty() ? null : rows.get(0);
+        Waypoint found = WaypointsFormModel.findById(rows, selectedId);
+        return found != null ? found : (rows.isEmpty() ? null : rows.get(0));
     }
 
     private boolean hasTempWaypoints() {
         ClientRuntime rt = ClientRuntime.get();
-        if (rt == null || rt.settings() == null || rt.settings().waypoints == null) return false;
-        for (int i = 0; i < rt.settings().waypoints.points.size(); i++) {
-            Waypoint wp = rt.settings().waypoints.points.get(i);
-            if (wp != null && wp.temp) return true;
-        }
-        return false;
+        return rt != null && WaypointsFormModel.hasTempWaypoints(rt.settings());
     }
 
     private void refreshButtonStates() {
@@ -536,9 +472,7 @@ public final class NightWaypointsScreen extends Screen {
         Waypoint wp = selectedWaypoint();
         ClientRuntime rt = ClientRuntime.get();
         if (wp == null || rt == null) return;
-        String text = wp.displayName() + " (" + Math.round(wp.x) + " " + Math.round(wp.y) + " "
-                + Math.round(wp.z) + ")";
-        rt.clipboard(text);
+        rt.clipboard(WaypointsFormModel.formatShareText(wp));
         showStatus(tr("waypointsMenu.status.shared"));
     }
 
@@ -559,16 +493,7 @@ public final class NightWaypointsScreen extends Screen {
         ClientRuntime rt = ClientRuntime.get();
         if (rt == null || rt.settings() == null) return;
         rt.checkpoint();
-        boolean removed = false;
-        Iterator<Waypoint> it = rt.settings().waypoints.points.iterator();
-        while (it.hasNext()) {
-            Waypoint wp = it.next();
-            if (wp != null && wp.temp) {
-                it.remove();
-                removed = true;
-            }
-        }
-        if (removed) {
+        if (WaypointsFormModel.clearTempWaypoints(rt.settings())) {
             rt.changed();
             showStatus(tr("waypointsMenu.status.cleared_temp"));
             rebuildRows();
@@ -726,12 +651,13 @@ public final class NightWaypointsScreen extends Screen {
         drawString(graphics, clip(tr("waypointsMenu.field.color"), fieldW), leftX, centerY + 8, 0xFFD0D0D0);
 
         int curCol = draftColor | 0xFF000000;
-        for (int i = 0; i < PALETTE.length; i++) {
+        int[] palette = WaypointsFormModel.PALETTE;
+        for (int i = 0; i < palette.length; i++) {
             int sx = swatchLeft + i * (swatchSize + swatchGap);
-            boolean active = PALETTE[i] == curCol;
+            boolean active = palette[i] == curCol;
             drawFill(graphics, sx, swatchTop, sx + swatchSize, swatchTop + swatchSize,
                     active ? 0xFFFFFFFF : 0xFF3A3A3A);
-            drawFill(graphics, sx + 1, swatchTop + 1, sx + swatchSize - 1, swatchTop + swatchSize - 1, PALETTE[i]);
+            drawFill(graphics, sx + 1, swatchTop + 1, sx + swatchSize - 1, swatchTop + swatchSize - 1, palette[i]);
         }
     }
 
@@ -739,10 +665,11 @@ public final class NightWaypointsScreen extends Screen {
         if (button != 0) return false;
         if (mode != MODE_LIST) {
             if (mouseY >= swatchTop - 2 && mouseY <= swatchTop + swatchSize + 2) {
-                for (int i = 0; i < PALETTE.length; i++) {
+                int[] palette = WaypointsFormModel.PALETTE;
+                for (int i = 0; i < palette.length; i++) {
                     int sx = swatchLeft + i * (swatchSize + swatchGap);
                     if (mouseX >= sx - 1 && mouseX <= sx + swatchSize + 1) {
-                        draftColor = PALETTE[i];
+                        draftColor = palette[i];
                         playClickSound();
                         return true;
                     }
@@ -769,6 +696,7 @@ public final class NightWaypointsScreen extends Screen {
                 rt.changed();
             }
             selectedId = clicked.id;
+            this.setFocused(null);
             playClickSound();
             refreshButtonStates();
             return true;
@@ -779,6 +707,7 @@ public final class NightWaypointsScreen extends Screen {
         lastClickIndex = idx;
         lastClickMs = now;
         selectedId = clicked.id;
+        this.setFocused(null);
         playClickSound();
         refreshButtonStates();
         if (isDouble) {
@@ -807,7 +736,7 @@ public final class NightWaypointsScreen extends Screen {
             return true;
         }
         if (mode != MODE_LIST) {
-            if (normalizedKey == Keys.ENTER) {
+            if (normalizedKey == Keys.ENTER && !(this.getFocused() instanceof Button)) {
                 submitForm();
                 return true;
             }
@@ -834,7 +763,10 @@ public final class NightWaypointsScreen extends Screen {
             deleteSelected();
             return true;
         }
-        if (normalizedKey == Keys.ENTER && (searchBox == null || !searchBox.isFocused())) {
+        if (normalizedKey == Keys.ENTER
+                && (searchBox == null || !searchBox.isFocused())
+                && !(this.getFocused() instanceof Button)
+                && selectedWaypoint() != null) {
             openEditSelected();
             return true;
         }
@@ -842,22 +774,16 @@ public final class NightWaypointsScreen extends Screen {
     }
 
     private void syncFormBoxFocusOnClick(double mx, double my) {
-        if (mode == MODE_LIST) {
-            if (searchBox != null && !hitBox(searchBox, mx, my)) {
-                setBoxFocus(searchBox, false);
-            }
-            return;
+        Object focused = this.getFocused();
+        if (focused instanceof EditBox && !hitBox((EditBox) focused, mx, my)) {
+            this.setFocused(null);
         }
-        if (nameBox != null) setBoxFocus(nameBox, hitBox(nameBox, mx, my));
-        if (xBox != null) setBoxFocus(xBox, hitBox(xBox, mx, my));
-        if (yBox != null) setBoxFocus(yBox, hitBox(yBox, mx, my));
-        if (zBox != null) setBoxFocus(zBox, hitBox(zBox, mx, my));
     }
 
     private static boolean hitBox(EditBox box, double mx, double my) {
         int bx = @@WIDGET_GET_X_BOX@@;
         int by = @@WIDGET_GET_Y_BOX@@;
-        return mx >= bx && mx <= bx + box.getWidth() && my >= by && my <= by + box.getHeight();
+        return mx >= bx && mx < bx + box.getWidth() && my >= by && my < by + box.getHeight();
     }
 
     private void focusBox(EditBox box) {
@@ -927,28 +853,12 @@ public final class NightWaypointsScreen extends Screen {
         return this.font.plainSubstrByWidth(text, maxW - ew) + ell;
     }
 
-    private static double parseDouble(String raw, double fallback) {
-        if (raw == null || raw.trim().isEmpty()) return fallback;
-        try {
-            return Double.parseDouble(raw.trim());
-        } catch (NumberFormatException ignored) {
-            return fallback;
-        }
-    }
-
     private String shortDim(String dim) {
-        if (dim == null || dim.isEmpty()) return "";
-        if (dim.endsWith("overworld")) return tr("dimension.overworld");
-        if (dim.endsWith("the_nether")) return tr("dimension.nether");
-        if (dim.endsWith("the_end")) return tr("dimension.end");
-        int c = dim.indexOf(':');
-        return c >= 0 ? dim.substring(c + 1) : dim;
+        return WaypointsFormModel.shortDimension(dim, lang());
     }
 
     private static String initialOf(String text) {
-        if (text == null || text.trim().isEmpty()) return "W";
-        String t = text.trim();
-        return new String(Character.toChars(Character.toUpperCase(t.codePointAt(0))));
+        return WaypointsFormModel.initialOf(text);
     }
 
     private static Button makeButton(int x, int y, int w, int h, Component label, Button.OnPress onPress) {

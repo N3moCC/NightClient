@@ -20,6 +20,14 @@ public abstract class OptOcclusionWorldMixin {
     if (cir.getReturnValueZ()) WorldOcclusionSampler.invalidateBlock((ClientLevel) (Object) this, pos);
   }
 
+  @Inject(
+      method = "setServerVerifiedBlockState(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)V",
+      at = @At("TAIL"))
+  private void nightclient$occlusionServerBlockChanged(
+      BlockPos pos, BlockState state, int flags, CallbackInfo ci) {
+    WorldOcclusionSampler.invalidateBlock((ClientLevel) (Object) this, pos);
+  }
+
   @Inject(method = "onChunkLoaded(Lnet/minecraft/world/level/ChunkPos;)V", at = @At("TAIL"))
   private void nightclient$occlusionChunkLoaded(ChunkPos pos, CallbackInfo ci) {
     WorldOcclusionSampler.invalidateChunk((ClientLevel) (Object) this, pos);

@@ -5,6 +5,7 @@ import dev.nightclient.platform.OptimizationBridge;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
+import net.minecraft.client.renderer.blockentity.state.BeaconRenderState;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import @@CAMERA_IMPORT@@;
 import net.minecraft.core.BlockPos;
@@ -26,7 +27,8 @@ public abstract class OptimizationBlockEntitySubmitCullMixin {
       SubmitNodeCollector collector,
       CameraRenderState camera,
       CallbackInfo callback) {
-    if (!OptimizationBridge.blockEntityCullingActive()) return;
+    if (!OptimizationBridge.blockEntityCullingActive() || state == null) return;
+    if (state instanceof BeaconRenderState) return;
     Minecraft minecraft = Minecraft.getInstance();
     if (minecraft.player == null || minecraft.level == null || camera == null) return;
     BlockPos pos = state.blockPos;

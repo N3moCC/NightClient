@@ -1,5 +1,6 @@
 package dev.nightclient.platform;
 
+import dev.nightclient.renderer.map.ShelfAtlasCursor;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -36,9 +37,7 @@ public final class MapTextureBackend {
 
     private static final class AtlasPage {
         final int texId;
-        int cursorX = ICON_ATLAS_PAD;
-        int cursorY = ICON_ATLAS_PAD;
-        int shelfHeight;
+        final ShelfAtlasCursor cursor = new ShelfAtlasCursor(ICON_ATLAS_SIZE, ICON_ATLAS_PAD);
 
         AtlasPage(int texId) {
             this.texId = texId;
@@ -172,22 +171,10 @@ public final class MapTextureBackend {
         int slotX = 0, slotY = 0;
         for (int i = 0; i < ICON_ATLAS_PAGES.size(); i++) {
             AtlasPage candidate = ICON_ATLAS_PAGES.get(i);
-            if (candidate.cursorX + width + ICON_ATLAS_PAD <= ICON_ATLAS_SIZE
-                && candidate.cursorY + height + ICON_ATLAS_PAD <= ICON_ATLAS_SIZE) {
+            if (candidate.cursor.tryAllocate(width, height)) {
                 page = candidate;
-                slotX = candidate.cursorX;
-                slotY = candidate.cursorY;
-                break;
-            }
-            int nextY = candidate.cursorY + candidate.shelfHeight + ICON_ATLAS_PAD;
-            if (ICON_ATLAS_PAD + width + ICON_ATLAS_PAD <= ICON_ATLAS_SIZE
-                && nextY + height + ICON_ATLAS_PAD <= ICON_ATLAS_SIZE) {
-                candidate.cursorX = ICON_ATLAS_PAD;
-                candidate.cursorY = nextY;
-                candidate.shelfHeight = 0;
-                page = candidate;
-                slotX = candidate.cursorX;
-                slotY = candidate.cursorY;
+                slotX = candidate.cursor.lastX();
+                slotY = candidate.cursor.lastY();
                 break;
             }
         }
@@ -197,12 +184,10 @@ public final class MapTextureBackend {
             if (page == null) {
                 if (ICON_ATLAS_PAGES.size() >= MAX_ICON_ATLAS_PAGES) clearIconAtlas();
                 page = createAtlasPage();
-                if (page == null) return null;
-                slotX = page.cursorX;
-                slotY = page.cursorY;
+                if (page == null || !page.cursor.tryAllocate(width, height)) return null;
+                slotX = page.cursor.lastX();
+                slotY = page.cursor.lastY();
             }
-            page.cursorX = slotX + width + ICON_ATLAS_PAD;
-            if (height > page.shelfHeight) page.shelfHeight = height;
             int count = width * height;
             if (uploadBuffer == null || uploadBuffer.capacity() < count) {
                 uploadBuffer = BufferUtils.createIntBuffer(count);
@@ -290,19 +275,16 @@ public final class MapTextureBackend {
                 uploadBuffer = BufferUtils.createIntBuffer(count);
             }
             uploadBuffer.clear();
-            for (int i = 0; i < count; i++) {
-                int c = pixels[i];
-                uploadBuffer.put((c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >>> 16) & 0xFF));
-            }
+            uploadBuffer.put(pixels, 0, count);
             uploadBuffer.flip();
             if (allocated || entry.width != width || entry.height != height) {
                 entry.width = width;
                 entry.height = height;
                 GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, width, height, 0,
-                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, uploadBuffer);
+                    GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, uploadBuffer);
             } else {
                 GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, width, height,
-                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, uploadBuffer);
+                    GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, uploadBuffer);
             }
             entry.revision = revision;
             return entry.texId;

@@ -146,6 +146,15 @@ public final class Settings {
   }
 }
 ''',
+    'dev/nightclient/config/schema/SettingsSchemaValidator.java': '''package dev.nightclient.config.schema;
+public final class SettingsSchemaValidator {
+  private SettingsSchemaValidator() {}
+  public static String featureIdForBind(String bindPath) {
+    if (bindPath != null && (bindPath.equals("music") || bindPath.startsWith("music."))) return "musicPlayer";
+    return null;
+  }
+}
+''',
     'dev/nightclient/runtime/ClientRuntime.java': '''package dev.nightclient.runtime;
 import dev.nightclient.config.Settings;
 public final class ClientRuntime {
@@ -293,6 +302,7 @@ class OptimizationBridgeTests(unittest.TestCase):
                 '  public static final boolean DEV_RENDER_PROFILER = false;\n'
                 '  public static final boolean ACCOUNT_SWITCHER = true;\n'
                 '  public static final boolean MUSIC_PLAYER = true;\n'
+                '  public static final boolean INSTANT_REPLAY = true;\n'
                 '  private BuildCapabilities() {}\n'
                 '}\n'
             )

@@ -7,8 +7,11 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import @@CAMERA_IMPORT@@;
+import net.minecraft.core.Holder;
+import net.minecraft.tags.EntityTypeTags;
 import net.minecraft.world.entity.@@PLAYER_TYPE_OWNER@@;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -29,17 +32,56 @@ public abstract class OptimizationEntitySubmitCullMixin {
       PoseStack poseStack,
       SubmitNodeCollector collector,
       CallbackInfo callback) {
-    if (!OptimizationBridge.entityCullingActive()) return;
+    if (!OptimizationBridge.entityCullingActive() || state == null) return;
     Minecraft minecraft = Minecraft.getInstance();
     if (minecraft.player == null || minecraft.level == null) return;
-    if (state.entityType == @@PLAYER_TYPE_OWNER@@.PLAYER) return;
     if (state.outlineColor != 0) return;
+    double distanceSq = x * x + y * y + z * z;
     double halfWidth = state.boundingBoxWidth * 0.5;
     double halfHeight = state.boundingBoxHeight * 0.5;
     double halfDiagonalSq = halfWidth * halfWidth + halfHeight * halfHeight;
-    if (OptimizationBridge.cullEntity(
-        state.distanceToCameraSq, halfDiagonalSq, true, false, false)) {
-      callback.cancel();
+    if (!OptimizationBridge.cullEntity(distanceSq, halfDiagonalSq, true, false, false)) return;
+    if (nightclient$isExemptEntityType(state.entityType)) return;
+    callback.cancel();
+  }
+
+  @Unique
+  private static boolean nightclient$isExemptEntityType(
+      net.minecraft.world.entity.EntityType<?> type) {
+    if (type == null) return false;
+    if (type == @@PLAYER_TYPE_OWNER@@.PLAYER
+        || type == @@PLAYER_TYPE_OWNER@@.TNT
+        || type == @@PLAYER_TYPE_OWNER@@.END_CRYSTAL
+        || type == @@PLAYER_TYPE_OWNER@@.ENDER_DRAGON
+        || type == @@PLAYER_TYPE_OWNER@@.WITHER
+        || type == @@PLAYER_TYPE_OWNER@@.ARROW
+        || type == @@PLAYER_TYPE_OWNER@@.SPECTRAL_ARROW
+        || type == @@PLAYER_TYPE_OWNER@@.TRIDENT
+        || type == @@PLAYER_TYPE_OWNER@@.DRAGON_FIREBALL
+        || type == @@PLAYER_TYPE_OWNER@@.FIREBALL
+        || type == @@PLAYER_TYPE_OWNER@@.SMALL_FIREBALL
+        || type == @@PLAYER_TYPE_OWNER@@.WITHER_SKULL
+        || type == @@PLAYER_TYPE_OWNER@@.WIND_CHARGE
+        || type == @@PLAYER_TYPE_OWNER@@.BREEZE_WIND_CHARGE
+        || type == @@PLAYER_TYPE_OWNER@@.EGG
+        || type == @@PLAYER_TYPE_OWNER@@.ENDER_PEARL
+        || type == @@PLAYER_TYPE_OWNER@@.EXPERIENCE_BOTTLE
+        || type == @@PLAYER_TYPE_OWNER@@.SPLASH_POTION
+        || type == @@PLAYER_TYPE_OWNER@@.LINGERING_POTION
+        || type == @@PLAYER_TYPE_OWNER@@.SNOWBALL
+        || type == @@PLAYER_TYPE_OWNER@@.FIREWORK_ROCKET
+        || type == @@PLAYER_TYPE_OWNER@@.FISHING_BOBBER
+        || type == @@PLAYER_TYPE_OWNER@@.LLAMA_SPIT
+        || type == @@PLAYER_TYPE_OWNER@@.SHULKER_BULLET) {
+      return true;
+    }
+    try {
+      Holder.Reference<net.minecraft.world.entity.EntityType<?>> holder =
+          type.builtInRegistryHolder();
+      return holder != null
+          && (holder.is(EntityTypeTags.IMPACT_PROJECTILES) || holder.is(EntityTypeTags.ARROWS));
+    } catch (IllegalStateException ignored) {
+      return false;
     }
   }
 }

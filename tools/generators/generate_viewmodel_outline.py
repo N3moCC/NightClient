@@ -10,11 +10,12 @@ FUNCTION=r'''float ncHandAlpha(vec2 uv, bool offHand) {
     return offHand ? offAlpha : texture(MainSampler,uv).a*(1.0-step(0.0001,offAlpha));
 }
 float ncHandOutline(vec2 uv, vec2 pointer, float radius) {
-    if(any(lessThan(pointer,vec2(0.0))) || any(greaterThanEqual(pointer,vec2(1.0)))) return 0.0;
+    if(pointer.x<0.0 || pointer.x>=1.0 || pointer.y<=0.0 || pointer.y>1.0) return 0.0;
     bool offHand=texture(OffSampler,pointer).a>0.0001;
     if(!offHand && texture(MainSampler,pointer).a<=0.0001) return 0.0;
 
     if(!offHand && texture(OffSampler,uv).a>0.0001) return 0.0;
+    if(offHand && texture(MainSampler,uv).a>0.0001) return 0.0;
     float center=ncHandAlpha(uv,offHand);
     if(center>0.0001) return 0.0;
     vec2 texel=1.0/vec2(textureSize(MainSampler,0));
@@ -32,7 +33,7 @@ float ncHandOutline(vec2 uv, vec2 pointer, float radius) {
 def outline_source(version):
     v=tuple(map(int,version.split('.')))
     if v<(1,21,6):
-        source=(ROOT/'modules/platform/src/templates/LegacyViewmodelOutlineBackend.java.tpl').read_text()
+        source=(ROOT/'modules/platform/src/templates/LegacyViewmodelOutlineBackend.java.tpl').read_text(encoding='utf-8')
         imports=''
         fbo='target.frameBufferId';texture='target.getColorTextureId()'
         if v==(1,21,5):
@@ -73,6 +74,6 @@ def outline_source(version):
       'VERTEX_CREATE':'if(vertex==null)vertex=RenderSystem.getDevice().createBuffer(()->"NightClient outline vertex binding",GpuBuffer.USAGE_VERTEX,64);' if vertex else '',
       'VERTEX_BIND':'pass.setVertexBuffer(0,vertex);' if vertex else '',
       'VERTEX_CLOSE':'if(vertex!=null){vertex.close();vertex=null;}' if vertex else ''}
-    source=(ROOT/'modules/platform/src/templates/NativeViewmodelOutlineBackend.java.tpl').read_text()
+    source=(ROOT/'modules/platform/src/templates/NativeViewmodelOutlineBackend.java.tpl').read_text(encoding='utf-8')
     for k,value in values.items():source=source.replace('@@'+k+'@@',value)
     return source

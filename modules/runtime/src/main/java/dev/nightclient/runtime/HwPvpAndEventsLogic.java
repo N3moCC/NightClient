@@ -22,15 +22,18 @@ import java.util.regex.Pattern;
 
 public final class HwPvpAndEventsLogic {
   private static final Pattern SERVER_NUM_PATTERN = Pattern.compile("(\\d+)\\s*$");
-  private static final Pattern HOLO_MMSS = Pattern.compile("(\\d{1,2}):(\\d{2})(?!\\d)");
+  private static final Pattern HOLO_HHMMSS = Pattern.compile(
+      "(?<![\\d:])(\\d{1,2}):(\\d{2}):(\\d{2})(?![\\d:])");
+  private static final Pattern HOLO_MMSS = Pattern.compile(
+      "(?<![\\d:])(\\d{1,2}):(\\d{2})(?![\\d:])");
   private static final Pattern HOLO_SEC = Pattern.compile(
-      "(\\d{1,2}(?:[.,]\\d)?)\\s*(?:сек(?:унд[аы]?)?|с|sec|s)(?![a-zа-яё0-9])",
+      "(?<![\\d.,])(?<!\\d:)(\\d+(?:[.,]\\d+)?)[\\s\\u00a0\\u202f]*(?:сек(?:унд[аыу]?)?|с|sec(?:s|onds?)?|s)(?![a-zа-яё0-9])",
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern CHAT_COORDS = Pattern.compile(
       "\\[?\\s*(-?\\d{1,5})\\s*[,;\\s]+(\\d{1,3})\\s*[,;\\s]+(-?\\d{1,5})\\s*\\]?");
   private static final Pattern STUN_WORD = Pattern.compile(
       "(?<![a-zа-яё0-9])(?:стан|stun|оглуш\\w*)(?![a-zа-яё0-9])",
-      Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+      Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS);
 
   private HwPvpAndEventsLogic() {}
 
@@ -305,16 +308,23 @@ public final class HwPvpAndEventsLogic {
   public static String classifyRarityTier(String rawRare, String id, String title) {
     String r = (rawRare == null ? "" : rawRare).toLowerCase(Locale.ROOT);
     String t = ((id == null ? "" : id) + " " + (title == null ? "" : title)).toLowerCase(Locale.ROOT);
-    if (r.contains("legend") || r.contains("легенд") || t.contains("легенд")) return "legendary";
+    if (r.contains("legend") || r.contains("легенд") || t.contains("легенд") || t.contains("legend")) {
+      return "legendary";
+    }
     if (r.contains("myth") || r.contains("миф") || r.contains("zajit") || r.contains("epic")
-        || t.contains("миф") || t.contains("корабль") || t.contains("маяк")) {
+        || t.contains("миф") || t.contains("myth")
+        || t.contains("корабль") || t.contains("ship")
+        || t.contains("маяк") || t.contains("beacon")) {
       return "mythic";
     }
     if (!r.isEmpty() && !"default".equals(r) && !"common".equals(r) && !"normal".equals(r)) {
       return "rare";
     }
-    if (t.contains("вулкан") || t.contains("метеор") || t.contains("алтарь")
-        || t.contains("санта")) {
+    if (t.contains("вулкан") || t.contains("vulcan") || t.contains("volcan")
+        || t.contains("метеор") || t.contains("meteor")
+        || t.contains("алтарь") || t.contains("altar")
+        || t.contains("санта") || t.contains("santa")
+        || t.contains("новогодний экспресс") || t.contains("holiday express")) {
       return "rare";
     }
     return "common";
@@ -728,27 +738,38 @@ public final class HwPvpAndEventsLogic {
         for (int i = 0; i < cooldowns.size(); i++) {
           Cooldown c = cooldowns.get(i);
           if (c == null || c.itemId == null) continue;
-          if (c.itemId.endsWith("ender_pearl")) pearlRem = Math.max(pearlRem, c.remainingSeconds);
-          else if (c.itemId.endsWith("chorus_fruit")) chorusRem = Math.max(chorusRem, c.remainingSeconds);
+          String itemId = c.itemId.toLowerCase(Locale.ROOT);
+          int colon = itemId.indexOf(':');
+          String path = colon >= 0 ? itemId.substring(colon + 1) : itemId;
+          if ("ender_pearl".equals(path)) {
+            pearlRem = Math.max(pearlRem, c.remainingSeconds);
+          } else if ("chorus_fruit".equals(path)) {
+            chorusRem = Math.max(chorusRem, c.remainingSeconds);
+          }
         }
       }
-      boolean stunLockNow =
-          pearlRem >= 2.0f && chorusRem >= 2.0f && Math.abs(pearlRem - chorusRem) <= 0.35f;
+      boolean stunLockNow = pearlRem > 0.04f && chorusRem > 0.04f
+          && Math.abs(pearlRem - chorusRem) <= 0.35f
+          && (hadPearlChorusLock || pearlRem >= 9.0f);
       if (stunLockNow && cfg.stuns) {
-        if (!hadPearlChorusLock && pearlRem >= 9.0f) {
+        if (!hadPearlChorusLock) {
           putOrUpdate("self:STUN", HwConsumableKind.STUN, px, py + 1.2, pz, true, false, pearlRem,
               Math.max(pearlRem, cfg.stunSeconds), nowMs);
-        } else if (entries.containsKey("self:STUN")) {
+        } else {
           TimerEntry ex = entries.get("self:STUN");
-          ex.expiresAtMs = nowMs + Math.round(pearlRem * 1000f);
-          ex.x = px;
-          ex.y = py + 1.2;
-          ex.z = pz;
+          if (ex != null) {
+            ex.expiresAtMs = nowMs + Math.round(pearlRem * 1000f);
+            ex.lastSeenAtMs = nowMs;
+            if (pearlRem > ex.totalSeconds) ex.totalSeconds = pearlRem;
+            ex.x = px;
+            ex.y = py + 1.2;
+            ex.z = pz;
+          }
         }
-      } else if (!stunLockNow && hadPearlChorusLock) {
+      } else if (hadPearlChorusLock) {
         entries.remove("self:STUN");
       }
-      hadPearlChorusLock = stunLockNow;
+      hadPearlChorusLock = stunLockNow && cfg.stuns;
     }
 
     public synchronized List<HwActiveTimer> snapshot(Settings.HwTimers cfg, long nowMs) {
@@ -847,6 +868,7 @@ public final class HwPvpAndEventsLogic {
   }
 
   public static float parseSeconds(String lowerText) {
+    if (lowerText == null || lowerText.isEmpty()) return -1f;
     Matcher mmss = HOLO_MMSS.matcher(lowerText);
     if (mmss.find()) {
       try {
@@ -859,7 +881,18 @@ public final class HwPvpAndEventsLogic {
     Matcher sec = HOLO_SEC.matcher(lowerText);
     if (sec.find()) {
       try {
-        return Float.parseFloat(sec.group(1).replace(',', '.'));
+        float val = Float.parseFloat(sec.group(1).replace(',', '.'));
+        if (!Float.isNaN(val) && !Float.isInfinite(val)) return val;
+      } catch (NumberFormatException ignored) {
+      }
+    }
+    Matcher hhmmss = HOLO_HHMMSS.matcher(lowerText);
+    if (hhmmss.find()) {
+      try {
+        int h = Integer.parseInt(hhmmss.group(1));
+        int m = Integer.parseInt(hhmmss.group(2));
+        int s = Integer.parseInt(hhmmss.group(3));
+        return h * 3600f + m * 60f + s;
       } catch (NumberFormatException ignored) {
       }
     }
@@ -867,10 +900,8 @@ public final class HwPvpAndEventsLogic {
   }
 
   public static HwConsumableKind classifyHwConsumable(String itemId, String displayName, String lore) {
-    String cleanName = SoundControlLogic.stripFormatting(displayName == null ? "" : displayName)
-        .toLowerCase(Locale.ROOT);
-    String cleanLore = SoundControlLogic.stripFormatting(lore == null ? "" : lore)
-        .toLowerCase(Locale.ROOT);
+    String cleanName = normalizeHwItemText(displayName);
+    String cleanLore = normalizeHwItemText(lore);
     String combined = cleanName + " " + cleanLore;
 
     if (cleanName.contains("взрывная трапка")
@@ -901,7 +932,7 @@ public final class HwPvpAndEventsLogic {
         return STUN_WORD.matcher(normalizeHwItemText(displayName)).find() ? HwConsumableKind.STUN : null;
       case "minecraft:popped_chorus_fruit":
       case "minecraft:prismarine_shard":
-        HwConsumableKind kind = classifyHwConsumable(itemId, normalizeHwItemText(displayName), "");
+        HwConsumableKind kind = classifyHwConsumable(itemId, displayName, "");
         return kind == HwConsumableKind.TRAP || kind == HwConsumableKind.EXPLOSIVE_TRAP ? kind : null;
       default:
         return null;
@@ -910,8 +941,7 @@ public final class HwPvpAndEventsLogic {
 
   public static boolean isHwSnowballPreview(String displayName, String lore, String customType) {
     if ("SnowBall".equalsIgnoreCase(customType)) return true;
-    return classifyHwConsumable("minecraft:snowball", normalizeHwItemText(displayName).replace('\u00a0', ' '),
-        normalizeHwItemText(lore)) == HwConsumableKind.SNOWBALL;
+    return classifyHwConsumable("minecraft:snowball", displayName, lore) == HwConsumableKind.SNOWBALL;
   }
 
   private static final Pattern TREASURE_COORDS_3 = Pattern.compile(
@@ -1053,21 +1083,66 @@ public final class HwPvpAndEventsLogic {
 
   public static final class TrapActionTimer {
     public static final long DURATION_MS = 11_000L;
+    private static final long PACKET_SPLIT_WINDOW_MS = 400L;
 
-    private boolean prevExpCd;
-    private int prevExpCount = -1;
-    private boolean prevTrapCd;
-    private int prevTrapCount = -1;
+    private static final class TrapWatch {
+      boolean prevCd;
+      int prevCount = -1;
+      long cdRisingAtMs = -1L;
+      long countDropAtMs = -1L;
+
+      void reset() {
+        prevCd = false;
+        prevCount = -1;
+        cdRisingAtMs = -1L;
+        countDropAtMs = -1L;
+      }
+
+      boolean poll(boolean onCooldown, int count, long nowMs) {
+        boolean fired = false;
+        if (prevCount >= 0) {
+          boolean cdRising = !prevCd && onCooldown;
+          boolean countDropped = count < prevCount;
+          if (!onCooldown) {
+            cdRisingAtMs = -1L;
+          }
+          if (cdRising) {
+            cdRisingAtMs = nowMs;
+          }
+          if (countDropped) {
+            countDropAtMs = nowMs;
+          } else if (count > prevCount && !cdRising) {
+            countDropAtMs = -1L;
+          }
+          boolean hasRecentCd = onCooldown
+              && cdRisingAtMs >= 0L
+              && nowMs >= cdRisingAtMs
+              && (nowMs - cdRisingAtMs) <= PACKET_SPLIT_WINDOW_MS;
+          boolean hasRecentDrop = countDropAtMs >= 0L
+              && nowMs >= countDropAtMs
+              && (nowMs - countDropAtMs) <= PACKET_SPLIT_WINDOW_MS;
+          if (hasRecentCd && hasRecentDrop) {
+            fired = true;
+            cdRisingAtMs = -1L;
+            countDropAtMs = -1L;
+          }
+        }
+        prevCd = onCooldown;
+        prevCount = count;
+        return fired;
+      }
+    }
+
+    private final TrapWatch expWatch = new TrapWatch();
+    private final TrapWatch trapWatch = new TrapWatch();
 
     private HwConsumableKind activeKind;
     private long expiresAtMs;
     private boolean wasShowing;
 
     public void reset() {
-      prevExpCd = false;
-      prevExpCount = -1;
-      prevTrapCd = false;
-      prevTrapCount = -1;
+      expWatch.reset();
+      trapWatch.reset();
       activeKind = null;
       expiresAtMs = 0L;
       wasShowing = false;
@@ -1076,20 +1151,16 @@ public final class HwPvpAndEventsLogic {
     public HwConsumableKind pollInventory(boolean expOnCooldown, int expCount,
         boolean trapOnCooldown, int trapCount, long nowMs) {
       HwConsumableKind triggered = null;
-      if (prevExpCount >= 0 && !prevExpCd && expOnCooldown && expCount < prevExpCount) {
+      if (expWatch.poll(expOnCooldown, expCount, nowMs)) {
         activeKind = HwConsumableKind.EXPLOSIVE_TRAP;
         expiresAtMs = nowMs + DURATION_MS;
         triggered = HwConsumableKind.EXPLOSIVE_TRAP;
       }
-      if (prevTrapCount >= 0 && !prevTrapCd && trapOnCooldown && trapCount < prevTrapCount) {
+      if (trapWatch.poll(trapOnCooldown, trapCount, nowMs)) {
         activeKind = HwConsumableKind.TRAP;
         expiresAtMs = nowMs + DURATION_MS;
         triggered = HwConsumableKind.TRAP;
       }
-      prevExpCd = expOnCooldown;
-      prevExpCount = expCount;
-      prevTrapCd = trapOnCooldown;
-      prevTrapCount = trapCount;
       return triggered;
     }
 
@@ -1145,10 +1216,22 @@ public final class HwPvpAndEventsLogic {
   }
 
   private static final Pattern ITEM_COOLDOWN_LORE_PATTERN = Pattern.compile(
-      "(?:перезарядк[а-яё]*|задержк[а-яё]*|кулдаун|кд|cooldown)\\s*[:\\-–]?\\s*(\\d{1,2}:\\d{2}|\\d{1,3}(?:[.,]\\d)?)\\s*(?:сек[а-яё]*|с\\.?|sec|s)?",
+      "(?:перезарядк[а-яё]*|задержк[а-яё]*|кулдаун|кд|cooldown)\\s*[:\\-–]?\\s*(\\d{1,2}:\\d{2}(?::\\d{2})?|\\d{1,3}(?:[.,]\\d+)?)\\s*(?:сек[а-яё]*|с\\.?|sec(?:s|onds?)?|s)?",
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern CHAT_COOLDOWN_PREFIX = Pattern.compile(
-      "(?:подожд[а-яё]*|перезаря[дж][а-яё]*|задержк[а-яё]*|кулдаун|кд|cooldown|wait|повторн[а-яё]*\\s+использ[а-яё]*|сможете\\s+использ[а-яё]*|нельзя\\s+использ[а-яё]*|использовать\\s+через|осталось\\s+\\d)",
+      "(?<![a-zа-яё0-9])(?:подожд[а-яё]*|перезаря[дж][а-яё]*|задержк[а-яё]*|кулдаун|кд(?![a-zа-яё0-9])|cooldown|wait(?![a-zа-яё0-9])|повторн[а-яё]*\\s+использ[а-яё]*|сможете\\s+использ[а-яё]*|нельзя\\s+использ[а-яё]*|использовать\\s+через)",
+      Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  private static final Pattern CHAT_REMAINING_PREFIX = Pattern.compile(
+      "(?<![a-zа-яё0-9])осталось\\s+\\d",
+      Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+  private static final Pattern SERVER_NOTICE_PLAYER_CHAT = Pattern.compile(
+      "^(?:"
+          + "<[^>]{1,32}>\\s*"
+          + "|\\[\\s*(?:g|l|г|л|global|local|глобал(?:ьный)?|локал(?:ьный)?|лс|pm|msg|clan|клан|party|пати|trade|торг(?:овый)?|vip|mvp|helper|mod(?:erator)?|admin(?:istrator)?|youtube(?:r)?|yt|tiktok|media)(?![\\p{L}0-9])[^\\]]*\\]\\s*"
+          + "|[ⒼⓁ]\\s*"
+          + "|(?:\\[[^\\]]{1,24}\\]\\s+)+[a-zA-Z0-9_]{3,16}\\s*[:»>]\\s*"
+          + "|[a-zA-Z0-9_]{3,16}\\s*(?:»|->|→)\\s*"
+          + ")",
       Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
   private static final Pattern BUKKIT_HEX_PATTERN = Pattern.compile(
       "(?i)(?:&x(?:&[0-9a-f]){6}|§x(?:§[0-9a-f]){6}|&#[0-9a-f]{6}|&[0-9a-fk-or])");
@@ -1189,6 +1272,7 @@ public final class HwPvpAndEventsLogic {
         case 'ᴨ': out.append('п'); break;
         case 'ᴫ': out.append('л'); break;
         case 'ё': case 'Ё': out.append('е'); break;
+        case '\u00a0': case '\u202f': out.append(' '); break;
         default: out.append(Character.toLowerCase(c)); break;
       }
     }
@@ -1209,6 +1293,11 @@ public final class HwPvpAndEventsLogic {
         || lowerId.endsWith("gunpowder");
     if (!isFireCharge && !isExplosiveAlt) return false;
 
+    String lowerNbt = nbtType == null ? "" : nbtType.toLowerCase(Locale.ROOT);
+    if (lowerNbt.contains("trap") || lowerNbt.contains("tornado") || lowerNbt.contains("smerch")) {
+      return false;
+    }
+
     String normName = normalizeHwItemText(displayName);
     String normLore = normalizeHwItemText(lore);
     String combined = normName + " " + normLore;
@@ -1223,15 +1312,12 @@ public final class HwPvpAndEventsLogic {
       return true;
     }
 
-    if (nbtType != null && !nbtType.isEmpty()) {
-      String lowerNbt = nbtType.toLowerCase(Locale.ROOT);
-      if (!lowerNbt.contains("trap") && !lowerNbt.contains("tornado") && !lowerNbt.contains("smerch")
-          && (lowerNbt.contains("explosive") || lowerNbt.contains("shtuch")
-              || lowerNbt.contains("thing") || lowerNbt.contains("boom")
-              || lowerNbt.contains("blast") || lowerNbt.contains("fire_charge")
-              || lowerNbt.contains("firecharge") || lowerNbt.contains("bomb"))) {
-        return true;
-      }
+    if (!lowerNbt.isEmpty()
+        && (lowerNbt.contains("explosive") || lowerNbt.contains("shtuch")
+            || lowerNbt.contains("thing") || lowerNbt.contains("boom")
+            || lowerNbt.contains("blast") || lowerNbt.contains("fire_charge")
+            || lowerNbt.contains("firecharge") || lowerNbt.contains("bomb"))) {
+      return true;
     }
 
     if (!isFireCharge) return false;
@@ -1265,10 +1351,55 @@ public final class HwPvpAndEventsLogic {
   public static float parseServerCooldownNotice(String rawText) {
     if (rawText == null || rawText.isEmpty()) return -1f;
     String clean = BUKKIT_HEX_PATTERN.matcher(SoundControlLogic.stripFormatting(rawText))
-        .replaceAll("").trim();
+        .replaceAll("").replace('\u00a0', ' ').replace('\u202f', ' ').trim();
     if (clean.length() < 4 || clean.length() > 160) return -1f;
-    if (!CHAT_COOLDOWN_PREFIX.matcher(clean).find()) return -1f;
-    float secs = parseSeconds(clean.toLowerCase(Locale.ROOT));
+    if (SERVER_NOTICE_PLAYER_CHAT.matcher(clean).find()) return -1f;
+    if (CombatTagDetector.parseCombatText(clean).active
+        || CombatTagDetector.isCombatEndText(clean)) {
+      return -1f;
+    }
+    String lower = clean.toLowerCase(Locale.ROOT);
+    if (lower.contains("ивент") || lower.contains("event")
+        || lower.contains("аирдроп") || lower.contains("airdrop")
+        || lower.contains("посылк") || lower.contains("корабл")
+        || lower.contains("маяк") || lower.contains("вулкан")
+        || lower.contains("метеор") || lower.contains("алтар")
+        || lower.contains("мистик") || lower.contains("босс") || lower.contains("boss")
+        || lower.contains("дракон") || lower.contains("рейд")
+        || lower.contains("спавнер") || lower.contains("аукцион") || lower.contains("auction")
+        || lower.contains("кейс") || lower.contains("case")
+        || lower.contains("голосовани") || lower.contains("рестарт") || lower.contains("restart")
+        || lower.contains("перезагрузк") || lower.contains("вайп")
+        || lower.contains("до начала") || lower.contains("до конца")
+        || lower.contains("до старта") || lower.contains("осталось до")
+        || lower.contains("телепорт") || lower.contains("teleport")
+        || lower.contains("команд") || lower.contains("command")) {
+      return -1f;
+    }
+    String norm = normalizeHwItemText(clean);
+    boolean mentionsExplosiveThing =
+        (norm.contains("взрывн") && (norm.contains("штуч") || norm.contains("штук")))
+            || norm.contains("штучк")
+            || norm.contains("explosive thing")
+            || norm.contains("explosive_thing");
+    if (!mentionsExplosiveThing
+        && (norm.contains("трапк") || norm.contains("клетк") || norm.contains("смерч")
+            || norm.contains("оглуш") || STUN_WORD.matcher(norm).find()
+            || norm.contains("ком снега") || norm.contains("снежок") || norm.contains("замороз")
+            || norm.contains("прощальн") || norm.contains("перл") || norm.contains("жемчуг")
+            || norm.contains("хорус") || norm.contains("яблок") || norm.contains("тотем")
+            || norm.contains("зель") || norm.contains("чарк") || norm.contains("дезориент")
+            || norm.contains("божья аура") || norm.contains("пласт")
+            || norm.contains("явная пыль"))) {
+      return -1f;
+    }
+    boolean hasPrefix = CHAT_COOLDOWN_PREFIX.matcher(clean).find();
+    if (!hasPrefix) {
+      boolean hasRemaining = CHAT_REMAINING_PREFIX.matcher(clean).find()
+          && (mentionsExplosiveThing || lower.contains("использ") || lower.contains("предмет"));
+      if (!hasRemaining) return -1f;
+    }
+    float secs = parseSeconds(lower);
     return (secs >= 0.2f && secs <= 300f) ? secs : -1f;
   }
 
@@ -1296,6 +1427,24 @@ public final class HwPvpAndEventsLogic {
     private long activeExpiresAtMs;
     private float activeDurationSec;
 
+    private static String itemPathTail(String itemId) {
+      if (itemId == null || itemId.isEmpty()) return "fire_charge";
+      String low = itemId.toLowerCase(Locale.ROOT);
+      int colon = low.indexOf(':');
+      String tail = colon >= 0 ? low.substring(colon + 1) : low;
+      return tail.isEmpty() ? "fire_charge" : tail;
+    }
+
+    private static boolean matchesItemTail(String idOrKey, String trackedTail) {
+      if (idOrKey == null || idOrKey.isEmpty() || trackedTail == null || trackedTail.isEmpty()) {
+        return false;
+      }
+      String low = idOrKey.toLowerCase(Locale.ROOT);
+      int colon = low.indexOf(':');
+      String path = colon >= 0 ? low.substring(colon + 1) : low;
+      return path.equals(trackedTail);
+    }
+
     public synchronized void clear() {
       pendingActive = false;
       pendingSlot = -1;
@@ -1307,6 +1456,8 @@ public final class HwPvpAndEventsLogic {
       pendingLoreCooldown = -1f;
       lastRightClickMs = 0L;
       lastItemId = "minecraft:fire_charge";
+      lastDisplayName = "Взрывная штучка";
+      learnedDurationSec = -1f;
       activeExpiresAtMs = 0L;
       activeDurationSec = 0f;
     }
@@ -1334,12 +1485,17 @@ public final class HwPvpAndEventsLogic {
       }
       float loreSec = parseItemCooldownSeconds(lore);
       if (loreSec > 0f) {
-        pendingLoreCooldown = loreSec;
         learnedDurationSec = loreSec;
       }
-      if (alreadyOnVanillaCooldown || (slotCountBefore <= 0 && totalCountBefore <= 0)) return;
+      if (alreadyOnVanillaCooldown || (slotCountBefore <= 0 && totalCountBefore <= 0)) {
+        if (!pendingActive) {
+          pendingLoreCooldown = -1f;
+        }
+        return;
+      }
       if (pendingActive && (nowMs - pendingSentAtMs) <= PENDING_CONFIRM_WINDOW_MS) {
         if (confirmedConsumed) return;
+        pendingLoreCooldown = loreSec > 0f ? loreSec : -1f;
         pendingCountBefore = Math.max(pendingCountBefore, slotCountBefore);
         pendingTotalCountBefore = Math.max(pendingTotalCountBefore, Math.max(slotCountBefore, totalCountBefore));
         return;
@@ -1351,6 +1507,7 @@ public final class HwPvpAndEventsLogic {
       pendingSentAtMs = nowMs;
       confirmedConsumed = false;
       confirmedAtMs = 0L;
+      pendingLoreCooldown = loreSec > 0f ? loreSec : -1f;
     }
 
     public synchronized int pendingSlot() {
@@ -1382,6 +1539,7 @@ public final class HwPvpAndEventsLogic {
       if (vanillaOnCooldown) {
         pendingActive = false;
         confirmedConsumed = false;
+        pendingLoreCooldown = -1f;
         activeExpiresAtMs = 0L;
         return;
       }
@@ -1389,15 +1547,13 @@ public final class HwPvpAndEventsLogic {
       if (!confirmedConsumed) {
         if (nowMs - pendingSentAtMs > PENDING_CONFIRM_WINDOW_MS) {
           pendingActive = false;
+          pendingLoreCooldown = -1f;
           return;
         }
-        String trackedTail = lastItemId != null && lastItemId.indexOf(':') >= 0
-            ? lastItemId.substring(lastItemId.indexOf(':') + 1)
-            : (lastItemId == null ? "fire_charge" : lastItemId);
+        String trackedTail = itemPathTail(lastItemId);
         boolean slotConsumed = currentSlotCount < pendingCountBefore
             || currentSlotCount <= 0
-            || currentItemId == null
-            || !currentItemId.toLowerCase(Locale.ROOT).endsWith(trackedTail.toLowerCase(Locale.ROOT));
+            || !matchesItemTail(currentItemId, trackedTail);
         boolean totalConsumed = pendingTotalCountBefore > 0 && currentTotalCount < pendingTotalCountBefore;
         if (totalConsumed || (pendingTotalCountBefore <= pendingCountBefore && slotConsumed)) {
           confirmedConsumed = true;
@@ -1411,11 +1567,13 @@ public final class HwPvpAndEventsLogic {
         startSynthetic(dur, dur, nowMs);
         pendingActive = false;
         confirmedConsumed = false;
+        pendingLoreCooldown = -1f;
       }
     }
 
     public synchronized void onServerCooldownMessage(String rawText, long nowMs) {
-      if (nowMs - lastRightClickMs > CHAT_CORRELATE_WINDOW_MS && activeExpiresAtMs <= nowMs) {
+      if (lastRightClickMs <= 0L || nowMs < lastRightClickMs
+          || nowMs - lastRightClickMs > CHAT_CORRELATE_WINDOW_MS) {
         return;
       }
       float secs = parseServerCooldownNotice(rawText);
@@ -1425,6 +1583,7 @@ public final class HwPvpAndEventsLogic {
       startSynthetic(secs, total, nowMs);
       pendingActive = false;
       confirmedConsumed = false;
+      pendingLoreCooldown = -1f;
     }
 
     private void startSynthetic(float remainingSec, float totalSec, long nowMs) {
@@ -1437,20 +1596,16 @@ public final class HwPvpAndEventsLogic {
     }
 
     public synchronized List<Cooldown> mergeInto(List<Cooldown> base, long nowMs) {
-      String trackedTail = lastItemId != null && lastItemId.indexOf(':') >= 0
-          ? lastItemId.substring(lastItemId.indexOf(':') + 1).toLowerCase(Locale.ROOT)
-          : "fire_charge";
+      String trackedTail = itemPathTail(lastItemId);
       if (base != null) {
         for (int i = 0; i < base.size(); i++) {
           Cooldown c = base.get(i);
           if (c == null) continue;
-          String itemLow = c.itemId == null ? "" : c.itemId.toLowerCase(Locale.ROOT);
-          String keyLow = c.key == null ? "" : c.key.toLowerCase(Locale.ROOT);
-          if (itemLow.endsWith("fire_charge") || keyLow.endsWith("fire_charge")
-              || itemLow.endsWith(trackedTail) || keyLow.endsWith(trackedTail)) {
+          if (matchesItemTail(c.itemId, trackedTail) || matchesItemTail(c.key, trackedTail)) {
             activeExpiresAtMs = 0L;
             pendingActive = false;
             confirmedConsumed = false;
+            pendingLoreCooldown = -1f;
             return base;
           }
         }

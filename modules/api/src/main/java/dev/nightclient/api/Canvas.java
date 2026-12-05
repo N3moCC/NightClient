@@ -19,6 +19,26 @@ public interface Canvas {
     return false;
   }
 
+  default boolean holidaySnow(float x, float y, float width, float height,
+      double time, float density, float wind, float intensity, boolean foreground) {
+    return false;
+  }
+
+  default boolean holidayGarlandWire(float x, float y, float width, float height,
+      int swags, float sagNorm, float thicknessPx, float alpha) {
+    return false;
+  }
+
+  default boolean holidayFairyBulb(float pivotX, float pivotY, float halfSize,
+      float angleRad, int rgb, float brightness) {
+    return false;
+  }
+
+  default boolean holidayFrostRim(float x, float y, float width, float height,
+      float cornerRadius, float intensity, boolean frost, boolean snowRim) {
+    return false;
+  }
+
   void rect(float x, float y, float width, float height, int argb);
 
   default void fillTriangle(float ax, float ay, float bx, float by, float cx, float cy, int argb) {}

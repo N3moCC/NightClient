@@ -9,7 +9,7 @@ import java.util.OptionalInt;
 @@IMPORTS@@
 
 public final class ViewmodelOutlineBackend {
-    private static Image main,outline;
+    private static Image main,outline,retiredOutline,submittedOutline;
     private static RenderPipeline pipeline;
     private static GpuBuffer parameters;
     private static boolean ready;
@@ -26,14 +26,15 @@ public final class ViewmodelOutlineBackend {
     public static void prewarm(){@@PREWARM@@}
     public static void captureMain(RenderTarget target){
         ready=false;GpuTexture source=target.getColorTexture();
-        if(main==null||main.width!=target.width||main.height!=target.height||main.texture.getFormat()!=source.getFormat()){
-            imagesClose();main=image("NightClient hand outline main",target.width,target.height,source,GpuTexture.USAGE_COPY_DST|GpuTexture.USAGE_TEXTURE_BINDING);
+        if(main==null||outline==null||main.width!=target.width||main.height!=target.height||main.texture.getFormat()!=source.getFormat()){
+            retireImages();
+            main=image("NightClient hand outline main",target.width,target.height,source,GpuTexture.USAGE_COPY_DST|GpuTexture.USAGE_TEXTURE_BINDING);
             outline=image("NightClient hand outline output",target.width,target.height,source,GpuTexture.USAGE_RENDER_ATTACHMENT|GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_SRC);
         }
         RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(source,main.texture,0,0,0,0,0,target.width,target.height);
     }
     public static void finish(RenderTarget target,float mouseU,float mouseV){
-        if(main==null)return;
+        if(main==null||outline==null)return;
         @@MASK_SAMPLER_SETTINGS@@
         pipeline();
         if(parameters==null)parameters=RenderSystem.getDevice().createBuffer(()->"NightClient outline pointer",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST,16);
@@ -44,13 +45,41 @@ public final class ViewmodelOutlineBackend {
         try(RenderPass pass=@@PASS_CREATE@@){@@SET_PIPELINE@@@@SAMPLERS@@pass.setUniform("NightOutlineConfig",parameters);@@VERTEX_BIND@@@@DRAW@@}
         ready=true;renderedFrames++;
     }
-    public static GpuTextureView texture(String hand){return ready&&"hover".equals(hand)?outline.view:null;}
+    public static GpuTextureView texture(String hand){
+        flushRetiredOutline();
+        if(!ready||!"hover".equals(hand)||outline==null){
+            if("hover".equals(hand))submittedOutline=null;
+            return null;
+        }
+        submittedOutline=outline;
+        return outline.view;
+    }
     public static void hide(){ready=false;}
     private static Image image(String name,int width,int height,GpuTexture source,int usage){
         GpuTexture texture=RenderSystem.getDevice().createTexture(name,usage,source.getFormat(),width,height,1,1);@@TEXTURE_SETTINGS@@
         return new Image(texture,RenderSystem.getDevice().createTextureView(texture),width,height);
     }
     private static final class Image {final GpuTexture texture;final GpuTextureView view;final int width,height;Image(GpuTexture t,GpuTextureView v,int w,int h){texture=t;view=v;width=w;height=h;}void close(){view.close();texture.close();}}
-    private static void imagesClose(){ready=false;if(main!=null)main.close();if(outline!=null)outline.close();main=outline=null;}
+    private static void flushRetiredOutline(){
+        if(retiredOutline!=null){
+            if(submittedOutline==retiredOutline)submittedOutline=null;
+            retiredOutline.close();
+            retiredOutline=null;
+        }
+    }
+    private static void retireImages(){
+        ready=false;
+        if(main!=null){main.close();main=null;}
+        if(outline!=null){
+            if(outline==submittedOutline){
+                if(retiredOutline!=null&&retiredOutline!=outline)retiredOutline.close();
+                retiredOutline=outline;
+            }else{
+                outline.close();
+            }
+            outline=null;
+        }
+    }
+    private static void imagesClose(){ready=false;if(main!=null)main.close();if(outline!=null)outline.close();if(retiredOutline!=null)retiredOutline.close();main=outline=retiredOutline=submittedOutline=null;}
     public static void close(){imagesClose();if(parameters!=null)parameters.close();parameters=null;@@VERTEX_CLOSE@@pipeline=null;}
 }

@@ -38,6 +38,7 @@ public abstract class ChatHudMixin extends Screen {
     @Inject(method="init()V",at=@At("TAIL"))
     private void nightclient$initDraft(CallbackInfo callback){
         dev.nightclient.platform.WorldFeatureBridge.onChatScreenInit(this);
+        ClientRuntime runtime=ClientRuntime.get();if(runtime!=null)runtime.chatHudOpened(this);
     }
     @Inject(method="@@CHAT_CLICK_HOOK@@",at=@At("HEAD"),cancellable=true)
     private void nightclient$click(@@CHAT_CLICK_ARGS@@CallbackInfoReturnable<Boolean> callback){

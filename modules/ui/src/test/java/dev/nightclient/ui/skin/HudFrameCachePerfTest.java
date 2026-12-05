@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
 
 class HudFrameCachePerfTest {
 
-  private static final class FullHudActions extends SkinViewTest.Actions {
+  private static class FullHudActions extends SkinViewTest.Actions {
     long revision = 1L;
     final List<Cooldown> cooldowns = new ArrayList<Cooldown>();
     final List<InventorySlot> inventory = new ArrayList<InventorySlot>();
@@ -394,5 +394,101 @@ class HudFrameCachePerfTest {
         "second identical frame must hit display-list cache even with native crosshair & head");
     assertEquals(2, crosshairDraws[0], "cached replay must still draw native vanilla crosshair");
     assertEquals(2, headDraws[0], "cached replay must still draw native entity head");
+  }
+
+  @Test
+  void realisticPvpGameplayHitsHudFrameCacheAndSkipsDisabledSources() {
+    Settings settings = new Settings();
+    settings.optimization.enabled = true;
+    settings.menu.animationSpeed = 1000000f;
+    settings.crosshair.enabled = true;
+    settings.crosshair.targetHighlight = false;
+    settings.crosshair.targetShapeEnabled = false;
+    settings.target.enabled = true;
+    settings.target.style = "zakohp";
+    settings.potions.enabled = true;
+    settings.armor.enabled = true;
+    settings.fps.enabled = true;
+    settings.ping.enabled = true;
+    settings.coordinates.enabled = false;
+    settings.keystrokes.enabled = false;
+    settings.scoreboard.enabled = false;
+    settings.inventory.enabled = false;
+    settings.tnt.enabled = false;
+
+    final int[] disabledCalls = {0};
+    FullHudActions actions = new FullHudActions() {
+      @Override
+      public Map<String, Object> coordinates() {
+        disabledCalls[0]++;
+        return super.coordinates();
+      }
+
+      @Override
+      public Map<String, Object> keystrokes() {
+        disabledCalls[0]++;
+        return super.keystrokes();
+      }
+
+      @Override
+      public Map<String, Object> scoreboard() {
+        disabledCalls[0]++;
+        return super.scoreboard();
+      }
+
+      @Override
+      public VitalsView vitals() {
+        disabledCalls[0]++;
+        return super.vitals();
+      }
+
+      @Override
+      public TargetView localPlayer() {
+        disabledCalls[0]++;
+        return super.localPlayer();
+      }
+
+      @Override
+      public boolean crosshairTargetHit() {
+        disabledCalls[0]++;
+        return super.crosshairTargetHit();
+      }
+    };
+
+    SkinView view = new SkinView(DefaultSkin.document(), settings, actions);
+    final Object metrics = new Object();
+    SkinViewTest.Sink canvas = new SkinViewTest.Sink() {
+      @Override
+      public Object textMetricsKey() {
+        return metrics;
+      }
+    };
+
+    for (int frame = 0; frame < 60; frame++) {
+      float dist = 2.1f + frame * 0.04f;
+      actions.target = new TargetView(7, "uuid-target", "Rival" + frame, 14.5f, 20f, 2f, dist,
+          true, "minecraft:skins/rival" + frame, actions.armor);
+      actions.potions.set(0,
+          new PotionView("minecraft:speed", "Speed", 1, 0x7CAFC6, 119.99f - frame * 0.015f, true));
+      actions.coordinates.put("x", String.valueOf(100 + frame));
+      actions.keystrokes.put("cps_lmb", Integer.valueOf(frame));
+      assertTrue(view.renderHud(canvas, 1280, 720, 1.0 + frame * 0.016, actions.cooldowns,
+          Collections.<InventorySlot>emptyList(), Collections.<TntView>emptyList(), true));
+    }
+
+    assertEquals(59, view.hudFrameCacheHits(),
+        "sub-second potion ticks, zakohp distance changes, and disabled widgets must not invalidate HUD cache");
+    assertEquals(0, disabledCalls[0],
+        "disabled HUD widget sources must never be queried during gameplay");
+
+    actions.target = new TargetView(7, "uuid-target", "Rival", 12.0f, 20f, 2f, 3.0f, true,
+        "minecraft:skins/rival", actions.armor);
+    assertTrue(view.renderHud(canvas, 1280, 720, 2.0, actions.cooldowns,
+        Collections.<InventorySlot>emptyList(), Collections.<TntView>emptyList(), true));
+    assertEquals(59, view.hudFrameCacheHits(), "zakohp health change must invalidate HUD cache");
+
+    assertTrue(view.renderHud(canvas, 1280, 720, 2.016, actions.cooldowns,
+        Collections.<InventorySlot>emptyList(), Collections.<TntView>emptyList(), true));
+    assertEquals(60, view.hudFrameCacheHits(), "next steady frame after health change must hit cache");
   }
 }

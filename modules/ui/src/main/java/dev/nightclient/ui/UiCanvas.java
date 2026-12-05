@@ -31,12 +31,54 @@ final class UiCanvas implements Canvas {
     return (float) ((value - y) / scale);
   }
 
+  public Object textMetricsKey() {
+    return delegate == null ? null : delegate.textMetricsKey();
+  }
+
   public boolean vanillaCrosshair(float a, float b, float size, float alpha) {
     return delegate.vanillaCrosshair(x + a * scale, y + b * scale, size * scale, alpha * opacity);
   }
 
   public void viewmodelOutline(String hand, int argb) {
     delegate.viewmodelOutline(hand, color(argb));
+  }
+
+  public void beginAnalyticBatch() {
+    delegate.beginAnalyticBatch();
+  }
+
+  public void endAnalyticBatch() {
+    delegate.endAnalyticBatch();
+  }
+
+  @Override
+  public boolean opaqueHealthHeart(float a, float b, float size, int fill, boolean absorption) {
+    if (opacity < 0.999f) return false;
+    return delegate.opaqueHealthHeart(x + a * scale, y + b * scale, size * scale, fill, absorption);
+  }
+
+  public boolean holidaySnow(float a, float b, float w, float h, double time, float density,
+      float wind, float intensity, boolean foreground) {
+    return delegate.holidaySnow(x + a * scale, y + b * scale, w * scale, h * scale,
+        time, density, wind, intensity * opacity, foreground);
+  }
+
+  public boolean holidayGarlandWire(float a, float b, float w, float h, int swags, float sagNorm,
+      float thicknessPx, float alpha) {
+    return delegate.holidayGarlandWire(x + a * scale, y + b * scale, w * scale, h * scale,
+        swags, sagNorm, thicknessPx * scale, alpha * opacity);
+  }
+
+  public boolean holidayFairyBulb(float pivotX, float pivotY, float halfSize, float angleRad,
+      int rgb, float brightness) {
+    return delegate.holidayFairyBulb(x + pivotX * scale, y + pivotY * scale,
+        halfSize * scale, angleRad, rgb, brightness * opacity);
+  }
+
+  public boolean holidayFrostRim(float a, float b, float w, float h, float cornerRadius,
+      float intensity, boolean frost, boolean snowRim) {
+    return delegate.holidayFrostRim(x + a * scale, y + b * scale, w * scale, h * scale,
+        cornerRadius * scale, intensity * opacity, frost, snowRim);
   }
 
   private int color(int value) {

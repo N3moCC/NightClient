@@ -1,4 +1,6 @@
-use crate::instance::{CreateInstanceParams, InstanceRecord, LoaderKind, create_instance};
+use crate::instance::{
+    CreateInstanceParams, InstanceRecord, LoaderKind, create_instance, delete_instance,
+};
 use crate::nbt_servers::read_servers_dat;
 use nl_platform::LauncherPaths;
 use serde::Deserialize;
@@ -26,8 +28,6 @@ const SENSITIVE_FILENAMES: &[&str] = &[
     "tokens.json",
     "session.json",
 ];
-
-const SENSITIVE_EXTENSIONS: &[&str] = &["db", "sqlite", "sqlite3", "db-wal", "db-shm", "enc", "key"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ExternalLauncherKind {
@@ -145,6 +145,16 @@ pub struct MigrationSearchRoots {
 
 impl MigrationSearchRoots {
     pub fn from_base_dirs(home: Option<&Path>, roaming: Option<&Path>, local: Option<&Path>) -> Self {
+        Self::from_base_dirs_with_xdg(home, roaming, local, None, None)
+    }
+
+    fn from_base_dirs_with_xdg(
+        home: Option<&Path>,
+        roaming: Option<&Path>,
+        local: Option<&Path>,
+        xdg_data_override: Option<&Path>,
+        xdg_config_override: Option<&Path>,
+    ) -> Self {
         let mut roots = Self::default();
 
         if let Some(roam) = roaming {
@@ -169,17 +179,24 @@ impl MigrationSearchRoots {
             roots.modrinth_roots.push(loc.join("ModrinthApp"));
         }
 
-        if let Some(h) = home {
-            let xdg_data = std::env::var_os("XDG_DATA_HOME")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| h.join(".local").join("share"));
-            let xdg_config = std::env::var_os("XDG_CONFIG_HOME")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| h.join(".config"));
+        let xdg_data = xdg_data_override
+            .map(Path::to_path_buf)
+            .or_else(|| home.map(|h| h.join(".local").join("share")));
+        let xdg_config = xdg_config_override
+            .map(Path::to_path_buf)
+            .or_else(|| home.map(|h| h.join(".config")));
 
-            roots.prism_roots.push(xdg_data.join("PrismLauncher"));
+        if let Some(data_dir) = xdg_data {
+            roots.prism_roots.push(data_dir.join("PrismLauncher"));
+            roots.prism_roots.push(data_dir.join("PolyMC"));
+            roots.modrinth_roots.push(data_dir.join("ModrinthApp"));
+        }
+        if let Some(cfg_dir) = xdg_config {
+            roots.modrinth_roots.push(cfg_dir.join("ModrinthApp"));
+            roots.modrinth_roots.push(cfg_dir.join("com.modrinth.theseus"));
+        }
+
+        if let Some(h) = home {
             roots.prism_roots.push(
                 h.join(".var")
                     .join("app")
@@ -187,11 +204,6 @@ impl MigrationSearchRoots {
                     .join("data")
                     .join("PrismLauncher"),
             );
-            roots.prism_roots.push(xdg_data.join("PolyMC"));
-
-            roots.modrinth_roots.push(xdg_data.join("ModrinthApp"));
-            roots.modrinth_roots.push(xdg_config.join("ModrinthApp"));
-            roots.modrinth_roots.push(xdg_config.join("com.modrinth.theseus"));
             roots.modrinth_roots.push(
                 h.join(".var")
                     .join("app")
@@ -269,7 +281,19 @@ impl MigrationSearchRoots {
             .map(PathBuf::from);
         let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-        Self::from_base_dirs(home.as_deref(), roaming.as_deref(), local.as_deref())
+        let xdg_data = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let xdg_config = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        Self::from_base_dirs_with_xdg(
+            home.as_deref(),
+            roaming.as_deref(),
+            local.as_deref(),
+            xdg_data.as_deref(),
+            xdg_config.as_deref(),
+        )
     }
 }
 
@@ -305,7 +329,7 @@ pub fn discover_external_launchers_in(roots: &MigrationSearchRoots) -> Vec<Detec
         }
     }
 
-    let has_tlauncher_dir = roots.tlauncher_dot_dirs.iter().any(|p| p.is_dir());
+    let has_tlauncher_dir = roots.tlauncher_dot_dirs.iter().any(|p| is_tlauncher_dot_dir(p));
     let mut primary_mc_dir: Option<PathBuf> = None;
 
     for mc_dir in &roots.minecraft_dirs {
@@ -317,7 +341,8 @@ pub fn discover_external_launchers_in(roots: &MigrationSearchRoots) -> Vec<Detec
         }
         let is_tl = has_tlauncher_dir
             || mc_dir.join("TLauncherAdditional.json").is_file()
-            || mc_dir.join("TlauncherProfiles.json").is_file();
+            || mc_dir.join("TlauncherProfiles.json").is_file()
+            || mc_dir.join("TLauncherProfiles.json").is_file();
         let kind = if is_tl {
             ExternalLauncherKind::TLauncher
         } else {
@@ -341,6 +366,34 @@ pub fn discover_external_launchers_in(roots: &MigrationSearchRoots) -> Vec<Detec
     found
 }
 
+fn is_tlauncher_dot_dir(dir: &Path) -> bool {
+    if !is_regular_dir(dir) {
+        return false;
+    }
+    if is_regular_file(&dir.join("tlauncher-2.0.properties"))
+        || is_regular_file(&dir.join("tlauncher.properties"))
+        || is_regular_file(&dir.join("tlauncher-2.0.jar"))
+    {
+        return true;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let p = entry.path();
+        if is_symlink(&p) {
+            return false;
+        }
+        entry.file_name().to_str().is_some_and(|name| {
+            let lower = name.to_ascii_lowercase();
+            !lower.starts_with('.')
+                && lower != "legacy"
+                && lower != "desktop.ini"
+                && lower != "thumbs.db"
+        })
+    })
+}
+
 pub fn inspect_custom_folder(path: &Path) -> Option<DetectedLauncher> {
     if !path.is_dir() {
         return None;
@@ -348,8 +401,10 @@ pub fn inspect_custom_folder(path: &Path) -> Option<DetectedLauncher> {
     if let Some(prism) = scan_prism_root(path) {
         return Some(prism);
     }
-    if let Some(mr) = scan_modrinth_root(path) {
-        return Some(mr);
+    if looks_like_lunar_root(path)
+        && let Some(lunar) = scan_lunar_root(path, None)
+    {
+        return Some(lunar);
     }
     if (path.join("instance.cfg").is_file() || path.join("mmc-pack.json").is_file())
         && let Some(p) = parse_prism_instance_dir(path)
@@ -360,8 +415,14 @@ pub fn inspect_custom_folder(path: &Path) -> Option<DetectedLauncher> {
             profiles: vec![p],
         });
     }
+    if let Some(mr) = scan_modrinth_root(path) {
+        return Some(mr);
+    }
     if path.join("versions").is_dir() {
-        let kind = if path.join("TLauncherAdditional.json").is_file() {
+        let kind = if path.join("TLauncherAdditional.json").is_file()
+            || path.join("TlauncherProfiles.json").is_file()
+            || path.join("TLauncherProfiles.json").is_file()
+        {
             ExternalLauncherKind::TLauncher
         } else {
             ExternalLauncherKind::CustomFolder
@@ -408,7 +469,7 @@ pub fn execute_migration(
     let record = create_instance(
         paths,
         CreateInstanceParams {
-            name: chosen_name.clone(),
+            name: chosen_name,
             mc_version: profile.mc_version.clone(),
             loader: profile.loader,
             loader_version: profile.loader_version.clone(),
@@ -426,21 +487,41 @@ pub fn execute_migration(
         skipped_nightclient_duplicates: 0,
     };
 
-    let src = &profile.game_dir;
-    let dst = &record.dir;
+    if let Err(err) =
+        copy_selected_profile_data(&profile.game_dir, &record.dir, selection, &mut result)
+    {
+        let _ = delete_instance(&record.dir);
+        return Err(err);
+    }
 
+    Ok((record, result))
+}
+
+fn copy_selected_profile_data(
+    src: &Path,
+    dst: &Path,
+    selection: &MigrationSelection,
+    result: &mut MigrationResult,
+) -> std::io::Result<()> {
     if selection.copy_mods {
-        copy_mods_dir(&src.join("mods"), &dst.join("mods"), &mut result)?;
+        copy_mods_dir(&src.join("mods"), &dst.join("mods"), result)?;
     }
     if selection.copy_config {
-        copy_safe_dir(&src.join("config"), &dst.join("config"), 0, &mut result)?;
+        copy_safe_dir(
+            &src.join("config"),
+            &dst.join("config"),
+            0,
+            CopyDirPolicy::Config,
+            result,
+        )?;
     }
     if selection.copy_resourcepacks {
         copy_safe_dir(
             &src.join("resourcepacks"),
             &dst.join("resourcepacks"),
             0,
-            &mut result,
+            CopyDirPolicy::Standard,
+            result,
         )?;
     }
     if selection.copy_shaderpacks {
@@ -448,28 +529,36 @@ pub fn execute_migration(
             &src.join("shaderpacks"),
             &dst.join("shaderpacks"),
             0,
-            &mut result,
+            CopyDirPolicy::Standard,
+            result,
         )?;
     }
     if selection.copy_saves {
-        copy_safe_dir(&src.join("saves"), &dst.join("saves"), 0, &mut result)?;
+        copy_safe_dir(
+            &src.join("saves"),
+            &dst.join("saves"),
+            0,
+            CopyDirPolicy::Saves,
+            result,
+        )?;
     }
     if selection.copy_screenshots {
         copy_safe_dir(
             &src.join("screenshots"),
             &dst.join("screenshots"),
             0,
-            &mut result,
+            CopyDirPolicy::Standard,
+            result,
         )?;
     }
     if selection.copy_options_txt {
-        copy_single_safe_file(&src.join("options.txt"), &dst.join("options.txt"), &mut result)?;
+        copy_single_safe_file(&src.join("options.txt"), &dst.join("options.txt"), result)?;
     }
     if selection.copy_servers_dat {
-        copy_single_safe_file(&src.join("servers.dat"), &dst.join("servers.dat"), &mut result)?;
+        copy_single_safe_file(&src.join("servers.dat"), &dst.join("servers.dat"), result)?;
     }
 
-    Ok((record, result))
+    Ok(())
 }
 
 fn scan_prism_root(root: &Path) -> Option<DetectedLauncher> {
@@ -543,43 +632,44 @@ fn parse_prism_instance_dir(dir: &Path) -> Option<DetectedProfile> {
         uid: String,
         #[serde(default)]
         version: String,
+        #[serde(default)]
+        disabled: bool,
     }
 
     let mut mc_version = cfg_mc_ver.unwrap_or_default();
     let mut loader = LoaderKind::Vanilla;
     let mut loader_version: Option<String> = None;
+    let mut has_mmc_components = false;
 
     if let Ok(raw) = fs::read(&pack_path)
         && let Ok(pack) = serde_json::from_slice::<MmcPack>(&raw)
+        && !pack.components.is_empty()
     {
+        has_mmc_components = true;
         for comp in pack.components {
+            if comp.disabled {
+                continue;
+            }
+            let ver = comp.version.trim();
             match comp.uid.as_str() {
-                "net.minecraft" if !comp.version.is_empty() => {
-                    mc_version = comp.version;
+                "net.minecraft" if !ver.is_empty() => {
+                    mc_version = ver.to_string();
                 }
                 "net.fabricmc.fabric-loader" => {
                     loader = LoaderKind::Fabric;
-                    if !comp.version.is_empty() {
-                        loader_version = Some(comp.version);
-                    }
+                    loader_version = (!ver.is_empty()).then(|| ver.to_string());
                 }
                 "org.quiltmc.quilt-loader" => {
                     loader = LoaderKind::Quilt;
-                    if !comp.version.is_empty() {
-                        loader_version = Some(comp.version);
-                    }
+                    loader_version = (!ver.is_empty()).then(|| ver.to_string());
                 }
                 "net.neoforged" => {
                     loader = LoaderKind::NeoForge;
-                    if !comp.version.is_empty() {
-                        loader_version = Some(comp.version);
-                    }
+                    loader_version = (!ver.is_empty()).then(|| ver.to_string());
                 }
                 "net.minecraftforge" => {
                     loader = LoaderKind::Forge;
-                    if !comp.version.is_empty() {
-                        loader_version = Some(comp.version);
-                    }
+                    loader_version = (!ver.is_empty()).then(|| ver.to_string());
                 }
                 _ => {}
             }
@@ -594,10 +684,15 @@ fn parse_prism_instance_dir(dir: &Path) -> Option<DetectedProfile> {
         dir.to_path_buf()
     };
 
-    if mc_version.is_empty() {
+    if mc_version.is_empty() || (!has_mmc_components && loader == LoaderKind::Vanilla) {
         let (inferred_mc, inferred_loader, inferred_lv) = infer_profile_metadata_safe(&game_dir);
-        mc_version = inferred_mc;
-        if loader == LoaderKind::Vanilla && inferred_loader != LoaderKind::Vanilla {
+        if mc_version.is_empty() {
+            mc_version = inferred_mc;
+        }
+        if !has_mmc_components
+            && loader == LoaderKind::Vanilla
+            && inferred_loader != LoaderKind::Vanilla
+        {
             loader = inferred_loader;
             loader_version = inferred_lv;
         }
@@ -615,17 +710,56 @@ fn parse_prism_instance_dir(dir: &Path) -> Option<DetectedProfile> {
     ))
 }
 
+fn has_mc_profile_content(dir: &Path) -> bool {
+    dir.join("mods").is_dir()
+        || dir.join("config").is_dir()
+        || dir.join("resourcepacks").is_dir()
+        || dir.join("shaderpacks").is_dir()
+        || dir.join("saves").is_dir()
+        || dir.join("screenshots").is_dir()
+        || dir.join("options.txt").is_file()
+        || dir.join("servers.dat").is_file()
+        || dir.join(".fabric").is_dir()
+        || dir.join(".quilt").is_dir()
+        || dir.join("logs").is_dir()
+}
+
 fn scan_modrinth_root(root: &Path) -> Option<DetectedLauncher> {
-    let profiles_dir = root.join("profiles");
-    if !profiles_dir.is_dir() {
+    if looks_like_lunar_root(root) {
         return None;
     }
+    let profiles_dir = root.join("profiles");
+    if !is_regular_dir(&profiles_dir) {
+        return None;
+    }
+
+    let has_app_db = root.join("app.db").is_file();
+    let root_looks_like_game_dir = root.join("versions").is_dir()
+        || root.join("mods").is_dir()
+        || root.join("saves").is_dir()
+        || root.join("instance.cfg").is_file()
+        || root.join("mmc-pack.json").is_file();
+    if !has_app_db && root_looks_like_game_dir {
+        return None;
+    }
+
+    let root_is_named_modrinth = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| {
+            let lower = n.to_ascii_lowercase();
+            lower == "modrinthapp" || lower == "com.modrinth.theseus"
+        });
+    let has_modrinth_root_marker = has_app_db
+        || root.join("meta").is_dir()
+        || root.join("caches").is_dir()
+        || root_is_named_modrinth;
 
     let mut profiles = Vec::new();
     let entries = fs::read_dir(&profiles_dir).ok()?;
     for entry in entries.flatten() {
         let dir = entry.path();
-        if !dir.is_dir() || is_symlink(&dir) {
+        if !is_regular_dir(&dir) {
             continue;
         }
         let Some(fname) = dir.file_name().and_then(|n| n.to_str()) else {
@@ -635,16 +769,34 @@ fn scan_modrinth_root(root: &Path) -> Option<DetectedLauncher> {
             continue;
         }
 
+        let legacy_profile_json = dir.join("profile.json");
+        let parsed_profile_json = if is_regular_file(&legacy_profile_json) {
+            fs::read(&legacy_profile_json)
+                .ok()
+                .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        } else {
+            None
+        };
+        let has_mr_profile_json = parsed_profile_json.as_ref().is_some_and(|val| {
+            val.is_object()
+                && (val.get("metadata").is_some()
+                    || val.get("game_version").is_some()
+                    || val.get("loader").is_some())
+        });
+
+        if !has_modrinth_root_marker && !has_mr_profile_json {
+            continue;
+        }
+        if !has_app_db && !has_mr_profile_json && !has_mc_profile_content(&dir) {
+            continue;
+        }
+
         let mut name = fname.to_string();
         let mut mc_version = String::new();
         let mut loader = LoaderKind::Vanilla;
         let mut loader_version: Option<String> = None;
 
-        let legacy_profile_json = dir.join("profile.json");
-        if legacy_profile_json.is_file()
-            && let Ok(raw) = fs::read(&legacy_profile_json)
-            && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&raw)
-        {
+        if let Some(val) = parsed_profile_json {
             if let Some(n) = val
                 .get("metadata")
                 .and_then(|m| m.get("name"))
@@ -800,6 +952,21 @@ fn scan_versioned_mc_root(root: &Path, kind: ExternalLauncherKind) -> Option<Det
     })
 }
 
+fn looks_like_lunar_root(dir: &Path) -> bool {
+    if dir.join("offline").join("multiver").is_dir() || dir.join("settings").join("game").is_dir() {
+        return true;
+    }
+    let name_is_lunar = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        let lower = n.to_ascii_lowercase();
+        lower == ".lunarclient" || lower == "lunarclient" || lower == "lunar client"
+    });
+    name_is_lunar
+        && (dir.join("profiles").is_dir()
+            || dir.join("textures").is_dir()
+            || dir.join("offline").is_dir()
+            || dir.join("settings").is_dir())
+}
+
 fn scan_lunar_root(lunar_dir: &Path, shared_mc_dir: Option<&Path>) -> Option<DetectedLauncher> {
     if !lunar_dir.is_dir() {
         return None;
@@ -825,6 +992,21 @@ fn scan_lunar_root(lunar_dir: &Path, shared_mc_dir: Option<&Path>) -> Option<Det
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if let Some(ver) = extract_mc_version_token(&name) {
+                    versions.insert(ver);
+                }
+            }
+        }
+    }
+
+    let profiles_dir = lunar_dir.join("profiles");
+    if is_regular_dir(&profiles_dir)
+        && let Ok(entries) = fs::read_dir(&profiles_dir)
+    {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if is_regular_dir(&p) {
                 let name = entry.file_name().to_string_lossy().to_string();
                 if let Some(ver) = extract_mc_version_token(&name) {
                     versions.insert(ver);
@@ -881,6 +1063,23 @@ fn scan_lunar_root(lunar_dir: &Path, shared_mc_dir: Option<&Path>) -> Option<Det
     })
 }
 
+fn strip_maven_version_suffix(raw: &str) -> &str {
+    let without_ext = raw.split('@').next().unwrap_or(raw);
+    without_ext.split(':').next().unwrap_or(without_ext).trim()
+}
+
+fn strip_mc_prefix_from_forge_ver<'a>(clean: &'a str, mc_ver: &str) -> &'a str {
+    if let Some(rest) = clean.strip_prefix(mc_ver).and_then(|s| s.strip_prefix('-')) {
+        return rest;
+    }
+    if let Some((prefix, rest)) = clean.split_once('-')
+        && extract_mc_version_token(prefix).as_deref() == Some(prefix)
+    {
+        return rest;
+    }
+    clean
+}
+
 fn parse_version_json_meta(
     folder_name: &str,
     val: &serde_json::Value,
@@ -918,24 +1117,34 @@ fn parse_version_json_meta(
             };
             if let Some(ver) = name.strip_prefix("net.fabricmc:fabric-loader:") {
                 loader = LoaderKind::Fabric;
-                loader_version = Some(ver.split(':').next().unwrap_or(ver).to_string());
+                let clean = strip_maven_version_suffix(ver);
+                loader_version = (!clean.is_empty()).then(|| clean.to_string());
                 break;
             }
             if let Some(ver) = name.strip_prefix("org.quiltmc:quilt-loader:") {
                 loader = LoaderKind::Quilt;
-                loader_version = Some(ver.split(':').next().unwrap_or(ver).to_string());
+                let clean = strip_maven_version_suffix(ver);
+                loader_version = (!clean.is_empty()).then(|| clean.to_string());
                 break;
             }
             if let Some(ver) = name.strip_prefix("net.neoforged:neoforge:") {
                 loader = LoaderKind::NeoForge;
-                loader_version = Some(ver.split(':').next().unwrap_or(ver).to_string());
+                let clean = strip_maven_version_suffix(ver);
+                loader_version = (!clean.is_empty()).then(|| clean.to_string());
+                break;
+            }
+            if let Some(ver) = name.strip_prefix("net.neoforged:forge:") {
+                loader = LoaderKind::NeoForge;
+                let clean = strip_maven_version_suffix(ver);
+                let lv = strip_mc_prefix_from_forge_ver(clean, &mc_ver);
+                loader_version = (!lv.is_empty()).then(|| lv.to_string());
                 break;
             }
             if let Some(ver) = name.strip_prefix("net.minecraftforge:forge:") {
                 loader = LoaderKind::Forge;
-                let clean = ver.split(':').next().unwrap_or(ver);
-                let lv = clean.split_once('-').map(|(_, r)| r).unwrap_or(clean);
-                loader_version = Some(lv.to_string());
+                let clean = strip_maven_version_suffix(ver);
+                let lv = strip_mc_prefix_from_forge_ver(clean, &mc_ver);
+                loader_version = (!lv.is_empty()).then(|| lv.to_string());
                 break;
             }
         }
@@ -944,63 +1153,243 @@ fn parse_version_json_meta(
     (mc_ver, loader, loader_version)
 }
 
+fn is_fabric_loader_version(s: &str) -> bool {
+    let base = s.split(['-', '+']).next().unwrap_or("");
+    let mut parts = base.split('.');
+    let Some(major) = parts.next() else {
+        return false;
+    };
+    let Some(minor) = parts.next() else {
+        return false;
+    };
+    if major.is_empty() || minor.is_empty() {
+        return false;
+    }
+    base.split('.')
+        .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn is_valid_mc_version_prefix(s: &str) -> bool {
+    let Some(tok) = extract_mc_version_token(s) else {
+        return false;
+    };
+    let Some(rest) = s.strip_prefix(&tok) else {
+        return false;
+    };
+    rest.is_empty() || rest.starts_with('-')
+}
+
+fn parse_fabric_remapped_dir_name(fname: &str) -> Option<(String, Option<String>)> {
+    let rest = fname.strip_prefix("minecraft-")?;
+    for (idx, _) in rest.match_indices('-') {
+        let mc_part = &rest[..idx];
+        let lv_part = &rest[idx + 1..];
+        if !mc_part.is_empty()
+            && is_fabric_loader_version(lv_part)
+            && is_valid_mc_version_prefix(mc_part)
+        {
+            return Some((mc_part.to_string(), Some(lv_part.to_string())));
+        }
+    }
+    if is_valid_mc_version_prefix(rest) {
+        return Some((rest.to_string(), None));
+    }
+    None
+}
+
+fn compare_version_str(a: &str, b: &str) -> std::cmp::Ordering {
+    let split = |s: &str| -> (Vec<u32>, bool, u8, Vec<u32>) {
+        let (base, pre) = match s.split_once('-') {
+            Some((l, r)) => (l, Some(r)),
+            None => (s, None),
+        };
+        let parse_nums = |part: &str| -> Vec<u32> {
+            part.split(|c: char| !c.is_ascii_digit())
+                .filter(|p| !p.is_empty())
+                .filter_map(|p| p.parse::<u32>().ok())
+                .collect()
+        };
+        let pre_rank = pre.map_or(0, |p| {
+            let l = p.to_ascii_lowercase();
+            if l.starts_with("rc") {
+                3
+            } else if l.starts_with("pre") {
+                2
+            } else if l.starts_with("beta") {
+                1
+            } else {
+                0
+            }
+        });
+        (
+            parse_nums(base),
+            pre.is_none(),
+            pre_rank,
+            pre.map(parse_nums).unwrap_or_default(),
+        )
+    };
+    let (ba, sa, ra, pa) = split(a);
+    let (bb, sb, rb, pb) = split(b);
+    ba.cmp(&bb)
+        .then_with(|| sa.cmp(&sb))
+        .then_with(|| ra.cmp(&rb))
+        .then_with(|| pa.cmp(&pb))
+        .then_with(|| a.cmp(b))
+}
+
 fn infer_profile_metadata_safe(game_dir: &Path) -> (String, LoaderKind, Option<String>) {
     let mut mc_ver: Option<String> = None;
     let mut loader = LoaderKind::Vanilla;
     let mut loader_ver: Option<String> = None;
 
-    let remapped = game_dir.join(".fabric").join("remappedJars");
-    if remapped.is_dir()
-        && let Ok(entries) = fs::read_dir(&remapped)
+    let mut options_mc: Option<String> = None;
+    let options_txt = game_dir.join("options.txt");
+    if is_regular_file(&options_txt)
+        && let Ok(text) = fs::read_to_string(&options_txt)
     {
-        for entry in entries.flatten() {
-            let fname = entry.file_name().to_string_lossy().to_string();
-            if let Some(rest) = fname.strip_prefix("minecraft-") {
-                let mut parts = rest.splitn(2, '-');
-                if let Some(v) = parts.next().and_then(extract_mc_version_token) {
-                    mc_ver = Some(v);
-                    loader = LoaderKind::Fabric;
-                    if let Some(lv) = parts.next()
-                        && !lv.is_empty()
-                    {
-                        loader_ver = Some(lv.to_string());
-                    }
-                    break;
-                }
+        for line in text.lines() {
+            if let Some(val) = line.strip_prefix("version:")
+                && let Ok(dv) = val.trim().parse::<u32>()
+                && let Some(mapped) = data_version_to_mc(dv)
+            {
+                options_mc = Some(mapped.to_string());
+                break;
             }
         }
     }
 
-    if mc_ver.is_none() {
-        let options_txt = game_dir.join("options.txt");
-        if let Ok(text) = fs::read_to_string(&options_txt) {
-            for line in text.lines() {
-                if let Some(val) = line.strip_prefix("version:")
-                    && let Ok(dv) = val.trim().parse::<u32>()
-                    && let Some(mapped) = data_version_to_mc(dv)
-                {
-                    mc_ver = Some(mapped.to_string());
-                    break;
+    let remapped = game_dir.join(".fabric").join("remappedJars");
+    if is_regular_dir(&remapped)
+        && let Ok(entries) = fs::read_dir(&remapped)
+    {
+        struct RemappedCandidate {
+            mc_ver: String,
+            loader_ver: Option<String>,
+            mtime: Option<std::time::SystemTime>,
+            fname: String,
+        }
+
+        let mut best: Option<RemappedCandidate> = None;
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !is_regular_dir(&p) {
+                continue;
+            }
+            let fname = entry.file_name().to_string_lossy().to_string();
+            let Some((cand_mc, cand_lv)) = parse_fabric_remapped_dir_name(&fname) else {
+                continue;
+            };
+            let mtime = fs::symlink_metadata(&p).ok().and_then(|m| m.modified().ok());
+            let cand = RemappedCandidate {
+                mc_ver: cand_mc,
+                loader_ver: cand_lv,
+                mtime,
+                fname,
+            };
+            let take_cand = match &best {
+                None => true,
+                Some(curr) => {
+                    let cand_matches_opt = options_mc.as_deref() == Some(cand.mc_ver.as_str());
+                    let curr_matches_opt = options_mc.as_deref() == Some(curr.mc_ver.as_str());
+                    cand_matches_opt
+                        .cmp(&curr_matches_opt)
+                        .then_with(|| compare_version_str(&cand.mc_ver, &curr.mc_ver))
+                        .then_with(|| match (&cand.loader_ver, &curr.loader_ver) {
+                            (Some(a), Some(b)) => compare_version_str(a, b),
+                            (Some(_), None) => std::cmp::Ordering::Greater,
+                            (None, Some(_)) => std::cmp::Ordering::Less,
+                            (None, None) => std::cmp::Ordering::Equal,
+                        })
+                        .then_with(|| cand.mtime.cmp(&curr.mtime))
+                        .then_with(|| cand.fname.cmp(&curr.fname))
+                        .is_gt()
                 }
+            };
+            if take_cand {
+                best = Some(cand);
+            }
+        }
+        if let Some(chosen) = best {
+            mc_ver = Some(chosen.mc_ver);
+            loader = LoaderKind::Fabric;
+            loader_ver = chosen.loader_ver;
+        }
+    }
+
+    if mc_ver.is_none() {
+        mc_ver = options_mc;
+    }
+
+    if loader == LoaderKind::Vanilla {
+        let mods_dir = game_dir.join("mods");
+        if is_regular_dir(&mods_dir)
+            && let Ok(entries) = fs::read_dir(&mods_dir)
+        {
+            let mut jar_paths: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    is_regular_file(p)
+                        && p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| !n.starts_with('.'))
+                        && p.extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("jar"))
+                })
+                .collect();
+            jar_paths.sort();
+
+            let mut quilt_only = 0usize;
+            let mut fabric_only = 0usize;
+            let mut fabric_dual = 0usize;
+            let mut neoforge_only = 0usize;
+            let mut forge_only = 0usize;
+            let mut neoforge_dual = 0usize;
+
+            for p in jar_paths.into_iter().take(24) {
+                if let Some(m) = inspect_mod_jar_markers(&p) {
+                    match (m.fabric, m.quilt) {
+                        (false, true) => quilt_only += 1,
+                        (true, false) => fabric_only += 1,
+                        (true, true) => fabric_dual += 1,
+                        (false, false) => {}
+                    }
+                    match (m.neoforge, m.forge) {
+                        (true, false) => neoforge_only += 1,
+                        (false, true) => forge_only += 1,
+                        (true, true) => neoforge_dual += 1,
+                        (false, false) => {}
+                    }
+                }
+            }
+
+            let fabric_quilt_total = quilt_only + fabric_only + fabric_dual;
+            let forge_neo_total = neoforge_only + forge_only + neoforge_dual;
+            if fabric_quilt_total > 0 && fabric_quilt_total >= forge_neo_total {
+                loader = if quilt_only > 0
+                    || (is_regular_dir(&game_dir.join(".quilt"))
+                        && !is_regular_dir(&game_dir.join(".fabric")))
+                {
+                    LoaderKind::Quilt
+                } else {
+                    LoaderKind::Fabric
+                };
+            } else if forge_neo_total > 0 {
+                loader = if neoforge_only > 0 || (forge_only == 0 && neoforge_dual > 0) {
+                    LoaderKind::NeoForge
+                } else {
+                    LoaderKind::Forge
+                };
             }
         }
     }
 
     if loader == LoaderKind::Vanilla {
-        let mods_dir = game_dir.join("mods");
-        if mods_dir.is_dir()
-            && let Ok(entries) = fs::read_dir(&mods_dir)
-        {
-            for entry in entries.flatten().take(24) {
-                let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()) != Some("jar") {
-                    continue;
-                }
-                if let Some(detected) = inspect_mod_jar_loader(&p) {
-                    loader = detected;
-                    break;
-                }
-            }
+        if is_regular_dir(&game_dir.join(".quilt")) {
+            loader = LoaderKind::Quilt;
+        } else if is_regular_dir(&game_dir.join(".fabric")) {
+            loader = LoaderKind::Fabric;
         }
     }
 
@@ -1013,22 +1402,31 @@ fn infer_profile_metadata_safe(game_dir: &Path) -> (String, LoaderKind, Option<S
     (mc_ver.unwrap_or_else(|| "1.21.4".to_string()), loader, loader_ver)
 }
 
-fn inspect_mod_jar_loader(jar_path: &Path) -> Option<LoaderKind> {
+struct JarLoaderMarkers {
+    fabric: bool,
+    quilt: bool,
+    neoforge: bool,
+    forge: bool,
+}
+
+fn inspect_mod_jar_markers(jar_path: &Path) -> Option<JarLoaderMarkers> {
     let file = fs::File::open(jar_path).ok()?;
     let mut zip = zip::ZipArchive::new(file).ok()?;
-    if zip.by_name("quilt.mod.json").is_ok() {
-        return Some(LoaderKind::Quilt);
+    let fabric = zip.by_name("fabric.mod.json").is_ok();
+    let quilt = zip.by_name("quilt.mod.json").is_ok();
+    let neoforge = zip.by_name("META-INF/neoforge.mods.toml").is_ok();
+    let forge = zip.by_name("META-INF/mods.toml").is_ok();
+    let markers = JarLoaderMarkers {
+        fabric,
+        quilt,
+        neoforge,
+        forge,
+    };
+    if markers.fabric || markers.quilt || markers.neoforge || markers.forge {
+        Some(markers)
+    } else {
+        None
     }
-    if zip.by_name("fabric.mod.json").is_ok() {
-        return Some(LoaderKind::Fabric);
-    }
-    if zip.by_name("META-INF/neoforge.mods.toml").is_ok() {
-        return Some(LoaderKind::NeoForge);
-    }
-    if zip.by_name("META-INF/mods.toml").is_ok() {
-        return Some(LoaderKind::Forge);
-    }
-    None
 }
 
 fn is_nightclient_mod_jar(jar_path: &Path) -> bool {
@@ -1053,25 +1451,16 @@ fn is_nightclient_mod_jar(jar_path: &Path) -> bool {
         .is_some_and(|id| id.eq_ignore_ascii_case("nightclient"))
 }
 
-fn is_sensitive_file(name: &str) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CopyDirPolicy {
+    Config,
+    Saves,
+    Standard,
+}
+
+fn is_sensitive_config_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    if SENSITIVE_FILENAMES.contains(&lower.as_str()) {
-        return true;
-    }
-    if lower.contains("account")
-        || lower.contains("token")
-        || lower.contains("credential")
-        || lower.contains("secret")
-        || lower.contains("password")
-    {
-        return true;
-    }
-    if let Some(ext) = Path::new(&lower).extension().and_then(|e| e.to_str())
-        && SENSITIVE_EXTENSIONS.contains(&ext)
-    {
-        return true;
-    }
-    false
+    SENSITIVE_FILENAMES.contains(&lower.as_str())
 }
 
 fn is_symlink(path: &Path) -> bool {
@@ -1080,20 +1469,39 @@ fn is_symlink(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|m| {
+            let ft = m.file_type();
+            ft.is_file() && !ft.is_symlink()
+        })
+        .unwrap_or(false)
+}
+
+fn is_regular_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|m| {
+            let ft = m.file_type();
+            ft.is_dir() && !ft.is_symlink()
+        })
+        .unwrap_or(false)
+}
+
 fn copy_mods_dir(src: &Path, dst: &Path, result: &mut MigrationResult) -> std::io::Result<()> {
-    if !src.is_dir() || is_symlink(src) {
+    if !is_regular_dir(src) {
         return Ok(());
     }
     fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)?.flatten() {
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
         let p = entry.path();
-        if is_symlink(&p) || !p.is_file() {
+        if !is_regular_file(&p) {
             continue;
         }
         let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if fname.starts_with('.') || is_sensitive_file(fname) {
+        if fname.starts_with('.') {
             continue;
         }
         let lower = fname.to_ascii_lowercase();
@@ -1116,27 +1524,40 @@ fn copy_safe_dir(
     src: &Path,
     dst: &Path,
     depth: usize,
+    policy: CopyDirPolicy,
     result: &mut MigrationResult,
 ) -> std::io::Result<()> {
-    if depth > 16 || !src.is_dir() || is_symlink(src) {
+    if depth > 16 || !is_regular_dir(src) {
         return Ok(());
     }
     fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)?.flatten() {
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
         let p = entry.path();
-        if is_symlink(&p) {
+        let meta = match fs::symlink_metadata(&p) {
+            Ok(m) => m,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        };
+        let ft = meta.file_type();
+        if ft.is_symlink() {
             continue;
         }
         let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        if fname.starts_with('.') || is_sensitive_file(fname) {
+        if fname.starts_with('.') {
             continue;
         }
         let target = dst.join(fname);
-        if p.is_dir() {
-            copy_safe_dir(&p, &target, depth + 1, result)?;
-        } else if p.is_file() {
+        if ft.is_dir() {
+            copy_safe_dir(&p, &target, depth + 1, policy, result)?;
+        } else if ft.is_file() {
+            if (policy == CopyDirPolicy::Config && is_sensitive_config_file(fname))
+                || (policy == CopyDirPolicy::Saves && fname.eq_ignore_ascii_case("session.lock"))
+            {
+                continue;
+            }
             let bytes = fs::copy(&p, &target)?;
             result.files_copied += 1;
             result.bytes_copied = result.bytes_copied.saturating_add(bytes);
@@ -1150,7 +1571,7 @@ fn copy_single_safe_file(
     dst: &Path,
     result: &mut MigrationResult,
 ) -> std::io::Result<()> {
-    if !src.is_file() || is_symlink(src) {
+    if !is_regular_file(src) {
         return Ok(());
     }
     if let Some(parent) = dst.parent() {
@@ -1174,15 +1595,18 @@ fn build_profile_stats(
     proprietary_hud_notice: bool,
 ) -> DetectedProfile {
     let mod_count = count_entries(&game_dir.join("mods"), |p, name| {
+        let lower = name.to_ascii_lowercase();
         p.is_file()
-            && !name.starts_with('.')
-            && (name.ends_with(".jar") || name.ends_with(".jar.disabled"))
+            && !lower.starts_with('.')
+            && (lower.ends_with(".jar") || lower.ends_with(".jar.disabled"))
     });
     let resourcepack_count = count_entries(&game_dir.join("resourcepacks"), |p, name| {
-        !name.starts_with('.') && (p.is_dir() || name.ends_with(".zip"))
+        let lower = name.to_ascii_lowercase();
+        !lower.starts_with('.') && (p.is_dir() || (p.is_file() && lower.ends_with(".zip")))
     });
     let shader_count = count_entries(&game_dir.join("shaderpacks"), |p, name| {
-        !name.starts_with('.') && (p.is_dir() || name.ends_with(".zip"))
+        let lower = name.to_ascii_lowercase();
+        !lower.starts_with('.') && (p.is_dir() || (p.is_file() && lower.ends_with(".zip")))
     });
     let world_count = count_entries(&game_dir.join("saves"), |p, name| {
         p.is_dir() && !name.starts_with('.')
@@ -1190,9 +1614,15 @@ fn build_profile_stats(
     let screenshot_count = count_entries(&game_dir.join("screenshots"), |p, name| {
         p.is_file() && !name.starts_with('.') && name.to_ascii_lowercase().ends_with(".png")
     });
-    let server_count = read_servers_dat(&game_dir).len();
-    let has_options_txt = game_dir.join("options.txt").is_file();
-    let has_config_dir = count_entries(&game_dir.join("config"), |_, n| !n.starts_with('.')) > 0;
+    let server_count = if is_regular_file(&game_dir.join("servers.dat")) {
+        read_servers_dat(&game_dir).len()
+    } else {
+        0
+    };
+    let has_options_txt = is_regular_file(&game_dir.join("options.txt"));
+    let has_config_dir = count_entries(&game_dir.join("config"), |p, name| {
+        !name.starts_with('.') && !(p.is_file() && is_sensitive_config_file(name))
+    }) > 0;
 
     DetectedProfile {
         id,
@@ -1218,6 +1648,9 @@ fn count_entries<F>(dir: &Path, pred: F) -> usize
 where
     F: Fn(&Path, &str) -> bool,
 {
+    if !is_regular_dir(dir) {
+        return 0;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
@@ -1251,7 +1684,7 @@ fn extract_mc_version_token(raw: &str) -> Option<String> {
         if !(starts_one || starts_twenty_six) {
             continue;
         }
-        if i > 0 && bytes[i - 1].is_ascii_digit() {
+        if i > 0 && (bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.') {
             continue;
         }
         let mut end = i;
@@ -1268,8 +1701,14 @@ fn extract_mc_version_token(raw: &str) -> Option<String> {
                 break;
             }
         }
+        if end < bytes.len()
+            && bytes[end] == b'.'
+            && bytes.get(end + 1).is_some_and(u8::is_ascii_digit)
+        {
+            continue;
+        }
         let candidate = &raw[i..end];
-        if candidate.starts_with("1.") && candidate.len() >= 4 {
+        if candidate.starts_with("1.") && candidate.len() >= 3 {
             let minor = candidate[2..].split('.').next().and_then(|s| s.parse::<u32>().ok());
             if minor.is_some_and(|m| (7..=25).contains(&m)) {
                 return Some(candidate.to_string());
@@ -1435,5 +1874,483 @@ mod tests {
         assert!(rec.dir.join("config/sodium.json").is_file());
         assert!(!rec.dir.join("config/accounts.json").exists());
         assert!(rec.dir.join("options.txt").is_file());
+    }
+
+    fn make_custom_mod_jar(path: &Path, entries: &[(&str, &str)]) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        let f = fs::File::create(path).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        for (name, body) in entries {
+            zw.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(body.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+
+    #[test]
+    fn from_base_dirs_is_isolated_from_ambient_xdg_and_supports_explicit_xdg() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let home = sandbox.path().join("home");
+        let roots = MigrationSearchRoots::from_base_dirs(Some(&home), None, None);
+
+        assert!(
+            roots
+                .prism_roots
+                .contains(&home.join(".local/share/PrismLauncher"))
+        );
+        assert!(
+            roots
+                .modrinth_roots
+                .contains(&home.join(".local/share/ModrinthApp"))
+        );
+        assert!(
+            roots
+                .modrinth_roots
+                .contains(&home.join(".config/ModrinthApp"))
+        );
+        assert!(
+            roots
+                .modrinth_roots
+                .contains(&home.join(".config/com.modrinth.theseus"))
+        );
+        assert!(roots.prism_roots.iter().all(|p| p.starts_with(&home)));
+        assert!(roots.modrinth_roots.iter().all(|p| p.starts_with(&home)));
+
+        let custom_data = sandbox.path().join("xdg_data");
+        let custom_cfg = sandbox.path().join("xdg_cfg");
+        let xdg_roots = MigrationSearchRoots::from_base_dirs_with_xdg(
+            Some(&home),
+            None,
+            None,
+            Some(&custom_data),
+            Some(&custom_cfg),
+        );
+        assert!(
+            xdg_roots
+                .prism_roots
+                .contains(&custom_data.join("PrismLauncher"))
+        );
+        assert!(
+            xdg_roots
+                .modrinth_roots
+                .contains(&custom_cfg.join("com.modrinth.theseus"))
+        );
+    }
+
+    #[test]
+    fn legacy_launcher_does_not_misclassify_official_minecraft_as_tlauncher() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let root = sandbox.path();
+
+        let legacy_ver = root.join(".tlauncher/legacy/Minecraft/game/versions/1.20.1");
+        fs::create_dir_all(&legacy_ver).unwrap();
+        fs::write(legacy_ver.join("1.20.1.json"), r#"{"id":"1.20.1"}"#).unwrap();
+
+        let mc_ver = root.join(".minecraft/versions/1.21.4");
+        fs::create_dir_all(&mc_ver).unwrap();
+        fs::write(mc_ver.join("1.21.4.json"), r#"{"id":"1.21.4"}"#).unwrap();
+
+        let roots = MigrationSearchRoots::from_base_dirs(Some(root), Some(root), Some(root));
+        let detected = discover_external_launchers_in(&roots);
+        let kinds: BTreeSet<ExternalLauncherKind> = detected.iter().map(|d| d.kind).collect();
+        assert!(kinds.contains(&ExternalLauncherKind::LegacyLauncher));
+        assert!(kinds.contains(&ExternalLauncherKind::OfficialMinecraft));
+        assert!(!kinds.contains(&ExternalLauncherKind::TLauncher));
+
+        fs::write(root.join(".tlauncher/tlauncher-2.0.properties"), "ok=1\n").unwrap();
+        let detected_tl = discover_external_launchers_in(&roots);
+        let kinds_tl: BTreeSet<ExternalLauncherKind> = detected_tl.iter().map(|d| d.kind).collect();
+        assert!(kinds_tl.contains(&ExternalLauncherKind::TLauncher));
+        assert!(!kinds_tl.contains(&ExternalLauncherKind::OfficialMinecraft));
+    }
+
+    #[test]
+    fn inspect_custom_folder_distinguishes_lunar_and_custom_folders_from_modrinth() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let root = sandbox.path();
+
+        let lunar = root.join(".lunarclient");
+        fs::create_dir_all(lunar.join("profiles/1.21.4/mods")).unwrap();
+        make_mod_jar(&lunar.join("profiles/1.21.4/mods/sodium.jar"), "sodium");
+        let lunar_det = inspect_custom_folder(&lunar).unwrap();
+        assert_eq!(lunar_det.kind, ExternalLauncherKind::LunarClient);
+        assert_eq!(lunar_det.profiles.len(), 1);
+        assert_eq!(lunar_det.profiles[0].mc_version, "1.21.4");
+        assert_eq!(lunar_det.profiles[0].loader, LoaderKind::Fabric);
+        assert!(lunar_det.profiles[0].proprietary_hud_notice);
+
+        let custom = root.join("MyPack");
+        fs::create_dir_all(custom.join("mods")).unwrap();
+        fs::create_dir_all(custom.join("profiles/sub")).unwrap();
+        make_mod_jar(&custom.join("mods/sodium.jar"), "sodium");
+        fs::write(custom.join("profiles/sub/readme.txt"), "hi").unwrap();
+        let custom_det = inspect_custom_folder(&custom).unwrap();
+        assert_eq!(custom_det.kind, ExternalLauncherKind::CustomFolder);
+        assert_eq!(custom_det.profiles.len(), 1);
+        assert_eq!(custom_det.profiles[0].mod_count, 1);
+
+        let random = root.join("RandomDir");
+        fs::create_dir_all(random.join("profiles/alice")).unwrap();
+        assert!(scan_modrinth_root(&random).is_none());
+    }
+
+    #[test]
+    fn prism_parser_ignores_disabled_components_resets_loader_version_and_infers_missing_pack() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let root = sandbox.path();
+
+        let inst_disabled = root.join("inst_disabled");
+        fs::create_dir_all(inst_disabled.join(".minecraft/mods")).unwrap();
+        make_mod_jar(&inst_disabled.join(".minecraft/mods/sodium.jar"), "sodium");
+        fs::write(
+            inst_disabled.join("mmc-pack.json"),
+            r#"{"components":[
+                {"uid":"net.minecraft","version":"1.21.4"},
+                {"uid":"net.fabricmc.fabric-loader","version":"0.16.10","disabled":true}
+            ]}"#,
+        )
+        .unwrap();
+        let p_disabled = parse_prism_instance_dir(&inst_disabled).unwrap();
+        assert_eq!(p_disabled.mc_version, "1.21.4");
+        assert_eq!(p_disabled.loader, LoaderKind::Vanilla);
+        assert_eq!(p_disabled.loader_version, None);
+
+        let inst_switch = root.join("inst_switch");
+        fs::create_dir_all(&inst_switch).unwrap();
+        fs::write(
+            inst_switch.join("mmc-pack.json"),
+            r#"{"components":[
+                {"uid":"net.minecraft","version":"1.21.4"},
+                {"uid":"net.minecraftforge","version":"47.3.0"},
+                {"uid":"net.fabricmc.fabric-loader","version":""}
+            ]}"#,
+        )
+        .unwrap();
+        let p_switch = parse_prism_instance_dir(&inst_switch).unwrap();
+        assert_eq!(p_switch.loader, LoaderKind::Fabric);
+        assert_eq!(p_switch.loader_version, None);
+
+        let inst_cfg_only = root.join("inst_cfg_only");
+        fs::create_dir_all(inst_cfg_only.join(".minecraft/mods")).unwrap();
+        fs::write(
+            inst_cfg_only.join("instance.cfg"),
+            "name=CfgOnly\nIntendedVersion=1.21.4\n",
+        )
+        .unwrap();
+        make_mod_jar(&inst_cfg_only.join(".minecraft/mods/sodium.jar"), "sodium");
+        let p_cfg = parse_prism_instance_dir(&inst_cfg_only).unwrap();
+        assert_eq!(p_cfg.mc_version, "1.21.4");
+        assert_eq!(p_cfg.loader, LoaderKind::Fabric);
+    }
+
+    #[test]
+    fn parse_version_json_meta_handles_neoforge_1201_and_maven_ext() {
+        let nf_val: serde_json::Value = serde_json::json!({
+            "id": "forge-1.20.1-47.1.106",
+            "inheritsFrom": "1.20.1",
+            "libraries": [
+                {"name": "net.neoforged:forge:1.20.1-47.1.106:universal@jar"}
+            ]
+        });
+        let (mc, loader, lv) = parse_version_json_meta("forge-1.20.1-47.1.106", &nf_val);
+        assert_eq!(mc, "1.20.1");
+        assert_eq!(loader, LoaderKind::NeoForge);
+        assert_eq!(lv.as_deref(), Some("47.1.106"));
+
+        let fab_val: serde_json::Value = serde_json::json!({
+            "id": "fabric-loader-0.16.10-1.21.4",
+            "inheritsFrom": "1.21.4",
+            "libraries": [
+                {"name": "net.fabricmc:fabric-loader:0.16.10@jar"}
+            ]
+        });
+        let (mc2, loader2, lv2) = parse_version_json_meta("fabric-loader-0.16.10-1.21.4", &fab_val);
+        assert_eq!(mc2, "1.21.4");
+        assert_eq!(loader2, LoaderKind::Fabric);
+        assert_eq!(lv2.as_deref(), Some("0.16.10"));
+
+        let forge_val: serde_json::Value = serde_json::json!({
+            "id": "1.20.1-forge-47.3.0",
+            "inheritsFrom": "1.20.1",
+            "libraries": [
+                {"name": "net.minecraftforge:forge:1.20.1-47.3.0@jar"}
+            ]
+        });
+        let (mc3, loader3, lv3) = parse_version_json_meta("1.20.1-forge-47.3.0", &forge_val);
+        assert_eq!(mc3, "1.20.1");
+        assert_eq!(loader3, LoaderKind::Forge);
+        assert_eq!(lv3.as_deref(), Some("47.3.0"));
+    }
+
+    #[test]
+    fn infer_profile_metadata_parses_rc_remapped_jars_picks_latest_and_handles_dual_mods() {
+        let sandbox = tempfile::tempdir().unwrap();
+        let root = sandbox.path();
+
+        let rc_dir = root.join("rc_prof");
+        fs::create_dir_all(rc_dir.join(".fabric/remappedJars/minecraft-1.21.4-rc1-0.16.10"))
+            .unwrap();
+        let (mc, loader, lv) = infer_profile_metadata_safe(&rc_dir);
+        assert_eq!(mc, "1.21.4-rc1");
+        assert_eq!(loader, LoaderKind::Fabric);
+        assert_eq!(lv.as_deref(), Some("0.16.10"));
+
+        let upgraded = root.join("upgraded_prof");
+        fs::create_dir_all(upgraded.join(".fabric/remappedJars/minecraft-1.20.1-0.15.11")).unwrap();
+        fs::create_dir_all(upgraded.join(".fabric/remappedJars/minecraft-1.21.4-0.16.10")).unwrap();
+        fs::write(
+            upgraded.join(".fabric/remappedJars/minecraft-1.21.9-0.99.0"),
+            b"not-a-dir",
+        )
+        .unwrap();
+        let (mc_up, loader_up, lv_up) = infer_profile_metadata_safe(&upgraded);
+        assert_eq!(mc_up, "1.21.4");
+        assert_eq!(loader_up, LoaderKind::Fabric);
+        assert_eq!(lv_up.as_deref(), Some("0.16.10"));
+
+        let dual_pack = root.join("dual_pack");
+        fs::create_dir_all(dual_pack.join("mods")).unwrap();
+        for i in 0..26 {
+            fs::write(
+                dual_pack.join(format!("mods/00_disabled_{i:02}.jar.disabled")),
+                b"disabled",
+            )
+            .unwrap();
+        }
+        make_custom_mod_jar(
+            &dual_pack.join("mods/a-dual-mod.jar"),
+            &[
+                ("fabric.mod.json", r#"{"schemaVersion":1,"id":"dual"}"#),
+                ("quilt.mod.json", r#"{"schema_version":1}"#),
+            ],
+        );
+        make_mod_jar(&dual_pack.join("mods/SODIUM.JAR"), "sodium");
+        let (_, dual_loader, _) = infer_profile_metadata_safe(&dual_pack);
+        assert_eq!(dual_loader, LoaderKind::Fabric);
+
+        let quilt_pack = root.join("quilt_pack");
+        make_mod_jar(&quilt_pack.join("mods/a-sodium.jar"), "sodium");
+        make_custom_mod_jar(
+            &quilt_pack.join("mods/z-qsl.jar"),
+            &[("quilt.mod.json", r#"{"schema_version":1}"#)],
+        );
+        let (_, quilt_loader, _) = infer_profile_metadata_safe(&quilt_pack);
+        assert_eq!(quilt_loader, LoaderKind::Quilt);
+    }
+
+    #[test]
+    fn migration_preserves_legitimate_secret_and_sqlite_files_skips_session_lock_and_counts_uppercase()
+    {
+        let sandbox = tempfile::tempdir().unwrap();
+        let game_dir = sandbox.path().join("game");
+        fs::create_dir_all(game_dir.join("mods")).unwrap();
+        fs::create_dir_all(game_dir.join("config")).unwrap();
+        fs::create_dir_all(game_dir.join("resourcepacks/Unzipped/assets/mod")).unwrap();
+        fs::create_dir_all(game_dir.join("shaderpacks")).unwrap();
+        fs::create_dir_all(game_dir.join("saves/My Secret Base/data")).unwrap();
+        fs::create_dir_all(game_dir.join("screenshots")).unwrap();
+
+        make_mod_jar(&game_dir.join("mods/secretroomsmod-1.20.1.JAR"), "secretrooms");
+        fs::write(game_dir.join("mods/OLD.JAR.DISABLED"), b"disabled").unwrap();
+        fs::write(game_dir.join("config/secretrooms.toml"), "ok = true\n").unwrap();
+        fs::write(game_dir.join("config/accounts.json"), r#"{"token":"x"}"#).unwrap();
+        fs::write(game_dir.join("resourcepacks/PACK.ZIP"), b"zip").unwrap();
+        fs::write(
+            game_dir.join("resourcepacks/Unzipped/assets/mod/token.png"),
+            b"png",
+        )
+        .unwrap();
+        fs::write(game_dir.join("shaderpacks/SHADER.ZIP"), b"zip").unwrap();
+        fs::write(game_dir.join("saves/My Secret Base/level.dat"), b"nbt").unwrap();
+        fs::write(
+            game_dir.join("saves/My Secret Base/data/DistantHorizons.sqlite"),
+            b"sqlite",
+        )
+        .unwrap();
+        fs::write(game_dir.join("saves/My Secret Base/session.lock"), b"lock").unwrap();
+        fs::write(game_dir.join("screenshots/my_secret_base.PNG"), b"png").unwrap();
+
+        let profile = build_profile_stats(
+            "test:1".to_string(),
+            ExternalLauncherKind::CustomFolder,
+            "MyPack".to_string(),
+            "1.20.1".to_string(),
+            LoaderKind::Fabric,
+            None,
+            game_dir,
+            false,
+        );
+        assert_eq!(profile.mod_count, 2);
+        assert_eq!(profile.resourcepack_count, 2);
+        assert_eq!(profile.shader_count, 1);
+        assert_eq!(profile.world_count, 1);
+        assert_eq!(profile.screenshot_count, 1);
+        assert!(profile.has_config_dir);
+
+        let target_home = tempfile::tempdir().unwrap();
+        let paths = LauncherPaths::new(target_home.path().to_path_buf());
+        paths.ensure_all().unwrap();
+        let selection = MigrationSelection {
+            copy_saves: true,
+            copy_screenshots: true,
+            ..MigrationSelection::default()
+        };
+        let (rec, _) = execute_migration(&paths, &profile, &selection).unwrap();
+
+        assert!(rec.dir.join("mods/secretroomsmod-1.20.1.JAR").is_file());
+        assert!(rec.dir.join("mods/OLD.JAR.DISABLED").is_file());
+        assert!(rec.dir.join("config/secretrooms.toml").is_file());
+        assert!(!rec.dir.join("config/accounts.json").exists());
+        assert!(rec.dir.join("resourcepacks/PACK.ZIP").is_file());
+        assert!(
+            rec.dir
+                .join("resourcepacks/Unzipped/assets/mod/token.png")
+                .is_file()
+        );
+        assert!(rec.dir.join("shaderpacks/SHADER.ZIP").is_file());
+        assert!(rec.dir.join("saves/My Secret Base/level.dat").is_file());
+        assert!(
+            rec.dir
+                .join("saves/My Secret Base/data/DistantHorizons.sqlite")
+                .is_file()
+        );
+        assert!(!rec.dir.join("saves/My Secret Base/session.lock").exists());
+        assert!(rec.dir.join("screenshots/my_secret_base.PNG").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn build_profile_stats_ignores_top_level_symlinks_and_migration_rolls_back_on_error() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let sandbox = tempfile::tempdir().unwrap();
+        let external = sandbox.path().join("external");
+        fs::create_dir_all(external.join("mods")).unwrap();
+        fs::create_dir_all(external.join("config")).unwrap();
+        fs::create_dir_all(external.join("resourcepacks")).unwrap();
+        fs::create_dir_all(external.join("shaderpacks")).unwrap();
+        fs::create_dir_all(external.join("saves/World1")).unwrap();
+        fs::create_dir_all(external.join("screenshots")).unwrap();
+        make_mod_jar(&external.join("mods/sodium.jar"), "sodium");
+        fs::write(external.join("config/sodium.json"), "{}").unwrap();
+        fs::write(external.join("resourcepacks/p.zip"), b"zip").unwrap();
+        fs::write(external.join("shaderpacks/s.zip"), b"zip").unwrap();
+        fs::write(external.join("screenshots/a.png"), b"png").unwrap();
+        fs::write(external.join("options.txt"), "fov:0.5\n").unwrap();
+        let mut servers_nbt = vec![10u8];
+        servers_nbt.extend_from_slice(&0u16.to_be_bytes());
+        servers_nbt.push(9);
+        servers_nbt.extend_from_slice(&7u16.to_be_bytes());
+        servers_nbt.extend_from_slice(b"servers");
+        servers_nbt.push(10);
+        servers_nbt.extend_from_slice(&1i32.to_be_bytes());
+        servers_nbt.push(8);
+        servers_nbt.extend_from_slice(&4u16.to_be_bytes());
+        servers_nbt.extend_from_slice(b"name");
+        servers_nbt.extend_from_slice(&4u16.to_be_bytes());
+        servers_nbt.extend_from_slice(b"Test");
+        servers_nbt.push(8);
+        servers_nbt.extend_from_slice(&2u16.to_be_bytes());
+        servers_nbt.extend_from_slice(b"ip");
+        servers_nbt.extend_from_slice(&9u16.to_be_bytes());
+        servers_nbt.extend_from_slice(b"localhost");
+        servers_nbt.push(0);
+        servers_nbt.push(0);
+        fs::write(external.join("servers.dat"), &servers_nbt).unwrap();
+        assert_eq!(read_servers_dat(&external).len(), 1);
+
+        let game_dir = sandbox.path().join("linked_game");
+        fs::create_dir_all(&game_dir).unwrap();
+        for name in [
+            "mods",
+            "config",
+            "resourcepacks",
+            "shaderpacks",
+            "saves",
+            "screenshots",
+            "options.txt",
+            "servers.dat",
+        ] {
+            symlink(external.join(name), game_dir.join(name)).unwrap();
+        }
+
+        let stats = build_profile_stats(
+            "test:sym".to_string(),
+            ExternalLauncherKind::CustomFolder,
+            "Linked".to_string(),
+            "1.21.4".to_string(),
+            LoaderKind::Fabric,
+            None,
+            game_dir,
+            false,
+        );
+        assert_eq!(stats.mod_count, 0);
+        assert_eq!(stats.resourcepack_count, 0);
+        assert_eq!(stats.shader_count, 0);
+        assert_eq!(stats.world_count, 0);
+        assert_eq!(stats.screenshot_count, 0);
+        assert_eq!(stats.server_count, 0);
+        assert!(!stats.has_options_txt);
+        assert!(!stats.has_config_dir);
+
+        let failing_game = sandbox.path().join("failing_game");
+        fs::create_dir_all(failing_game.join("config")).unwrap();
+        let unreadable = failing_game.join("config/locked.toml");
+        fs::write(&unreadable, "secret = 1\n").unwrap();
+        fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+
+        if fs::File::open(&unreadable).is_err() {
+            let target_home = tempfile::tempdir().unwrap();
+            let paths = LauncherPaths::new(target_home.path().to_path_buf());
+            paths.ensure_all().unwrap();
+            let failing_profile = build_profile_stats(
+                "test:fail".to_string(),
+                ExternalLauncherKind::CustomFolder,
+                "WillFail".to_string(),
+                "1.21.4".to_string(),
+                LoaderKind::Fabric,
+                None,
+                failing_game,
+                false,
+            );
+            let res = execute_migration(&paths, &failing_profile, &MigrationSelection::default());
+            assert!(res.is_err());
+            let remaining: Vec<_> = fs::read_dir(paths.instances_dir())
+                .unwrap()
+                .flatten()
+                .collect();
+            assert!(remaining.is_empty());
+        }
+
+        let _ = fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o644));
+    }
+
+    #[test]
+    fn extract_mc_version_token_handles_17_18_19_and_rejects_mid_semver() {
+        assert_eq!(
+            extract_mc_version_token("quilt-loader-0.26.4-1.21.1").as_deref(),
+            Some("1.21.1")
+        );
+        assert_eq!(
+            extract_mc_version_token("neoforge-21.1.15-1.21.1").as_deref(),
+            Some("1.21.1")
+        );
+        assert_eq!(
+            extract_mc_version_token("forge-47.1.10-1.20.1").as_deref(),
+            Some("1.20.1")
+        );
+        assert_eq!(extract_mc_version_token("21.1.15"), None);
+        assert_eq!(extract_mc_version_token("0.26.4"), None);
+        assert_eq!(extract_mc_version_token("1.7").as_deref(), Some("1.7"));
+        assert_eq!(extract_mc_version_token("1.8").as_deref(), Some("1.8"));
+        assert_eq!(extract_mc_version_token("1.9").as_deref(), Some("1.9"));
+        assert_eq!(
+            extract_mc_version_token("1.8-OptiFine_HD_U_M5").as_deref(),
+            Some("1.8")
+        );
+        assert_eq!(extract_mc_version_token("26.1").as_deref(), Some("26.1"));
     }
 }

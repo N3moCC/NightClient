@@ -1,6 +1,5 @@
 package dev.nightclient.platform.mixin;
 
-import dev.nightclient.platform.AtmosphereWorldBridge;
 import dev.nightclient.platform.FeatureBridge;
 import dev.nightclient.platform.LiteApiBridge;
 import dev.nightclient.platform.WorldFeatureBridge;
@@ -30,20 +29,13 @@ public abstract class WorldMapChunkMixin {
             int cx = @@MAP_CHUNK_X@@;
             int cz = @@MAP_CHUNK_Z@@;
             WorldMapBridge.onChunkLoaded(cx, cz);
-            AtmosphereWorldBridge.onSnowChunkDirty(cx, cz);
         }
-    }
-
-    @Inject(method = "handleForgetLevelChunk(Lnet/minecraft/network/protocol/game/ClientboundForgetLevelChunkPacket;)V", at = @At("TAIL"))
-    private void nightclient$onForgetSnowChunk(net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket packet, CallbackInfo callback) {
-        AtmosphereWorldBridge.onSnowChunkDirty(@@SNOW_FORGET_CHUNK_COORDS@@);
     }
 
     @Inject(method = "handleBlockUpdate(Lnet/minecraft/network/protocol/game/ClientboundBlockUpdatePacket;)V", at = @At("TAIL"))
     private void nightclient$onBlockUpdate(ClientboundBlockUpdatePacket packet, CallbackInfo callback) {
         if (packet == null) return;
         WorldMapBridge.onBlockUpdated(packet.getPos());
-        AtmosphereWorldBridge.onSnowBlockDirty(packet.getPos());
         java.util.function.BiConsumer<BlockPos, BlockState> traps = WorldFeatureBridge.hwTrapBlockObserver();
         if (traps != null) traps.accept(packet.getPos(), packet.getBlockState());
     }
@@ -60,7 +52,6 @@ public abstract class WorldMapChunkMixin {
                     queued[0] = true;
                     WorldMapBridge.onBlockUpdated(pos);
                 }
-                if (pos != null) AtmosphereWorldBridge.onSnowBlockDirty(pos);
                 if (traps != null) traps.accept(pos, state);
             }
         });
@@ -74,7 +65,6 @@ public abstract class WorldMapChunkMixin {
     @Inject(method = "handleLogin(Lnet/minecraft/network/protocol/game/ClientboundLoginPacket;)V", at = @At("TAIL"))
     private void nightclient$onLogin(ClientboundLoginPacket packet, CallbackInfo callback) {
         WorldMapBridge.onWorldTransition();
-        AtmosphereWorldBridge.onSnowWorldReset();
         WorldFeatureBridge.clearObservedHwTimers();
         LiteApiBridge.onLogin();
     }
@@ -82,7 +72,6 @@ public abstract class WorldMapChunkMixin {
     @Inject(method = "handleRespawn(Lnet/minecraft/network/protocol/game/ClientboundRespawnPacket;)V", at = @At("TAIL"))
     private void nightclient$onRespawn(ClientboundRespawnPacket packet, CallbackInfo callback) {
         WorldMapBridge.onWorldTransition();
-        AtmosphereWorldBridge.onSnowWorldReset();
         WorldFeatureBridge.clearObservedHwTimers();
     }
 

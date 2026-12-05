@@ -87,12 +87,11 @@ public final class ViewmodelGizmoRenderer {
         float[] dir = "G".equals(mode) ? projection.axisVector(axis, selectedAxis.startsWith("L:"))
                                        : projection.axis(mode, axis);
         float guideSpan = radius * 3.8f;
-        float[] g0 = projection.project(-dir[0] * guideSpan, -dir[1] * guideSpan, -dir[2] * guideSpan),
-                g1 = projection.project(dir[0] * guideSpan, dir[1] * guideSpan, dir[2] * guideSpan);
-        if (g0 != null && g1 != null && finite(g0[0], g0[1], g1[0], g1[1])) {
+        float[] seg = projectGuideSegment(projection, pivot, dir, guideSpan, radius);
+        if (seg != null) {
           int guideColor = Math.round((color >>> 24) * opacity * .55f) << 24 | color & 0xffffff;
-          canvas.line(x + g0[0] * scaleX, y + g0[1] * scaleY, x + g1[0] * scaleX,
-              y + g1[1] * scaleY, Math.max(1f, shaftStroke * .72f), guideColor);
+          canvas.line(x + seg[0] * scaleX, y + seg[1] * scaleY, x + seg[2] * scaleX,
+              y + seg[3] * scaleY, Math.max(1f, shaftStroke * .72f), guideColor);
         }
       }
       if ("R".equals(mode)) {
@@ -308,6 +307,97 @@ public final class ViewmodelGizmoRenderer {
     return new float[] {
         a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
   }
+  private static float[] projectGuideSegment(
+      ViewmodelProjection projection, float[] pivot, float[] dir, float span, float radius) {
+    if (dir == null || !(span > 0f)) return null;
+    float[] g0 = projection.project(-dir[0] * span, -dir[1] * span, -dir[2] * span),
+            g1 = projection.project(dir[0] * span, dir[1] * span, dir[2] * span);
+    if (g0 != null && g1 != null && finite(g0[0], g0[1], g0[2], g1[0], g1[1], g1[2])
+        && Math.abs(g0[2]) <= 1.001f && Math.abs(g1[2]) <= 1.001f
+        && g0[0] >= 0f && g0[0] <= projection.width && g0[1] >= 0f && g0[1] <= projection.height
+        && g1[0] >= 0f && g1[0] <= projection.width && g1[1] >= 0f && g1[1] <= projection.height) {
+      return new float[] {g0[0], g0[1], g1[0], g1[1]};
+    }
+
+    float s = Math.min(span, Math.max(radius * 0.25f, 1e-4f));
+    float sampleStep = 0f;
+    float[] pPos = null, pNeg = null;
+    for (int attempt = 0; attempt < 24 && s > 1e-12f; attempt++) {
+      float[] candPos = projection.project(dir[0] * s, dir[1] * s, dir[2] * s);
+      float[] candNeg = projection.project(-dir[0] * s, -dir[1] * s, -dir[2] * s);
+      if (candPos != null && candNeg != null
+          && finite(candPos[0], candPos[1], candPos[2], candNeg[0], candNeg[1], candNeg[2])) {
+        pPos = candPos;
+        pNeg = candNeg;
+        sampleStep = s;
+        if (Math.abs(candPos[2]) <= 2f && Math.abs(candNeg[2]) <= 2f) break;
+      }
+      s *= 0.5f;
+    }
+    if (pPos == null || pNeg == null || !(sampleStep > 0f)) return null;
+
+    double invHalfW = 2.0 / projection.width;
+    double invHalfH = 2.0 / projection.height;
+    double[] n0 = {pivot[0] * invHalfW - 1.0, 1.0 - pivot[1] * invHalfH, pivot[2]};
+    double[] np = {pPos[0] * invHalfW - 1.0, 1.0 - pPos[1] * invHalfH, pPos[2]};
+    double[] nn = {pNeg[0] * invHalfW - 1.0, 1.0 - pNeg[1] * invHalfH, pNeg[2]};
+
+    int bestAxis = -1;
+    double bestMag = 0.0;
+    for (int k = 0; k < 3; k++) {
+      double mag = Math.abs(np[k] - n0[k]) + Math.abs(n0[k] - nn[k]);
+      if (mag > bestMag) {
+        bestMag = mag;
+        bestAxis = k;
+      }
+    }
+    if (bestAxis < 0 || bestMag <= 1e-12) return null;
+
+    double a = np[bestAxis] - n0[bestAxis];
+    double b = n0[bestAxis] - nn[bestAxis];
+    double sum = b + a;
+    if (Math.abs(sum) <= 1e-12) return null;
+    double dw = (b - a) / ((double) sampleStep * sum);
+    double wp = 1.0 + sampleStep * dw;
+    double wn = 1.0 - sampleStep * dw;
+    if (!(wp > 0.0) || !(wn > 0.0)) return null;
+
+    double dx = (np[0] * wp - nn[0] * wn) / (2.0 * sampleStep);
+    double dy = (np[1] * wp - nn[1] * wn) / (2.0 * sampleStep);
+    double dz = (np[2] * wp - nn[2] * wn) / (2.0 * sampleStep);
+
+    double[] range = {-span, span};
+    if (!clipPlane(1.0 - 1e-4, dw, range)) return null;
+    if (!clipPlane(1.001 + n0[2], 1.001 * dw + dz, range)) return null;
+    if (!clipPlane(1.001 - n0[2], 1.001 * dw - dz, range)) return null;
+    if (!clipPlane(1.0 + n0[0], dw + dx, range)) return null;
+    if (!clipPlane(1.0 - n0[0], dw - dx, range)) return null;
+    if (!clipPlane(1.0 + n0[1], dw + dy, range)) return null;
+    if (!clipPlane(1.0 - n0[1], dw - dy, range)) return null;
+    if (range[1] <= range[0]) return null;
+
+    double t0 = range[0], t1 = range[1];
+    double w0 = 1.0 + t0 * dw, w1 = 1.0 + t1 * dw;
+    if (w0 <= 1e-6 || w1 <= 1e-6) return null;
+    float x0 = (float) (((n0[0] + t0 * dx) / w0 + 1.0) * projection.width * 0.5);
+    float y0 = (float) ((1.0 - (n0[1] + t0 * dy) / w0) * projection.height * 0.5);
+    float x1 = (float) (((n0[0] + t1 * dx) / w1 + 1.0) * projection.width * 0.5);
+    float y1 = (float) ((1.0 - (n0[1] + t1 * dy) / w1) * projection.height * 0.5);
+    if (!finite(x0, y0, x1, y1)) return null;
+    return new float[] {x0, y0, x1, y1};
+  }
+
+  private static boolean clipPlane(double a0, double da, double[] range) {
+    if (Math.abs(da) <= 1e-12) return a0 >= 0.0;
+    double limit = -a0 / da;
+    if (da > 0.0) {
+      if (limit > range[0]) range[0] = limit;
+    } else {
+      if (limit < range[1]) range[1] = limit;
+    }
+    return range[0] <= range[1];
+  }
+
   private static boolean finite(float... values) {
     for (float value : values)
       if (!Float.isFinite(value)) return false;

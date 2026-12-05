@@ -12,6 +12,6 @@ import org.spongepowered.asm.mixin.injection.Inject;
 public abstract class OptRenderSectionMeshMixin {
   @Inject(method = "setSectionMesh", at = @At("RETURN"))
   private void nightclient$onSetSectionMesh(SectionMesh mesh, @@RENDER_SECTION_MESH_CB_PARAM@@) {
-    TerrainFaceBuckets.bufferGen++;
+    TerrainFaceBuckets.bumpBufferGen();
   }
 }

@@ -18,10 +18,6 @@ bool ncBroadGroundCover(sampler2D colTex, ivec2 c) {
     return (ncColumnMetadata(colTex, c).r & 64u) != 0u;
 }
 
-float ncSnowPlantHeight(sampler2D colTex, ivec2 c) {
-    return float((ncColumnMetadata(colTex, c).r >> 3u) & 3u);
-}
-
 float ncAutumnGroundDetail(vec3 toSupport, float pixelWorld) {
     float distance = length(toSupport);
     float width = distance * distance * pixelWorld / max(abs(toSupport.y),0.001);

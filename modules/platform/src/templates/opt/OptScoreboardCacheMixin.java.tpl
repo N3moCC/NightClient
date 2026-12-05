@@ -32,6 +32,12 @@ public abstract class OptScoreboardCacheMixin {
 
   @Unique private Objective ncLastObjective;
   @Unique private long ncLastTick = Long.MIN_VALUE;
+  @Unique private Font ncLastFont;
+  @Unique private int ncLastReloadGen = Integer.MIN_VALUE;
+  @Unique private net.minecraft.locale.Language ncLastLang;
+  @Unique private boolean ncLastProtectActive;
+  @Unique private String ncLastProtectRepl;
+  @Unique private String ncLastUserName;
   @Unique private FormattedCharSequence ncTitleSeq;
   @Unique private int ncTitleWidth;
   @Unique private int ncMaxWidth;
@@ -51,9 +57,33 @@ public abstract class OptScoreboardCacheMixin {
     if (ncRt != null && ncRt.settings().scoreboard.enabled) return;
     Font font = this.getFont();
     long tick = this.minecraft.level != null ? this.minecraft.level.getGameTime() : Long.MIN_VALUE;
-    if (objective != this.ncLastObjective || tick != this.ncLastTick || this.ncTitleSeq == null) {
+    int reloadGen = dev.nightclient.platform.WorldFeatureBridge.reloadGeneration();
+    net.minecraft.locale.Language lang = net.minecraft.locale.Language.getInstance();
+    boolean protectActive = ncRt != null
+        && !dev.nightclient.config.FeaturePolicy.isBlocked("protect")
+        && ncRt.settings().protect != null
+        && ncRt.settings().protect.enabled
+        && ncRt.settings().protect.hideNickname;
+    String protectRepl = protectActive ? ncRt.settings().protect.replacement : null;
+    String userName = this.minecraft.getUser() != null ? this.minecraft.getUser().getName() : null;
+    if (objective != this.ncLastObjective
+        || tick == Long.MIN_VALUE
+        || tick != this.ncLastTick
+        || font != this.ncLastFont
+        || reloadGen != this.ncLastReloadGen
+        || lang != this.ncLastLang
+        || protectActive != this.ncLastProtectActive
+        || !java.util.Objects.equals(protectRepl, this.ncLastProtectRepl)
+        || !java.util.Objects.equals(userName, this.ncLastUserName)
+        || this.ncTitleSeq == null) {
       this.ncLastObjective = objective;
       this.ncLastTick = tick;
+      this.ncLastFont = font;
+      this.ncLastReloadGen = reloadGen;
+      this.ncLastLang = lang;
+      this.ncLastProtectActive = protectActive;
+      this.ncLastProtectRepl = protectRepl;
+      this.ncLastUserName = userName;
       Scoreboard scoreboard = objective.getScoreboard();
       NumberFormat numberFormat = objective.numberFormatOrDefault(StyledFormat.SIDEBAR_DEFAULT);
       Collection<PlayerScoreEntry> raw = scoreboard.listPlayerScores(objective);

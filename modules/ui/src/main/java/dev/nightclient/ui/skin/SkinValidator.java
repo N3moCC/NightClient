@@ -25,8 +25,10 @@ public final class SkinValidator implements SkinManager.Validator {
   private static final Set<String> ACTIONS = new HashSet<String>(Arrays.asList("close", "reset",
       "theme-reset", "undo", "reload-skin", "activate", "component", "language", "color-close",
       "create-examples", "profile-save", "profile-export", "profile-import",
-      "profile-delete-confirm", "profile-delete-cancel", "editor-open", "editor-done",
-      "editor-crosshair", "pixel-clear", "pixel-copy-to-target", "viewmodel-reset", "viewmodel-reset-all", "waypoint-here",
+      "profile-delete-confirm", "profile-delete-cancel",
+      "profile-rename-apply", "profile-rename-cancel", "editor-open", "editor-done",
+      "editor-crosshair", "editor-viewmodel", "pixel-clear", "pixel-copy-to-target",
+      "nametags-reset-layout", "viewmodel-reset", "viewmodel-reset-all", "waypoint-here",
       "waypoint-manager-open", "waypoint-manager-close", "waypoint-manager-noop",
       "waypoint-create-open", "waypoint-shuffle-color", "waypoint-delete-all",
       "waypoint-delete-cancel", "waypoint-apply", "waypoint-cancel", "module-back",
@@ -48,7 +50,8 @@ public final class SkinValidator implements SkinManager.Validator {
       "hw-events-refresh", "sound-block-add-draft", "sound-block-add-crosshair",
       "sound-block-clear", "sound-test-tnt", "sound-test-mention", "sound-test-effect",
       "sound-tnt-fuse-mp3-browse", "sound-tnt-fuse-mp3-clear",
-      "sound-tnt-explode-mp3-browse", "sound-tnt-explode-mp3-clear"));
+      "sound-tnt-explode-mp3-browse", "sound-tnt-explode-mp3-clear",
+      "replay-save", "replay-folder"));
 
   private static boolean isRaster(String icon) {
     return icon.startsWith("nightclient:") || icon.endsWith(".png");
@@ -59,7 +62,9 @@ public final class SkinValidator implements SkinManager.Validator {
           "vitals", "target", "modules", "categoryModules", "filteredModules", "renderModules",
           "playerModules", "hudModules", "filteredHudModules", "controls", "styleControls",
           "allStyleControls", "choiceOptions", "targetEquipment", "menuControls", "editorControls",
-          "profiles", "savedWaypoints", "savedAccounts", "officialCapes", "cosmeticWeapons",
+          "moduleSections", "sectionControls",
+          "profiles", "systemKeybinds", "moduleKeybinds",
+          "savedWaypoints", "savedAccounts", "officialCapes", "cosmeticWeapons",
           "cosmeticWeaponMaterials", "cosmeticArmors", "cosmeticSpheres",
           "hwEvents", "mutedBlocks", "popularSoundBlocks",
           "cooldownRows", "inventoryCells", "tntRows",
@@ -81,7 +86,8 @@ public final class SkinValidator implements SkinManager.Validator {
                                       + "|true|false|[A-Za-z0-9_.-]{1,128})");
   private static final java.util.regex.Pattern DYNAMIC_ACTION = java.util.regex.Pattern.compile(
       "(?:page|module|open-module|toggle-module|bind-module|editor-target|profile-load|profile-"
-      + "delete|bind-key|viewmodel-hand|viewmodel-mode|viewmodel-axis|waypoint-edit|waypoint-"
+      + "delete|profile-update|profile-rename-open|bind-key|unbind-key|theme-palette|"
+      + "viewmodel-hand|viewmodel-mode|viewmodel-axis|waypoint-edit|waypoint-"
       + "remove|waypoint-visibility|waypoint-bind-world|cosmetics-cape-select|"
       + "cosmetics-weapon-select|cosmetics-weapon-material|cosmetics-armor-select|"
       + "cosmetics-sphere-select|cosmetics-sphere-toggle|account-select|account-switch|"
@@ -89,11 +95,13 @@ public final class SkinValidator implements SkinManager.Validator {
       + "sound-block-remove):.*");
   private static final java.util.regex.Pattern STATIC_ACTION = java.util.regex.Pattern.compile(
       "(?:page|module|open-module|toggle-module|bind-module|editor-target):[A-Za-z_][A-Za-z0-9_-]{"
-      + "0,47}|bind-key:(?:menu|zoom|freelook|waypoint|worldMap|mapSettings|mapEnlarge|waypointsMenu|tapeMouseKey)|viewmodel-hand:(?:main|off)|viewmodel-mode:"
+      + "0,47}|bind-key:(?:menu|zoom|freelook|waypoint|worldMap|mapSettings|mapEnlarge|waypointsMenu|replay|tapeMouseKey)|"
+      + "unbind-key:(?:menu|zoom|freelook|waypoint|worldMap|mapSettings|mapEnlarge|waypointsMenu|replay|tapeMouseKey|module:[A-Za-z_][A-Za-z0-9_-]{0,47})|"
+      + "theme-palette:(?:classic|blue|violet|green|red|amber)|viewmodel-hand:(?:main|off)|viewmodel-mode:"
       + "[GRS]|viewmodel-axis:[XYZ]|"
       + "pixel-preset:(?:vanilla|dot|cross|x|ring|diamond|brackets|arrows)|pixel-size:(?:15|21|31)|"
       + "pixel-layer:(?:normal|target)|profile-(?:load|"
-      + "delete):.{1,64}|waypoint-(?:edit|remove|visibility|bind-world):[0-9a-f]{1,32}|"
+      + "delete|update|rename-open):.{1,64}|waypoint-(?:edit|remove|visibility|bind-world):[0-9a-f]{1,32}|"
       + "account-(?:select|switch|pin|edit|remove|copy):[0-9a-f]{1,32}|"
       + "hw-event-join:[A-Za-z0-9_.:-]{1,96}|sound-block-(?:toggle|remove):[a-z0-9_]{1,64}|"
       + "cosmetics-cape-select:"
@@ -107,7 +115,8 @@ public final class SkinValidator implements SkinManager.Validator {
   private static final java.util.regex.Pattern VARIABLE_NAME =
       java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*){0,7}");
   private static final java.util.regex.Pattern UI_PROPERTY = java.util.regex.Pattern.compile(
-      "ui\\.(?:profileName|deleteProfile|brushColor|crosshairLayer|moreStyle|waypointEdit|waypointName|"
+      "ui\\.(?:profileName|deleteProfile|profileSearch|profileRenameTarget|profileRenameDraft|"
+      + "keybindSearch|keybindFilter|brushColor|crosshairLayer|moreStyle|waypointEdit|waypointName|"
       + "waypointIcon|waypointManager|waypointDraftId|waypointDraftName|waypointDraftX|"
       + "waypointDraftY|waypointDraftZ|waypointDraftColor|waypointDraftDimension|"
       + "waypointScope|waypointDeleteConfirm|cosmeticsTab|cosmeticsCapeFilter|cosmeticsCapeQuery|"
@@ -121,7 +130,7 @@ public final class SkinValidator implements SkinManager.Validator {
   private static final java.util.regex.Pattern TYPE_PATH =
       java.util.regex.Pattern.compile("[a-zA-Z][a-zA-Z0-9]*(?:\\.[a-zA-Z][a-zA-Z0-9]*){0,3}");
   private static final java.util.regex.Pattern BINDING_FORMAT = java.util.regex.Pattern.compile(
-      "fixed:[0-3]|decimal:[0-3]|integer|duration|clock|cooldown-duration|effect-duration");
+      "fixed:[0-3]|decimal:[0-3]|integer|duration|clock|cooldown-duration|effect-duration|plain");
   private static final java.util.regex.Pattern ITEM_ID =
       java.util.regex.Pattern.compile("(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+");
   private static final Set<String> HUD_SPECIAL =
@@ -159,12 +168,14 @@ public final class SkinValidator implements SkinManager.Validator {
       "zoomBindingLabel",
       "freelookBindingLabel", "waypointBindingLabel", "worldMapBindingLabel",
       "mapSettingsBindingLabel", "mapEnlargeBindingLabel", "waypointsMenuBindingLabel",
+      "replayBindingLabel",
       "tapeMouseKeyBindingLabel",
       "hwEventsEmpty", "hwEventsLoading", "hwEventsSummary", "soundMutedEmpty",
       "tntFuseMp3Loaded", "tntExplodeMp3Loaded", "tntFuseMp3Label", "tntExplodeMp3Label",
       "editorToolbarMinimapLabel", "editorToolbarMinimapTooltip",
       "editorToolbarMusicLabel", "editorToolbarMusicTooltip",
-      "musicTabVisible", "musicSidebarMiniVisible",
+      "editorToolbarEffectAlertLabel", "editorToolbarEffectAlertTooltip",
+      "musicTabVisible", "musicSidebarMiniVisible", "holidayDecorAllowed", "devRenderProfiler",
       "colorPopupPadding", "colorPopupGap",
       "colorTitleHeight", "colorStripHeight", "colorFieldHeight", "colorDoneHeight",
       "moreStyleLabel", "alphaLabel", "vanillaBlurLabel", "viewmodelRotationLabel",
@@ -185,7 +196,11 @@ public final class SkinValidator implements SkinManager.Validator {
       "accountLauncherName", "accountLauncherSkin", "accountSelectedIsLauncher",
       "accountSelectedActive", "accountSelectedName", "accountSelectedSkin",
       "accountSelectedMeta", "accountCanReconnect", "accountServerLabel", "accountError",
-      "accountsEmpty", "accountsSearchEmpty", "accountsCount"));
+      "accountsEmpty", "accountsSearchEmpty", "accountsCount",
+      "themeAccentPreset", "musicFeatureAvailable", "vanillaBlurSupported",
+      "profilesSearchEmpty", "profilesCount", "activeProfileName",
+      "keybindsTotalBound", "keybindsConflictCount",
+      "systemKeybindsEmpty", "moduleKeybindsEmpty", "keybindsAllEmpty"));
   private static final Set<String> HUD_CONTEXT = new HashSet<String>(Arrays.asList("hudEditing",
       "cooldownCount", "tntCount", "potionCount", "armorEmpty", "targetVisible", "colorAnchorX",
       "colorAnchorY", "colorAnchorWidth", "colorAnchorHeight", "mouseX", "mouseY", "colorOpen",
@@ -235,6 +250,10 @@ public final class SkinValidator implements SkinManager.Validator {
   private static final class HwEventRow {}
 
   private static final class SoundBlockRow {}
+
+  private static final class ProfileRow {}
+
+  private static final class KeybindRow {}
 
   static {
     MAP_FIELDS.put(ChoiceOption.class,
@@ -288,6 +307,14 @@ public final class SkinValidator implements SkinManager.Validator {
             "rarityColor", "elapsed", "coords", "hasCoords", "meta", "canJoin")));
     MAP_FIELDS.put(SoundBlockRow.class,
         new HashSet<String>(Arrays.asList("id", "label", "muted")));
+    MAP_FIELDS.put(ProfileRow.class,
+        new HashSet<String>(Arrays.asList(
+            "name", "active", "deleting", "meta", "colorBg", "colorSurface", "colorAccent",
+            "hasColors")));
+    MAP_FIELDS.put(KeybindRow.class,
+        new HashSet<String>(Arrays.asList(
+            "id", "bindAction", "unbindAction", "label", "category", "icon", "keyLabel",
+            "bound", "capturing", "conflict")));
   }
 
   private static final Map<String, Set<String>> CONTEXT_MAP_FIELDS =
@@ -398,7 +425,10 @@ public final class SkinValidator implements SkinManager.Validator {
         throw error(node, "Slider requires a numeric bind");
       float min = number(node, "min", 0), max = number(node, "max", 1),
             step = number(node, "step", 0);
-      if (!node.attribute("max", "").contains("{{") && (max <= min || step < 0))
+      boolean staticBounds =
+          !node.attribute("min", "").contains("{{") && !node.attribute("max", "").contains("{{");
+      boolean staticStep = !node.attribute("step", "").contains("{{");
+      if ((staticBounds && max <= min) || (staticStep && step < 0))
         throw error(node, "Slider requires max > min and step >= 0");
       if (!node.attribute("value-scale", "").contains("{{") && number(node, "value-scale", 1) == 0)
         throw error(node, "Slider value scale must be nonzero");
@@ -472,19 +502,8 @@ public final class SkinValidator implements SkinManager.Validator {
       nested.put(alias, sourceType(node.attributes.get("source")));
     }
     String condition = node.attributes.get("if");
-    if (condition != null && !condition.trim().isEmpty()) {
-      String key = condition.trim();
-      if (key.contains("{{"))
-        templates(node, key, nested);
-      else if (key.startsWith("="))
-        expression(node, key.substring(1), nested);
-      else {
-        if (key.startsWith("!")) key = key.substring(1).trim();
-        int equals = key.indexOf('=');
-        if (equals >= 0) key = key.substring(0, equals).trim();
-        if (!known(key, nested)) throw error(node, "Unknown condition binding: " + key);
-      }
-    }
+    if (condition != null && !condition.trim().isEmpty())
+      validateCondition(node, condition, nested);
     if (("item".equals(tag) || "entity-head".equals(tag) || "viewmodel-gizmo".equals(tag))
         && node.attributes.containsKey("source")
         && !("viewmodel-gizmo".equals(tag)
@@ -504,6 +523,38 @@ public final class SkinValidator implements SkinManager.Validator {
     }
     styleScope = document.styles(node, "");
     for (SkinDocument.Node child : node.children) check(child, nested);
+  }
+
+  private void validateCondition(
+      SkinDocument.Node node, String condition, Map<String, Class<?>> aliases) throws IOException {
+    String key = condition.trim();
+    if (key.startsWith("{{")) {
+      templates(node, key, aliases);
+      return;
+    }
+    if (key.startsWith("=")) {
+      expression(node, key.substring(1), aliases);
+      return;
+    }
+    if (key.contains("||")) {
+      for (String branch : key.split("\\|\\|", -1)) {
+        if (branch.trim().isEmpty()) throw error(node, "Unknown condition binding: " + key);
+        validateCondition(node, branch, aliases);
+      }
+      return;
+    }
+    if (key.contains("&&")) {
+      for (String term : key.split("&&", -1)) {
+        if (term.trim().isEmpty()) throw error(node, "Unknown condition binding: " + key);
+        validateCondition(node, term, aliases);
+      }
+      return;
+    }
+    if (key.startsWith("!")) key = key.substring(1).trim();
+    int equals = key.indexOf('=');
+    if (equals >= 0) key = key.substring(0, equals).trim();
+    if (!known(key, aliases)) throw error(node, "Unknown condition binding: " + key);
+    if (key.startsWith("vars.")) variable(node, key.substring(5), aliases, new HashSet<String>());
   }
 
   private void validateAction(SkinDocument.Node node, String action, Map<String, Class<?>> aliases)
@@ -553,6 +604,8 @@ public final class SkinValidator implements SkinManager.Validator {
     }
     if (action.startsWith("toggle:")) {
       String bind = action.substring(7);
+      if (bind.startsWith("local.") && !aliases.containsKey("__localScope"))
+        throw error(node, "Local binding requires a scope");
       if (bind.contains("{{"))
         templates(node, bind, aliases);
       else if (type(bind) != boolean.class)
@@ -561,6 +614,8 @@ public final class SkinValidator implements SkinManager.Validator {
     }
     if (action.startsWith("clipboard-copy:") || action.startsWith("clipboard-paste:")) {
       String bind = action.substring(action.indexOf(':') + 1);
+      if (bind.startsWith("local.") && !aliases.containsKey("__localScope"))
+        throw error(node, "Local binding requires a scope");
       if (bind.contains("{{"))
         templates(node, bind, aliases);
       else {
@@ -573,6 +628,8 @@ public final class SkinValidator implements SkinManager.Validator {
     if (action.startsWith("set:")) {
       String[] parts = action.split(":", 3);
       if (parts.length != 3) throw error(node, "Set action requires a writable setting and value");
+      if (parts[1].startsWith("local.") && !aliases.containsKey("__localScope"))
+        throw error(node, "Local binding requires a scope");
       if (parts[1].contains("{{"))
         templates(node, parts[1], aliases);
       else if (type(parts[1]) == null)
@@ -585,6 +642,10 @@ public final class SkinValidator implements SkinManager.Validator {
     }
     if (action.contains("{{")) {
       templates(node, action, aliases);
+      if ("{{control.action}}".equals(action)
+          && aliases.get("control") == UiCatalog.Control.class) {
+        return;
+      }
       if (!DYNAMIC_ACTION.matcher(action).matches())
         throw error(node, "Unsupported dynamic action: " + action);
       return;
@@ -608,6 +669,9 @@ public final class SkinValidator implements SkinManager.Validator {
     if ("hwEvents".equals(source)) return HwEventRow.class;
     if ("mutedBlocks".equals(source) || "popularSoundBlocks".equals(source))
       return SoundBlockRow.class;
+    if ("profiles".equals(source)) return ProfileRow.class;
+    if ("systemKeybinds".equals(source) || "moduleKeybinds".equals(source))
+      return KeybindRow.class;
     if ("officialCapes".equals(source)) return OfficialCapeRow.class;
     if ("cosmeticWeapons".equals(source) || "cosmeticArmors".equals(source))
       return CosmeticModelRow.class;
@@ -623,6 +687,7 @@ public final class SkinValidator implements SkinManager.Validator {
     if ("potions".equals(source)) return PotionView.class;
     if ("vitals".equals(source)) return VitalsView.class;
     if ("target".equals(source)) return TargetView.class;
+    if ("moduleSections".equals(source)) return UiCatalog.Section.class;
     if (source.endsWith("Controls") || "controls".equals(source)) return UiCatalog.Control.class;
     if ("modules".equals(source) || "categoryModules".equals(source)
         || "filteredModules".equals(source) || "renderModules".equals(source)
@@ -634,6 +699,11 @@ public final class SkinValidator implements SkinManager.Validator {
 
   private void templates(SkinDocument.Node node, String value, Map<String, Class<?>> aliases)
       throws IOException {
+    templates(node, value, aliases, new HashSet<String>());
+  }
+
+  private void templates(SkinDocument.Node node, String value, Map<String, Class<?>> aliases,
+      Set<String> visiting) throws IOException {
     if (value == null) return;
     int at = 0, substitutions = 0;
     while ((at = value.indexOf("{{", at)) >= 0) {
@@ -644,11 +714,10 @@ public final class SkinValidator implements SkinManager.Validator {
       int separator = filterSeparator(template);
       String binding = (separator < 0 ? template : template.substring(0, separator)).trim();
       if (binding.startsWith("="))
-        expression(node, binding.substring(1), aliases);
+        expression(node, binding.substring(1), aliases, visiting);
       else {
         if (!known(binding, aliases)) throw error(node, "Unknown text binding: " + binding);
-        if (binding.startsWith("vars."))
-          variable(node, binding.substring(5), aliases, new HashSet<String>());
+        if (binding.startsWith("vars.")) variable(node, binding.substring(5), aliases, visiting);
       }
       if (separator >= 0
           && !BINDING_FORMAT.matcher(template.substring(separator + 1).trim()).matches())
@@ -684,6 +753,11 @@ public final class SkinValidator implements SkinManager.Validator {
 
   private void expression(SkinDocument.Node node, String source, Map<String, Class<?>> aliases)
       throws IOException {
+    expression(node, source, aliases, new HashSet<String>());
+  }
+
+  private void expression(SkinDocument.Node node, String source, Map<String, Class<?>> aliases,
+      Set<String> visiting) throws IOException {
     final NcExpression.Expression compiled;
     try {
       compiled = NcExpression.compile(source);
@@ -692,8 +766,7 @@ public final class SkinValidator implements SkinManager.Validator {
     }
     for (String name : compiled.identifiers()) {
       if (!known(name, aliases)) throw error(node, "Unknown expression binding: " + name);
-      if (name.startsWith("vars."))
-        variable(node, name.substring(5), aliases, new HashSet<String>());
+      if (name.startsWith("vars.")) variable(node, name.substring(5), aliases, visiting);
     }
   }
 
@@ -703,11 +776,12 @@ public final class SkinValidator implements SkinManager.Validator {
     if (definition == null) throw error(node, "Unknown scoped variable: " + name);
     if (!visiting.add(name)) throw error(node, "Cyclic scoped variable: " + name);
     try {
-      String source = SkinDocument.expressionVariables(definition.trim(), styleScope);
-      if (source.startsWith("{{=") && source.endsWith("}}"))
-        source = source.substring(3, source.length() - 2).trim();
-      else if (source.startsWith("="))
-        source = source.substring(1).trim();
+      String source = SkinDocument.expressionVariables(definition.trim(), styleScope).trim();
+      if (source.startsWith("{{")) {
+        templates(node, source, aliases, visiting);
+        return;
+      }
+      if (source.startsWith("=")) source = source.substring(1).trim();
       if (HEX_COLOR.matcher(source).matches()) return;
       final NcExpression.Expression compiled;
       try {
@@ -800,7 +874,11 @@ public final class SkinValidator implements SkinManager.Validator {
           : value instanceof Number   ? float.class
                                       : String.class;
     }
-    if ("ui.profileName".equals(name) || "ui.deleteProfile".equals(name)) return String.class;
+    if ("ui.profileName".equals(name) || "ui.deleteProfile".equals(name)
+        || "ui.profileSearch".equals(name) || "ui.profileRenameTarget".equals(name)
+        || "ui.profileRenameDraft".equals(name) || "ui.keybindSearch".equals(name)
+        || "ui.keybindFilter".equals(name))
+      return String.class;
     if ("ui.waypointEdit".equals(name) || "ui.waypointName".equals(name)
         || "ui.waypointIcon".equals(name) || "ui.waypointManager".equals(name)
         || "ui.waypointDraftId".equals(name) || "ui.waypointDraftName".equals(name)
@@ -812,7 +890,8 @@ public final class SkinValidator implements SkinManager.Validator {
     if ("ui.cosmeticsTab".equals(name) || "ui.cosmeticsCapeFilter".equals(name)
         || "ui.cosmeticsCapeQuery".equals(name) || "ui.cosmeticsNickDraft".equals(name)
         || "ui.cosmeticsCapePathDraft".equals(name) || "ui.cosmeticsSkinPathDraft".equals(name)
-        || "ui.cosmeticsWeaponPathDraft".equals(name) || "ui.cosmeticsArmorPathDraft".equals(name))
+        || "ui.cosmeticsWeaponPathDraft".equals(name) || "ui.cosmeticsArmorPathDraft".equals(name)
+        || "ui.cosmeticsSpherePathDraft".equals(name))
       return String.class;
     if ("ui.accountManager".equals(name) || "ui.accountSearch".equals(name)
         || "ui.accountSelectedId".equals(name) || "ui.accountDraftId".equals(name)

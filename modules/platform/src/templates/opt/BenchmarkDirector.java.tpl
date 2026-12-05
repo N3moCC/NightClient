@@ -7,8 +7,11 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.brigadier.tree.CommandNode;
 import dev.nightclient.runtime.bench.FrameTelemetryRecorder;
 import java.io.File;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,9 +23,12 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -98,6 +104,7 @@ public final class BenchmarkDirector {
   private static int postBuildSettleFrames;
   private static long postBuildStartNanos;
   private static boolean postBuildWarmedCandidate;
+  private static int meshedLeafCullState = -1;
   private static int measuredFrameCursor;
   private static int postScreenshotStage;
   private static long postScreenshotStartNanos;
@@ -108,6 +115,8 @@ public final class BenchmarkDirector {
   private static boolean animateCrowd;
   private static AnimatedCrowd animatedCrowd;
   private static int crowdFrame;
+  private static Method cachedNamedGrab;
+  private static int cachedNamedGrabArity;
 
   static {
     String specProp = System.getProperty("nightclient.bench.spec", "").trim();
@@ -142,7 +151,10 @@ public final class BenchmarkDirector {
       }
       PASSES.clear();
       passIndex = 0;
+      postBuildStartNanos = 0L;
+      postBuildSettleFrames = 0;
       postBuildWarmedCandidate = false;
+      meshedLeafCullState = 0;
       if (obj.has("passes") && obj.get("passes").isJsonArray()) {
         JsonArray parr = obj.getAsJsonArray("passes");
         for (JsonElement pel : parr) {
@@ -204,7 +216,12 @@ public final class BenchmarkDirector {
       manualRunning = true;
       completed = false;
       sceneBuilt = true;
+      postScreenshotStage = 0;
       measuredFrameCursor = 0;
+      measureStartNanos = 0L;
+      recordStartNanos = System.nanoTime();
+      FAST_QUAD_SORTS.reset();
+      framesWithDeferredSections = 0;
       resultPath = mc.gameDirectory.toPath().resolve("ncbench-" + id + ".json");
       screenshotsDir = mc.gameDirectory.toPath().resolve("ncbench-shots");
       jfrPath = mc.gameDirectory.toPath().resolve("ncbench-" + id + ".jfr");
@@ -257,19 +274,19 @@ public final class BenchmarkDirector {
 
     if (automated && !worldRequested && mc.level == null && !GameBridge.isLoadingOverlay()) {
       Screen scr = @@BENCH_SCREEN@@;
-      if (scr != null) {
-        String sname = scr.getClass().getSimpleName();
-        if (sname.contains("Title") || sname.contains("Onboarding") || sname.contains("Accessibility")) {
-          worldRequested = true;
-          launchOrCreateWorld(mc);
-          return;
-        }
+      if (scr instanceof TitleScreen || scr instanceof AccessibilityOnboardingScreen) {
+        worldRequested = true;
+        launchOrCreateWorld(mc);
+        return;
       }
     }
 
     if (mc.level == null || mc.player == null) return;
 
     if (automated && !sceneBuilt) {
+      if (OptimizationBridge.opt011LeafCull) {
+        meshedLeafCullState = -1;
+      }
       MinecraftServer server = mc.getSingleplayerServer();
       if (server == null) return;
       worldWaitTicks++;
@@ -287,7 +304,11 @@ public final class BenchmarkDirector {
         if (postBuildStartNanos == 0L) {
           postBuildStartNanos = System.nanoTime();
           postBuildWarmedCandidate = false;
-          OptimizationBridge.setSystemModeOverride("baseline");
+          if (OptimizationBridge.opt011LeafCull
+              || needsTerrainRemesh(OptimizationBridge.activeModeLabel())) {
+            meshedLeafCullState = -1;
+          }
+          applyModeOverrideNow("baseline");
           if ("S14".equals(sceneId)) {
             addPlayerCrowd(mc);
           }
@@ -295,9 +316,10 @@ public final class BenchmarkDirector {
         driveDeterministicCamera(mc, postBuildSettleFrames % Math.max(1, measureFrames));
         postBuildSettleFrames++;
         long settleMs = (System.nanoTime() - postBuildStartNanos) / 1_000_000L;
-        if (settleMs >= 1_500L) {
+        if (settleMs >= 1_500L && !postBuildWarmedCandidate) {
+          postBuildWarmedCandidate = true;
+          String warmCand = null;
           if (!PASSES.isEmpty()) {
-            String warmCand = null;
             for (int wi = 0; wi < PASSES.size(); wi++) {
               String wm = PASSES.get(wi).optMode;
               if (wm != null && !"baseline".equalsIgnoreCase(wm)) {
@@ -305,21 +327,21 @@ public final class BenchmarkDirector {
                 break;
               }
             }
-            if (warmCand != null && !warmCand.equals(optMode)) {
-              optMode = warmCand;
-              OptimizationBridge.setSystemModeOverride(warmCand);
+          } else if (optMode != null && !"baseline".equalsIgnoreCase(optMode)) {
+            warmCand = optMode;
+          }
+          if (warmCand != null) {
+            applyModeOverrideNow(warmCand);
+            if (OptimizationBridge.opt011LeafCull || needsTerrainRemesh(warmCand)) {
+              meshedLeafCullState = -1;
             }
-          } else if (!postBuildWarmedCandidate
-              && optMode != null
-              && !"baseline".equalsIgnoreCase(optMode)) {
-            postBuildWarmedCandidate = true;
-            OptimizationBridge.setSystemModeOverride(optMode);
           }
         }
         long minSettleMs = "S11".equals(sceneId) ? 12_000L : 3_200L;
         if (postBuildSettleFrames >= 240 && settleMs >= minSettleMs) {
           sceneBuilt = true;
           startNextPass(mc);
+          RECORDER.onFrameBegin();
         }
       }
       return;
@@ -380,6 +402,7 @@ public final class BenchmarkDirector {
 
   private static void finishManual(Minecraft mc) {
     manualRunning = false;
+    measureStartNanos = 0L;
     FrameTelemetryRecorder.Summary sum = RECORDER.stop();
     try {
       if (resultPath != null) sum.writeJson(resultPath, true);
@@ -440,9 +463,17 @@ public final class BenchmarkDirector {
     }
   }
 
+  private static void applyModeOverrideNow(String mode) {
+    OptimizationBridge.setSystemModeOverride(mode);
+    OptimizationBridge.beginFrame(
+        OptimizationBridge.camX, OptimizationBridge.camY, OptimizationBridge.camZ,
+        OptimizationBridge.lookX, OptimizationBridge.lookY, OptimizationBridge.lookZ);
+    OptimizationBridge.consumeChunkRebuildRequest();
+  }
+
   private static void startNextPass(Minecraft mc) {
-    if (!PASSES.isEmpty() && passIndex < PASSES.size()) {
-      String prevMode = optMode;
+    boolean multiPass = !PASSES.isEmpty() && passIndex < PASSES.size();
+    if (multiPass) {
       PassSpec p = PASSES.get(passIndex);
       optMode = p.optMode;
       warmupFrames = p.warmupFrames;
@@ -450,13 +481,17 @@ public final class BenchmarkDirector {
       resultPath = p.resultPath;
       screenshotsDir = p.screenshotsDir;
       jfrPath = p.jfrPath;
-      OptimizationBridge.setSystemModeOverride(optMode);
-      if (("S01".equals(sceneId) || "S11".equals(sceneId) || "S12".equals(sceneId))
-          && mc.levelRenderer != null
-          && (needsTerrainRemesh(prevMode) != needsTerrainRemesh(optMode))) {
-        @@BENCH_ALL_CHANGED@@
-        warmupFrames = Math.max(warmupFrames, "S11".equals(sceneId) ? 720 : 320);
-      }
+    }
+    applyModeOverrideNow(optMode);
+    int desiredLeafCullState = OptimizationBridge.opt011LeafCull ? 1 : 0;
+    if (("S01".equals(sceneId) || "S11".equals(sceneId) || "S12".equals(sceneId))
+        && mc.levelRenderer != null
+        && meshedLeafCullState != desiredLeafCullState) {
+      @@BENCH_ALL_CHANGED@@
+      meshedLeafCullState = desiredLeafCullState;
+      warmupFrames = Math.max(warmupFrames, "S11".equals(sceneId) ? 720 : 320);
+    }
+    if (multiPass) {
       if ("S09".equals(sceneId)) {
         MinecraftServer server = mc.getSingleplayerServer();
         if (server != null) {
@@ -464,14 +499,6 @@ public final class BenchmarkDirector {
         }
       } else if ("S05".equals(sceneId) && mc.particleEngine != null && mc.level != null) {
         mc.particleEngine.setLevel(mc.level);
-      }
-    } else if (PASSES.isEmpty()) {
-      OptimizationBridge.setSystemModeOverride(optMode);
-      if (("S01".equals(sceneId) || "S11".equals(sceneId) || "S12".equals(sceneId))
-          && mc.levelRenderer != null
-          && (needsTerrainRemesh("baseline") != needsTerrainRemesh(optMode))) {
-        @@BENCH_ALL_CHANGED@@
-        warmupFrames = Math.max(warmupFrames, "S11".equals(sceneId) ? 720 : 320);
       }
     }
     measuredFrameCursor = 0;
@@ -504,14 +531,65 @@ public final class BenchmarkDirector {
   }
 
   private static void captureScreenshot(Minecraft mc, int frameNo) {
+    if (screenshotsDir == null) return;
     try {
       Files.createDirectories(screenshotsDir);
       RenderTarget target = @@BENCH_MAIN_TARGET@@;
       if (target != null) {
         File dir = screenshotsDir.toFile();
-        Screenshot.grab(dir, target, msg -> {});
+        String fileName = String.format(Locale.ROOT, "pass_%02d_frame_%02d.png", passIndex, frameNo);
+        if (!grabNamedScreenshot(dir, fileName, target)) {
+          Path frameDir = screenshotsDir.resolve(
+              String.format(Locale.ROOT, "pass_%02d_frame_%02d", passIndex, frameNo));
+          Files.createDirectories(frameDir);
+          Screenshot.grab(frameDir.toFile(), target, msg -> {});
+        }
       }
     } catch (Throwable ignored) {
+    }
+  }
+
+  private static boolean grabNamedScreenshot(File dir, String fileName, RenderTarget target) {
+    if (cachedNamedGrabArity == 0) {
+      Method found = null;
+      int foundArity = -1;
+      for (Method m : Screenshot.class.getMethods()) {
+        if (!Modifier.isStatic(m.getModifiers()) || m.getReturnType() != void.class) continue;
+        Class<?>[] p = m.getParameterTypes();
+        if (p.length == 5
+            && p[0] == File.class
+            && p[1] == String.class
+            && p[2] == RenderTarget.class
+            && p[3] == int.class
+            && p[4] == Consumer.class) {
+          found = m;
+          foundArity = 5;
+          break;
+        }
+        if (p.length == 4
+            && p[0] == File.class
+            && p[1] == String.class
+            && p[2] == RenderTarget.class
+            && p[3] == Consumer.class) {
+          found = m;
+          foundArity = 4;
+          break;
+        }
+      }
+      cachedNamedGrab = found;
+      cachedNamedGrabArity = foundArity;
+    }
+    if (cachedNamedGrab == null) return false;
+    try {
+      Consumer<Component> noop = msg -> {};
+      if (cachedNamedGrabArity == 5) {
+        cachedNamedGrab.invoke(null, dir, fileName, target, 1, noop);
+      } else {
+        cachedNamedGrab.invoke(null, dir, fileName, target, noop);
+      }
+      return true;
+    } catch (Throwable ignored) {
+      return false;
     }
   }
 
@@ -737,12 +815,30 @@ public final class BenchmarkDirector {
     }
   }
 
+  private static void setGameRule(
+      MinecraftServer server, String modernRule, String legacyRule, String value) {
+    try {
+      CommandNode<?> gr = server.getCommands().getDispatcher().getRoot().getChild("gamerule");
+      if (gr != null && gr.getChild(modernRule) != null) {
+        runCmd(server, "/gamerule " + modernRule + " " + value);
+        return;
+      }
+      if (gr != null && gr.getChild(legacyRule) != null) {
+        runCmd(server, "/gamerule " + legacyRule + " " + value);
+        return;
+      }
+    } catch (Throwable ignored) {
+    }
+    runCmd(server, "/gamerule " + modernRule + " " + value);
+    runCmd(server, "/gamerule " + legacyRule + " " + value);
+  }
+
   private static void buildStressScene(MinecraftServer server, String id) {
     runCmd(server, "/gamemode creative @a");
-    runCmd(server, "/gamerule commandModificationBlockLimit 250000");
-    runCmd(server, "/gamerule doDaylightCycle false");
-    runCmd(server, "/gamerule doWeatherCycle false");
-    runCmd(server, "/gamerule doMobSpawning false");
+    setGameRule(server, "max_block_modifications", "commandModificationBlockLimit", "250000");
+    setGameRule(server, "advance_time", "doDaylightCycle", "false");
+    setGameRule(server, "advance_weather", "doWeatherCycle", "false");
+    setGameRule(server, "spawn_mobs", "doMobSpawning", "false");
     runCmd(server, "/time set 6000");
     runCmd(server, "/weather clear");
 
@@ -771,13 +867,16 @@ public final class BenchmarkDirector {
         runCmd(server, "/fill -20 64 -1 20 75 2 minecraft:stone");
       }
     } else if ("S04".equals(id)) {
+      server.setDifficulty(Difficulty.NORMAL, true);
       runCmd(server, "/fill -12 64 2 12 67 22 minecraft:glass outline");
       for (int i = 0; i < 120; i++) {
         int gx = -10 + (i % 12) * 2;
         int gz = 4 + (i / 12) * 2;
-        runCmd(server, "/summon minecraft:zombie " + gx + " 65 " + gz + " {NoAI:1b,PersistenceRequired:1b}");
+        runCmd(server, "/summon minecraft:zombie " + gx + " 65 " + gz
+            + " {NoAI:1b,PersistenceRequired:1b,Invulnerable:1b}");
         runCmd(server, "/summon minecraft:villager " + gx + " 65 " + (gz + 1) + " {NoAI:1b,PersistenceRequired:1b}");
       }
+      runCmd(server, "/item replace entity @e[type=minecraft:zombie] armor.head with minecraft:iron_helmet[minecraft:unbreakable={}]");
       String[] dropItems = {
           "minecraft:cobblestone", "minecraft:stone", "minecraft:dirt", "minecraft:oak_planks",
           "minecraft:diamond", "minecraft:iron_ingot", "minecraft:gold_ingot", "minecraft:emerald",
@@ -820,12 +919,15 @@ public final class BenchmarkDirector {
         runCmd(server, "/summon minecraft:sheep " + gx + " 66 " + gz);
       }
     } else if ("S08".equals(id)) {
+      server.setDifficulty(Difficulty.NORMAL, true);
       runCmd(server, "/fill -10 64 6 10 64 16 minecraft:chest");
       for (int i = 0; i < 180; i++) {
         int gx = -14 + (i % 18) * 2;
         int gz = 4 + (i / 18) * 2;
-        runCmd(server, "/summon minecraft:zombie " + gx + " 65 " + gz + " {NoAI:1b,PersistenceRequired:1b}");
+        runCmd(server, "/summon minecraft:zombie " + gx + " 65 " + gz
+            + " {NoAI:1b,PersistenceRequired:1b,Invulnerable:1b}");
       }
+      runCmd(server, "/item replace entity @e[type=minecraft:zombie] armor.head with minecraft:iron_helmet[minecraft:unbreakable={}]");
     } else if ("S09".equals(id)) {
       runCmd(server, "/scoreboard objectives add nc_board dummy \"Cache Thrash\"");
       runCmd(server, "/scoreboard objectives setdisplay sidebar nc_board");

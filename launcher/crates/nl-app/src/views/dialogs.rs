@@ -18,7 +18,7 @@ use iced::widget::{
     Button, Column, Space, column, container, image, mouse_area, row, scrollable, stack, text,
     text_input,
 };
-use iced::{Alignment, Background, Border, Element, Length, Padding};
+use iced::{Alignment, Background, Border, Element, Length, Padding, mouse};
 use nl_core::LoaderKind;
 use std::path::Path;
 
@@ -49,12 +49,18 @@ fn modal_backdrop<'a>(
                 ..Default::default()
             }),
     )
+    .interaction(mouse::Interaction::Idle)
     .on_press(Message::CloseModal)
-    .on_right_press(Message::CloseModal);
+    .on_right_press(Message::CloseModal)
+    .on_middle_press(Message::NoOp)
+    .on_scroll(|_| Message::NoOp);
 
     let shielded = mouse_area(dialog)
+        .interaction(mouse::Interaction::Idle)
         .on_press(inner_click_msg)
-        .on_right_press(Message::NoOp);
+        .on_right_press(Message::NoOp)
+        .on_middle_press(Message::NoOp)
+        .on_scroll(|_| Message::NoOp);
 
     stack![
         scrim,
@@ -102,20 +108,30 @@ fn view_create_modal<'a>(app: &'a App, form: &'a CreateInstanceForm) -> Element<
     );
 
     let visuals_eligible = app.is_visuals_eligible(form.loader, ver_display);
+    let form_max_h = (app.window_size.height - 192.0).max(120.0);
+    let other_fields_h = 190.0
+        + if form.loader != LoaderKind::Vanilla {
+            44.0
+        } else {
+            0.0
+        }
+        + if visuals_eligible { 48.0 } else { 0.0 };
+    let list_height = (form_max_h - other_fields_h).clamp(58.0, 140.0);
 
-    let mut body = column![
-        row![
-            icon_svg(SVG_PLUS, 15.5, p.text_secondary),
-            text(app.tr("modal.create.title"))
-                .size(16)
-                .medium()
-                .nowrap()
-                .color(p.text_primary),
-            Space::new().width(Length::Fill),
-            close_icon_btn(app, Message::CloseModal),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
+    let header = row![
+        icon_svg(SVG_PLUS, 15.5, p.text_secondary),
+        text(app.tr("modal.create.title"))
+            .size(16)
+            .medium()
+            .nowrap()
+            .color(p.text_primary),
+        Space::new().width(Length::Fill),
+        close_icon_btn(app, Message::CloseModal),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let mut form_fields = column![
         text_input(&auto_placeholder, &form.name)
             .on_input(Message::CreateFormName)
             .on_submit(Message::SubmitCreateInstance)
@@ -130,6 +146,7 @@ fn view_create_modal<'a>(app: &'a App, form: &'a CreateInstanceForm) -> Element<
                 filter: &form.version_filter,
                 expanded: form.version_expanded,
                 show_snapshots: form.show_snapshots,
+                list_height,
                 toggle_msg: Message::CreateFormToggleVersionList,
                 toggle_snapshots_msg: Message::CreateFormShowSnapshots(!form.show_snapshots),
             },
@@ -137,7 +154,8 @@ fn view_create_modal<'a>(app: &'a App, form: &'a CreateInstanceForm) -> Element<
             Message::CreateFormMcVersion,
         ),
     ]
-    .spacing(12);
+    .spacing(12)
+    .width(Length::Fill);
 
     if form.loader != LoaderKind::Vanilla {
         let key = (form.loader, ver_display.to_string());
@@ -155,7 +173,7 @@ fn view_create_modal<'a>(app: &'a App, form: &'a CreateInstanceForm) -> Element<
             ver_display,
             form.loader_version.as_deref(),
         );
-        body = body.push(loader_version_picker_row(
+        form_fields = form_fields.push(loader_version_picker_row(
             form.loader,
             label,
             options,
@@ -197,10 +215,21 @@ fn view_create_modal<'a>(app: &'a App, form: &'a CreateInstanceForm) -> Element<
         .width(Length::Fill)
         .padding([8, 12])
         .style(p.inset_panel_style());
-        body = body.push(nc_row);
+        form_fields = form_fields.push(nc_row);
     }
 
-    body = body.push(hairline_divider(p)).push(
+    let form_scroll = container(
+        scrollable(form_fields)
+            .width(Length::Fill)
+            .style(p.custom_scrollbar_style()),
+    )
+    .max_height(form_max_h)
+    .width(Length::Fill);
+
+    let body = column![
+        header,
+        form_scroll,
+        hairline_divider(p),
         row![
             Button::new(vcenter(
                 row![
@@ -236,7 +265,8 @@ fn view_create_modal<'a>(app: &'a App, form: &'a CreateInstanceForm) -> Element<
             .padding(Padding::new(0.0).left(14.0).right(16.0)),
         ]
         .align_y(Alignment::Center),
-    );
+    ]
+    .spacing(12);
 
     let inner_msg = if form.version_expanded {
         Message::CreateFormCloseVersionList
@@ -260,6 +290,7 @@ struct VersionSelectorProps<'a> {
     filter: &'a str,
     expanded: bool,
     show_snapshots: bool,
+    list_height: f32,
     toggle_msg: Message,
     toggle_snapshots_msg: Message,
 }
@@ -279,6 +310,7 @@ where
         filter,
         expanded,
         show_snapshots,
+        list_height,
         toggle_msg,
         toggle_snapshots_msg,
     } = props;
@@ -354,10 +386,15 @@ where
 
     let filter_lower = filter.to_ascii_lowercase();
     let versions: Vec<String> = if app.mojang_versions.is_empty() {
-        app.night_manifest
+        let mut fallback: Vec<String> = app
+            .night_manifest
             .release(app.config.nightclient_channel)
             .map(|r| r.supported_mc.iter().rev().cloned().collect())
-            .unwrap_or_else(|| vec!["1.21.4".into(), "26.3".into()])
+            .unwrap_or_else(|| vec!["1.21.4".into(), "26.3".into()]);
+        if !filter_lower.is_empty() {
+            fallback.retain(|id| id.to_ascii_lowercase().contains(&filter_lower));
+        }
+        fallback
     } else {
         app.mojang_versions
             .iter()
@@ -474,7 +511,7 @@ where
             filter_row,
             subtle_row_divider(p),
             scrollable(list_col)
-                .height(Length::Fixed(140.0))
+                .height(Length::Fixed(list_height))
                 .style(p.custom_scrollbar_style()),
             subtle_row_divider(p),
             footer_btn,
@@ -515,19 +552,29 @@ fn view_clone_modal<'a>(app: &'a App, form: &'a CloneInstanceForm) -> Element<'a
         })
         .unwrap_or_default();
 
-    let mut body = column![
-        row![
-            icon_svg(SVG_CLONE, 15.5, p.text_secondary),
-            text(app.tr("modal.clone.title"))
-                .size(16)
-                .medium()
-                .nowrap()
-                .color(p.text_primary),
-            Space::new().width(Length::Fill),
-            close_icon_btn(app, Message::CloseModal),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
+    let form_max_h = (app.window_size.height - 192.0).max(120.0);
+    let other_fields_h = 268.0
+        + if form.target_loader != LoaderKind::Vanilla {
+            44.0
+        } else {
+            0.0
+        };
+    let list_height = (form_max_h - other_fields_h).clamp(58.0, 140.0);
+
+    let header = row![
+        icon_svg(SVG_CLONE, 15.5, p.text_secondary),
+        text(app.tr("modal.clone.title"))
+            .size(16)
+            .medium()
+            .nowrap()
+            .color(p.text_primary),
+        Space::new().width(Length::Fill),
+        close_icon_btn(app, Message::CloseModal),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+
+    let mut form_fields = column![
         text(src_line).size(12).mono().nowrap().color(p.text_muted),
         text_input(app.tr("modal.clone.name_placeholder"), &form.new_name)
             .on_input(Message::CloneFormName)
@@ -543,6 +590,7 @@ fn view_clone_modal<'a>(app: &'a App, form: &'a CloneInstanceForm) -> Element<'a
                 filter: &form.version_filter,
                 expanded: form.version_expanded,
                 show_snapshots: form.show_snapshots,
+                list_height,
                 toggle_msg: Message::CloneFormToggleVersionList,
                 toggle_snapshots_msg: Message::CloneFormShowSnapshots(!form.show_snapshots),
             },
@@ -550,7 +598,8 @@ fn view_clone_modal<'a>(app: &'a App, form: &'a CloneInstanceForm) -> Element<'a
             Message::CloneFormMc,
         ),
     ]
-    .spacing(12);
+    .spacing(12)
+    .width(Length::Fill);
 
     if form.target_loader != LoaderKind::Vanilla {
         let key = (form.target_loader, form.target_mc.clone());
@@ -568,7 +617,7 @@ fn view_clone_modal<'a>(app: &'a App, form: &'a CloneInstanceForm) -> Element<'a
             &form.target_mc,
             form.target_loader_version.as_deref(),
         );
-        body = body.push(loader_version_picker_row(
+        form_fields = form_fields.push(loader_version_picker_row(
             form.target_loader,
             label,
             options,
@@ -579,49 +628,60 @@ fn view_clone_modal<'a>(app: &'a App, form: &'a CloneInstanceForm) -> Element<'a
         ));
     }
 
-    body = body
-        .push(
-            row![
-                text(app.tr("modal.clone.migrate_mods"))
-                    .size(12)
-                    .shaped()
-                    .color(p.text_secondary)
-                    .width(Length::Fill),
-                toggle_switch(
-                    form.migrate_mods,
-                    false,
-                    Message::CloneFormMigrateMods(!form.migrate_mods),
-                    p,
-                ),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-        )
-        .push(hairline_divider(p))
-        .push(
-            row![
-                Space::new().width(Length::Fill),
-                Button::new(vcenter(
-                    text(app.tr("modal.cancel")).size(12.5).medium().nowrap(),
-                ))
-                .on_press(Message::CloseModal)
-                .style(p.secondary_button())
-                .height(Length::Fixed(34.0))
-                .padding(Padding::new(0.0).left(14.0).right(14.0)),
-                Button::new(vcenter(
-                    text(app.tr("modal.clone.submit"))
-                        .size(12.5)
-                        .medium()
-                        .nowrap()
-                        .color(p.cta_text),
-                ))
-                .on_press(Message::SubmitCloneInstance)
-                .style(p.primary_button())
-                .height(Length::Fixed(34.0))
-                .padding(Padding::new(0.0).left(16.0).right(16.0)),
-            ]
-            .spacing(8),
-        );
+    form_fields = form_fields.push(
+        row![
+            text(app.tr("modal.clone.migrate_mods"))
+                .size(12)
+                .shaped()
+                .color(p.text_secondary)
+                .width(Length::Fill),
+            toggle_switch(
+                form.migrate_mods,
+                false,
+                Message::CloneFormMigrateMods(!form.migrate_mods),
+                p,
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    );
+
+    let form_scroll = container(
+        scrollable(form_fields)
+            .width(Length::Fill)
+            .style(p.custom_scrollbar_style()),
+    )
+    .max_height(form_max_h)
+    .width(Length::Fill);
+
+    let body = column![
+        header,
+        form_scroll,
+        hairline_divider(p),
+        row![
+            Space::new().width(Length::Fill),
+            Button::new(vcenter(
+                text(app.tr("modal.cancel")).size(12.5).medium().nowrap(),
+            ))
+            .on_press(Message::CloseModal)
+            .style(p.secondary_button())
+            .height(Length::Fixed(34.0))
+            .padding(Padding::new(0.0).left(14.0).right(14.0)),
+            Button::new(vcenter(
+                text(app.tr("modal.clone.submit"))
+                    .size(12.5)
+                    .medium()
+                    .nowrap()
+                    .color(p.cta_text),
+            ))
+            .on_press(Message::SubmitCloneInstance)
+            .style(p.primary_button())
+            .height(Length::Fixed(34.0))
+            .padding(Padding::new(0.0).left(16.0).right(16.0)),
+        ]
+        .spacing(8),
+    ]
+    .spacing(12);
 
     let inner_msg = if form.version_expanded {
         Message::CloneFormCloseVersionList
@@ -1346,15 +1406,20 @@ fn view_launcher_update_modal<'a>(app: &'a App) -> Element<'a, Message> {
     }
 
     if info.is_update_available && info.download_url.is_some() {
+        let fg = if app.installing_launcher_update {
+            p.text_dim
+        } else {
+            p.cta_text
+        };
         footer_row = footer_row.push(
             Button::new(vcenter(
                 row![
-                    icon_svg(SVG_DOWNLOAD, 13.0, p.cta_text),
+                    icon_svg(SVG_DOWNLOAD, 13.0, fg),
                     text(app.tr("update.modal.install_restart"))
                         .size(12.5)
                         .medium()
                         .nowrap()
-                        .color(p.cta_text),
+                        .color(fg),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),

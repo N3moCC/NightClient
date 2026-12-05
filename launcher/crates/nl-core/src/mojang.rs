@@ -3,7 +3,9 @@ use nl_platform::{CpuArch, LauncherPaths, MojangOs, current_arch, current_mojang
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio_util::sync::CancellationToken;
 
 pub const MOJANG_MANIFEST_URL: &str =
@@ -157,9 +159,13 @@ pub struct Rule {
     pub features: Option<BTreeMap<String, bool>>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct OsRule {
+    #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
     pub arch: Option<String>,
 }
 
@@ -189,6 +195,11 @@ pub async fn ensure_vanilla_profile(
     mc_version: &str,
     cancel: &CancellationToken,
 ) -> Result<VersionProfile, NetError> {
+    if !is_safe_path_segment(mc_version) {
+        return Err(NetError::NoUrls(format!(
+            "Invalid Minecraft version {mc_version}"
+        )));
+    }
     let local = paths
         .versions_dir()
         .join(mc_version)
@@ -280,7 +291,84 @@ pub fn merge_profiles(base: VersionProfile, child: VersionProfile) -> VersionPro
     merged
 }
 
+fn current_os_version() -> Option<&'static str> {
+    static OS_VERSION: OnceLock<Option<String>> = OnceLock::new();
+    OS_VERSION.get_or_init(detect_os_version).as_deref()
+}
+
+#[cfg(target_os = "linux")]
+fn detect_os_version() -> Option<String> {
+    let raw = fs::read_to_string("/proc/sys/kernel/osrelease").ok()?;
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn detect_os_version() -> Option<String> {
+    let out = std::process::Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let ver = String::from_utf8(out.stdout).ok()?;
+    let trimmed = ver.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn detect_os_version() -> Option<String> {
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct OsVersionInfoW {
+        dw_os_version_info_size: u32,
+        dw_major_version: u32,
+        dw_minor_version: u32,
+        dw_build_number: u32,
+        dw_platform_id: u32,
+        sz_csd_version: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn RtlGetVersion(lp_version_information: *mut OsVersionInfoW) -> i32;
+    }
+    let mut info = OsVersionInfoW {
+        dw_os_version_info_size: std::mem::size_of::<OsVersionInfoW>() as u32,
+        dw_major_version: 0,
+        dw_minor_version: 0,
+        dw_build_number: 0,
+        dw_platform_id: 0,
+        sz_csd_version: [0; 128],
+    };
+    let status = unsafe { RtlGetVersion(&mut info) };
+    if status == 0 && info.dw_major_version > 0 {
+        Some(format!("{}.{}", info.dw_major_version, info.dw_minor_version))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn detect_os_version() -> Option<String> {
+    None
+}
+
 pub fn rules_allow(rules: &[Rule], os: MojangOs, arch: CpuArch) -> bool {
+    let os_version = if os == current_mojang_os() {
+        current_os_version()
+    } else {
+        None
+    };
+    rules_allow_with_os_version(rules, os, arch, os_version)
+}
+
+fn rules_allow_with_os_version(
+    rules: &[Rule],
+    os: MojangOs,
+    arch: CpuArch,
+    os_version: Option<&str>,
+) -> bool {
     if rules.is_empty() {
         return true;
     }
@@ -308,7 +396,17 @@ pub fn rules_allow(rules: &[Rule], os: MojangOs, arch: CpuArch) -> bool {
                             || (a == "x86_64" && arch == CpuArch::X86_64)
                     })
                     .unwrap_or(true);
-                name_ok && arch_ok
+                name_ok
+                    && arch_ok
+                    && match cond.version.as_deref() {
+                        None => true,
+                        Some(pattern) => os_version.is_some_and(|ver| {
+                            regex::RegexBuilder::new(pattern)
+                                .size_limit(64 * 1024)
+                                .build()
+                                .is_ok_and(|re| re.is_match(ver))
+                        }),
+                    }
             }
         };
         if os_matches {
@@ -318,24 +416,75 @@ pub fn rules_allow(rules: &[Rule], os: MojangOs, arch: CpuArch) -> bool {
     allowed
 }
 
+fn is_safe_path_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg != "."
+        && seg != ".."
+        && !seg.contains('/')
+        && !seg.contains('\\')
+        && !seg.contains(':')
+        && !seg.contains('\0')
+        && !seg.chars().any(char::is_control)
+}
+
+fn sanitize_relative_library_path(rel: &str) -> Option<PathBuf> {
+    if rel.is_empty() || rel.starts_with('/') || rel.contains('\\') || rel.contains('\0') {
+        return None;
+    }
+    let mut clean = PathBuf::new();
+    for seg in rel.split('/') {
+        if !is_safe_path_segment(seg) {
+            return None;
+        }
+        clean.push(seg);
+    }
+    if clean.as_os_str().is_empty()
+        || !clean
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(clean)
+}
+
 pub fn maven_coord_to_rel_path(coord: &str) -> Option<String> {
     let (main, ext) = match coord.split_once('@') {
         Some((m, e)) => (m, e),
         None => (coord, "jar"),
     };
-    let parts: Vec<&str> = main.split(':').collect();
-    if parts.len() < 3 {
+    if !is_safe_path_segment(ext) {
         return None;
     }
-    let group_path = parts[0].replace('.', "/");
+    let parts: Vec<&str> = main.split(':').collect();
+    if parts.len() < 3 || parts.len() > 4 {
+        return None;
+    }
+    let group = parts[0];
     let artifact = parts[1];
     let version = parts[2];
-    let file = if parts.len() >= 4 && !parts[3].is_empty() {
-        format!("{artifact}-{version}-{}.{ext}", parts[3])
+    if group.is_empty()
+        || !group.split('.').all(is_safe_path_segment)
+        || !is_safe_path_segment(artifact)
+        || artifact.starts_with('.')
+        || !is_safe_path_segment(version)
+    {
+        return None;
+    }
+    let group_path = group.replace('.', "/");
+    let file = if let Some(&classifier) = parts.get(3)
+        && !classifier.is_empty()
+    {
+        if !is_safe_path_segment(classifier) {
+            return None;
+        }
+        format!("{artifact}-{version}-{classifier}.{ext}")
     } else {
         format!("{artifact}-{version}.{ext}")
     };
-    Some(format!("{group_path}/{artifact}/{version}/{file}"))
+    let rel = format!("{group_path}/{artifact}/{version}/{file}");
+    sanitize_relative_library_path(&rel)?;
+    Some(rel)
 }
 
 fn maven_group_artifact(coord: &str) -> Option<String> {
@@ -367,54 +516,73 @@ pub fn resolve_libraries(
             continue;
         }
 
-        if let Some(ref dl) = lib.downloads
-            && let Some(ref art) = dl.artifact
-        {
-            let rel = art
-                .path
-                .clone()
-                .or_else(|| maven_coord_to_rel_path(&lib.name));
-            if let Some(rel) = rel {
-                let dest = libraries_dir.join(&rel);
-                if seen.insert(dest.clone()) {
-                    let download = if !art.url.is_empty() {
-                        Some(DownloadItem {
-                            urls: vec![art.url.clone()],
-                            dest: dest.clone(),
-                            expected_hash: art.sha1.clone().map(ExpectedHash::Sha1),
-                            expected_size: art.size,
-                            label: lib.name.clone(),
-                        })
-                    } else {
-                        None
+        match lib.downloads {
+            Some(ref dl) => {
+                if let Some(ref art) = dl.artifact {
+                    let rel_path = match art.path.as_deref() {
+                        Some(p) => match sanitize_relative_library_path(p) {
+                            Some(safe) => Some(safe),
+                            None => {
+                                tracing::warn!(
+                                    "Skipping library '{}' with unsafe artifact path: {:?}",
+                                    lib.name,
+                                    p
+                                );
+                                None
+                            }
+                        },
+                        None => maven_coord_to_rel_path(&lib.name)
+                            .and_then(|p| sanitize_relative_library_path(&p)),
                     };
-                    out.push(ResolvedLibrary {
-                        local_path: dest,
-                        download,
-                        extract_to_natives: false,
-                    });
+                    if let Some(rel_path) = rel_path {
+                        let dest = libraries_dir.join(&rel_path);
+                        if seen.insert(dest.clone()) {
+                            let download = if !art.url.is_empty() {
+                                Some(DownloadItem {
+                                    urls: vec![art.url.clone()],
+                                    dest: dest.clone(),
+                                    expected_hash: art.sha1.clone().map(ExpectedHash::Sha1),
+                                    expected_size: art.size,
+                                    label: lib.name.clone(),
+                                })
+                            } else {
+                                None
+                            };
+                            out.push(ResolvedLibrary {
+                                local_path: dest,
+                                download,
+                                extract_to_natives: false,
+                            });
+                        }
+                    }
                 }
             }
-        } else if let Some(rel) = maven_coord_to_rel_path(&lib.name) {
-            let dest = libraries_dir.join(&rel);
-            if seen.insert(dest.clone()) {
-                let base_url = lib
-                    .url
-                    .as_deref()
-                    .unwrap_or("https://libraries.minecraft.net/");
-                let url = format!("{}/{}", base_url.trim_end_matches('/'), rel);
-                out.push(ResolvedLibrary {
-                    local_path: dest.clone(),
-                    download: Some(DownloadItem {
-                        urls: vec![url],
-                        dest,
-                        expected_hash: None,
-                        expected_size: None,
-                        label: lib.name.clone(),
-                    }),
-                    extract_to_natives: false,
-                });
+            None if lib.natives.is_none() => {
+                if let Some(rel) = maven_coord_to_rel_path(&lib.name)
+                    && let Some(rel_path) = sanitize_relative_library_path(&rel)
+                {
+                    let dest = libraries_dir.join(&rel_path);
+                    if seen.insert(dest.clone()) {
+                        let base_url = lib
+                            .url
+                            .as_deref()
+                            .unwrap_or("https://libraries.minecraft.net/");
+                        let url = format!("{}/{}", base_url.trim_end_matches('/'), rel);
+                        out.push(ResolvedLibrary {
+                            local_path: dest.clone(),
+                            download: Some(DownloadItem {
+                                urls: vec![url],
+                                dest,
+                                expected_hash: None,
+                                expected_size: None,
+                                label: lib.name.clone(),
+                            }),
+                            extract_to_natives: false,
+                        });
+                    }
+                }
             }
+            None => {}
         }
 
         if let Some(ref natives_map) = lib.natives
@@ -422,26 +590,82 @@ pub fn resolve_libraries(
         {
             let arch_bits = if arch == CpuArch::X86 { "32" } else { "64" };
             let classifier = raw_classifier.replace("${arch}", arch_bits);
-            if let Some(ref dl) = lib.downloads
-                && let Some(art) = dl.classifiers.get(&classifier)
-            {
-                let rel = art
-                    .path
-                    .clone()
-                    .unwrap_or_else(|| format!("natives/{classifier}.jar"));
-                let dest = libraries_dir.join(&rel);
-                if seen.insert(dest.clone()) {
-                    out.push(ResolvedLibrary {
-                        local_path: dest.clone(),
-                        download: Some(DownloadItem {
-                            urls: vec![art.url.clone()],
-                            dest,
-                            expected_hash: art.sha1.clone().map(ExpectedHash::Sha1),
-                            expected_size: art.size,
-                            label: format!("{}:{classifier}", lib.name),
-                        }),
-                        extract_to_natives: true,
-                    });
+            if !is_safe_path_segment(&classifier) {
+                tracing::warn!(
+                    "Skipping library '{}' with unsafe native classifier: {:?}",
+                    lib.name,
+                    classifier
+                );
+                continue;
+            }
+            if let Some(ref dl) = lib.downloads {
+                if let Some(art) = dl.classifiers.get(&classifier) {
+                    let rel_path = match art.path.as_deref() {
+                        Some(p) => match sanitize_relative_library_path(p) {
+                            Some(safe) => Some(safe),
+                            None => {
+                                tracing::warn!(
+                                    "Skipping native classifier '{}:{}' with unsafe path: {:?}",
+                                    lib.name,
+                                    classifier,
+                                    p
+                                );
+                                None
+                            }
+                        },
+                        None => {
+                            sanitize_relative_library_path(&format!("natives/{classifier}.jar"))
+                        }
+                    };
+                    if let Some(rel_path) = rel_path {
+                        let dest = libraries_dir.join(&rel_path);
+                        if seen.insert(dest.clone()) {
+                            let download = if !art.url.is_empty() {
+                                Some(DownloadItem {
+                                    urls: vec![art.url.clone()],
+                                    dest: dest.clone(),
+                                    expected_hash: art.sha1.clone().map(ExpectedHash::Sha1),
+                                    expected_size: art.size,
+                                    label: format!("{}:{classifier}", lib.name),
+                                })
+                            } else {
+                                None
+                            };
+                            out.push(ResolvedLibrary {
+                                local_path: dest,
+                                download,
+                                extract_to_natives: true,
+                            });
+                        }
+                    }
+                }
+            } else {
+                let native_coord = match lib.name.split_once('@') {
+                    Some((main, ext)) => format!("{main}:{classifier}@{ext}"),
+                    None => format!("{}:{classifier}", lib.name),
+                };
+                if let Some(rel) = maven_coord_to_rel_path(&native_coord)
+                    && let Some(rel_path) = sanitize_relative_library_path(&rel)
+                {
+                    let dest = libraries_dir.join(&rel_path);
+                    if seen.insert(dest.clone()) {
+                        let base_url = lib
+                            .url
+                            .as_deref()
+                            .unwrap_or("https://libraries.minecraft.net/");
+                        let url = format!("{}/{}", base_url.trim_end_matches('/'), rel);
+                        out.push(ResolvedLibrary {
+                            local_path: dest.clone(),
+                            download: Some(DownloadItem {
+                                urls: vec![url],
+                                dest,
+                                expected_hash: None,
+                                expected_size: None,
+                                label: format!("{}:{classifier}", lib.name),
+                            }),
+                            extract_to_natives: true,
+                        });
+                    }
                 }
             }
         }
@@ -450,16 +674,17 @@ pub fn resolve_libraries(
     out
 }
 
+static NATIVE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
 pub fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> std::io::Result<()> {
     let file = fs::File::open(jar_path)?;
-    let Ok(mut zip) = zip::ZipArchive::new(file) else {
-        return Ok(());
-    };
+    let mut zip = zip::ZipArchive::new(file)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     fs::create_dir_all(natives_dir)?;
     for idx in 0..zip.len() {
-        let Ok(mut entry) = zip.by_index(idx) else {
-            continue;
-        };
+        let mut entry = zip
+            .by_index(idx)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let name = entry.name().to_string();
         if entry.is_dir() || name.starts_with("META-INF/") {
             continue;
@@ -474,27 +699,49 @@ pub fn extract_native_jar(jar_path: &Path, natives_dir: &Path) -> std::io::Resul
         }
         if let Some(fname) = Path::new(&name).file_name() {
             let out_path = natives_dir.join(fname);
+            let expected_size = entry.size();
             if out_path.is_file()
-                && fs::metadata(&out_path).is_ok_and(|m| m.len() == entry.size())
+                && fs::metadata(&out_path).is_ok_and(|m| m.len() == expected_size)
             {
                 continue;
             }
+            let seq = NATIVE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let nonce = uuid::Uuid::new_v4().as_u128() as u64;
             let tmp_path = natives_dir.join(format!(
-                ".{}.{}.tmp",
+                ".{}.{}.{}.{nonce:016x}.tmp",
                 fname.to_string_lossy(),
-                std::process::id()
+                std::process::id(),
+                seq
             ));
             let write_res = (|| -> std::io::Result<()> {
-                let mut out = fs::File::create(&tmp_path)?;
-                std::io::copy(&mut entry, &mut out)?;
+                let mut out = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&tmp_path)?;
+                let written = std::io::copy(&mut entry, &mut out)?;
+                if written != expected_size {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        format!(
+                            "short native extraction for {}: expected {expected_size} bytes, wrote {written}",
+                            fname.to_string_lossy(),
+                        ),
+                    ));
+                }
+                out.sync_all()?;
                 Ok(())
             })();
-            if write_res.is_ok() {
-                if fs::rename(&tmp_path, &out_path).is_err() {
-                    let _ = fs::remove_file(&tmp_path);
-                }
-            } else {
+            if let Err(err) = write_res {
                 let _ = fs::remove_file(&tmp_path);
+                return Err(err);
+            }
+            if let Err(err) = fs::rename(&tmp_path, &out_path) {
+                let _ = fs::remove_file(&tmp_path);
+                let already_present = out_path.is_file()
+                    && fs::metadata(&out_path).is_ok_and(|m| m.len() == expected_size);
+                if !already_present {
+                    return Err(err);
+                }
             }
         }
     }
@@ -558,13 +805,25 @@ fn collect_spec(
 }
 
 fn substitute_vars(template: &str, vars: &HashMap<&str, String>) -> String {
-    let mut out = template.to_string();
-    for (k, v) in vars {
-        let needle = format!("${{{k}}}");
-        if out.contains(&needle) {
-            out = out.replace(&needle, v);
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after_open = &rest[start + 2..];
+        let Some(close) = after_open.find('}') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let key = &after_open[..close];
+        if let Some(val) = vars.get(key) {
+            out.push_str(val);
+            rest = &after_open[close + 1..];
+        } else {
+            out.push_str("${");
+            rest = after_open;
         }
     }
+    out.push_str(rest);
     out
 }
 
@@ -635,5 +894,220 @@ mod tests {
             maven_coord_to_rel_path("net.fabricmc:fabric-loader:0.19.5").as_deref(),
             Some("net/fabricmc/fabric-loader/0.19.5/fabric-loader-0.19.5.jar")
         );
+    }
+
+    #[test]
+    fn evaluates_os_version_regex_rules_correctly() {
+        let legacy_lwjgl_rules: Vec<Rule> = serde_json::from_str(
+            r#"[
+                { "action": "allow" },
+                { "action": "disallow", "os": { "name": "osx", "version": "^10\\.5\\.\\d$" } }
+            ]"#,
+        )
+        .unwrap();
+        assert!(rules_allow_with_os_version(
+            &legacy_lwjgl_rules,
+            MojangOs::Osx,
+            CpuArch::Aarch64,
+            Some("14.5")
+        ));
+        assert!(!rules_allow_with_os_version(
+            &legacy_lwjgl_rules,
+            MojangOs::Osx,
+            CpuArch::X86_64,
+            Some("10.5.8")
+        ));
+
+        let osx105_only: Vec<Rule> = serde_json::from_str(
+            r#"[{ "action": "allow", "os": { "name": "osx", "version": "^10\\.5\\.\\d$" } }]"#,
+        )
+        .unwrap();
+        assert!(!rules_allow_with_os_version(
+            &osx105_only,
+            MojangOs::Osx,
+            CpuArch::Aarch64,
+            Some("15.1")
+        ));
+        assert!(!rules_allow_with_os_version(
+            &osx105_only,
+            MojangOs::Osx,
+            CpuArch::Aarch64,
+            None
+        ));
+        assert!(rules_allow_with_os_version(
+            &osx105_only,
+            MojangOs::Osx,
+            CpuArch::X86_64,
+            Some("10.5.8")
+        ));
+
+        let win10_rule: Vec<Rule> = serde_json::from_str(
+            r#"[{ "action": "allow", "os": { "name": "windows", "version": "^10\\." } }]"#,
+        )
+        .unwrap();
+        assert!(rules_allow_with_os_version(
+            &win10_rule,
+            MojangOs::Windows,
+            CpuArch::X86_64,
+            Some("10.0")
+        ));
+        assert!(!rules_allow_with_os_version(
+            &win10_rule,
+            MojangOs::Windows,
+            CpuArch::X86_64,
+            Some("6.3")
+        ));
+    }
+
+    #[test]
+    fn classifier_only_native_library_does_not_synthesize_base_jar() {
+        let os_key = current_mojang_os().as_mojang_str();
+        let classifier = format!("natives-{os_key}");
+        let profile: VersionProfile = serde_json::from_str(&format!(
+            r#"{{
+                "id": "1.8.9",
+                "libraries": [{{
+                    "name": "org.lwjgl.lwjgl:lwjgl-platform:2.9.4-nightly-20150209",
+                    "natives": {{ "{os_key}": "{classifier}" }},
+                    "downloads": {{
+                        "classifiers": {{
+                            "{classifier}": {{
+                                "path": "org/lwjgl/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-{classifier}.jar",
+                                "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl-platform/2.9.4/lwjgl-platform-2.9.4-{classifier}.jar"
+                            }}
+                        }}
+                    }}
+                }}]
+            }}"#
+        ))
+        .unwrap();
+
+        let libs_dir = Path::new("/tmp/test-libraries");
+        let resolved = resolve_libraries(&profile, libs_dir);
+        assert_eq!(resolved.len(), 1);
+        assert!(resolved[0].extract_to_natives);
+        assert!(resolved[0].local_path.starts_with(libs_dir));
+        assert!(
+            resolved[0]
+                .local_path
+                .to_string_lossy()
+                .contains(&classifier)
+        );
+    }
+
+    #[test]
+    fn rejects_path_traversal_in_maven_coords_and_artifact_paths() {
+        assert!(maven_coord_to_rel_path(".etc:passwd:1.0").is_none());
+        assert!(maven_coord_to_rel_path("com.foo:../evil:1.0").is_none());
+        assert!(maven_coord_to_rel_path("com.foo:art:..").is_none());
+        assert!(maven_coord_to_rel_path("com.foo:art:1.0:../../pwn").is_none());
+        assert!(maven_coord_to_rel_path("com.foo:art:1.0@jar/../../pwn").is_none());
+        assert!(maven_coord_to_rel_path("C:.foo:art:1.0").is_none());
+
+        let os_key = current_mojang_os().as_mojang_str();
+        let profile: VersionProfile = serde_json::from_str(&format!(
+            r#"{{
+                "id": "evil",
+                "libraries": [
+                    {{
+                        "name": "com.example:abs:1.0",
+                        "downloads": {{ "artifact": {{ "path": "/etc/cron.d/pwn", "url": "https://example.com/a.jar" }} }}
+                    }},
+                    {{
+                        "name": "com.example:dotdot:1.0",
+                        "downloads": {{ "artifact": {{ "path": "../../escape.jar", "url": "https://example.com/b.jar" }} }}
+                    }},
+                    {{
+                        "name": "com.example:winbs:1.0",
+                        "downloads": {{ "artifact": {{ "path": "a\\..\\..\\escape.jar", "url": "https://example.com/c.jar" }} }}
+                    }},
+                    {{
+                        "name": ".evil:coord:1.0"
+                    }},
+                    {{
+                        "name": "com.example:evil-native:1.0",
+                        "natives": {{ "{os_key}": "../../escape" }},
+                        "downloads": {{
+                            "classifiers": {{
+                                "../../escape": {{ "url": "https://example.com/n.jar" }}
+                            }}
+                        }}
+                    }},
+                    {{
+                        "name": "com.example:good:1.0",
+                        "downloads": {{ "artifact": {{ "path": "com/example/good/1.0/good-1.0.jar", "url": "https://example.com/good.jar" }} }}
+                    }}
+                ]
+            }}"#
+        ))
+        .unwrap();
+
+        let libs_dir = Path::new("/tmp/test-libraries");
+        let resolved = resolve_libraries(&profile, libs_dir);
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(
+            resolved[0].local_path,
+            libs_dir.join("com/example/good/1.0/good-1.0.jar")
+        );
+    }
+
+    #[test]
+    fn substitute_vars_is_single_pass_and_deterministic() {
+        let mut vars = HashMap::new();
+        vars.insert(
+            "game_directory",
+            "/home/user/${auth_access_token}/${version_name}".to_string(),
+        );
+        vars.insert("auth_access_token", "SUPER_SECRET".to_string());
+        vars.insert("version_name", "1.21.4".to_string());
+
+        let expanded = substitute_vars("--gameDir=${game_directory}", &vars);
+        assert_eq!(
+            expanded,
+            "--gameDir=/home/user/${auth_access_token}/${version_name}"
+        );
+        assert!(!expanded.contains("SUPER_SECRET"));
+        assert_eq!(
+            substitute_vars("${unknown}${version_name}", &vars),
+            "${unknown}1.21.4"
+        );
+        assert_eq!(
+            substitute_vars("${unclosed${version_name}", &vars),
+            "${unclosed1.21.4"
+        );
+    }
+
+    #[test]
+    fn extract_native_jar_handles_concurrency_and_reports_corrupt_jar() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let jar_path = dir.path().join("natives.jar");
+        let payload = vec![0xABu8; 64 * 1024];
+        {
+            let f = fs::File::create(&jar_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            zw.start_file("libtest.so", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zw.write_all(&payload).unwrap();
+            zw.finish().unwrap();
+        }
+
+        let natives_dir = dir.path().join("natives");
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let jp = jar_path.clone();
+                let nd = natives_dir.clone();
+                std::thread::spawn(move || extract_native_jar(&jp, &nd))
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap().unwrap();
+        }
+        assert_eq!(fs::read(natives_dir.join("libtest.so")).unwrap(), payload);
+
+        let bad_jar = dir.path().join("corrupt.jar");
+        fs::write(&bad_jar, b"not a zip archive").unwrap();
+        assert!(extract_native_jar(&bad_jar, &natives_dir).is_err());
     }
 }

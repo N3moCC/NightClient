@@ -4,12 +4,33 @@ public final class WavyCapeSimulation {
   private static final float BASE_WIDTH = 10.0f / 16.0f;
   private static final float BASE_LENGTH = 16.0f / 16.0f;
   private static final float FIXED_DT = 1.0f / 120.0f;
+  private static final long MIN_FRAME_NANOS = 100_000L;
+  private static final float MIN_FRAME_DT = MIN_FRAME_NANOS * 1.0e-9f;
   private static final int MAX_SUBSTEPS = 4;
   private static final int CONSTRAINT_ITERS = 6;
   private static final float GRAVITY_BASE = 9.2f;
   private static final int[][] LOW_LINKS = constraintLinks(5, 11);
   private static final int[][] MEDIUM_LINKS = constraintLinks(7, 15);
   private static final int[][] HIGH_LINKS = constraintLinks(9, 21);
+  private static final int TRIG_SIZE = 2048;
+  private static final int TRIG_MASK = TRIG_SIZE - 1;
+  private static final int COS_OFFSET = TRIG_SIZE >> 2;
+  private static final float TRIG_SCALE = TRIG_SIZE / 6.283185307179586f;
+  private static final float[] SIN_TABLE = new float[TRIG_SIZE];
+
+  static {
+    for (int i = 0; i < TRIG_SIZE; i++) {
+      SIN_TABLE[i] = (float) Math.sin(i * (6.283185307179586 / TRIG_SIZE));
+    }
+  }
+
+  private static float fastSin(float rad) {
+    return SIN_TABLE[(int) (rad * TRIG_SCALE) & TRIG_MASK];
+  }
+
+  private static float fastCos(float rad) {
+    return SIN_TABLE[((int) (rad * TRIG_SCALE) + COS_OFFSET) & TRIG_MASK];
+  }
 
   private int cols;
   private int rows;
@@ -26,7 +47,9 @@ public final class WavyCapeSimulation {
   private float[] rowHemW;
   private int[][] links;
   private float[][] restLengths;
+  private float[][] restLengthsSq;
   private float[][] linkStiffness;
+  private float[][] halfLinkStiffness;
   private float lastStiffness = -1f;
   private float[] minimumWidth;
   private float[] pinX, pinY, pinZ;
@@ -44,7 +67,6 @@ public final class WavyCapeSimulation {
   private double prevWorldX, prevWorldY, prevWorldZ;
   private float prevBodyRot;
   private float smoothVx, smoothVy, smoothVz;
-  private float prevSmoothVx, prevSmoothVy, prevSmoothVz;
   private float smoothAx, smoothAy, smoothAz;
   private float smoothOmega;
   private float prevBodyXRot;
@@ -58,7 +80,11 @@ public final class WavyCapeSimulation {
   private float waistZ;
   private float torsoHalfW;
 
-  private final WavyCapeMesh mesh;
+  private final WavyCapeMesh[] meshRing = new WavyCapeMesh[2];
+  private int meshSlot;
+  private WavyCapeMesh mesh;
+  private boolean meshBuilt;
+  private int lastBuildHash;
   private final float[] blkLx = new float[17], blkLy = new float[17], blkLz = new float[17];
   private final float[] blkRx = new float[17], blkRy = new float[17], blkRz = new float[17];
   private final float[] blkBx = new float[16], blkBy = new float[16], blkBz = new float[16];
@@ -67,7 +93,8 @@ public final class WavyCapeSimulation {
 
   public WavyCapeSimulation(int entityId, WavyCapeConfig config) {
     this.entityPhase = ((entityId * 2654435761L) & 0xffffL) * (6.2831853f / 65536.0f);
-    this.mesh = new WavyCapeMesh(420);
+    this.meshRing[0] = new WavyCapeMesh(420);
+    this.mesh = this.meshRing[0];
     resizeGrid(config.gridCols(), config.gridRows(), config);
   }
 
@@ -102,10 +129,15 @@ public final class WavyCapeSimulation {
     rowHemW = new float[rows];
     links = cols == 5 ? LOW_LINKS : cols == 7 ? MEDIUM_LINKS : HIGH_LINKS;
     restLengths = new float[rows][];
+    restLengthsSq = new float[rows][];
     linkStiffness = new float[rows][];
+    halfLinkStiffness = new float[rows][];
     for (int r = 0; r < rows; r++) {
-      restLengths[r] = new float[links[r].length];
-      linkStiffness[r] = new float[links[r].length];
+      int len = links[r].length;
+      restLengths[r] = new float[len];
+      restLengthsSq[r] = new float[len];
+      linkStiffness[r] = new float[len];
+      halfLinkStiffness[r] = new float[len];
     }
     lastStiffness = -1f;
     minimumWidth = new float[rows];
@@ -117,6 +149,7 @@ public final class WavyCapeSimulation {
     pinY = new float[cols];
     pinZ = new float[cols];
     initialized = false;
+    meshBuilt = false;
     updateRestMetrics(config);
   }
 
@@ -140,16 +173,19 @@ public final class WavyCapeSimulation {
       float rowWidth = rowSegX[r];
       float nextWidth = r + 1 < rows ? 0.5f * (rowWidth + rowSegX[r + 1]) : rowWidth;
       float[] rest = restLengths[r];
+      float[] restSq = restLengthsSq[r];
       float diagonal = (float) Math.sqrt(nextWidth * nextWidth + segY * segY);
       int[] rowLinks = links[r];
       for (int i = 0; i < rowLinks.length; i++) {
-        rest[i] = switch (rowLinks[i] >>> 16) {
+        float rl = switch (rowLinks[i] >>> 16) {
           case 0 -> rowWidth;
           case 1 -> segY;
           case 2 -> diagonal;
           case 3 -> segY * 2.0f;
           default -> rowWidth * 2.0f;
         };
+        rest[i] = rl;
+        restSq[i] = rl * rl;
       }
       minimumWidth[r] = rowWidth * (r <= 4 ? 0.56f : 0.40f);
     }
@@ -203,9 +239,43 @@ public final class WavyCapeSimulation {
   }
 
   public WavyCapeMesh updateAndBuild(WavyCapePose pose, WavyCapeConfig config) {
+    return updateAndBuildInternal(pose, config, false);
+  }
+
+  public WavyCapeMesh updateAndBuildDeferred(WavyCapePose pose, WavyCapeConfig config) {
+    return updateAndBuildInternal(pose, config, true);
+  }
+
+  private static int buildConfigHash(WavyCapeConfig config, int cols, int rows) {
+    int h = cols * 31 + rows;
+    h = h * 31 + (config.style != null ? config.style.hashCode() : 0);
+    h = h * 31 + Float.floatToIntBits(config.thickness);
+    h = h * 31 + Float.floatToIntBits(config.foldShading);
+    h = h * 31 + Float.floatToIntBits(config.widthScale);
+    h = h * 31 + Float.floatToIntBits(config.lengthScale);
+    h = h * 31 + Float.floatToIntBits(config.hemFlare);
+    return h;
+  }
+
+  private void selectTargetMesh(boolean deferred) {
+    if (deferred) {
+      meshSlot ^= 1;
+      if (meshRing[meshSlot] == null) {
+        meshRing[meshSlot] = new WavyCapeMesh(420);
+      }
+      mesh = meshRing[meshSlot];
+    } else {
+      meshSlot = 0;
+      mesh = meshRing[0];
+    }
+  }
+
+  private WavyCapeMesh updateAndBuildInternal(
+      WavyCapePose pose, WavyCapeConfig config, boolean deferred) {
     sanitizePose(pose);
     resizeGrid(config.gridCols(), config.gridRows(), config);
     computePinAndTorso(pose, config);
+    int cfgHash = buildConfigHash(config, cols, rows);
 
     if (!initialized) {
       resetCloth(pose, config);
@@ -219,16 +289,24 @@ public final class WavyCapeSimulation {
       prevBodyY = pose.bodyY;
       prevSwimAmount = pose.swimAmount;
       hasPrevPose = true;
+      selectTargetMesh(deferred);
       buildMesh(config);
+      meshBuilt = true;
+      lastBuildHash = cfgHash;
       return mesh;
     }
 
     long elapsedNanos = pose.timeNanos - lastTimeNanos;
-    if (elapsedNanos < 100_000L) {
+    if (elapsedNanos < MIN_FRAME_NANOS) {
       if (elapsedNanos < 0L) {
         lastTimeNanos = pose.timeNanos;
       }
-      buildMesh(config);
+      if (!meshBuilt || lastBuildHash != cfgHash) {
+        selectTargetMesh(deferred);
+        buildMesh(config);
+        meshBuilt = true;
+        lastBuildHash = cfgHash;
+      }
       return mesh;
     }
 
@@ -262,7 +340,10 @@ public final class WavyCapeSimulation {
 
     float alpha = clamp(accumulator / FIXED_DT, 0.0f, 1.0f);
     interpolateRenderPositions(alpha);
+    selectTargetMesh(deferred);
     buildMesh(config);
+    meshBuilt = true;
+    lastBuildHash = cfgHash;
     return mesh;
   }
 
@@ -376,6 +457,7 @@ public final class WavyCapeSimulation {
         rz[i] = z[i];
       }
     }
+    updateLinkStiffness(config.stiffness);
     for (int iter = 0; iter < 4; iter++) {
       satisfyConstraints(pose, config, true);
     }
@@ -422,9 +504,6 @@ public final class WavyCapeSimulation {
       smoothVx = 0.0f;
       smoothVy = 0.0f;
       smoothVz = 0.0f;
-      prevSmoothVx = 0.0f;
-      prevSmoothVy = 0.0f;
-      prevSmoothVz = 0.0f;
       smoothAx = 0.0f;
       smoothAy = 0.0f;
       smoothAz = 0.0f;
@@ -432,7 +511,7 @@ public final class WavyCapeSimulation {
       return;
     }
 
-    float invDt = 1.0f / Math.max(0.001f, dt);
+    float invDt = 1.0f / Math.max(MIN_FRAME_DT, dt);
     float ivx = (float) (dx * invDt);
     float ivy = (float) (dy * invDt);
     float ivz = (float) (dz * invDt);
@@ -445,18 +524,18 @@ public final class WavyCapeSimulation {
       ivz *= scale;
     }
 
-    float velBlend = 1.0f - (float) Math.exp(-dt * 24.0f);
-    prevSmoothVx = smoothVx;
-    prevSmoothVy = smoothVy;
-    prevSmoothVz = smoothVz;
-    smoothVx += (ivx - smoothVx) * velBlend;
-    smoothVy += (ivy - smoothVy) * velBlend;
-    smoothVz += (ivz - smoothVz) * velBlend;
+    float velBlend = (float) -Math.expm1(-dt * 24.0);
+    float dvx = (ivx - smoothVx) * velBlend;
+    float dvy = (ivy - smoothVy) * velBlend;
+    float dvz = (ivz - smoothVz) * velBlend;
+    smoothVx += dvx;
+    smoothVy += dvy;
+    smoothVz += dvz;
 
-    float rawAx = clamp((smoothVx - prevSmoothVx) * invDt, -28.0f, 28.0f);
-    float rawAy = clamp((smoothVy - prevSmoothVy) * invDt, -28.0f, 28.0f);
-    float rawAz = clamp((smoothVz - prevSmoothVz) * invDt, -28.0f, 28.0f);
-    float accBlend = 1.0f - (float) Math.exp(-dt * 18.0f);
+    float rawAx = clamp(dvx * invDt, -28.0f, 28.0f);
+    float rawAy = clamp(dvy * invDt, -28.0f, 28.0f);
+    float rawAz = clamp(dvz * invDt, -28.0f, 28.0f);
+    float accBlend = (float) -Math.expm1(-dt * 18.0);
     smoothAx += (rawAx - smoothAx) * accBlend;
     smoothAy += (rawAy - smoothAy) * accBlend;
     smoothAz += (rawAz - smoothAz) * accBlend;
@@ -465,7 +544,7 @@ public final class WavyCapeSimulation {
       dYawDeg = 0.0f;
     }
     float rawOmega = clamp((float) Math.toRadians(dYawDeg) * invDt, -11.0f, 11.0f);
-    float angBlend = 1.0f - (float) Math.exp(-dt * 20.0f);
+    float angBlend = (float) -Math.expm1(-dt * 20.0);
     smoothOmega += (rawOmega - smoothOmega) * angBlend;
   }
 
@@ -612,11 +691,11 @@ public final class WavyCapeSimulation {
             fy += aboveShoulder * (9.5f + 8.5f * aboveShoulder);
             fz += aboveShoulder * 5.0f;
           }
-          float fallWave = (float) Math.sin(
+          float fallWave = fastSin(
               simTime * 11.4f - vFrac * 6.8f + uFrac * 3.8f + entityPhase);
-          float fallWaveY = (float) Math.cos(
+          float fallWaveY = fastCos(
               simTime * 9.6f - vFrac * 5.8f - uFrac * 2.4f + entityPhase * 1.3f);
-          float fallWaveX = (float) Math.cos(
+          float fallWaveX = fastCos(
               simTime * 8.4f + vFrac * 5.0f - uFrac * 3.0f + entityPhase);
           fz += fallWave * fallSat * 0.58f * flutter * vFrac;
           fy += fallWaveY * fallSat * 0.68f * flutter * (0.25f + 0.75f * vFrac);
@@ -631,29 +710,29 @@ public final class WavyCapeSimulation {
           float sp2 = simTime * (8.5f + speedNorm * 6.4f) - vFrac * 8.8f - uFrac * 3.6f
               + entityPhase * 1.7f;
           float turbZ = flutter * speedNorm
-              * (0.64f * (float) Math.sin(sp1) + 0.36f * (float) Math.sin(sp2))
+              * (0.64f * fastSin(sp1) + 0.36f * fastSin(sp2))
               * (0.28f + 0.72f * vFrac);
           float turbY = flutter * speedNorm
-              * (0.58f * (float) Math.cos(sp1) + 0.32f * (float) Math.cos(sp2))
+              * (0.58f * fastCos(sp1) + 0.32f * fastCos(sp2))
               * (0.24f + 0.76f * vFrac);
           float turbX = flutter * speedNorm * 0.38f
-              * (float) Math.cos(sp1 * 0.82f + uFrac * 3.0f) * vFrac;
+              * fastCos(sp1 * 0.82f + uFrac * 3.0f) * vFrac;
           fz += turbZ * 3.85f * dragK;
           fy += turbY * 2.15f * dragK;
           fx += turbX * 2.25f * dragK;
         }
 
         if (underwater) {
-          float uw = (float) Math.sin(simTime * 1.65f - vFrac * 3.8f + uFrac * 2.1f + entityPhase);
+          float uw = fastSin(simTime * 1.65f - vFrac * 3.8f + uFrac * 2.1f + entityPhase);
           fz += (0.85f + 0.72f * uw) * (0.30f + 0.70f * hemW);
           fy += waterWaveY * 0.55f * hemW;
           fx += waterWaveY * 0.75f * hemW;
         } else {
-          float w1 = (float) Math.sin(
+          float w1 = fastSin(
               simTime * (2.5f + 0.85f * windAmp) - vFrac * 4.3f + uFrac * 2.3f + entityPhase);
-          float w2 = (float) Math.sin(
+          float w2 = fastSin(
               simTime * (4.6f + 1.25f * windAmp) - vFrac * 7.4f - uFrac * 3.2f + entityPhase * 1.4f);
-          float wEdge = (float) Math.sin(
+          float wEdge = fastSin(
               simTime * 1.75f + uFrac * 4.0f - vFrac * 2.4f + entityPhase * 0.7f);
           float breezeBase = windAmp * gust * (0.42f + 0.58f * hemW);
           fz += breezeBase * 2.40f
@@ -691,6 +770,7 @@ public final class WavyCapeSimulation {
       }
     }
 
+    updateLinkStiffness(config.stiffness);
     for (int iter = 0; iter < CONSTRAINT_ITERS; iter++) {
       boolean runCollision = config.bodyCollision && (iter >= CONSTRAINT_ITERS - 2);
       satisfyConstraints(pose, config, runCollision);
@@ -724,28 +804,30 @@ public final class WavyCapeSimulation {
       float rowBend = r <= 5 ? yokeBend : horizontalBend;
       int[] rowLinks = links[r];
       float[] weights = linkStiffness[r];
+      float[] halfWeights = halfLinkStiffness[r];
       for (int i = 0; i < rowLinks.length; i++) {
-        weights[i] = switch (rowLinks[i] >>> 16) {
+        float w = switch (rowLinks[i] >>> 16) {
           case 0 -> 0.92f;
           case 1 -> 1.0f;
           case 2 -> 0.68f;
           case 3 -> bend;
           default -> rowBend;
         };
+        weights[i] = w;
+        halfWeights[i] = w * 0.5f;
       }
     }
   }
 
   private void satisfyConstraints(WavyCapePose pose, WavyCapeConfig config, boolean collide) {
     pinTopRow();
-    updateLinkStiffness(config.stiffness);
     float[] x = this.x, y = this.y, z = this.z;
-    for (int r = 0; r < rows; r++) {
-      boolean pinned = r == 0;
-      int[] rowLinks = links[r];
-      float[] rest = restLengths[r], weights = linkStiffness[r];
+    {
+      int[] rowLinks = links[0];
+      float[] rest = restLengths[0], restSq = restLengthsSq[0], weights = linkStiffness[0];
       int linkIndex = 0;
-      while (linkIndex < rowLinks.length) {
+      int linkCount = rowLinks.length;
+      while (linkIndex < linkCount) {
         int a = rowLinks[linkIndex] & 255;
         float ax = x[a], ay = y[a], az = z[a];
         do {
@@ -754,38 +836,69 @@ public final class WavyCapeSimulation {
           float dx = bx - ax, dy = by - ay, dz = bz - az;
           float distSq = dx * dx + dy * dy + dz * dz;
           if (!(distSq < 1e-10f)) {
-            float dist = (float) Math.sqrt(distSq);
-            float diff = (dist - rest[linkIndex]) / dist * weights[linkIndex];
-            if (!pinned) {
-              diff *= 0.5f;
-              ax += dx * diff;
-              ay += dy * diff;
-              az += dz * diff;
+            float r2 = restSq[linkIndex];
+            float diff;
+            if (distSq > r2 * 0.75f && distSq < r2 * 1.35f) {
+              diff = (distSq - r2) / (1.5f * distSq + 0.5f * r2) * weights[linkIndex];
+            } else {
+              float dist = (float) Math.sqrt(distSq);
+              diff = (dist - rest[linkIndex]) / dist * weights[linkIndex];
             }
             x[b] = bx - dx * diff;
             y[b] = by - dy * diff;
             z[b] = bz - dz * diff;
           }
           linkIndex++;
-        } while (linkIndex < rowLinks.length && (rowLinks[linkIndex] & 255) == a);
-        if (!pinned) {
-          x[a] = ax;
-          y[a] = ay;
-          z[a] = az;
-        }
+        } while (linkIndex < linkCount && (rowLinks[linkIndex] & 255) == a);
+      }
+    }
+    for (int r = 1; r < rows; r++) {
+      int[] rowLinks = links[r];
+      float[] rest = restLengths[r], restSq = restLengthsSq[r], weights = halfLinkStiffness[r];
+      int linkIndex = 0;
+      int linkCount = rowLinks.length;
+      while (linkIndex < linkCount) {
+        int a = rowLinks[linkIndex] & 255;
+        float ax = x[a], ay = y[a], az = z[a];
+        do {
+          int b = (rowLinks[linkIndex] >>> 8) & 255;
+          float bx = x[b], by = y[b], bz = z[b];
+          float dx = bx - ax, dy = by - ay, dz = bz - az;
+          float distSq = dx * dx + dy * dy + dz * dz;
+          if (!(distSq < 1e-10f)) {
+            float r2 = restSq[linkIndex];
+            float diff;
+            if (distSq > r2 * 0.75f && distSq < r2 * 1.35f) {
+              diff = (distSq - r2) / (1.5f * distSq + 0.5f * r2) * weights[linkIndex];
+            } else {
+              float dist = (float) Math.sqrt(distSq);
+              diff = (dist - rest[linkIndex]) / dist * weights[linkIndex];
+            }
+            float ox = dx * diff, oy = dy * diff, oz = dz * diff;
+            ax += ox;
+            ay += oy;
+            az += oz;
+            x[b] = bx - ox;
+            y[b] = by - oy;
+            z[b] = bz - oz;
+          }
+          linkIndex++;
+        } while (linkIndex < linkCount && (rowLinks[linkIndex] & 255) == a);
+        x[a] = ax;
+        y[a] = ay;
+        z[a] = az;
       }
 
-      if (!pinned) {
-        int rowOff = r * cols;
-        float minDx = minimumWidth[r];
-        for (int a = rowOff; a < rowOff + cols - 1; a++) {
-          int b = a + 1;
-          float dx = x[a] - x[b];
-          if (dx < minDx) {
-            float push = 0.5f * (minDx - dx);
-            x[a] += push;
-            x[b] -= push;
-          }
+      int rowOff = r * cols;
+      int rowEnd = rowOff + cols - 1;
+      float minDx = minimumWidth[r];
+      for (int a = rowOff; a < rowEnd; a++) {
+        int b = a + 1;
+        float dx = x[a] - x[b];
+        if (dx < minDx) {
+          float push = 0.5f * (minDx - dx);
+          x[a] += push;
+          x[b] -= push;
         }
       }
     }
@@ -804,6 +917,7 @@ public final class WavyCapeSimulation {
     prevSwimAmount = pose.swimAmount;
 
     if (dPitch > 0.10f || dSwim > 0.10f || Math.abs(dBodyY) > 0.08f) {
+      pinTopRow();
       for (int i = cols; i < count; i++) {
         y[i] += dBodyY;
         py[i] += dBodyY;
@@ -817,11 +931,18 @@ public final class WavyCapeSimulation {
       for (int iter = 0; iter < 2; iter++) {
         enforceMaxVerticalStretch();
       }
+      if (config.bodyCollision) {
+        applyBodyAndLegCollision(pose, config);
+      }
+      pinTopRow();
       for (int i = cols; i < count; i++) {
         px[i] = x[i] - (x[i] - px[i]) * 0.25f;
         py[i] = y[i] - (y[i] - py[i]) * 0.25f;
         pz[i] = z[i] - (z[i] - pz[i]) * 0.25f;
       }
+      System.arraycopy(x, 0, sx, 0, count);
+      System.arraycopy(y, 0, sy, 0, count);
+      System.arraycopy(z, 0, sz, 0, count);
     }
   }
 
@@ -962,13 +1083,13 @@ public final class WavyCapeSimulation {
       System.arraycopy(x, 0, rx, 0, count);
       System.arraycopy(y, 0, ry, 0, count);
       System.arraycopy(z, 0, rz, 0, count);
-      return;
-    }
-    float inv = 1.0f - alpha;
-    for (int i = 0; i < count; i++) {
-      rx[i] = sx[i] * inv + x[i] * alpha;
-      ry[i] = sy[i] * inv + y[i] * alpha;
-      rz[i] = sz[i] * inv + z[i] * alpha;
+    } else {
+      float inv = 1.0f - alpha;
+      for (int i = 0; i < count; i++) {
+        rx[i] = sx[i] * inv + x[i] * alpha;
+        ry[i] = sy[i] * inv + y[i] * alpha;
+        rz[i] = sz[i] * inv + z[i] * alpha;
+      }
     }
     for (int c = 0; c < cols; c++) {
       rx[c] = pinX[c];

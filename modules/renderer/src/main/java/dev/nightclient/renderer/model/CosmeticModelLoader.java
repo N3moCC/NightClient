@@ -16,17 +16,22 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 
 public final class CosmeticModelLoader {
   private static final int GLB_MAGIC = 0x46546C67;
@@ -34,7 +39,9 @@ public final class CosmeticModelLoader {
   private static final int CHUNK_BIN = 0x004E4942;
   private static final int MAX_VERTICES = 1_500_000;
   private static final int MAX_INDICES = 4_500_000;
+  private static final int MAX_NODE_VISITS = 32_768;
   private static final int MAX_TEXTURE_DIM = 2048;
+  private static final int MAX_DECODE_DIM = 8192;
   private static final int MAX_PREVIEW_TRIS = 320_000;
 
   private CosmeticModelLoader() {}
@@ -219,7 +226,7 @@ public final class CosmeticModelLoader {
     List<MaterialSpec> materials = parseGlbMaterials(root, textureToImage);
 
     List<RawMeshPart> parts = new ArrayList<RawMeshPart>();
-    int[] counters = new int[2];
+    int[] counters = new int[3];
     float[] identity = mat4Identity();
 
     List<Integer> rootNodes = new ArrayList<Integer>();
@@ -235,13 +242,32 @@ public final class CosmeticModelLoader {
         }
       }
     }
-    if (rootNodes.isEmpty()) {
-      for (int i = 0; i < nodes.size(); i++) rootNodes.add(i);
+    if (rootNodes.isEmpty() && nodes.size() > 0) {
+      boolean[] hasParent = new boolean[nodes.size()];
+      for (int i = 0; i < nodes.size(); i++) {
+        JsonElement el = nodes.get(i);
+        if (el == null || !el.isJsonObject()) continue;
+        JsonObject n = el.getAsJsonObject();
+        if (n.has("children") && n.get("children").isJsonArray()) {
+          for (JsonElement child : n.getAsJsonArray("children")) {
+            if (child != null && child.isJsonPrimitive()) {
+              int c = child.getAsInt();
+              if (c >= 0 && c < hasParent.length && c != i) {
+                hasParent[c] = true;
+              }
+            }
+          }
+        }
+      }
+      for (int i = 0; i < nodes.size(); i++) {
+        if (!hasParent[i]) rootNodes.add(i);
+      }
     }
 
+    boolean[] visiting = new boolean[nodes.size()];
     for (int nodeIdx : rootNodes) {
       traverseGlbNode(nodeIdx, nodes, meshes, accessors, bufferViews, binChunk, materials,
-          identity, -1, armorModel, parts, counters, 0);
+          identity, -1, armorModel, parts, counters, visiting, 0);
     }
 
     if (parts.isEmpty()) throw new IOException("GLB contains no renderable triangle geometry");
@@ -276,7 +302,7 @@ public final class CosmeticModelLoader {
           }
         }
         if (imgBytes != null) decoded = decodeImageBytes(imgBytes);
-      } catch (Throwable ignored) {
+      } catch (Exception ignored) {
       }
       out.add(decoded);
     }
@@ -351,7 +377,8 @@ public final class CosmeticModelLoader {
           spec.normalTextureIndex = textureToImage[texIdx];
         }
         if (nt.has("scale")) {
-          spec.normalScale = Math.max(0f, Math.min(2f, nt.get("scale").getAsFloat()));
+          float s = nt.get("scale").getAsFloat();
+          spec.normalScale = Float.isFinite(s) ? Math.max(0f, Math.min(2f, s)) : 1.0f;
         }
       }
       if (m.has("occlusionTexture") && m.get("occlusionTexture").isJsonObject()) {
@@ -380,7 +407,8 @@ public final class CosmeticModelLoader {
         if (ex.has("nightclient") && ex.get("nightclient").isJsonObject()) {
           JsonObject tv = ex.getAsJsonObject("nightclient");
           if (tv.has("emissiveStrength")) {
-            spec.emissiveStrength = Math.max(0f, Math.min(4f, tv.get("emissiveStrength").getAsFloat()));
+            float es = tv.get("emissiveStrength").getAsFloat();
+            spec.emissiveStrength = Float.isFinite(es) ? Math.max(0f, Math.min(4f, es)) : 0f;
           }
           if (tv.has("tintMask")) {
             spec.tintMask = clamp01(tv.get("tintMask").getAsFloat());
@@ -401,45 +429,61 @@ public final class CosmeticModelLoader {
   private static void traverseGlbNode(int nodeIdx, JsonArray nodes, JsonArray meshes,
       JsonArray accessors, JsonArray bufferViews, byte[] binChunk, List<MaterialSpec> materials,
       float[] parentMat, int inheritedBone, boolean armorModel, List<RawMeshPart> outParts,
-      int[] counters, int depth) throws IOException {
-    if (depth > 32 || nodeIdx < 0 || nodeIdx >= nodes.size()) return;
-    JsonObject node = nodes.get(nodeIdx).getAsJsonObject();
-    String nodeName = node.has("name") ? node.get("name").getAsString() : "";
-    int bone = inheritedBone;
-    if (armorModel) {
-      int classified = classifyArmorBone(nodeName);
-      if (classified >= 0) bone = classified;
-    } else {
-      bone = CosmeticModelMesh.BONE_WEAPON;
+      int[] counters, boolean[] visiting, int depth) throws IOException {
+    if (Thread.currentThread().isInterrupted()) {
+      throw new IOException("GLB loading interrupted");
     }
+    if (++counters[2] > MAX_NODE_VISITS) {
+      throw new IOException(
+          "GLB node hierarchy exceeds maximum traversal limit (" + MAX_NODE_VISITS + ")");
+    }
+    if (depth > 32 || nodeIdx < 0 || nodeIdx >= nodes.size() || visiting[nodeIdx]) return;
+    JsonElement nodeEl = nodes.get(nodeIdx);
+    if (nodeEl == null || !nodeEl.isJsonObject()) return;
+    visiting[nodeIdx] = true;
+    try {
+      JsonObject node = nodeEl.getAsJsonObject();
+      String nodeName = node.has("name") ? node.get("name").getAsString() : "";
+      int bone = inheritedBone;
+      if (armorModel) {
+        int classified = classifyArmorBone(nodeName);
+        if (classified >= 0) bone = classified;
+      } else {
+        bone = CosmeticModelMesh.BONE_WEAPON;
+      }
 
-    float[] localMat = readNodeMatrix(node);
-    float[] worldMat = mat4Mul(parentMat, localMat);
+      float[] localMat = readNodeMatrix(node);
+      float[] worldMat = mat4Mul(parentMat, localMat);
 
-    if (node.has("mesh")) {
-      int meshIdx = node.get("mesh").getAsInt();
-      if (meshIdx >= 0 && meshIdx < meshes.size()) {
-        JsonObject mesh = meshes.get(meshIdx).getAsJsonObject();
-        int meshBone = bone;
-        if (armorModel && meshBone < 0 && mesh.has("name")) {
-          meshBone = classifyArmorBone(mesh.get("name").getAsString());
-        }
-        if (meshBone < 0) meshBone = armorModel ? CosmeticModelMesh.BONE_BODY : CosmeticModelMesh.BONE_WEAPON;
-        if (mesh.has("primitives")) {
-          JsonArray prims = mesh.getAsJsonArray("primitives");
-          for (int pi = 0; pi < prims.size(); pi++) {
-            readGlbPrimitive(prims.get(pi).getAsJsonObject(), accessors, bufferViews, binChunk,
-                materials, worldMat, meshBone, outParts, counters);
+      if (node.has("mesh")) {
+        int meshIdx = node.get("mesh").getAsInt();
+        if (meshIdx >= 0 && meshIdx < meshes.size()) {
+          JsonObject mesh = meshes.get(meshIdx).getAsJsonObject();
+          int meshBone = bone;
+          if (armorModel && meshBone < 0 && mesh.has("name")) {
+            meshBone = classifyArmorBone(mesh.get("name").getAsString());
+          }
+          if (meshBone < 0) meshBone = armorModel ? CosmeticModelMesh.BONE_BODY : CosmeticModelMesh.BONE_WEAPON;
+          if (mesh.has("primitives")) {
+            JsonArray prims = mesh.getAsJsonArray("primitives");
+            for (int pi = 0; pi < prims.size(); pi++) {
+              readGlbPrimitive(prims.get(pi).getAsJsonObject(), accessors, bufferViews, binChunk,
+                  materials, worldMat, meshBone, outParts, counters);
+            }
           }
         }
       }
-    }
 
-    if (node.has("children")) {
-      for (JsonElement child : node.getAsJsonArray("children")) {
-        traverseGlbNode(child.getAsInt(), nodes, meshes, accessors, bufferViews, binChunk,
-            materials, worldMat, bone, armorModel, outParts, counters, depth + 1);
+      if (node.has("children") && node.get("children").isJsonArray()) {
+        for (JsonElement child : node.getAsJsonArray("children")) {
+          if (child != null && child.isJsonPrimitive()) {
+            traverseGlbNode(child.getAsInt(), nodes, meshes, accessors, bufferViews, binChunk,
+                materials, worldMat, bone, armorModel, outParts, counters, visiting, depth + 1);
+          }
+        }
       }
+    } finally {
+      visiting[nodeIdx] = false;
     }
   }
 
@@ -674,8 +718,10 @@ public final class CosmeticModelLoader {
 
   private static float readScalarAsFloat(ByteBuffer bb, int pos, int compType, boolean normalized) {
     switch (compType) {
-      case 5126:
-        return bb.getFloat(pos);
+      case 5126: {
+        float v = bb.getFloat(pos);
+        return Float.isFinite(v) ? v : 0f;
+      }
       case 5121: {
         int u = bb.get(pos) & 0xFF;
         return normalized ? u / 255f : u;
@@ -704,8 +750,16 @@ public final class CosmeticModelLoader {
       JsonArray m = node.getAsJsonArray("matrix");
       if (m.size() == 16) {
         float[] out = new float[16];
-        for (int i = 0; i < 16; i++) out[i] = m.get(i).getAsFloat();
-        return out;
+        boolean valid = true;
+        for (int i = 0; i < 16; i++) {
+          float v = m.get(i).getAsFloat();
+          if (!Float.isFinite(v)) {
+            valid = false;
+            break;
+          }
+          out[i] = v;
+        }
+        return valid ? out : mat4Identity();
       }
     }
     float tx = 0f, ty = 0f, tz = 0f;
@@ -714,56 +768,77 @@ public final class CosmeticModelLoader {
     if (node.has("translation")) {
       JsonArray t = node.getAsJsonArray("translation");
       if (t.size() >= 3) {
-        tx = t.get(0).getAsFloat();
-        ty = t.get(1).getAsFloat();
-        tz = t.get(2).getAsFloat();
+        tx = finiteOr(t.get(0).getAsFloat(), 0f);
+        ty = finiteOr(t.get(1).getAsFloat(), 0f);
+        tz = finiteOr(t.get(2).getAsFloat(), 0f);
       }
     }
     if (node.has("rotation")) {
       JsonArray r = node.getAsJsonArray("rotation");
       if (r.size() >= 4) {
-        qx = r.get(0).getAsFloat();
-        qy = r.get(1).getAsFloat();
-        qz = r.get(2).getAsFloat();
-        qw = r.get(3).getAsFloat();
+        float rx = r.get(0).getAsFloat();
+        float ry = r.get(1).getAsFloat();
+        float rz = r.get(2).getAsFloat();
+        float rw = r.get(3).getAsFloat();
+        if (Float.isFinite(rx) && Float.isFinite(ry) && Float.isFinite(rz) && Float.isFinite(rw)) {
+          qx = rx;
+          qy = ry;
+          qz = rz;
+          qw = rw;
+        }
       }
     }
     if (node.has("scale")) {
       JsonArray s = node.getAsJsonArray("scale");
       if (s.size() >= 3) {
-        sx = s.get(0).getAsFloat();
-        sy = s.get(1).getAsFloat();
-        sz = s.get(2).getAsFloat();
+        sx = finiteOr(s.get(0).getAsFloat(), 1f);
+        sy = finiteOr(s.get(1).getAsFloat(), 1f);
+        sz = finiteOr(s.get(2).getAsFloat(), 1f);
       }
     }
     return mat4FromTrs(tx, ty, tz, qx, qy, qz, qw, sx, sy, sz);
   }
 
+  private static float finiteOr(float v, float fallback) {
+    return Float.isFinite(v) ? v : fallback;
+  }
+
   private static CosmeticModelMesh loadObjFromFile(Path objFile, byte[] raw, boolean armorModel)
       throws IOException {
-    Path parent = objFile.getParent();
+    Path normParent = objFile.toAbsolutePath().normalize().getParent();
     Map<String, byte[]> sidecars = new HashMap<String, byte[]>();
-    if (parent != null) {
-      Path normParent = parent.toAbsolutePath().normalize();
+    if (normParent != null) {
+      Map<Path, byte[]> loadedFiles = new HashMap<Path, byte[]>();
       String text = new String(raw, StandardCharsets.UTF_8);
       for (String line : text.split("\n")) {
         String trimmed = line.trim();
         if (trimmed.startsWith("mtllib ")) {
           String mtlName = trimmed.substring(7).trim();
-          Path mtlPath = normParent.resolve(mtlName).normalize();
-          if (mtlPath.startsWith(normParent) && Files.isRegularFile(mtlPath)
-              && Files.size(mtlPath) < 8 * 1024 * 1024) {
-            byte[] mtlBytes = Files.readAllBytes(mtlPath);
+          if (mtlName.isEmpty() || sidecars.containsKey(mtlName)) continue;
+          Path mtlPath = resolveSafeSidecar(normParent, mtlName, false);
+          if (mtlPath != null) {
+            byte[] mtlBytes = loadedFiles.get(mtlPath);
+            if (mtlBytes == null) {
+              if (Files.size(mtlPath) >= 8 * 1024 * 1024) continue;
+              mtlBytes = Files.readAllBytes(mtlPath);
+              loadedFiles.put(mtlPath, mtlBytes);
+            }
             sidecars.put(mtlName, mtlBytes);
             String mtlText = new String(mtlBytes, StandardCharsets.UTF_8);
             for (String mline : mtlText.split("\n")) {
               String mt = mline.trim();
               if (mt.startsWith("map_Kd ")) {
                 String texName = mt.substring(7).trim();
-                Path texPath = normParent.resolve(texName).normalize();
-                if (texPath.startsWith(normParent) && Files.isRegularFile(texPath)
-                    && Files.size(texPath) < 32 * 1024 * 1024) {
-                  sidecars.put(texName, Files.readAllBytes(texPath));
+                if (texName.isEmpty() || sidecars.containsKey(texName)) continue;
+                Path texPath = resolveSafeSidecar(normParent, texName, true);
+                if (texPath != null) {
+                  byte[] texBytes = loadedFiles.get(texPath);
+                  if (texBytes == null) {
+                    if (Files.size(texPath) >= 32 * 1024 * 1024) continue;
+                    texBytes = Files.readAllBytes(texPath);
+                    loadedFiles.put(texPath, texBytes);
+                  }
+                  sidecars.put(texName, texBytes);
                 }
               }
             }
@@ -774,6 +849,138 @@ public final class CosmeticModelLoader {
     return loadObj(raw, sidecars, armorModel);
   }
 
+  private static Path resolveSafeSidecar(Path normParent, String rawName, boolean allowMtlOptions) {
+    Path resolved = tryResolveSidecar(normParent, rawName);
+    if (resolved != null) return resolved;
+
+    String unquoted = stripQuotes(rawName);
+    if (!unquoted.equals(rawName)) {
+      resolved = tryResolveSidecar(normParent, unquoted);
+      if (resolved != null) return resolved;
+    }
+
+    if (allowMtlOptions && unquoted.startsWith("-")) {
+      String stripped = stripQuotes(stripMtlTextureOptions(unquoted));
+      if (!stripped.isEmpty()) {
+        resolved = tryResolveSidecar(normParent, stripped);
+        if (resolved != null) return resolved;
+        if (stripped.indexOf('\\') >= 0) {
+          resolved = tryResolveSidecar(normParent, stripped.replace('\\', '/'));
+          if (resolved != null) return resolved;
+        }
+      }
+    }
+
+    if (unquoted.indexOf('\\') >= 0) {
+      resolved = tryResolveSidecar(normParent, unquoted.replace('\\', '/'));
+      if (resolved != null) return resolved;
+    }
+    return null;
+  }
+
+  private static Path tryResolveSidecar(Path normParent, String candidate) {
+    if (candidate == null || candidate.isEmpty()) return null;
+    try {
+      Path p = normParent.resolve(candidate).normalize();
+      if (p.startsWith(normParent) && Files.isRegularFile(p)) {
+        return p;
+      }
+    } catch (InvalidPathException ignored) {
+    }
+    return null;
+  }
+
+  private static byte[] lookupSidecar(
+      Map<String, byte[]> sidecars, String rawName, boolean allowMtlOptions) {
+    if (sidecars == null || rawName == null || rawName.isEmpty()) return null;
+    byte[] direct = sidecars.get(rawName);
+    if (direct != null) return direct;
+    String unquoted = stripQuotes(rawName);
+    if (!unquoted.equals(rawName)) {
+      byte[] b = sidecars.get(unquoted);
+      if (b != null) return b;
+    }
+    if (allowMtlOptions && unquoted.startsWith("-")) {
+      String stripped = stripQuotes(stripMtlTextureOptions(unquoted));
+      if (!stripped.isEmpty()) {
+        byte[] b = sidecars.get(stripped);
+        if (b != null) return b;
+      }
+    }
+    return null;
+  }
+
+  private static String stripQuotes(String s) {
+    String t = s.trim();
+    if (t.length() >= 2
+        && ((t.charAt(0) == '"' && t.charAt(t.length() - 1) == '"')
+            || (t.charAt(0) == '\'' && t.charAt(t.length() - 1) == '\''))) {
+      return t.substring(1, t.length() - 1).trim();
+    }
+    return t;
+  }
+
+  private static String stripMtlTextureOptions(String raw) {
+    String s = raw.trim();
+    while (s.startsWith("-")) {
+      int sp = nextWs(s, 0);
+      if (sp < 0) return "";
+      String opt = s.substring(0, sp).toLowerCase(Locale.ROOT);
+      if ("-o".equals(opt) || "-s".equals(opt) || "-t".equals(opt)) {
+        int pos = skipWs(s, sp);
+        int consumed = 0;
+        while (consumed < 3 && pos < s.length()) {
+          int end = nextWs(s, pos);
+          String tok = end < 0 ? s.substring(pos) : s.substring(pos, end);
+          if (!isNumericToken(tok)) break;
+          consumed++;
+          pos = end < 0 ? s.length() : skipWs(s, end);
+        }
+        if (consumed == 0) return "";
+        s = s.substring(pos);
+        continue;
+      }
+      int skipArgs;
+      if ("-mm".equals(opt)) {
+        skipArgs = 2;
+      } else if ("-blendu".equals(opt) || "-blendv".equals(opt) || "-cc".equals(opt)
+          || "-clamp".equals(opt) || "-imfchan".equals(opt) || "-texres".equals(opt)
+          || "-bm".equals(opt) || "-boost".equals(opt)) {
+        skipArgs = 1;
+      } else {
+        break;
+      }
+      int pos = skipWs(s, sp);
+      for (int k = 0; k < skipArgs && pos < s.length(); k++) {
+        int end = nextWs(s, pos);
+        pos = end < 0 ? s.length() : skipWs(s, end);
+      }
+      s = s.substring(pos);
+    }
+    return s.trim();
+  }
+
+  private static int nextWs(String s, int from) {
+    for (int i = from; i < s.length(); i++) {
+      if (Character.isWhitespace(s.charAt(i))) return i;
+    }
+    return -1;
+  }
+
+  private static int skipWs(String s, int from) {
+    int i = from;
+    while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++;
+    return i;
+  }
+
+  private static boolean isNumericToken(String tok) {
+    try {
+      return Float.isFinite(Float.parseFloat(tok));
+    } catch (NumberFormatException ignored) {
+      return false;
+    }
+  }
+
   public static CosmeticModelMesh loadObj(byte[] raw, Map<String, byte[]> sidecars,
       boolean armorModel) throws IOException {
     List<Float> vPos = new ArrayList<Float>(1024);
@@ -781,6 +988,8 @@ public final class CosmeticModelLoader {
     List<Float> vUv = new ArrayList<Float>(1024);
     Map<String, MaterialSpec> mtlMap = new HashMap<String, MaterialSpec>();
     List<DecodedImg> images = new ArrayList<DecodedImg>();
+    Map<String, Integer> imageNameCache = new HashMap<String, Integer>();
+    Map<byte[], Integer> imageBytesCache = new IdentityHashMap<byte[], Integer>();
 
     final class GroupAccum {
       final int boneId;
@@ -839,8 +1048,10 @@ public final class CosmeticModelLoader {
         active = null;
       } else if (s.startsWith("mtllib ")) {
         String name = s.substring(7).trim();
-        byte[] mtlBytes = sidecars == null ? null : sidecars.get(name);
-        if (mtlBytes != null) parseMtl(mtlBytes, sidecars, mtlMap, images);
+        byte[] mtlBytes = lookupSidecar(sidecars, name, false);
+        if (mtlBytes != null) {
+          parseMtl(mtlBytes, sidecars, mtlMap, images, imageNameCache, imageBytesCache);
+        }
       } else if (s.startsWith("usemtl ")) {
         curMat = s.substring(7).trim();
         active = null;
@@ -933,7 +1144,8 @@ public final class CosmeticModelLoader {
   }
 
   private static void parseMtl(byte[] raw, Map<String, byte[]> sidecars,
-      Map<String, MaterialSpec> mtlMap, List<DecodedImg> images) {
+      Map<String, MaterialSpec> mtlMap, List<DecodedImg> images,
+      Map<String, Integer> imageNameCache, Map<byte[], Integer> imageBytesCache) {
     String text = new String(raw, StandardCharsets.UTF_8);
     MaterialSpec cur = null;
     for (String line : text.split("\n")) {
@@ -978,13 +1190,28 @@ public final class CosmeticModelLoader {
           }
         } else if (s.startsWith("map_Kd ")) {
           String texName = s.substring(7).trim();
-          byte[] tb = sidecars == null ? null : sidecars.get(texName);
-          if (tb != null) {
-            DecodedImg img = decodeImageBytes(tb);
-            if (img != null) {
-              cur.textureIndex = images.size();
-              images.add(img);
+          if (texName.isEmpty()) continue;
+          Integer cachedIdx = imageNameCache.get(texName);
+          if (cachedIdx != null) {
+            if (cachedIdx.intValue() >= 0) cur.textureIndex = cachedIdx.intValue();
+          } else {
+            byte[] tb = lookupSidecar(sidecars, texName, true);
+            int resolvedIdx = -1;
+            if (tb != null) {
+              Integer byBytes = imageBytesCache.get(tb);
+              if (byBytes != null) {
+                resolvedIdx = byBytes.intValue();
+              } else {
+                DecodedImg img = decodeImageBytes(tb);
+                if (img != null) {
+                  resolvedIdx = images.size();
+                  images.add(img);
+                }
+                imageBytesCache.put(tb, Integer.valueOf(resolvedIdx));
+              }
             }
+            imageNameCache.put(texName, Integer.valueOf(resolvedIdx));
+            if (resolvedIdx >= 0) cur.textureIndex = resolvedIdx;
           }
         }
       }
@@ -1004,11 +1231,20 @@ public final class CosmeticModelLoader {
 
   private static CosmeticModelMesh assembleMesh(List<RawMeshPart> parts, List<DecodedImg> images,
       boolean armorModel, boolean calibrated) {
-    float minX = Float.POSITIVE_INFINITY, minY = Float.POSITIVE_INFINITY, minZ = Float.POSITIVE_INFINITY;
-    float maxX = Float.NEGATIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY, maxZ = Float.NEGATIVE_INFINITY;
-        for (RawMeshPart p : parts) {
+    double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+    double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+    for (RawMeshPart p : parts) {
       int vc = p.pos.length / 3;
       MaterialSpec m = p.material;
+      for (int i = 0; i < p.nrm.length; i += 3) {
+        float nx = p.nrm[i], ny = p.nrm[i + 1], nz = p.nrm[i + 2];
+        if (!Float.isFinite(nx) || !Float.isFinite(ny) || !Float.isFinite(nz)
+            || (nx == 0f && ny == 0f && nz == 0f)) {
+          p.nrm[i] = 0f;
+          p.nrm[i + 1] = 1f;
+          p.nrm[i + 2] = 0f;
+        }
+      }
       DecodedImg normImg = (m.normalTextureIndex >= 0 && m.normalTextureIndex < images.size())
           ? images.get(m.normalTextureIndex)
           : null;
@@ -1035,7 +1271,7 @@ public final class CosmeticModelLoader {
           float wy = ty * mapX + by * mapY + ny * mapZ;
           float wz = tz * mapX + bz * mapY + nz * mapZ;
           float len = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
-          if (len > 1e-6f) {
+          if (Float.isFinite(len) && len > 1e-6f) {
             p.nrm[vi * 3] = wx / len;
             p.nrm[vi * 3 + 1] = wy / len;
             p.nrm[vi * 3 + 2] = wz / len;
@@ -1044,19 +1280,29 @@ public final class CosmeticModelLoader {
       }
       for (int i = 0; i < p.pos.length; i += 3) {
         float x = p.pos[i], y = p.pos[i + 1], z = p.pos[i + 2];
+        if (!Float.isFinite(x)) { x = 0f; p.pos[i] = 0f; }
+        if (!Float.isFinite(y)) { y = 0f; p.pos[i + 1] = 0f; }
+        if (!Float.isFinite(z)) { z = 0f; p.pos[i + 2] = 0f; }
         if (x < minX) minX = x; if (x > maxX) maxX = x;
         if (y < minY) minY = y; if (y > maxY) maxY = y;
         if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
       }
     }
 
+    if (!Double.isFinite(minX) || !Double.isFinite(maxX)
+        || !Double.isFinite(minY) || !Double.isFinite(maxY)
+        || !Double.isFinite(minZ) || !Double.isFinite(maxZ)) {
+      minX = minY = minZ = 0.0;
+      maxX = maxY = maxZ = 0.0;
+    }
+
     if (!calibrated) {
-      float dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
-      float maxSpan = Math.max(dx, Math.max(dy, dz));
-      if (maxSpan > 1e-5f) {
+      double dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
+      double maxSpan = Math.max(dx, Math.max(dy, dz));
+      if (Double.isFinite(maxSpan) && maxSpan > 1e-5) {
         if (!armorModel) {
-          boolean swapXY = dx > dy * 1.25f && dx >= dz;
-          boolean swapZY = !swapXY && dz > dy * 1.25f && dz >= dx;
+          boolean swapXY = dx > dy * 1.25 && dx >= dz;
+          boolean swapZY = !swapXY && dz > dy * 1.25 && dz >= dx;
           if (swapXY || swapZY) {
             for (RawMeshPart p : parts) {
               for (int i = 0; i < p.pos.length; i += 3) {
@@ -1071,8 +1317,8 @@ public final class CosmeticModelLoader {
                 }
               }
             }
-            minX = minY = minZ = Float.POSITIVE_INFINITY;
-            maxX = maxY = maxZ = Float.NEGATIVE_INFINITY;
+            minX = minY = minZ = Double.POSITIVE_INFINITY;
+            maxX = maxY = maxZ = Double.NEGATIVE_INFINITY;
             for (RawMeshPart p : parts) {
               for (int i = 0; i < p.pos.length; i += 3) {
                 float x = p.pos[i], y = p.pos[i + 1], z = p.pos[i + 2];
@@ -1084,28 +1330,35 @@ public final class CosmeticModelLoader {
             dx = maxX - minX; dy = maxY - minY; dz = maxZ - minZ;
             maxSpan = Math.max(dx, Math.max(dy, dz));
           }
-          float scale = 1.40f / maxSpan;
-          float cx = (minX + maxX) * 0.5f;
-          float cy = minY + dy * 0.18f;
-          float cz = (minZ + maxZ) * 0.5f;
-          for (RawMeshPart p : parts) {
-            for (int i = 0; i < p.pos.length; i += 3) {
-              p.pos[i] = (p.pos[i] - cx) * scale;
-              p.pos[i + 1] = (p.pos[i + 1] - cy) * scale;
-              p.pos[i + 2] = (p.pos[i + 2] - cz) * scale;
+          if (Double.isFinite(maxSpan) && maxSpan > 1e-5) {
+            double scale = 1.40 / maxSpan;
+            double cx = (minX + maxX) * 0.5;
+            double cy = minY + dy * 0.18;
+            double cz = (minZ + maxZ) * 0.5;
+            for (RawMeshPart p : parts) {
+              for (int i = 0; i < p.pos.length; i += 3) {
+                p.pos[i] = (float) ((p.pos[i] - cx) * scale);
+                p.pos[i + 1] = (float) ((p.pos[i + 1] - cy) * scale);
+                p.pos[i + 2] = (float) ((p.pos[i + 2] - cz) * scale);
+              }
             }
+            minX = (minX - cx) * scale; maxX = (maxX - cx) * scale;
+            minY = (minY - cy) * scale; maxY = (maxY - cy) * scale;
+            minZ = (minZ - cz) * scale; maxZ = (maxZ - cz) * scale;
           }
-          minX = (minX - cx) * scale; maxX = (maxX - cx) * scale;
-          minY = (minY - cy) * scale; maxY = (maxY - cy) * scale;
-          minZ = (minZ - cz) * scale; maxZ = (maxZ - cz) * scale;
-        } else if (maxSpan > 4.0f || maxSpan < 0.25f) {
-          float scale = 1.85f / maxSpan;
-          for (RawMeshPart p : parts) {
-            for (int i = 0; i < p.pos.length; i++) p.pos[i] *= scale;
+        } else if (maxSpan > 4.0 || maxSpan < 0.25) {
+          double scale = 1.85 / maxSpan;
+          double maxCoord = Math.max(
+              Math.max(Math.abs(minX), Math.abs(maxX)),
+              Math.max(Math.max(Math.abs(minY), Math.abs(maxY)), Math.max(Math.abs(minZ), Math.abs(maxZ))));
+          if (Double.isFinite(scale) && maxCoord * scale <= Float.MAX_VALUE * 0.5) {
+            for (RawMeshPart p : parts) {
+              for (int i = 0; i < p.pos.length; i++) p.pos[i] = (float) (p.pos[i] * scale);
+            }
+            minX *= scale; maxX *= scale;
+            minY *= scale; maxY *= scale;
+            minZ *= scale; maxZ *= scale;
           }
-          minX *= scale; maxX *= scale;
-          minY *= scale; maxY *= scale;
-          minZ *= scale; maxZ *= scale;
         }
       }
     }
@@ -1113,21 +1366,26 @@ public final class CosmeticModelLoader {
     int[] atlasPixels;
     int atlasW, atlasH;
     boolean[] usedByBaseColor = new boolean[images.size()];
+    boolean hasUntextured = false;
     for (RawMeshPart p : parts) {
       int ti = p.material.textureIndex;
       if (ti >= 0 && ti < images.size() && images.get(ti) != null) {
         usedByBaseColor[ti] = true;
+      } else {
+        hasUntextured = true;
       }
     }
     List<DecodedImg> usedImages = new ArrayList<DecodedImg>();
     for (int i = 0; i < images.size(); i++) {
       if (usedByBaseColor[i]) usedImages.add(images.get(i));
     }
+    DecodedImg whiteFallback = null;
+    boolean packedAtlas = false;
     if (usedImages.isEmpty()) {
       atlasW = 1;
       atlasH = 1;
       atlasPixels = new int[] {0xffffffff};
-    } else if (usedImages.size() == 1) {
+    } else if (usedImages.size() == 1 && !hasUntextured) {
       DecodedImg single = usedImages.get(0);
       single.atlasX = 0;
       single.atlasY = 0;
@@ -1137,15 +1395,24 @@ public final class CosmeticModelLoader {
       atlasH = single.height;
       atlasPixels = single.pixels;
     } else {
+      packedAtlas = true;
+      List<DecodedImg> packList = new ArrayList<DecodedImg>(usedImages.size() + (hasUntextured ? 1 : 0));
+      packList.addAll(usedImages);
+      if (hasUntextured) {
+        int[] whitePx = new int[4];
+        Arrays.fill(whitePx, 0xffffffff);
+        whiteFallback = new DecodedImg(whitePx, 2, 2);
+        packList.add(whiteFallback);
+      }
       float scale = 1.0f;
       int packedW = 1, packedH = 1;
       boolean packed = false;
-      for (int attempt = 0; attempt < 6; attempt++) {
+      for (int attempt = 0; attempt < 7; attempt++) {
         int curX = 0, curY = 0, shelfH = 0, maxAtlasX = 1;
         boolean fits = true;
-        for (DecodedImg img : usedImages) {
-          int sw = Math.max(1, Math.round(img.width * scale));
-          int sh = Math.max(1, Math.round(img.height * scale));
+        for (DecodedImg img : packList) {
+          int sw = img == whiteFallback ? img.width : Math.max(1, Math.round(img.width * scale));
+          int sh = img == whiteFallback ? img.height : Math.max(1, Math.round(img.height * scale));
           if (curX > 0 && curX + sw > MAX_TEXTURE_DIM) {
             curX = 0;
             curY += shelfH;
@@ -1169,17 +1436,21 @@ public final class CosmeticModelLoader {
           packed = true;
           break;
         }
-        scale *= 0.65f;
+        if (attempt == 0 && usedImages.size() == 1 && whiteFallback != null) {
+          scale = (MAX_TEXTURE_DIM - whiteFallback.width) / (float) MAX_TEXTURE_DIM;
+        } else {
+          scale *= 0.65f;
+        }
       }
       if (!packed) {
-        int cols = Math.max(1, (int) Math.ceil(Math.sqrt(usedImages.size())));
-        int rows = Math.max(1, (usedImages.size() + cols - 1) / cols);
+        int cols = Math.max(1, (int) Math.ceil(Math.sqrt(packList.size())));
+        int rows = Math.max(1, (packList.size() + cols - 1) / cols);
         int cellW = Math.max(1, MAX_TEXTURE_DIM / cols);
         int cellH = Math.max(1, MAX_TEXTURE_DIM / rows);
         packedW = Math.min(MAX_TEXTURE_DIM, cols * cellW);
         packedH = Math.min(MAX_TEXTURE_DIM, rows * cellH);
-        for (int idx = 0; idx < usedImages.size(); idx++) {
-          DecodedImg img = usedImages.get(idx);
+        for (int idx = 0; idx < packList.size(); idx++) {
+          DecodedImg img = packList.get(idx);
           img.atlasX = (idx % cols) * cellW;
           img.atlasY = (idx / cols) * cellH;
           img.atlasW = Math.min(cellW, Math.max(1, packedW - img.atlasX));
@@ -1190,7 +1461,7 @@ public final class CosmeticModelLoader {
       atlasH = packedH;
       atlasPixels = new int[atlasW * atlasH];
       Arrays.fill(atlasPixels, 0xffffffff);
-      for (DecodedImg img : usedImages) {
+      for (DecodedImg img : packList) {
         if (img.atlasX < 0 || img.atlasY < 0 || img.atlasX >= atlasW || img.atlasY >= atlasH) {
           img.atlasX = 0;
           img.atlasY = 0;
@@ -1268,10 +1539,31 @@ public final class CosmeticModelLoader {
         DecodedImg occImg = (m.occlusionTextureIndex >= 0 && m.occlusionTextureIndex < images.size())
             ? images.get(m.occlusionTextureIndex)
             : null;
-        float uOff = img != null ? img.atlasX / (float) atlasW : 0f;
-        float vOff = img != null ? img.atlasY / (float) atlasH : 0f;
-        float uScale = img != null ? img.atlasW / (float) atlasW : 1f;
-        float vScale = img != null ? img.atlasH / (float) atlasH : 1f;
+        float uOff, vOff, uScale, vScale;
+        if (img != null) {
+          if (packedAtlas) {
+            uOff = (img.atlasX + 0.5f) / (float) atlasW;
+            vOff = (img.atlasY + 0.5f) / (float) atlasH;
+            uScale = Math.max(0f, img.atlasW - 1) / (float) atlasW;
+            vScale = Math.max(0f, img.atlasH - 1) / (float) atlasH;
+          } else {
+            uOff = 0f;
+            vOff = 0f;
+            uScale = 1f;
+            vScale = 1f;
+          }
+        } else if (whiteFallback != null) {
+          uOff = (whiteFallback.atlasX + whiteFallback.atlasW * 0.5f) / (float) atlasW;
+          vOff = (whiteFallback.atlasY + whiteFallback.atlasH * 0.5f) / (float) atlasH;
+          uScale = 0f;
+          vScale = 0f;
+        } else {
+          // Purely untextured model uses a solid white 1x1 texture, so preserve raw wrapped UVs.
+          uOff = 0f;
+          vOff = 0f;
+          uScale = 1f;
+          vScale = 1f;
+        }
 
         short defaultUv1x = CosmeticModelMesh.packByteAnd7Bit(m.metallic, m.roughness);
         short uv1y = CosmeticModelMesh.packByteAnd7Bit(Math.min(1f, m.emissiveStrength * 0.25f), m.tintMask);
@@ -1343,7 +1635,8 @@ public final class CosmeticModelLoader {
       }
     }
 
-    CosmeticModelMesh.PreviewMesh preview = buildPreviewMesh(parts, images, atlasPixels, atlasW, atlasH);
+    CosmeticModelMesh.PreviewMesh preview =
+        buildPreviewMesh(parts, images, atlasPixels, atlasW, atlasH, packedAtlas);
 
     return new CosmeticModelMesh(
         vertexBytes,
@@ -1353,16 +1646,16 @@ public final class CosmeticModelLoader {
         atlasPixels,
         atlasW,
         atlasH,
-        minX, minY, minZ,
-        maxX, maxY, maxZ,
+        (float) minX, (float) minY, (float) minZ,
+        (float) maxX, (float) maxY, (float) maxZ,
         preview);
   }
 
   private static CosmeticModelMesh.PreviewMesh buildPreviewMesh(List<RawMeshPart> parts,
-      List<DecodedImg> images, int[] atlasPixels, int atlasW, int atlasH) {
+      List<DecodedImg> images, int[] atlasPixels, int atlasW, int atlasH, boolean packedAtlas) {
     int totalTris = 0;
-    float gxMin = Float.POSITIVE_INFINITY, gyMin = Float.POSITIVE_INFINITY, gzMin = Float.POSITIVE_INFINITY;
-    float gxMax = Float.NEGATIVE_INFINITY, gyMax = Float.NEGATIVE_INFINITY, gzMax = Float.NEGATIVE_INFINITY;
+    double gxMin = Double.POSITIVE_INFINITY, gyMin = Double.POSITIVE_INFINITY, gzMin = Double.POSITIVE_INFINITY;
+    double gxMax = Double.NEGATIVE_INFINITY, gyMax = Double.NEGATIVE_INFINITY, gzMax = Double.NEGATIVE_INFINITY;
     for (RawMeshPart p : parts) {
       totalTris += p.idx.length / 3;
       for (int i = 0; i < p.pos.length; i += 3) {
@@ -1374,12 +1667,16 @@ public final class CosmeticModelLoader {
     }
 
     boolean cluster = totalTris > MAX_PREVIEW_TRIS;
-    float span = Math.max(1e-4f, Math.max(gxMax - gxMin, Math.max(gyMax - gyMin, gzMax - gzMin)));
+    double spanD = Math.max(1e-4, Math.max(gxMax - gxMin, Math.max(gyMax - gyMin, gzMax - gzMin)));
+    float span = Double.isFinite(spanD) && spanD <= Float.MAX_VALUE ? (float) spanD : 1f;
     float gridCells = cluster
         ? Math.max(24f, Math.min(220f, (float) Math.sqrt((double) MAX_PREVIEW_TRIS / Math.max(1, totalTris)) * 180f))
         : 1f;
     float cellSize = span / gridCells;
     float invCell = cluster ? 1f / cellSize : 1f;
+    float gxMinF = Double.isFinite(gxMin) ? (float) gxMin : 0f;
+    float gyMinF = Double.isFinite(gyMin) ? (float) gyMin : 0f;
+    float gzMinF = Double.isFinite(gzMin) ? (float) gzMin : 0f;
 
     boolean hasTex = atlasW > 1 || atlasH > 1;
     int cap = Math.min(totalTris, MAX_PREVIEW_TRIS);
@@ -1403,10 +1700,18 @@ public final class CosmeticModelLoader {
       DecodedImg occImg = (m.occlusionTextureIndex >= 0 && m.occlusionTextureIndex < images.size())
           ? images.get(m.occlusionTextureIndex)
           : null;
-      float uOff = img != null ? img.atlasX / (float) atlasW : 0f;
-      float vOff = img != null ? img.atlasY / (float) atlasH : 0f;
-      float uScale = img != null ? img.atlasW / (float) atlasW : 1f;
-      float vScale = img != null ? img.atlasH / (float) atlasH : 1f;
+      float uOff, vOff, uScale, vScale;
+      if (img != null && packedAtlas) {
+        uOff = (img.atlasX + 0.5f) / (float) atlasW;
+        vOff = (img.atlasY + 0.5f) / (float) atlasH;
+        uScale = Math.max(0f, img.atlasW - 1) / (float) atlasW;
+        vScale = Math.max(0f, img.atlasH - 1) / (float) atlasH;
+      } else {
+        uOff = img != null ? img.atlasX / (float) atlasW : 0f;
+        vOff = img != null ? img.atlasY / (float) atlasH : 0f;
+        uScale = img != null ? img.atlasW / (float) atlasW : 1f;
+        vScale = img != null ? img.atlasH / (float) atlasH : 1f;
+      }
       int baseArgb =
           (CosmeticModelMesh.clampByte(Math.round(m.a * 255f)) << 24)
               | (CosmeticModelMesh.clampByte(Math.round(m.r * 255f)) << 16)
@@ -1426,17 +1731,17 @@ public final class CosmeticModelLoader {
         float x1 = part.pos[i1 * 3], y1 = part.pos[i1 * 3 + 1], z1 = part.pos[i1 * 3 + 2];
         float x2 = part.pos[i2 * 3], y2 = part.pos[i2 * 3 + 1], z2 = part.pos[i2 * 3 + 2];
         if (cluster) {
-          int cx0 = Math.round((x0 - gxMin) * invCell), cy0 = Math.round((y0 - gyMin) * invCell), cz0 = Math.round((z0 - gzMin) * invCell);
-          int cx1 = Math.round((x1 - gxMin) * invCell), cy1 = Math.round((y1 - gyMin) * invCell), cz1 = Math.round((z1 - gzMin) * invCell);
-          int cx2 = Math.round((x2 - gxMin) * invCell), cy2 = Math.round((y2 - gyMin) * invCell), cz2 = Math.round((z2 - gzMin) * invCell);
+          int cx0 = Math.round((x0 - gxMinF) * invCell), cy0 = Math.round((y0 - gyMinF) * invCell), cz0 = Math.round((z0 - gzMinF) * invCell);
+          int cx1 = Math.round((x1 - gxMinF) * invCell), cy1 = Math.round((y1 - gyMinF) * invCell), cz1 = Math.round((z1 - gzMinF) * invCell);
+          int cx2 = Math.round((x2 - gxMinF) * invCell), cy2 = Math.round((y2 - gyMinF) * invCell), cz2 = Math.round((z2 - gzMinF) * invCell);
           if ((cx0 == cx1 && cy0 == cy1 && cz0 == cz1)
               || (cx1 == cx2 && cy1 == cy2 && cz1 == cz2)
               || (cx2 == cx0 && cy2 == cy0 && cz2 == cz0)) {
             continue;
           }
-          x0 = gxMin + cx0 * cellSize; y0 = gyMin + cy0 * cellSize; z0 = gzMin + cz0 * cellSize;
-          x1 = gxMin + cx1 * cellSize; y1 = gyMin + cy1 * cellSize; z1 = gzMin + cz1 * cellSize;
-          x2 = gxMin + cx2 * cellSize; y2 = gyMin + cy2 * cellSize; z2 = gzMin + cz2 * cellSize;
+          x0 = gxMinF + cx0 * cellSize; y0 = gyMinF + cy0 * cellSize; z0 = gzMinF + cz0 * cellSize;
+          x1 = gxMinF + cx1 * cellSize; y1 = gyMinF + cy1 * cellSize; z1 = gzMinF + cz1 * cellSize;
+          x2 = gxMinF + cx2 * cellSize; y2 = gyMinF + cy2 * cellSize; z2 = gzMinF + cz2 * cellSize;
         }
         int o9 = count * 9;
         pPos[o9] = x0; pPos[o9 + 1] = y0; pPos[o9 + 2] = z0;
@@ -1540,27 +1845,38 @@ public final class CosmeticModelLoader {
   }
 
   private static float[] computeSmoothNormals(float[] pos, int[] idx, int vcount) {
-    float[] nrm = new float[vcount * 3];
+    double[] acc = new double[vcount * 3];
     for (int t = 0; t + 2 < idx.length; t += 3) {
       int i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
-      float x0 = pos[i0 * 3], y0 = pos[i0 * 3 + 1], z0 = pos[i0 * 3 + 2];
-      float ax = pos[i1 * 3] - x0, ay = pos[i1 * 3 + 1] - y0, az = pos[i1 * 3 + 2] - z0;
-      float bx = pos[i2 * 3] - x0, by = pos[i2 * 3 + 1] - y0, bz = pos[i2 * 3 + 2] - z0;
-      float cx = ay * bz - az * by;
-      float cy = az * bx - ax * bz;
-      float cz = ax * by - ay * bx;
-      nrm[i0 * 3] += cx; nrm[i0 * 3 + 1] += cy; nrm[i0 * 3 + 2] += cz;
-      nrm[i1 * 3] += cx; nrm[i1 * 3 + 1] += cy; nrm[i1 * 3 + 2] += cz;
-      nrm[i2 * 3] += cx; nrm[i2 * 3 + 1] += cy; nrm[i2 * 3 + 2] += cz;
-    }
-    for (int i = 0; i < vcount; i++) {
-      float x = nrm[i * 3], y = nrm[i * 3 + 1], z = nrm[i * 3 + 2];
-      float l = (float) Math.sqrt(x * x + y * y + z * z);
-      if (l > 1e-7f) {
-        nrm[i * 3] = x / l; nrm[i * 3 + 1] = y / l; nrm[i * 3 + 2] = z / l;
-      } else {
-        nrm[i * 3] = 0f; nrm[i * 3 + 1] = 1f; nrm[i * 3 + 2] = 0f;
+      double x0 = pos[i0 * 3], y0 = pos[i0 * 3 + 1], z0 = pos[i0 * 3 + 2];
+      double ax = pos[i1 * 3] - x0, ay = pos[i1 * 3 + 1] - y0, az = pos[i1 * 3 + 2] - z0;
+      double bx = pos[i2 * 3] - x0, by = pos[i2 * 3 + 1] - y0, bz = pos[i2 * 3 + 2] - z0;
+      double cx = ay * bz - az * by;
+      double cy = az * bx - ax * bz;
+      double cz = ax * by - ay * bx;
+      if (Double.isFinite(cx) && Double.isFinite(cy) && Double.isFinite(cz)) {
+        acc[i0 * 3] += cx; acc[i0 * 3 + 1] += cy; acc[i0 * 3 + 2] += cz;
+        acc[i1 * 3] += cx; acc[i1 * 3 + 1] += cy; acc[i1 * 3 + 2] += cz;
+        acc[i2 * 3] += cx; acc[i2 * 3 + 1] += cy; acc[i2 * 3 + 2] += cz;
       }
+    }
+    float[] nrm = new float[vcount * 3];
+    for (int i = 0; i < vcount; i++) {
+      double x = acc[i * 3], y = acc[i * 3 + 1], z = acc[i * 3 + 2];
+      double maxAbs = Math.max(Math.abs(x), Math.max(Math.abs(y), Math.abs(z)));
+      if (Double.isFinite(maxAbs) && maxAbs > 0.0) {
+        x /= maxAbs;
+        y /= maxAbs;
+        z /= maxAbs;
+        double l = Math.sqrt(x * x + y * y + z * z);
+        if (Double.isFinite(l) && l > 0.0) {
+          nrm[i * 3] = (float) (x / l);
+          nrm[i * 3 + 1] = (float) (y / l);
+          nrm[i * 3 + 2] = (float) (z / l);
+          continue;
+        }
+      }
+      nrm[i * 3] = 0f; nrm[i * 3 + 1] = 1f; nrm[i * 3 + 2] = 0f;
     }
     return nrm;
   }
@@ -1599,16 +1915,34 @@ public final class CosmeticModelLoader {
     if (isIdentity(m)) return;
     for (int i = 0; i < pos.length; i += 3) {
       float x = pos[i], y = pos[i + 1], z = pos[i + 2];
-      pos[i] = m[0] * x + m[4] * y + m[8] * z + m[12];
-      pos[i + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
-      pos[i + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+      float tx = m[0] * x + m[4] * y + m[8] * z + m[12];
+      float ty = m[1] * x + m[5] * y + m[9] * z + m[13];
+      float tz = m[2] * x + m[6] * y + m[10] * z + m[14];
+      pos[i] = Float.isFinite(tx) ? tx : 0f;
+      pos[i + 1] = Float.isFinite(ty) ? ty : 0f;
+      pos[i + 2] = Float.isFinite(tz) ? tz : 0f;
     }
   }
 
-  private static float matrixDeterminant3x3(float[] m) {
-    float a00 = m[0], a01 = m[4], a02 = m[8];
-    float a10 = m[1], a11 = m[5], a12 = m[9];
-    float a20 = m[2], a21 = m[6], a22 = m[10];
+  private static double maxAbs3x3(float[] m) {
+    double maxA = 0.0;
+    int[] idx = {0, 1, 2, 4, 5, 6, 8, 9, 10};
+    for (int i : idx) {
+      float v = m[i];
+      if (!Float.isFinite(v)) return Double.NaN;
+      double a = Math.abs((double) v);
+      if (a > maxA) maxA = a;
+    }
+    return maxA;
+  }
+
+  private static double matrixDeterminant3x3(float[] m) {
+    double maxA = maxAbs3x3(m);
+    if (!Double.isFinite(maxA) || maxA == 0.0) return 0.0;
+    double inv = 1.0 / maxA;
+    double a00 = m[0] * inv, a01 = m[4] * inv, a02 = m[8] * inv;
+    double a10 = m[1] * inv, a11 = m[5] * inv, a12 = m[9] * inv;
+    double a20 = m[2] * inv, a21 = m[6] * inv, a22 = m[10] * inv;
     return a00 * (a11 * a22 - a12 * a21)
         - a01 * (a10 * a22 - a12 * a20)
         + a02 * (a10 * a21 - a11 * a20);
@@ -1616,51 +1950,69 @@ public final class CosmeticModelLoader {
 
   private static void transformNormals(float[] nrm, float[] m) {
     if (isIdentity(m)) return;
-    float a00 = m[0], a01 = m[4], a02 = m[8];
-    float a10 = m[1], a11 = m[5], a12 = m[9];
-    float a20 = m[2], a21 = m[6], a22 = m[10];
-    float c00 = a11 * a22 - a12 * a21;
-    float c01 = -(a10 * a22 - a12 * a20);
-    float c02 = a10 * a21 - a11 * a20;
-    float c10 = -(a01 * a22 - a02 * a21);
-    float c11 = a00 * a22 - a02 * a20;
-    float c12 = -(a00 * a21 - a01 * a20);
-    float c20 = a01 * a12 - a02 * a11;
-    float c21 = -(a00 * a12 - a02 * a10);
-    float c22 = a00 * a11 - a01 * a10;
-    float det = a00 * c00 + a01 * c01 + a02 * c02;
-    float sign = det < 0f ? -1f : 1f;
+    double maxA = maxAbs3x3(m);
+    if (!Double.isFinite(maxA) || maxA == 0.0) return;
+    double inv = 1.0 / maxA;
+    double a00 = m[0] * inv, a01 = m[4] * inv, a02 = m[8] * inv;
+    double a10 = m[1] * inv, a11 = m[5] * inv, a12 = m[9] * inv;
+    double a20 = m[2] * inv, a21 = m[6] * inv, a22 = m[10] * inv;
+    double c00 = a11 * a22 - a12 * a21;
+    double c01 = -(a10 * a22 - a12 * a20);
+    double c02 = a10 * a21 - a11 * a20;
+    double c10 = -(a01 * a22 - a02 * a21);
+    double c11 = a00 * a22 - a02 * a20;
+    double c12 = -(a00 * a21 - a01 * a20);
+    double c20 = a01 * a12 - a02 * a11;
+    double c21 = -(a00 * a12 - a02 * a10);
+    double c22 = a00 * a11 - a01 * a10;
+    double det = a00 * c00 + a01 * c01 + a02 * c02;
+    double sign = det < 0.0 ? -1.0 : 1.0;
+    double maxC = Math.max(
+        Math.max(Math.max(Math.abs(c00), Math.abs(c01)), Math.abs(c02)),
+        Math.max(
+            Math.max(Math.max(Math.abs(c10), Math.abs(c11)), Math.abs(c12)),
+            Math.max(Math.max(Math.abs(c20), Math.abs(c21)), Math.abs(c22))));
+    if (!Double.isFinite(maxC) || maxC == 0.0) return;
+    double cScale = sign / maxC;
+    c00 *= cScale; c01 *= cScale; c02 *= cScale;
+    c10 *= cScale; c11 *= cScale; c12 *= cScale;
+    c20 *= cScale; c21 *= cScale; c22 *= cScale;
     for (int i = 0; i < nrm.length; i += 3) {
-      float x = nrm[i], y = nrm[i + 1], z = nrm[i + 2];
-      float nx = (c00 * x + c01 * y + c02 * z) * sign;
-      float ny = (c10 * x + c11 * y + c12 * z) * sign;
-      float nz = (c20 * x + c21 * y + c22 * z) * sign;
-      float l = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-      if (l > 1e-7f) {
-        nrm[i] = nx / l; nrm[i + 1] = ny / l; nrm[i + 2] = nz / l;
+      double x = nrm[i], y = nrm[i + 1], z = nrm[i + 2];
+      double nx = c00 * x + c01 * y + c02 * z;
+      double ny = c10 * x + c11 * y + c12 * z;
+      double nz = c20 * x + c21 * y + c22 * z;
+      double l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      if (Double.isFinite(l) && l > 1e-12) {
+        nrm[i] = (float) (nx / l);
+        nrm[i + 1] = (float) (ny / l);
+        nrm[i + 2] = (float) (nz / l);
       }
     }
   }
 
   private static void transformTangents(float[] tan, float[] m) {
     if (isIdentity(m)) return;
-    float a00 = m[0], a01 = m[4], a02 = m[8];
-    float a10 = m[1], a11 = m[5], a12 = m[9];
-    float a20 = m[2], a21 = m[6], a22 = m[10];
-    float det = a00 * (a11 * a22 - a12 * a21)
+    double maxA = maxAbs3x3(m);
+    if (!Double.isFinite(maxA) || maxA == 0.0) return;
+    double inv = 1.0 / maxA;
+    double a00 = m[0] * inv, a01 = m[4] * inv, a02 = m[8] * inv;
+    double a10 = m[1] * inv, a11 = m[5] * inv, a12 = m[9] * inv;
+    double a20 = m[2] * inv, a21 = m[6] * inv, a22 = m[10] * inv;
+    double det = a00 * (a11 * a22 - a12 * a21)
         - a01 * (a10 * a22 - a12 * a20)
         + a02 * (a10 * a21 - a11 * a20);
-    float handednessFlip = det < 0f ? -1f : 1f;
+    float handednessFlip = det < 0.0 ? -1f : 1f;
     for (int i = 0; i < tan.length; i += 4) {
-      float x = tan[i], y = tan[i + 1], z = tan[i + 2];
-      float tx = a00 * x + a01 * y + a02 * z;
-      float ty = a10 * x + a11 * y + a12 * z;
-      float tz = a20 * x + a21 * y + a22 * z;
-      float l = (float) Math.sqrt(tx * tx + ty * ty + tz * tz);
-      if (l > 1e-7f) {
-        tan[i] = tx / l;
-        tan[i + 1] = ty / l;
-        tan[i + 2] = tz / l;
+      double x = tan[i], y = tan[i + 1], z = tan[i + 2];
+      double tx = a00 * x + a01 * y + a02 * z;
+      double ty = a10 * x + a11 * y + a12 * z;
+      double tz = a20 * x + a21 * y + a22 * z;
+      double l = Math.sqrt(tx * tx + ty * ty + tz * tz);
+      if (Double.isFinite(l) && l > 1e-12) {
+        tan[i] = (float) (tx / l);
+        tan[i + 1] = (float) (ty / l);
+        tan[i + 2] = (float) (tz / l);
       }
       tan[i + 3] *= handednessFlip;
     }
@@ -1675,19 +2027,38 @@ public final class CosmeticModelLoader {
   }
 
   private static DecodedImg decodeImageBytes(byte[] bytes) {
-    try {
-      BufferedImage src = ImageIO.read(new ByteArrayInputStream(bytes));
+    if (bytes == null || bytes.length == 0) return null;
+    try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+      if (input == null) return null;
+      Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+      if (!readers.hasNext()) return null;
+      ImageReader reader = readers.next();
+      BufferedImage src;
+      try {
+        reader.setInput(input, true, true);
+        int rawW = reader.getWidth(0);
+        int rawH = reader.getHeight(0);
+        if (rawW <= 0 || rawH <= 0 || rawW > MAX_DECODE_DIM || rawH > MAX_DECODE_DIM) {
+          return null;
+        }
+        src = reader.read(0);
+      } finally {
+        reader.dispose();
+      }
       if (src == null) return null;
       int w = src.getWidth(), h = src.getHeight();
-      if (w <= 0 || h <= 0) return null;
+      if (w <= 0 || h <= 0 || w > MAX_DECODE_DIM || h > MAX_DECODE_DIM) return null;
       if (w > MAX_TEXTURE_DIM || h > MAX_TEXTURE_DIM) {
         float scale = Math.min(MAX_TEXTURE_DIM / (float) w, MAX_TEXTURE_DIM / (float) h);
         int nw = Math.max(1, Math.round(w * scale));
         int nh = Math.max(1, Math.round(h * scale));
         BufferedImage scaled = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = scaled.createGraphics();
-        g.drawImage(src, 0, 0, nw, nh, null);
-        g.dispose();
+        try {
+          g.drawImage(src, 0, 0, nw, nh, null);
+        } finally {
+          g.dispose();
+        }
         src = scaled;
         w = nw;
         h = nh;
@@ -1695,7 +2066,7 @@ public final class CosmeticModelLoader {
       int[] px = new int[w * h];
       src.getRGB(0, 0, w, h, px, 0, w);
       return new DecodedImg(px, w, h);
-    } catch (Throwable ignored) {
+    } catch (Exception ignored) {
       return null;
     }
   }

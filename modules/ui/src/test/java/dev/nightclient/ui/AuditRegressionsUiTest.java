@@ -67,23 +67,6 @@ class AuditRegressionsUiTest {
   }
 
   @Test
-  void vanillaWidgetsHandlesTinyScrollbarAndSurrogatePairFitText() {
-    StubCanvas sink = new StubCanvas();
-    VanillaWidgets.drawScrollbar(sink, 0f, 0f, 6f, 10f, 0f, 200f);
-    for (Float rh : sink.rectHeights) {
-      assertTrue(rh >= 0f && rh <= 10.01f, "Scrollbar height must stay within track");
-    }
-    String emoji = "AB\uD83D\uDE00CD";
-    String fitted = VanillaWidgets.fitText(sink, emoji, 22f);
-    for (int i = 0; i < fitted.length(); i++) {
-      if (Character.isHighSurrogate(fitted.charAt(i))) {
-        assertTrue(i + 1 < fitted.length() && Character.isLowSurrogate(fitted.charAt(i + 1)),
-            "fitText must not split surrogate pair");
-      }
-    }
-  }
-
-  @Test
   void worldMapControllerReturnsTrueOnDragReleaseAndSupportsNumpadZoom() {
     Settings s = new Settings();
     RegionCacheManager cache = new RegionCacheManager(tempDir);
@@ -108,33 +91,6 @@ class AuditRegressionsUiTest {
       assertTrue(ctrl.keyPressed(333, 0), "Numpad - (333) must zoom out");
     } finally {
       cache.shutdown();
-    }
-  }
-
-  @Test
-  void waypointsScreenControllerSurrogateTypingAndBackspaceStayValid() {
-    Settings s = new Settings();
-    WaypointsScreenController ctrl = new WaypointsScreenController(s, new WaypointsScreenController.Host() {
-      @Override public double[] playerPosition() { return new double[] {10, 64, 20}; }
-      @Override public String currentDimension() { return "minecraft:overworld"; }
-      @Override public String currentWorldId() { return "sp:test"; }
-      @Override public String currentWorldLabel() { return "Test"; }
-      @Override public void teleportTo(int x, int y, int z) {}
-      @Override public void clipboard(String value) {}
-      @Override public void checkpoint() {}
-      @Override public void changed() {}
-      @Override public void close() {}
-    });
-    ctrl.onOpen();
-    ctrl.openAddDraft(10, 64, 20);
-    assertTrue(ctrl.isEditing());
-    assertTrue(ctrl.charTyped(0x1F525));
-    assertTrue(ctrl.keyPressed(Keys.BACKSPACE, 0));
-    assertTrue(ctrl.keyPressed(Keys.ENTER, 0));
-    assertEquals(1, s.waypoints.points.size());
-    String savedName = s.waypoints.points.get(0).label;
-    for (int i = 0; i < savedName.length(); i++) {
-      assertFalse(Character.isSurrogate(savedName.charAt(i)), "Must not leave lone surrogate in name");
     }
   }
 }

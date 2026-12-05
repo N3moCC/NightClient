@@ -9,7 +9,7 @@ public final class MapEntity3DRenderer {
   public static final class Part {
     final MapEntityIconComposer.DecodedImage tex;
     final int texW, texH;
-    final float x0, y0, z0, dx, dy, dz;
+    final float x0, y0, z0, dx, dy, dz, inflate;
     final float u, v;
     final float pivX, pivY, pivZ;
     final float rotX, rotY, rotZ;
@@ -19,7 +19,7 @@ public final class MapEntity3DRenderer {
     final int tintRgb;
 
     Part(MapEntityIconComposer.DecodedImage tex, int texW, int texH,
-        float x0, float y0, float z0, float dx, float dy, float dz,
+        float x0, float y0, float z0, float dx, float dy, float dz, float inflate,
         float u, float v, float pivX, float pivY, float pivZ,
         float rotX, float rotY, float rotZ, boolean fullQuad, boolean emissive, boolean mirror,
         int tintRgb) {
@@ -28,6 +28,7 @@ public final class MapEntity3DRenderer {
       this.texH = texH;
       this.x0 = x0; this.y0 = y0; this.z0 = z0;
       this.dx = dx; this.dy = dy; this.dz = dz;
+      this.inflate = inflate;
       this.u = u; this.v = v;
       this.pivX = pivX; this.pivY = pivY; this.pivZ = pivZ;
       this.rotX = rotX; this.rotY = rotY; this.rotZ = rotZ;
@@ -44,7 +45,7 @@ public final class MapEntity3DRenderer {
     public Scene box(MapEntityIconComposer.DecodedImage tex, int texW, int texH,
         float u, float v, float x, float y, float z, float dx, float dy, float dz) {
       if (tex != null) {
-        parts.add(new Part(tex, texW, texH, x, y, z, dx, dy, dz, u, v,
+        parts.add(new Part(tex, texW, texH, x, y, z, dx, dy, dz, 0f, u, v,
             0, 0, 0, 0, 0, 0, false, false, false, 0xFFFFFF));
       }
       return this;
@@ -54,7 +55,7 @@ public final class MapEntity3DRenderer {
         float u, float v, float x, float y, float z, float dx, float dy, float dz,
         float pivX, float pivY, float pivZ, float rotX, float rotY, float rotZ) {
       if (tex != null) {
-        parts.add(new Part(tex, texW, texH, x, y, z, dx, dy, dz, u, v,
+        parts.add(new Part(tex, texW, texH, x, y, z, dx, dy, dz, 0f, u, v,
             pivX, pivY, pivZ, rotX, rotY, rotZ, false, false, false, 0xFFFFFF));
       }
       return this;
@@ -63,8 +64,7 @@ public final class MapEntity3DRenderer {
     public Scene boxEmissive(MapEntityIconComposer.DecodedImage tex, int texW, int texH,
         float u, float v, float x, float y, float z, float dx, float dy, float dz, float inflate) {
       if (tex != null) {
-        parts.add(new Part(tex, texW, texH, x - inflate, y - inflate, z - inflate,
-            dx + inflate * 2f, dy + inflate * 2f, dz + inflate * 2f, u, v,
+        parts.add(new Part(tex, texW, texH, x, y, z, dx, dy, dz, inflate, u, v,
             0, 0, 0, 0, 0, 0, false, true, false, 0xFFFFFF));
       }
       return this;
@@ -73,7 +73,7 @@ public final class MapEntity3DRenderer {
     public Scene boxTinted(MapEntityIconComposer.DecodedImage tex, int texW, int texH,
         float u, float v, float x, float y, float z, float dx, float dy, float dz, int tintRgb) {
       if (tex != null) {
-        parts.add(new Part(tex, texW, texH, x, y, z, dx, dy, dz, u, v,
+        parts.add(new Part(tex, texW, texH, x, y, z, dx, dy, dz, 0f, u, v,
             0, 0, 0, 0, 0, 0, false, false, false, tintRgb));
       }
       return this;
@@ -83,7 +83,7 @@ public final class MapEntity3DRenderer {
         float u, float v, float x, float y, float z, float dx, float dy, float dz,
         float pivX, float pivY, float pivZ, float rotX, float rotY, float rotZ) {
       if (tex != null) {
-        parts.add(new Part(tex, texW, texH, x, y, z, dx, dy, dz, u, v,
+        parts.add(new Part(tex, texW, texH, x, y, z, dx, dy, dz, 0f, u, v,
             pivX, pivY, pivZ, rotX, rotY, rotZ, false, true, false, 0xFFFFFF));
       }
       return this;
@@ -93,7 +93,7 @@ public final class MapEntity3DRenderer {
         float x, float y, float z, float w, float h,
         float pivX, float pivY, float pivZ, float rotY) {
       if (tex != null) {
-        parts.add(new Part(tex, tex.width, tex.height, x, y, z, w, h, 0f, 0f, 0f,
+        parts.add(new Part(tex, tex.width, tex.height, x, y, z, w, h, 0f, 0f, 0f, 0f,
             pivX, pivY, pivZ, 0f, rotY, 0f, true, false, false, 0xFFFFFF));
       }
       return this;
@@ -102,7 +102,7 @@ public final class MapEntity3DRenderer {
     public Scene spriteQuadTop(MapEntityIconComposer.DecodedImage tex,
         float x, float y, float z, float w, float d) {
       if (tex != null) {
-        parts.add(new Part(tex, tex.width, tex.height, x, y, z, w, 0f, d, 0f, 0f,
+        parts.add(new Part(tex, tex.width, tex.height, x, y, z, w, 0f, d, 0f, 0f, 0f,
             0f, 0f, 0f, 0f, 0f, 0f, true, false, false, 0xFFFFFF));
       }
       return this;
@@ -116,6 +116,7 @@ public final class MapEntity3DRenderer {
     final float shade;
     final int tintRgb;
     final boolean doubleSided;
+    float avgZ;
 
     Quad(MapEntityIconComposer.DecodedImage tex, float shade, int tintRgb, boolean doubleSided) {
       this.tex = tex;
@@ -187,8 +188,15 @@ public final class MapEntity3DRenderer {
 
     for (int pass = 0; pass < 2; pass++) {
       boolean translucentPass = pass == 1;
-      for (int i = 0; i < quads.size(); i++) {
-        Quad q = quads.get(i);
+      List<Quad> passQuads = quads;
+      int[] quadStamp = null;
+      if (translucentPass) {
+        passQuads = new ArrayList<Quad>(quads);
+        passQuads.sort((a, b) -> Float.compare(b.avgZ, a.avgZ));
+        quadStamp = new int[size * size];
+      }
+      for (int i = 0; i < passQuads.size(); i++) {
+        Quad q = passQuads.get(i);
         float sx0 = center + (q.px[0] - midX) * scale;
         float sy0 = center + (q.py[0] - midY) * scale;
         float sx1 = center + (q.px[1] - midX) * scale;
@@ -201,11 +209,14 @@ public final class MapEntity3DRenderer {
         float cross = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
         if (!q.doubleSided && cross <= 0f) continue;
 
-        rasterTriangle(out, zbuf, size, q.tex, q.shade, q.tintRgb, translucentPass,
+        int stamp = translucentPass ? (i + 1) : 0;
+        rasterTriangle(out, zbuf, quadStamp, stamp, size, q.tex, q.shade, q.tintRgb,
+            translucentPass, true,
             sx0, sy0, q.pz[0], q.pu[0], q.pv[0],
             sx1, sy1, q.pz[1], q.pu[1], q.pv[1],
             sx2, sy2, q.pz[2], q.pu[2], q.pv[2]);
-        rasterTriangle(out, zbuf, size, q.tex, q.shade, q.tintRgb, translucentPass,
+        rasterTriangle(out, zbuf, quadStamp, stamp, size, q.tex, q.shade, q.tintRgb,
+            translucentPass, false,
             sx0, sy0, q.pz[0], q.pu[0], q.pv[0],
             sx2, sy2, q.pz[2], q.pu[2], q.pv[2],
             sx3, sy3, q.pz[3], q.pu[3], q.pv[3]);
@@ -280,11 +291,12 @@ public final class MapEntity3DRenderer {
 
   private static void emitPartQuads(Part p, List<Quad> out,
       float cy, float sy, float cp, float sp, float cr, float sr) {
-    float x0 = p.x0, y0 = p.y0, z0 = p.z0;
-    float x1 = x0 + p.dx, y1 = y0 + p.dy, z1 = z0 + p.dz;
     float u = p.u, v = p.v;
     float dx = p.dx, dy = p.dy, dz = p.dz;
     float tw = p.texW, th = p.texH;
+    float inf = p.inflate;
+    float x0 = p.x0 - inf, y0 = p.y0 - inf, z0 = p.z0 - inf;
+    float x1 = p.x0 + dx + inf, y1 = p.y0 + dy + inf, z1 = p.z0 + dz + inf;
 
     if (p.fullQuad) {
       if (dy <= 0.001f) {
@@ -313,10 +325,10 @@ public final class MapEntity3DRenderer {
             x0, y1, z0, u / tw, (v + dy) / th);
       } else if (hasOpaqueTexels(p.tex, (u + dx) / tw, v / th, (u + dx + dx) / tw, (v + dy) / th)) {
         addQuad(out, p, cy, sy, cp, sp, cr, sr, shade, true,
-            x1, y0, z0, (u + dx) / tw, v / th,
-            x0, y0, z0, (u + dx + dx) / tw, v / th,
-            x0, y1, z0, (u + dx + dx) / tw, (v + dy) / th,
-            x1, y1, z0, (u + dx) / tw, (v + dy) / th);
+            x1, y0, z1, (u + dx) / tw, v / th,
+            x0, y0, z1, (u + dx + dx) / tw, v / th,
+            x0, y1, z1, (u + dx + dx) / tw, (v + dy) / th,
+            x1, y1, z1, (u + dx) / tw, (v + dy) / th);
       }
       return;
     }
@@ -333,10 +345,10 @@ public final class MapEntity3DRenderer {
       }
       if (hasLeft && !hasRight) {
         addQuad(out, p, cy, sy, cp, sp, cr, sr, shade, true,
-            x0, y0, z0, (u + dz) / tw, (v + dz) / th,
-            x0, y0, z1, (u + dz + dz) / tw, (v + dz) / th,
-            x0, y1, z1, (u + dz + dz) / tw, (v + dz + dy) / th,
-            x0, y1, z0, (u + dz) / tw, (v + dz + dy) / th);
+            x1, y0, z0, (u + dz) / tw, (v + dz) / th,
+            x1, y0, z1, (u + dz + dz) / tw, (v + dz) / th,
+            x1, y1, z1, (u + dz + dz) / tw, (v + dz + dy) / th,
+            x1, y1, z0, (u + dz) / tw, (v + dz + dy) / th);
       }
       return;
     }
@@ -353,10 +365,10 @@ public final class MapEntity3DRenderer {
       }
       if (hasBot && !hasTop) {
         addQuad(out, p, cy, sy, cp, sp, cr, sr, shade, true,
-            x0, y0, z0, (u + dz + dx) / tw, v / th,
-            x1, y0, z0, (u + dz + dx + dx) / tw, v / th,
-            x1, y0, z1, (u + dz + dx + dx) / tw, (v + dz) / th,
-            x0, y0, z1, (u + dz + dx) / tw, (v + dz) / th);
+            x0, y1, z0, (u + dz + dx) / tw, v / th,
+            x1, y1, z0, (u + dz + dx + dx) / tw, v / th,
+            x1, y1, z1, (u + dz + dx + dx) / tw, (v + dz) / th,
+            x0, y1, z1, (u + dz + dx) / tw, (v + dz) / th);
       }
       return;
     }
@@ -457,16 +469,20 @@ public final class MapEntity3DRenderer {
       q.py[k] = fy;
       q.pz[k] = rz2;
     }
+    q.avgZ = (q.pz[0] + q.pz[1] + q.pz[2] + q.pz[3]) * 0.25f;
     out.add(q);
   }
 
-  private static void rasterTriangle(int[] out, float[] zbuf, int size,
+  private static void rasterTriangle(int[] out, float[] zbuf, int[] quadStamp, int stamp, int size,
       MapEntityIconComposer.DecodedImage tex, float shade, int tintRgb, boolean translucentPass,
+      boolean strictEdge1,
       float x0, float y0, float z0, float u0, float v0,
       float x1, float y1, float z1, float u1, float v1,
       float x2, float y2, float z2, float u2, float v2) {
     float area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
     if (Math.abs(area) < 1e-5f) return;
+    int tw = tex.width, th = tex.height;
+    if (tw <= 0 || th <= 0) return;
     float invArea = 1f / area;
 
     int minX = Math.max(0, (int) Math.floor(Math.min(x0, Math.min(x1, x2))));
@@ -474,7 +490,16 @@ public final class MapEntity3DRenderer {
     int minY = Math.max(0, (int) Math.floor(Math.min(y0, Math.min(y1, y2))));
     int maxY = Math.min(size - 1, (int) Math.ceil(Math.max(y0, Math.max(y1, y2))));
 
-    int tw = tex.width, th = tex.height;
+    float uLo = Math.min(u0, Math.min(u1, u2));
+    float uHi = Math.max(u0, Math.max(u1, u2));
+    float vLo = Math.min(v0, Math.min(v1, v2));
+    float vHi = Math.max(v0, Math.max(v1, v2));
+    int txMin = Math.max(0, Math.min(tw - 1, (int) Math.floor(uLo * tw + 1e-4f)));
+    int txMax = Math.max(txMin, Math.min(tw - 1, (int) Math.ceil(uHi * tw - 1e-4f) - 1));
+    int tyMin = Math.max(0, Math.min(th - 1, (int) Math.floor(vLo * th + 1e-4f)));
+    int tyMax = Math.max(tyMin, Math.min(th - 1, (int) Math.ceil(vHi * th - 1e-4f) - 1));
+
+    float minW1 = strictEdge1 ? 0f : -0.001f;
     int tr = (tintRgb >> 16) & 0xFF, tg = (tintRgb >> 8) & 0xFF, tb = tintRgb & 0xFF;
     boolean hasTint = tintRgb != 0xFFFFFF;
 
@@ -485,16 +510,28 @@ public final class MapEntity3DRenderer {
         float w0 = ((x1 - cx) * (y2 - cy) - (y1 - cy) * (x2 - cx)) * invArea;
         float w1 = ((x2 - cx) * (y0 - cy) - (y2 - cy) * (x0 - cx)) * invArea;
         float w2 = 1f - w0 - w1;
-        if (w0 < -0.001f || w1 < -0.001f || w2 < -0.001f) continue;
+        if (w0 < -0.001f || w1 < minW1 || w2 < -0.001f) continue;
+
+        int idx = py * size + px;
+        if (quadStamp != null && quadStamp[idx] == stamp) continue;
 
         float z = w0 * z0 + w1 * z1 + w2 * z2;
-        int idx = py * size + px;
         if (z > zbuf[idx] + 0.002f) continue;
 
-        float fu = w0 * u0 + w1 * u1 + w2 * u2;
-        float fv = w0 * v0 + w1 * v1 + w2 * v2;
-        int tx = Math.max(0, Math.min(tw - 1, (int) Math.floor(fu * tw)));
-        int ty = Math.max(0, Math.min(th - 1, (int) Math.floor(fv * th)));
+        float fu, fv;
+        if (w0 < 0f || w1 < 0f || w2 < 0f) {
+          float cw0 = Math.max(0f, w0);
+          float cw1 = Math.max(0f, w1);
+          float cw2 = Math.max(0f, w2);
+          float invSum = 1f / (cw0 + cw1 + cw2);
+          fu = (cw0 * u0 + cw1 * u1 + cw2 * u2) * invSum;
+          fv = (cw0 * v0 + cw1 * v1 + cw2 * v2) * invSum;
+        } else {
+          fu = w0 * u0 + w1 * u1 + w2 * u2;
+          fv = w0 * v0 + w1 * v1 + w2 * v2;
+        }
+        int tx = Math.max(txMin, Math.min(txMax, (int) Math.floor(fu * tw)));
+        int ty = Math.max(tyMin, Math.min(tyMax, (int) Math.floor(fv * th)));
         int argb = tex.argb[ty * tw + tx];
         int a = argb >>> 24;
         if (a < 24) continue;
@@ -513,17 +550,27 @@ public final class MapEntity3DRenderer {
         g = Math.min(255, Math.round(g * shade));
         b = Math.min(255, Math.round(b * shade));
 
-        if (opaque || (out[idx] >>> 24) == 0) {
+        if (opaque) {
           out[idx] = (a << 24) | (r << 16) | (g << 8) | b;
           zbuf[idx] = z;
         } else {
+          if (quadStamp != null) quadStamp[idx] = stamp;
           int bg = out[idx];
-          int inv = 255 - a;
-          int rr = (r * a + ((bg >> 16) & 0xFF) * inv) / 255;
-          int rg = (g * a + ((bg >> 8) & 0xFF) * inv) / 255;
-          int rb = (b * a + (bg & 0xFF) * inv) / 255;
-          int oa = Math.min(255, a + ((bg >>> 24) * inv) / 255);
-          out[idx] = (oa << 24) | (rr << 16) | (rg << 8) | rb;
+          int ba = bg >>> 24;
+          if (ba == 0) {
+            out[idx] = (a << 24) | (r << 16) | (g << 8) | b;
+          } else {
+            int inv = 255 - a;
+            int srcW = a * 255;
+            int dstW = ba * inv;
+            int outA255 = srcW + dstW;
+            int half = outA255 >>> 1;
+            int rr = (r * srcW + ((bg >> 16) & 0xFF) * dstW + half) / outA255;
+            int rg = (g * srcW + ((bg >> 8) & 0xFF) * dstW + half) / outA255;
+            int rb = (b * srcW + (bg & 0xFF) * dstW + half) / outA255;
+            int oa = Math.min(255, (outA255 + 127) / 255);
+            out[idx] = (oa << 24) | (rr << 16) | (rg << 8) | rb;
+          }
         }
       }
     }

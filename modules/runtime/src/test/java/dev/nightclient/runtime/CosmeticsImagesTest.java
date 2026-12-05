@@ -21,7 +21,7 @@ class CosmeticsImagesTest {
     CosmeticsImages.DecodedTexture upgraded = CosmeticsImages.decodeSkin(png);
     assertEquals(64, upgraded.width);
     assertEquals(64, upgraded.height);
-    assertEquals(0xff2b59c3, upgraded.pixels[52 * 64 + 47]);
+    assertEquals(0xff2b59c3, upgraded.pixels[52 * 64 + 43]);
 
     BufferedImage fourK = new BufferedImage(4096, 4096, BufferedImage.TYPE_INT_ARGB);
     fourK.setRGB(0, 0, 0xff112233);

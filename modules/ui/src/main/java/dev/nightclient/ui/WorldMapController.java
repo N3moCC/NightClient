@@ -64,6 +64,9 @@ public final class WorldMapController {
     state.subWorldMenuOpen = false;
     state.contextMenuOpen = false;
     state.confirmClearCache = false;
+    state.hoveredWaypointId = "";
+    state.contextWaypointId = "";
+    state.hits.clear();
     state.followPlayer = true;
     MapRadarModels.RadarSnapshot radar = host.radarSnapshot();
     if (radar != null && radar.inWorld) {
@@ -78,6 +81,9 @@ public final class WorldMapController {
     state.subWorldMenuOpen = false;
     state.contextMenuOpen = false;
     state.confirmClearCache = false;
+    state.hoveredWaypointId = "";
+    state.contextWaypointId = "";
+    state.hits.clear();
   }
 
   public void render(
@@ -103,6 +109,7 @@ public final class WorldMapController {
 
     for (int i = state.hits.size() - 1; i >= 0; i--) {
       WorldMapRenderer.HitBox hit = state.hits.get(i);
+      if (!isHitActive(hit.action)) continue;
       if (hit.contains(x, y)) {
         if (button == 0) {
           handleAction(hit.action);
@@ -115,6 +122,7 @@ public final class WorldMapController {
       state.contextMenuOpen = false;
       state.subWorldMenuOpen = false;
       state.confirmClearCache = false;
+      prunePopupHits();
       dragging = true;
       dragLastX = x;
       dragLastY = y;
@@ -168,7 +176,10 @@ public final class WorldMapController {
     state.centerX = worldUnderX - (x - halfW) / newZoom;
     state.centerZ = worldUnderZ - (y - halfH) / newZoom;
     state.followPlayer = false;
-    state.contextMenuOpen = false;
+    if (state.contextMenuOpen) {
+      state.contextMenuOpen = false;
+      prunePopupHits();
+    }
     return true;
   }
 
@@ -176,10 +187,12 @@ public final class WorldMapController {
     if (key == Keys.ESCAPE) {
       if (state.contextMenuOpen) {
         state.contextMenuOpen = false;
+        prunePopupHits();
         return true;
       }
       if (state.subWorldMenuOpen) {
         state.subWorldMenuOpen = false;
+        prunePopupHits();
         return true;
       }
       host.closeWorldMap();
@@ -210,11 +223,11 @@ public final class WorldMapController {
       centerOnPlayer();
       return true;
     }
-    if (key == '=' || key == '+' || key == 334) {
+    if (key == '=' || key == '+' || key == Keys.KP_ADD) {
       mouseScrolled(viewportW * 0.5, viewportH * 0.5, 1.0, modifiers);
       return true;
     }
-    if (key == '-' || key == 333) {
+    if (key == '-' || key == Keys.KP_SUBTRACT) {
       mouseScrolled(viewportW * 0.5, viewportH * 0.5, -1.0, modifiers);
       return true;
     }
@@ -233,7 +246,7 @@ public final class WorldMapController {
   private void openContextMenu(float sx, float sy) {
     float halfW = viewportW * 0.5f;
     float halfH = viewportH * 0.5f;
-    float z = Math.max(0.08f, state.zoom);
+    float z = Math.max(0.08f, Math.min(8.0f, state.zoom));
     int bx = (int) Math.floor(state.centerX + (sx - halfW) / z);
     int bz = (int) Math.floor(state.centerZ + (sy - halfH) / z);
     RegionCacheManager cache = host.mapCache();
@@ -243,13 +256,64 @@ public final class WorldMapController {
         ? (surfaceY + 1)
         : (radar != null && radar.inWorld ? (int) Math.round(radar.playerY) : 64);
 
+    state.subWorldMenuOpen = false;
+    prunePopupHits();
+    state.hoveredWaypointId = "";
     state.contextMenuOpen = true;
     state.contextScreenX = sx;
     state.contextScreenY = sy;
     state.contextBlockX = bx;
     state.contextBlockY = by;
     state.contextBlockZ = bz;
-    state.contextWaypointId = state.hoveredWaypointId == null ? "" : state.hoveredWaypointId;
+    state.contextWaypointId = findWaypointAt(sx, sy, cache, radar);
+  }
+
+  private String findWaypointAt(
+      float sx, float sy, RegionCacheManager cache, MapRadarModels.RadarSnapshot radar) {
+    if (FeaturePolicy.isBlocked("waypoints") || settings == null || settings.waypoints == null
+        || settings.waypoints.points == null) {
+      return "";
+    }
+    if (settings.worldMap != null && !settings.worldMap.showWaypoints) return "";
+    String worldId =
+        radar != null ? radar.worldId : (cache != null ? cache.identity().worldId() : "");
+    String dim =
+        radar != null ? radar.dimension : (cache != null ? cache.identity().dimension() : "");
+    float halfW = viewportW * 0.5f;
+    float halfH = viewportH * 0.5f;
+    float zoom = Math.max(0.08f, Math.min(8.0f, state.zoom));
+    for (int i = settings.waypoints.points.size() - 1; i >= 0; i--) {
+      Waypoint wp = settings.waypoints.points.get(i);
+      if (wp == null || wp.id == null || wp.id.isEmpty()) continue;
+      if (dim != null && !dim.isEmpty() && wp.dimension != null
+          && !dim.equalsIgnoreCase(wp.dimension))
+        continue;
+      if (worldId != null && !worldId.isEmpty() && !wp.matchesWorld(worldId)) continue;
+      float wx = (float) (halfW + (wp.x - state.centerX) * zoom);
+      float wy = (float) (halfH + (wp.z - state.centerZ) * zoom);
+      if (wx < -60 || wy < -40 || wx > viewportW + 60 || wy > viewportH + 40) continue;
+      if (Math.hypot(sx - wx, sy - wy) <= 13f) return wp.id;
+    }
+    return "";
+  }
+
+  private boolean isHitActive(String action) {
+    if (action == null) return false;
+    if (action.startsWith("select-world:")) return state.subWorldMenuOpen;
+    if (action.startsWith("ctx-")) return state.contextMenuOpen;
+    if ("noop".equals(action)) return state.contextMenuOpen || state.subWorldMenuOpen;
+    return true;
+  }
+
+  private void prunePopupHits() {
+    for (int i = state.hits.size() - 1; i >= 0; i--) {
+      String action = state.hits.get(i).action;
+      if (action == null) continue;
+      if ("noop".equals(action) || action.startsWith("select-world:")
+          || action.startsWith("ctx-")) {
+        state.hits.remove(i);
+      }
+    }
   }
 
   private void handleAction(String action) {
@@ -286,6 +350,7 @@ public final class WorldMapController {
     if ("toggle-subworlds".equals(action)) {
       state.subWorldMenuOpen = !state.subWorldMenuOpen;
       state.contextMenuOpen = false;
+      prunePopupHits();
       return;
     }
     if ("toggle-grid".equals(action)) {
@@ -330,14 +395,18 @@ public final class WorldMapController {
       return;
     }
     if (action.startsWith("select-world:")) {
+      if (!state.subWorldMenuOpen) return;
       String targetId = action.substring(13);
       RegionCacheManager cache = host.mapCache();
       if (cache != null) cache.selectManualSubWorld(targetId, null);
       state.subWorldMenuOpen = false;
+      prunePopupHits();
       return;
     }
     if ("ctx-create-wp".equals(action)) {
+      if (!state.contextMenuOpen) return;
       state.contextMenuOpen = false;
+      prunePopupHits();
       if (FeaturePolicy.isBlocked("waypoints")) return;
       int bx = state.contextBlockX, by = state.contextBlockY, bz = state.contextBlockZ;
       host.closeWorldMap();
@@ -345,8 +414,10 @@ public final class WorldMapController {
       return;
     }
     if ("ctx-temp-wp".equals(action)) {
+      if (!state.contextMenuOpen) return;
       if (FeaturePolicy.isBlocked("waypoints")) {
         state.contextMenuOpen = false;
+        prunePopupHits();
         return;
       }
       MapRadarModels.RadarSnapshot radar = host.radarSnapshot();
@@ -371,21 +442,27 @@ public final class WorldMapController {
         host.changed();
       }
       state.contextMenuOpen = false;
+      prunePopupHits();
       return;
     }
     if ("ctx-copy-coords".equals(action)) {
+      if (!state.contextMenuOpen) return;
       host.clipboard(state.contextBlockX + " " + state.contextBlockY + " " + state.contextBlockZ);
       state.contextMenuOpen = false;
+      prunePopupHits();
       return;
     }
     if ("ctx-teleport".equals(action)) {
+      if (!state.contextMenuOpen) return;
       int bx = state.contextBlockX, by = state.contextBlockY, bz = state.contextBlockZ;
       state.contextMenuOpen = false;
+      prunePopupHits();
       host.teleportTo(bx, by, bz);
       host.closeWorldMap();
       return;
     }
     if (action.startsWith("ctx-wp-toggle:")) {
+      if (!state.contextMenuOpen) return;
       String id = action.substring(14);
       Waypoint wp = settings.waypoints.find(id);
       if (wp != null) {
@@ -394,13 +471,16 @@ public final class WorldMapController {
         host.changed();
       }
       state.contextMenuOpen = false;
+      prunePopupHits();
       return;
     }
     if (action.startsWith("ctx-wp-delete:")) {
+      if (!state.contextMenuOpen) return;
       String id = action.substring(14);
       host.checkpoint();
       if (settings.waypoints.remove(id)) host.changed();
       state.contextMenuOpen = false;
+      prunePopupHits();
     }
   }
 }

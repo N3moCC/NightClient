@@ -6,6 +6,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.boss.wither.WitherBoss;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -28,13 +34,23 @@ public abstract class OptimizationEntityCullMixin {
       MultiBufferSource bufferSource,
       int packedLight,
       CallbackInfo callback) {
-    if (!OptimizationBridge.entityCullingActive()) return;
+    if (!OptimizationBridge.entityCullingActive() || entity == null) return;
     Minecraft minecraft = Minecraft.getInstance();
     if (minecraft.player == null || minecraft.level == null) return;
     boolean inWorld = entity@@LEVEL_ACCESS@@ == minecraft.level;
     if (!inWorld) return;
     boolean localPlayer = entity == minecraft.player;
     boolean glowing = entity.@@GLOW@@();
+    if (localPlayer
+        || glowing
+        || entity instanceof Player
+        || entity instanceof PrimedTnt
+        || entity instanceof EndCrystal
+        || entity instanceof EnderDragon
+        || entity instanceof WitherBoss
+        || entity instanceof Projectile) {
+      return;
+    }
     double halfWidth = entity.getBbWidth() * 0.5;
     double halfHeight = entity.getBbHeight() * 0.5;
     double halfDiagonalSq = halfWidth * halfWidth + halfHeight * halfHeight;

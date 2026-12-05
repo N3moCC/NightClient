@@ -8,15 +8,19 @@ use nl_platform::{
     write_json_atomic,
 };
 use rand::RngCore;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+const AVATAR_USERNAME_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -144,6 +148,64 @@ pub fn resolve_client_id(configured: Option<&str>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+fn auth_http_timeout(net: &NetClient) -> Duration {
+    Duration::from_secs(net.config().stall_timeout_secs.max(15))
+}
+
+async fn send_cancellable(
+    req: reqwest::RequestBuilder,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> Result<reqwest::Response, AuthError> {
+    if cancel.is_cancelled() {
+        return Err(AuthError::Cancelled);
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(AuthError::Cancelled),
+        res = req.timeout(timeout).send() => res.map_err(AuthError::from),
+    }
+}
+
+async fn read_json_cancellable<T: DeserializeOwned>(
+    resp: reqwest::Response,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> Result<T, AuthError> {
+    if cancel.is_cancelled() {
+        return Err(AuthError::Cancelled);
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(AuthError::Cancelled),
+        res = tokio::time::timeout(timeout, resp.json::<T>()) => match res {
+            Ok(Ok(val)) => Ok(val),
+            Ok(Err(e)) => Err(AuthError::Http(e)),
+            Err(_) => Err(AuthError::MicrosoftFlow(
+                "timed out reading authentication response".into(),
+            )),
+        },
+    }
+}
+
+async fn read_text_cancellable(
+    resp: reqwest::Response,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> Result<String, AuthError> {
+    if cancel.is_cancelled() {
+        return Err(AuthError::Cancelled);
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(AuthError::Cancelled),
+        res = tokio::time::timeout(timeout, resp.text()) => match res {
+            Ok(Ok(text)) => Ok(text),
+            Ok(Err(_)) | Err(_) => Ok(String::new()),
+        },
+    }
+}
+
 pub async fn start_device_code_login(
     net: &NetClient,
     client_id: &str,
@@ -158,6 +220,7 @@ pub async fn start_device_code_login(
         interval: Option<u64>,
     }
 
+    let timeout = auth_http_timeout(net);
     let req = net
         .inner()
         .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode")
@@ -166,15 +229,12 @@ pub async fn start_device_code_login(
             ("scope", "XboxLive.signin offline_access"),
         ]);
 
-    let resp = tokio::select! {
-        _ = cancel.cancelled() => return Err(AuthError::Cancelled),
-        r = req.send() => r?,
-    };
+    let resp = send_cancellable(req, timeout, cancel).await?;
     if !resp.status().is_success() {
-        let text = resp.text().await.unwrap_or_default();
+        let text = read_text_cancellable(resp, timeout, cancel).await?;
         return Err(AuthError::MicrosoftFlow(text));
     }
-    let dc: DcResp = resp.json().await?;
+    let dc: DcResp = read_json_cancellable(resp, timeout, cancel).await?;
     Ok(DeviceCodePrompt {
         user_code: dc.user_code,
         verification_uri: dc.verification_uri,
@@ -199,42 +259,45 @@ pub async fn complete_device_code_login(
         error_description: Option<String>,
     }
 
-    let deadline = tokio::time::Instant::now()
-        + std::time::Duration::from_secs(prompt.expires_in_secs.min(900));
-    let mut interval = std::time::Duration::from_secs(prompt.interval_secs);
+    let timeout = auth_http_timeout(net);
+    let deadline =
+        tokio::time::Instant::now() + Duration::from_secs(prompt.expires_in_secs.min(900));
+    let mut interval = Duration::from_secs(prompt.interval_secs);
 
     let (ms_access, ms_refresh) = loop {
         if cancel.is_cancelled() {
             return Err(AuthError::Cancelled);
         }
-        if tokio::time::Instant::now() >= deadline {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
             return Err(AuthError::MicrosoftFlow("login code expired".into()));
         }
 
+        let sleep_for = interval.min(deadline.saturating_duration_since(now));
         tokio::select! {
+            biased;
             _ = cancel.cancelled() => return Err(AuthError::Cancelled),
-            _ = tokio::time::sleep(interval) => {}
+            _ = tokio::time::sleep(sleep_for) => {}
         }
 
-        let resp = net
+        let req = net
             .inner()
             .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
             .form(&[
                 ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
                 ("client_id", client_id),
                 ("device_code", &prompt.device_code),
-            ])
-            .send()
-            .await?;
+            ]);
 
-        let body: TokenResp = resp.json().await?;
+        let resp = send_cancellable(req, timeout, cancel).await?;
+        let body: TokenResp = read_json_cancellable(resp, timeout, cancel).await?;
         if let Some(access) = body.access_token {
             break (access, body.refresh_token);
         }
         match body.error.as_deref() {
             Some("authorization_pending") => continue,
             Some("slow_down") => {
-                interval += std::time::Duration::from_secs(5);
+                interval += Duration::from_secs(5);
                 continue;
             }
             Some(err) => {
@@ -256,6 +319,10 @@ pub async fn run_pkce_browser_login(
     on_url: impl FnOnce(String),
     cancel: &CancellationToken,
 ) -> Result<(Account, SecretBackend), AuthError> {
+    if cancel.is_cancelled() {
+        return Err(AuthError::Cancelled);
+    }
+
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
@@ -287,6 +354,7 @@ pub async fn run_pkce_browser_login(
     on_url(auth_url.to_string());
 
     let code = tokio::select! {
+        biased;
         _ = cancel.cancelled() => return Err(AuthError::Cancelled),
         res = accept_oauth_callback(listener, &state) => res?,
     };
@@ -297,7 +365,8 @@ pub async fn run_pkce_browser_login(
         refresh_token: Option<String>,
     }
 
-    let resp = net
+    let timeout = auth_http_timeout(net);
+    let req = net
         .inner()
         .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
         .form(&[
@@ -306,15 +375,14 @@ pub async fn run_pkce_browser_login(
             ("code", &code),
             ("redirect_uri", &redirect_uri),
             ("code_verifier", &code_verifier),
-        ])
-        .send()
-        .await?;
+        ]);
 
+    let resp = send_cancellable(req, timeout, cancel).await?;
     if !resp.status().is_success() {
-        let text = resp.text().await.unwrap_or_default();
+        let text = read_text_cancellable(resp, timeout, cancel).await?;
         return Err(AuthError::MicrosoftFlow(text));
     }
-    let body: TokenResp = resp.json().await?;
+    let body: TokenResp = read_json_cancellable(resp, timeout, cancel).await?;
     exchange_ms_token_for_minecraft(
         net,
         secrets,
@@ -325,50 +393,207 @@ pub async fn run_pkce_browser_login(
     .await
 }
 
-async fn accept_oauth_callback(
-    listener: TcpListener,
-    expected_state: &str,
-) -> Result<String, AuthError> {
-    let (mut stream, _) = listener.accept().await?;
-    let mut buf = [0u8; 4096];
-    let n = stream.read(&mut buf).await?;
-    let req_str = String::from_utf8_lossy(&buf[..n]);
-    let first_line = req_str.lines().next().unwrap_or("");
-    let path = first_line.split_whitespace().nth(1).unwrap_or("/");
-    let parsed = url::Url::parse(&format!("http://localhost{path}"))
-        .map_err(|e| AuthError::MicrosoftFlow(e.to_string()))?;
+fn contains_header_end(tail: &[u8], chunk: &[u8]) -> bool {
+    let tlen = tail.len().min(3);
+    let prefix_len = chunk.len().min(3);
+    let mut boundary = [0u8; 6];
+    boundary[..tlen].copy_from_slice(&tail[tail.len() - tlen..]);
+    boundary[tlen..tlen + prefix_len].copy_from_slice(&chunk[..prefix_len]);
+    let bslice = &boundary[..tlen + prefix_len];
+    bslice.windows(4).any(|w| w == b"\r\n\r\n")
+        || bslice.windows(2).any(|w| w == b"\n\n")
+        || chunk.windows(4).any(|w| w == b"\r\n\r\n")
+        || chunk.windows(2).any(|w| w == b"\n\n")
+}
 
-    let mut code = None;
-    let mut state = None;
-    let mut err = None;
-    for (k, v) in parsed.query_pairs() {
-        match k.as_ref() {
-            "code" => code = Some(v.into_owned()),
-            "state" => state = Some(v.into_owned()),
-            "error_description" | "error" if err.is_none() => err = Some(v.into_owned()),
-            _ => {}
+async fn read_http_request(stream: &mut TcpStream) -> Option<Vec<u8>> {
+    const MAX_CAPTURE_BYTES: usize = 64 * 1024;
+    const MAX_DRAIN_BYTES: usize = 256 * 1024;
+    const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+    let deadline = tokio::time::Instant::now() + READ_TIMEOUT;
+    let mut buf = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let mut total_read = 0usize;
+    let mut tail = [0u8; 3];
+    let mut tail_len = 0usize;
+
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return None;
+        }
+        let n = match tokio::time::timeout(remaining, stream.read(&mut chunk)).await {
+            Ok(Ok(n)) => n,
+            Ok(Err(_)) | Err(_) => return None,
+        };
+        if n == 0 {
+            break;
+        }
+        total_read += n;
+        let slice = &chunk[..n];
+        if buf.len() < MAX_CAPTURE_BYTES {
+            let take = n.min(MAX_CAPTURE_BYTES - buf.len());
+            buf.extend_from_slice(&slice[..take]);
+        }
+        let ended = contains_header_end(&tail[..tail_len], slice);
+        if n >= 3 {
+            tail.copy_from_slice(&slice[n - 3..]);
+            tail_len = 3;
+        } else {
+            let keep = (tail_len + n).min(3);
+            let from_old = keep - n;
+            if from_old > 0 {
+                tail.copy_within(tail_len - from_old..tail_len, 0);
+            }
+            tail[from_old..keep].copy_from_slice(slice);
+            tail_len = keep;
+        }
+        if ended || total_read >= MAX_DRAIN_BYTES {
+            break;
         }
     }
 
-    let html = if code.is_some() && state.as_deref() == Some(expected_state) {
+    if buf.is_empty() { None } else { Some(buf) }
+}
+
+async fn write_http_response(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &str,
+) {
+    let response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = tokio::time::timeout(Duration::from_secs(5), async {
+        if stream.write_all(response.as_bytes()).await.is_ok() {
+            let _ = stream.flush().await;
+            let _ = stream.shutdown().await;
+        }
+    })
+    .await;
+}
+
+async fn handle_oauth_connection(
+    mut stream: TcpStream,
+    expected_state: &str,
+) -> Option<Result<String, AuthError>> {
+    let req_bytes = read_http_request(&mut stream).await?;
+    let req_str = String::from_utf8_lossy(&req_bytes);
+    let first_line = req_str.lines().next()?.trim();
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next()?;
+    let target = parts.next()?;
+
+    if !method.eq_ignore_ascii_case("GET") {
+        write_http_response(
+            &mut stream,
+            "405 Method Not Allowed",
+            "text/plain; charset=utf-8",
+            "Method Not Allowed",
+        )
+        .await;
+        return None;
+    }
+
+    let parsed = if target.starts_with('/') {
+        url::Url::parse(&format!("http://localhost{target}"))
+    } else {
+        url::Url::parse(target)
+    };
+    let parsed = match parsed {
+        Ok(u) => u,
+        Err(_) => {
+            write_http_response(
+                &mut stream,
+                "400 Bad Request",
+                "text/plain; charset=utf-8",
+                "Bad Request",
+            )
+            .await;
+            return None;
+        }
+    };
+
+    if parsed.path() != "/callback" {
+        write_http_response(
+            &mut stream,
+            "404 Not Found",
+            "text/plain; charset=utf-8",
+            "Not Found",
+        )
+        .await;
+        return None;
+    }
+
+    let mut code = None;
+    let mut state = None;
+    let mut err_code = None;
+    let mut err_desc = None;
+    for (k, v) in parsed.query_pairs() {
+        match k.as_ref() {
+            "code" if !v.is_empty() => code = Some(v.into_owned()),
+            "state" => state = Some(v.into_owned()),
+            "error" if !v.is_empty() => err_code = Some(v.into_owned()),
+            "error_description" if !v.is_empty() => err_desc = Some(v.into_owned()),
+            _ => {}
+        }
+    }
+    let err = err_desc.or(err_code);
+    let valid_state = state.as_deref() == Some(expected_state);
+
+    let html = if valid_state && err.is_none() && code.is_some() {
         "<html><body style='background:#101216;color:#f4f6fb;font-family:sans-serif;display:grid;place-items:center;height:100vh'><div><h2>NightClient Launcher</h2><p>Signed in. You can close this tab.</p></div></body></html>"
     } else {
         "<html><body style='background:#101216;color:#e5484d;font-family:sans-serif;display:grid;place-items:center;height:100vh'><div><h2>Sign-in failed</h2><p>Return to NightClient Launcher for details.</p></div></body></html>"
     };
-    let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        html.len(),
-        html
-    );
-    let _ = stream.write_all(response.as_bytes()).await;
+    write_http_response(&mut stream, "200 OK", "text/html; charset=utf-8", html).await;
 
+    if !valid_state {
+        return Some(Err(AuthError::MicrosoftFlow("OAuth state mismatch".into())));
+    }
     if let Some(e) = err {
-        return Err(AuthError::MicrosoftFlow(e));
+        return Some(Err(AuthError::MicrosoftFlow(e)));
     }
-    if state.as_deref() != Some(expected_state) {
-        return Err(AuthError::MicrosoftFlow("OAuth state mismatch".into()));
+    Some(code.ok_or_else(|| AuthError::MicrosoftFlow("missing authorization code".into())))
+}
+
+async fn accept_oauth_callback(
+    listener: TcpListener,
+    expected_state: &str,
+) -> Result<String, AuthError> {
+    const MAX_CONCURRENT_CONNS: usize = 32;
+    let expected_state = expected_state.to_string();
+    let mut conns = tokio::task::JoinSet::new();
+
+    loop {
+        tokio::select! {
+            accept_res = listener.accept(), if conns.len() < MAX_CONCURRENT_CONNS => {
+                match accept_res {
+                    Ok((stream, _)) => {
+                        let expected = expected_state.clone();
+                        conns.spawn(async move {
+                            handle_oauth_connection(stream, &expected).await
+                        });
+                    }
+                    Err(err) if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::Interrupted
+                    ) => continue,
+                    Err(err) => return Err(AuthError::Io(err)),
+                }
+            }
+            Some(join_res) = conns.join_next(), if !conns.is_empty() => {
+                if let Ok(Some(outcome)) = join_res {
+                    return outcome;
+                }
+            }
+        }
     }
-    code.ok_or_else(|| AuthError::MicrosoftFlow("missing authorization code".into()))
 }
 
 pub async fn resolve_launch_credentials(
@@ -378,6 +603,10 @@ pub async fn resolve_launch_credentials(
     client_id: Option<&str>,
     cancel: &CancellationToken,
 ) -> Result<LaunchCredentials, AuthError> {
+    if cancel.is_cancelled() {
+        return Err(AuthError::Cancelled);
+    }
+
     if account.kind == AccountKind::Offline {
         return Ok(LaunchCredentials {
             username: account.username.clone(),
@@ -417,7 +646,8 @@ pub async fn resolve_launch_credentials(
         refresh_token: Option<String>,
     }
 
-    let resp = net
+    let timeout = auth_http_timeout(net);
+    let req = net
         .inner()
         .post("https://login.microsoftonline.com/consumers/oauth2/v2.0/token")
         .form(&[
@@ -425,16 +655,15 @@ pub async fn resolve_launch_credentials(
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token.as_str()),
             ("scope", "XboxLive.signin offline_access"),
-        ])
-        .send()
-        .await?;
+        ]);
 
+    let resp = send_cancellable(req, timeout, cancel).await?;
     if !resp.status().is_success() {
         return Err(AuthError::MicrosoftFlow(
             "failed to refresh Microsoft session; sign in again".into(),
         ));
     }
-    let body: RefreshResp = resp.json().await?;
+    let body: RefreshResp = read_json_cancellable(resp, timeout, cancel).await?;
     let (refreshed, _) = exchange_ms_token_for_minecraft(
         net,
         secrets,
@@ -443,6 +672,10 @@ pub async fn resolve_launch_credentials(
         cancel,
     )
     .await?;
+
+    if cancel.is_cancelled() {
+        return Err(AuthError::Cancelled);
+    }
 
     account.username = refreshed.username;
     account.skin_url = refreshed.skin_url;
@@ -476,6 +709,8 @@ async fn exchange_ms_token_for_minecraft(
         return Err(AuthError::Cancelled);
     }
 
+    let timeout = auth_http_timeout(net);
+
     let xbl_payload = serde_json::json!({
         "Properties": {
             "AuthMethod": "RPS",
@@ -485,16 +720,16 @@ async fn exchange_ms_token_for_minecraft(
         "RelyingParty": "http://auth.xboxlive.com",
         "TokenType": "JWT"
     });
-    let xbl_resp = net
+    let xbl_req = net
         .inner()
         .post("https://user.auth.xboxlive.com/user/authenticate")
-        .json(&xbl_payload)
-        .send()
-        .await?;
+        .json(&xbl_payload);
+    let xbl_resp = send_cancellable(xbl_req, timeout, cancel).await?;
     if !xbl_resp.status().is_success() {
-        return Err(AuthError::XboxLive(xbl_resp.text().await.unwrap_or_default()));
+        let body = read_text_cancellable(xbl_resp, timeout, cancel).await?;
+        return Err(AuthError::XboxLive(body));
     }
-    let xbl_json: serde_json::Value = xbl_resp.json().await?;
+    let xbl_json: serde_json::Value = read_json_cancellable(xbl_resp, timeout, cancel).await?;
     let xbl_token = xbl_json["Token"]
         .as_str()
         .ok_or_else(|| AuthError::XboxLive("missing XBL token".into()))?;
@@ -510,14 +745,13 @@ async fn exchange_ms_token_for_minecraft(
         "RelyingParty": "rp://api.minecraftservices.com/",
         "TokenType": "JWT"
     });
-    let xsts_resp = net
+    let xsts_req = net
         .inner()
         .post("https://xsts.auth.xboxlive.com/xsts/authorize")
-        .json(&xsts_payload)
-        .send()
-        .await?;
+        .json(&xsts_payload);
+    let xsts_resp = send_cancellable(xsts_req, timeout, cancel).await?;
     if !xsts_resp.status().is_success() {
-        let body = xsts_resp.text().await.unwrap_or_default();
+        let body = read_text_cancellable(xsts_resp, timeout, cancel).await?;
         let hint = if body.contains("2148916233") {
             "This Microsoft account has no Xbox profile. Create one at xbox.com first."
         } else if body.contains("2148916238") {
@@ -529,7 +763,7 @@ async fn exchange_ms_token_for_minecraft(
         };
         return Err(AuthError::XboxLive(hint.to_string()));
     }
-    let xsts_json: serde_json::Value = xsts_resp.json().await?;
+    let xsts_json: serde_json::Value = read_json_cancellable(xsts_resp, timeout, cancel).await?;
     let xsts_token = xsts_json["Token"]
         .as_str()
         .ok_or_else(|| AuthError::XboxLive("missing XSTS token".into()))?;
@@ -537,38 +771,34 @@ async fn exchange_ms_token_for_minecraft(
     let mc_payload = serde_json::json!({
         "identityToken": format!("XBL3.0 x={user_hash};{xsts_token}")
     });
-    let mc_resp = net
+    let mc_req = net
         .inner()
         .post("https://api.minecraftservices.com/authentication/login_with_xbox")
-        .json(&mc_payload)
-        .send()
-        .await?;
+        .json(&mc_payload);
+    let mc_resp = send_cancellable(mc_req, timeout, cancel).await?;
     if !mc_resp.status().is_success() {
-        return Err(AuthError::MicrosoftFlow(
-            mc_resp.text().await.unwrap_or_default(),
-        ));
+        let body = read_text_cancellable(mc_resp, timeout, cancel).await?;
+        return Err(AuthError::MicrosoftFlow(body));
     }
-    let mc_json: serde_json::Value = mc_resp.json().await?;
+    let mc_json: serde_json::Value = read_json_cancellable(mc_resp, timeout, cancel).await?;
     let mc_access = mc_json["access_token"]
         .as_str()
         .ok_or_else(|| AuthError::MicrosoftFlow("missing Minecraft access token".into()))?;
     let expires_in = mc_json["expires_in"].as_i64().unwrap_or(86400);
 
-    let profile_resp = net
+    let profile_req = net
         .inner()
         .get("https://api.minecraftservices.com/minecraft/profile")
-        .bearer_auth(mc_access)
-        .send()
-        .await?;
+        .bearer_auth(mc_access);
+    let profile_resp = send_cancellable(profile_req, timeout, cancel).await?;
     if profile_resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(AuthError::NoMinecraftProfile);
     }
     if !profile_resp.status().is_success() {
-        return Err(AuthError::MicrosoftFlow(
-            profile_resp.text().await.unwrap_or_default(),
-        ));
+        let body = read_text_cancellable(profile_resp, timeout, cancel).await?;
+        return Err(AuthError::MicrosoftFlow(body));
     }
-    let profile: serde_json::Value = profile_resp.json().await?;
+    let profile: serde_json::Value = read_json_cancellable(profile_resp, timeout, cancel).await?;
     let id = profile["id"]
         .as_str()
         .ok_or(AuthError::NoMinecraftProfile)?
@@ -586,6 +816,10 @@ async fn exchange_ms_token_for_minecraft(
         })
         .and_then(|s| s["url"].as_str())
         .map(str::to_string);
+
+    if cancel.is_cancelled() {
+        return Err(AuthError::Cancelled);
+    }
 
     let backend = secrets.set(&format!("account:{id}:mc_access"), mc_access)?;
     if let Some(refresh) = ms_refresh_token {
@@ -613,39 +847,89 @@ pub async fn fetch_avatar_png(
     cancel: &CancellationToken,
 ) -> Option<PathBuf> {
     let dest = skins_cache_dir.join(format!("{}_v2.png", account.id));
-    if dest.is_file() {
-        return Some(dest);
-    }
+    let meta_path = skins_cache_dir.join(format!("{}_v2.meta", account.id));
 
-    let mut head_png: Option<Vec<u8>> = None;
+    let trimmed_skin_url = account
+        .skin_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let expected_source = match trimmed_skin_url {
+        Some(url) => format!("skin:{url}"),
+        None => format!("user:{}", account.username),
+    };
 
-    if let Some(ref skin_url) = account.skin_url
-        && !skin_url.trim().is_empty()
-        && let Ok(bytes) = net.fetch_bytes(skin_url, cancel).await
+    let dest_meta = fs::metadata(&dest)
+        .ok()
+        .filter(|m| m.is_file() && m.len() > 0);
+    let cached_source = fs::read_to_string(&meta_path).ok();
+    if let Some(file_meta) = dest_meta.as_ref()
+        && cached_source.as_deref().map(str::trim) == Some(expected_source.as_str())
     {
-        head_png = extract_head_avatar_png(&bytes);
+        let fresh = trimmed_skin_url.is_some()
+            || file_meta
+                .modified()
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .is_some_and(|age| age < AVATAR_USERNAME_CACHE_TTL);
+        if fresh {
+            return Some(dest);
+        }
     }
 
-    if head_png.is_none() {
-        let encoded: String = url::form_urlencoded::byte_serialize(account.username.as_bytes())
-            .collect();
+    if cancel.is_cancelled() {
+        return None;
+    }
+
+    let mut head_png: Option<(Vec<u8>, String)> = None;
+
+    if let Some(skin_url) = trimmed_skin_url
+        && let Ok(bytes) = net.fetch_bytes(skin_url, cancel).await
+        && let Some(extracted) = extract_head_avatar_png(&bytes)
+    {
+        head_png = Some((extracted, format!("skin:{skin_url}")));
+    }
+
+    if head_png.is_none() && !cancel.is_cancelled() {
+        let encoded: String =
+            url::form_urlencoded::byte_serialize(account.username.as_bytes()).collect();
         for url in [
             format!("https://minotar.net/helm/{encoded}/64"),
             format!("https://mc-heads.net/avatar/{encoded}/64"),
         ] {
+            if cancel.is_cancelled() {
+                break;
+            }
             if let Ok(bytes) = net.fetch_bytes(&url, cancel).await
                 && image::load_from_memory(&bytes).is_ok()
             {
-                head_png = Some(bytes);
+                head_png = Some((bytes, format!("user:{}", account.username)));
                 break;
             }
         }
     }
 
-    let final_bytes = head_png.unwrap_or_else(default_steve_head_png);
-    let _ = fs::create_dir_all(skins_cache_dir);
-    let _ = nl_platform::atomic_write(&dest, &final_bytes);
-    Some(dest)
+    if let Some((bytes, source)) = head_png {
+        fs::create_dir_all(skins_cache_dir).ok()?;
+        nl_platform::atomic_write(&dest, &bytes).ok()?;
+        let _ = nl_platform::atomic_write(&meta_path, source.as_bytes());
+        return Some(dest);
+    }
+
+    if !cancel.is_cancelled() && dest_meta.is_some() {
+        if cached_source.is_some() {
+            return Some(dest);
+        }
+        if fs::read(&dest)
+            .ok()
+            .is_some_and(|b| !b.is_empty() && b != default_steve_head_png())
+        {
+            return Some(dest);
+        }
+        let _ = fs::remove_file(&dest);
+    }
+
+    None
 }
 
 pub fn default_steve_head_png() -> Vec<u8> {
@@ -767,5 +1051,120 @@ mod tests {
         let face = extract_head_avatar_png(&cur.into_inner()).unwrap();
         let decoded = image::load_from_memory(&face).unwrap();
         assert_eq!(decoded.get_pixel(10, 10), Rgba([200, 150, 120, 255]));
+    }
+
+    #[tokio::test]
+    async fn oauth_callback_handles_preconnects_non_callback_and_large_headers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let task = tokio::spawn(async move { accept_oauth_callback(listener, "good_state").await });
+
+        // Idle speculative preconnect stays open without sending data.
+        let _idle_preconnect = TcpStream::connect(addr).await.unwrap();
+
+        // Empty preconnect closes immediately.
+        let _ = TcpStream::connect(addr).await.unwrap();
+
+        // Non-callback request gets 404 and does not abort the listener.
+        let mut fav = TcpStream::connect(addr).await.unwrap();
+        fav.write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .await
+            .unwrap();
+        let mut fav_resp = String::new();
+        fav.read_to_string(&mut fav_resp).await.unwrap();
+        assert!(fav_resp.starts_with("HTTP/1.1 404"));
+
+        // Real callback with >6 KiB of cookie headers succeeds cleanly.
+        let big_cookie = "x".repeat(6144);
+        let mut cb = TcpStream::connect(addr).await.unwrap();
+        let req = format!(
+            "GET /callback?code=auth_ok_123&state=good_state HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {big_cookie}\r\n\r\n"
+        );
+        cb.write_all(req.as_bytes()).await.unwrap();
+        let mut cb_resp = String::new();
+        cb.read_to_string(&mut cb_resp).await.unwrap();
+        assert!(cb_resp.starts_with("HTTP/1.1 200"));
+        assert!(cb_resp.contains("Signed in."));
+
+        let code = task.await.unwrap().unwrap();
+        assert_eq!(code, "auth_ok_123");
+    }
+
+    #[tokio::test]
+    async fn oauth_callback_prefers_error_description_and_validates_state_first() {
+        // error preceding error_description with valid state should return error_description
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { accept_oauth_callback(listener, "state_1").await });
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(
+            b"GET /callback?error=access_denied&error_description=User+denied+access&state=state_1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).await.unwrap();
+        assert!(resp.contains("Sign-in failed"));
+        let err = task.await.unwrap().unwrap_err();
+        assert!(
+            matches!(err, AuthError::MicrosoftFlow(ref m) if m == "User denied access"),
+            "unexpected error: {err:?}"
+        );
+
+        // Missing or wrong state with ?error=... must fail with OAuth state mismatch, never error text
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { accept_oauth_callback(listener, "state_2").await });
+        let mut s = TcpStream::connect(addr).await.unwrap();
+        s.write_all(
+            b"GET /callback?error=csrf_injected&error_description=evil&state=wrong HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).await.unwrap();
+        assert!(resp.contains("Sign-in failed"));
+        let err = task.await.unwrap().unwrap_err();
+        assert!(
+            matches!(err, AuthError::MicrosoftFlow(ref m) if m == "OAuth state mismatch"),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_avatar_skips_fallback_disk_cache_and_tracks_skin_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let net = NetClient::new(Default::default()).unwrap();
+        let mut acc = Account {
+            id: "0123456789abcdef0123456789abcdef".to_string(),
+            username: "TestPlayer".to_string(),
+            kind: AccountKind::Microsoft,
+            added_at: Utc::now(),
+            last_used_at: None,
+            skin_url: Some("https://textures.example.invalid/skin_a.png".to_string()),
+            token_expires_at: None,
+        };
+
+        // Cancelled / offline fetch must not persist fallback Steve PNG to disk.
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        let res = fetch_avatar_png(&net, dir.path(), &acc, &cancelled).await;
+        assert!(res.is_none());
+        let dest = dir.path().join(format!("{}_v2.png", acc.id));
+        assert!(!dest.exists());
+
+        // Matching cached PNG + metadata sidecar returns cache hit without network I/O.
+        let sample_png = default_steve_head_png();
+        fs::write(&dest, &sample_png).unwrap();
+        let meta_path = dir.path().join(format!("{}_v2.meta", acc.id));
+        fs::write(&meta_path, "skin:https://textures.example.invalid/skin_a.png").unwrap();
+        let hit = fetch_avatar_png(&net, dir.path(), &acc, &cancelled).await;
+        assert_eq!(hit.as_deref(), Some(dest.as_path()));
+
+        // Updating skin_url invalidates the cached entry instead of returning stale avatar.
+        acc.skin_url = Some("https://textures.example.invalid/skin_b.png".to_string());
+        let miss = fetch_avatar_png(&net, dir.path(), &acc, &cancelled).await;
+        assert!(miss.is_none());
     }
 }

@@ -6,6 +6,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 final class ThemePatch {
   private static final java.util.Set<String> THEME_KEYS =
@@ -52,6 +53,9 @@ final class ThemePatch {
   final Map<String, Object> appliedValues;
   final boolean empty;
   Object cacheKey;
+  long cachedDocGen = -1L;
+  long cachedStamp;
+  Theme cachedTheme;
 
   ThemePatch(Map<String, String> source) throws IOException {
     this.source = Collections.unmodifiableMap(new LinkedHashMap<String, String>(source));
@@ -119,9 +123,51 @@ final class ThemePatch {
         number(v);
     }
     values = Collections.unmodifiableMap(typed);
-    Map<String, Object> applied = new LinkedHashMap<String, Object>();
-    for (Map.Entry<String, Object> e : typed.entrySet())
-      if (themeProperty(e.getKey())) applied.put(e.getKey(), e.getValue());
+    Map<String, Object> applied = new TreeMap<String, Object>();
+    for (Map.Entry<String, Object> e : typed.entrySet()) {
+      String k = e.getKey();
+      if (!themeProperty(k)) continue;
+      Object v = e.getValue();
+      switch (k) {
+        case "background":
+        case "background-color":
+          applied.put("background", v);
+          applied.put("surface", v);
+          applied.put("raised", v);
+          break;
+        case "color":
+        case "text":
+          applied.put("text", v);
+          break;
+        case "radius":
+        case "border-radius":
+          applied.put("radius", v);
+          break;
+        case "opacity":
+        case "background-opacity":
+          applied.put("background-opacity", v);
+          break;
+        case "font-tracking":
+        case "letter-spacing":
+          applied.put("font-tracking", v);
+          break;
+        case "blur":
+          if (v instanceof Boolean) {
+            applied.put("blur", v);
+          } else {
+            float radius = clamp(((Number) v).floatValue(), 0, 40);
+            applied.put("blur-radius", radius);
+            applied.put("blur", radius > 0);
+          }
+          break;
+        case "blur-radius":
+          applied.put("blur-radius", clamp(((Number) v).floatValue(), 0, 40));
+          break;
+        default:
+          applied.put(k, v);
+          break;
+      }
+    }
     appliedValues = applied.isEmpty() ? Collections.<String, Object>emptyMap()
                                       : Collections.unmodifiableMap(applied);
     empty = appliedValues.isEmpty();
@@ -158,13 +204,13 @@ final class ThemePatch {
 
   static float duration(String value) throws IOException {
     value = value.trim();
-    float multiplier = 1;
-    if (value.endsWith("ms")) {
+    boolean millis = value.endsWith("ms");
+    if (millis)
       value = value.substring(0, value.length() - 2);
-      multiplier = .001f;
-    } else if (value.endsWith("s"))
+    else if (value.endsWith("s"))
       value = value.substring(0, value.length() - 1);
-    return number(value) * multiplier;
+    float n = number(value);
+    return millis ? n / 1000f : n;
   }
 
   static float number(String value) throws IOException {

@@ -15,6 +15,8 @@ public final class MusicWindowController {
     return false;
   }
 
+  public void resetInteraction() {}
+
   public void open(boolean open) {}
 
   public float[] currentBounds() {

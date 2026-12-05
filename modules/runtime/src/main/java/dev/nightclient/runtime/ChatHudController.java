@@ -17,6 +17,7 @@ final class ChatHudController {
   private SkinView chrome;
   private boolean pointerCaptured;
   private boolean inlineDismissed;
+  private boolean inlineRenderedThisFrame;
 
   ChatHudController(Settings settings, UiActions actions, MenuController menu) {
     this.settings = settings;
@@ -44,11 +45,26 @@ final class ChatHudController {
       }
     } else {
       inlineDismissed = false;
+      inlineRenderedThisFrame = false;
       if (menu.isInlineChatEditor()) {
         menu.clearInlineChatEditor();
         pointerCaptured = false;
       }
     }
+  }
+
+  void opened(Object next) {
+    syncMode();
+    owner(next);
+  }
+
+  boolean ownsHudPass() {
+    syncMode();
+    return owner != null && (editing() || inlineActive());
+  }
+
+  boolean inlineRenderedThisFrame() {
+    return inlineRenderedThisFrame;
   }
 
   private void owner(Object next) {
@@ -96,21 +112,35 @@ final class ChatHudController {
   boolean usesBackdrop() {
     syncMode();
     SkinDocument current = actions.skinDocument();
-    if (inlineActive()) {
-      return current.usesComponentBackdrop("editor.chrome", settings.theme)
-          || (menu.hasInlineChatInspector()
-              && current.usesComponentBackdrop("editor.inspector", settings.theme));
+    if (inlineActive() || editing()) {
+      return current.usesBackdrop(settings.theme);
     }
-    return editing() ? current.usesBackdrop(settings.theme)
-                     : current.usesComponentBackdrop("chat.hud", settings.theme);
+    return current.usesComponentBackdrop("chat.hud", settings.theme);
+  }
+
+  private void renderChromeOverlay(
+      Canvas canvas, int width, int height, float mouseX, float mouseY, double time) {
+    SkinView view = chrome();
+    view.beginFrame(mouseX, mouseY, time);
+    view.renderComponent("chat.hud", canvas, 0, 0, width, height, time, null);
+    view.finishFrame(canvas, width, height);
+    if (editing() && view.hasInteractiveHit(mouseX, mouseY))
+      actions.hoverViewmodel(Float.NaN, Float.NaN);
   }
 
   void renderEditor(
       Object next, Canvas canvas, int width, int height, float mouseX, float mouseY, double time) {
     syncMode();
-    if (inlineMode()) return;
     owner(next);
-    if (editing()) menu.renderEditorOverlay(canvas, width, height, mouseX, mouseY, time);
+    if (inlineActive()) {
+      menu.renderInlineChatEditor(canvas, width, height, mouseX, mouseY, time);
+      inlineRenderedThisFrame = true;
+      return;
+    }
+    if (editing()) {
+      menu.renderEditorOverlay(canvas, width, height, mouseX, mouseY, time);
+      renderChromeOverlay(canvas, width, height, mouseX, mouseY, time);
+    }
   }
 
   void renderChrome(
@@ -118,15 +148,15 @@ final class ChatHudController {
     syncMode();
     owner(next);
     if (inlineActive()) {
+      if (inlineRenderedThisFrame) {
+        inlineRenderedThisFrame = false;
+        return;
+      }
       menu.renderInlineChatEditor(canvas, width, height, mouseX, mouseY, time);
       return;
     }
-    SkinView view = chrome();
-    view.beginFrame(mouseX, mouseY, time);
-    view.renderComponent("chat.hud", canvas, 0, 0, width, height, time, null);
-    view.finishFrame(canvas, width, height);
-    if (editing() && view.hasInteractiveHit(mouseX, mouseY))
-      actions.hoverViewmodel(Float.NaN, Float.NaN);
+    inlineRenderedThisFrame = false;
+    renderChromeOverlay(canvas, width, height, mouseX, mouseY, time);
   }
 
   boolean mouseClicked(Object next, double x, double y, int button) {
@@ -136,6 +166,7 @@ final class ChatHudController {
       boolean hit = menu.inlineChatMouseClicked(x, y, button);
       if (menu.consumeInlineChatDone()) {
         inlineDismissed = true;
+        inlineRenderedThisFrame = false;
       }
       pointerCaptured = hit;
       return hit;
@@ -174,6 +205,7 @@ final class ChatHudController {
       boolean released = menu.inlineChatMouseReleased(x, y, button) || used;
       if (menu.consumeInlineChatDone()) {
         inlineDismissed = true;
+        inlineRenderedThisFrame = false;
       }
       return released;
     }
@@ -253,5 +285,6 @@ final class ChatHudController {
     document = null;
     pointerCaptured = false;
     inlineDismissed = false;
+    inlineRenderedThisFrame = false;
   }
 }
