@@ -197,7 +197,12 @@ public final class MusicDpiTransport {
         if (loc == null || loc.isEmpty()) {
           throw new SoundCloudClient.HttpStatusException(res.status, current);
         }
-        current = new URL(url, loc).toString();
+        URL nextUrl = new URL(url, loc);
+        String nextProto = nextUrl.getProtocol();
+        if (!"http".equalsIgnoreCase(nextProto) && !"https".equalsIgnoreCase(nextProto)) {
+          throw new IOException("Unsupported redirect scheme: " + nextProto);
+        }
+        current = nextUrl.toString();
         continue;
       }
       if (res.status < 200 || res.status >= 300) {
@@ -212,6 +217,10 @@ public final class MusicDpiTransport {
     String current = targetUrl;
     for (int redirects = 0; redirects < MAX_REDIRECTS; redirects++) {
       URL url = new URL(current);
+      String proto = url.getProtocol();
+      if (!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto)) {
+        throw new IOException("Unsupported URL scheme: " + proto);
+      }
       HttpResult res = executeSingleGet(
           url, strategy, NORMAL_CONNECT_TIMEOUT_MS, NORMAL_READ_TIMEOUT_MS, NORMAL_READ_TIMEOUT_MS);
       if (res.status >= 300 && res.status < 400) {
@@ -219,7 +228,12 @@ public final class MusicDpiTransport {
         if (loc == null || loc.isEmpty()) {
           throw new SoundCloudClient.HttpStatusException(res.status, current);
         }
-        current = new URL(url, loc).toString();
+        URL nextUrl = new URL(url, loc);
+        String nextProto = nextUrl.getProtocol();
+        if (!"http".equalsIgnoreCase(nextProto) && !"https".equalsIgnoreCase(nextProto)) {
+          throw new IOException("Unsupported redirect scheme: " + nextProto);
+        }
+        current = nextUrl.toString();
         continue;
       }
       if (res.status < 200 || res.status >= 300) {
@@ -338,7 +352,10 @@ public final class MusicDpiTransport {
         if (!isIpLiteral(host)) {
           params.setEndpointIdentificationAlgorithm("HTTPS");
           if (host.indexOf('.') >= 0) {
-            params.setServerNames(Collections.singletonList(new SNIHostName(host)));
+            try {
+              params.setServerNames(Collections.singletonList(new SNIHostName(host)));
+            } catch (IllegalArgumentException ignored) {
+            }
           }
         }
         ssl.setSSLParameters(params);
@@ -581,7 +598,7 @@ public final class MusicDpiTransport {
     }
     long now = System.nanoTime();
     DnsEntry cached = dnsCache.get(lower);
-    if (cached != null && cached.expiresAtNs > now) {
+    if (cached != null && (cached.expiresAtNs - now) > 0L) {
       return cached.addresses;
     }
 

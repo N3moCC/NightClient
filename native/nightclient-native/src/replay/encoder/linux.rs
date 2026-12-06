@@ -413,11 +413,11 @@ impl VideoEncoder for LinuxPipeVideoEncoder {
 impl Drop for LinuxPipeVideoEncoder {
     fn drop(&mut self) {
         self.stdin.take();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
         if let Some(handle) = self.reader.take() {
             let _ = handle.join();
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

@@ -13,6 +13,8 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -55,6 +57,11 @@ public final class ReplayBridge {
   private static final String[] STATUS_STRS = new String[2];
   private static final long[] SAVE_LONGS = new long[4];
   private static final String[] SAVE_MSG = new String[1];
+  private static final ExecutorService INIT_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+    Thread t = new Thread(r, "NightClient-ReplayInit");
+    t.setDaemon(true);
+    return t;
+  });
 
   private ReplayBridge() {}
 
@@ -287,22 +294,36 @@ public final class ReplayBridge {
       final boolean fAudio = cfg.gameAudio;
       final float fGain = cfg.audioVolume;
       final String fDir = replaysDirectory().toAbsolutePath().toString();
-      Thread initThread = new Thread(() -> {
-        String[] errOut = new String[1];
-        boolean started = NightNative.replayStart(
-            fW, fH, fFps, fBr, fDur, fCodec, fStorage, fAudio, fGain, fDir, errOut);
-        if (gen != startGeneration) {
-          if (started) {
-            orphanEngineNeedsStop = true;
+      try {
+        INIT_EXECUTOR.execute(() -> {
+          if (gen != startGeneration) {
+            return;
           }
-          return;
-        }
-        completedStartOk = started;
-        completedStartErr = errOut[0] == null ? "" : errOut[0];
-        completedStartGen = gen;
-      }, "NightClient-ReplayInit");
-      initThread.setDaemon(true);
-      initThread.start();
+          boolean started = false;
+          String errText = "";
+          try {
+            String[] errOut = new String[1];
+            started = NightNative.replayStart(
+                fW, fH, fFps, fBr, fDur, fCodec, fStorage, fAudio, fGain, fDir, errOut);
+            errText = errOut[0] == null ? "" : errOut[0];
+          } catch (Throwable t) {
+            started = false;
+            errText = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+          }
+          if (gen != startGeneration) {
+            if (started) {
+              orphanEngineNeedsStop = true;
+            }
+            return;
+          }
+          completedStartOk = started;
+          completedStartErr = errText;
+          completedStartGen = gen;
+        });
+      } catch (Throwable ex) {
+        startInProgress = false;
+        cachedError = ex.getMessage() == null ? "init failed" : ex.getMessage();
+      }
       return;
     }
 
@@ -331,7 +352,6 @@ public final class ReplayBridge {
       }
     }
 
-    // Refresh HUD metrics every ~200 ms
     if (now - lastStatusPollNanos >= 200_000_000L) {
       lastStatusPollNanos = now;
       if (NightNative.replayReadStatus(STATUS_LONGS, STATUS_STRS)) {
@@ -346,6 +366,14 @@ public final class ReplayBridge {
         cachedDroppedFrames = STATUS_LONGS[4];
         cachedEncoder = STATUS_STRS[0] == null ? "" : STATUS_STRS[0];
         cachedError = STATUS_STRS[1] == null ? "" : STATUS_STRS[1];
+        if (!cachedRunning && sessionRunning) {
+          String err = cachedError.isEmpty() ? "encoder stopped" : cachedError;
+          stopInternal();
+          lastRetryNanos = now;
+          cachedError = err;
+          String tpl = I18n.text(runtime.settings().language, "replay.toast.failed");
+          showToast(tpl.replace("{err}", err), 0L, 0L, true);
+        }
       }
     }
   }

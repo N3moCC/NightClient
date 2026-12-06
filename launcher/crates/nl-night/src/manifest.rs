@@ -111,7 +111,7 @@ pub fn default_embedded_manifest() -> NightClientManifest {
     .collect();
 
     let stable = NightClientRelease {
-        version: "1.6.4".to_string(),
+        version: "1.6.5".to_string(),
         jar_url: String::new(),
         mirror_urls: Vec::new(),
         sha256: None,
@@ -612,7 +612,7 @@ mod tests {
         let cache = paths.nightclient_cache_dir();
         std::fs::write(cache.join("NightClient-1.4.0+mc1.21.4.jar"), b"old-adapter").unwrap();
         std::fs::write(cache.join("nightclient-1.4.0.jar"), b"old-lower").unwrap();
-        let exact = cache.join("NightClient-1.6.4.jar");
+        let exact = cache.join("NightClient-1.6.5.jar");
         std::fs::write(&exact, b"exact").unwrap();
 
         let manifest = default_embedded_manifest();

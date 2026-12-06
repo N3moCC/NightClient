@@ -62,7 +62,12 @@ public final class MusicLibraryStore {
 
   public void save(
       List<MusicTrack> favorites, List<MusicTrack> recent, List<MusicPlaylist> playlists) {
-    if (file == null) return;
+    saveChecked(favorites, recent, playlists);
+  }
+
+  public boolean saveChecked(
+      List<MusicTrack> favorites, List<MusicTrack> recent, List<MusicPlaylist> playlists) {
+    if (file == null) return true;
     LibraryData data = new LibraryData();
     data.favorites = sanitize(favorites, MAX_FAVORITES);
     data.recent = sanitize(recent, MAX_RECENT);
@@ -71,7 +76,9 @@ public final class MusicLibraryStore {
     synchronized (ioLock) {
       try {
         writeAtomic(file, payload);
+        return true;
       } catch (IOException ignored) {
+        return false;
       }
     }
   }

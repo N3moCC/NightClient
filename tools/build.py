@@ -2184,11 +2184,14 @@ def generate_optimization_features(version, output):
     if v >= (26, 1):
         sign_owner = 'AbstractSignRenderer'
         sign_imports = (
+            'import net.minecraft.client.Minecraft;\n'
             'import net.minecraft.client.renderer.SubmitNodeCollector;\n'
             'import net.minecraft.client.renderer.blockentity.AbstractSignRenderer;\n'
             'import net.minecraft.client.renderer.blockentity.state.SignRenderState;\n'
             'import net.minecraft.core.BlockPos;\n'
-            'import net.minecraft.world.level.block.entity.SignText;'
+            'import net.minecraft.world.level.block.SignBlock;\n'
+            'import net.minecraft.world.level.block.entity.SignText;\n'
+            'import net.minecraft.world.level.block.state.BlockState;'
         )
         sign_body = '''  @Inject(
       method = "submitSignText(Lnet/minecraft/client/renderer/blockentity/state/SignRenderState;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;Lnet/minecraft/world/level/block/entity/SignText;)V",
@@ -2202,7 +2205,25 @@ def generate_optimization_features(version, output):
     double dx = pos.getX() + 0.5 - OptimizationBridge.camX;
     double dy = pos.getY() + 0.5 - OptimizationBridge.camY;
     double dz = pos.getZ() + 0.5 - OptimizationBridge.camZ;
-    if (OptimizationBridge.cullSignText(dx * dx + dy * dy + dz * dz, -1.0)) {
+    double distSq = dx * dx + dy * dy + dz * dz;
+    double dot = -1.0;
+    if (distSq > 2.25) {
+      Minecraft mc = Minecraft.getInstance();
+      BlockState bs = (mc != null && mc.level != null) ? mc.level.getBlockState(pos) : null;
+      if (bs != null && bs.getBlock() instanceof SignBlock) {
+        float deg = ((SignBlock) bs.getBlock()).getYRotationDegrees(bs);
+        double rad = deg * (Math.PI / 180.0);
+        double nx = -Math.sin(rad);
+        double nz = Math.cos(rad);
+        boolean front = (text == state.frontText);
+        if (!front) {
+          nx = -nx;
+          nz = -nz;
+        }
+        dot = (dx * nx + dz * nz) / Math.sqrt(distSq);
+      }
+    }
+    if (OptimizationBridge.cullSignText(distSq, dot)) {
       ci.cancel();
     }
   }'''
@@ -2291,10 +2312,13 @@ def generate_optimization_features(version, output):
     else:
         sign_owner = 'AbstractSignRenderer' if v >= (1, 21, 4) else 'SignRenderer'
         sign_imports = (
+            'import net.minecraft.client.Minecraft;\n'
             'import net.minecraft.client.renderer.MultiBufferSource;\n'
             'import net.minecraft.client.renderer.blockentity.' + sign_owner + ';\n'
             'import net.minecraft.core.BlockPos;\n'
-            'import net.minecraft.world.level.block.entity.SignText;'
+            'import net.minecraft.world.level.block.SignBlock;\n'
+            'import net.minecraft.world.level.block.entity.SignText;\n'
+            'import net.minecraft.world.level.block.state.BlockState;'
         )
         sign_body = '''  @Inject(
       method = "renderSignText(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/entity/SignText;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IIIZ)V",
@@ -2306,7 +2330,24 @@ def generate_optimization_features(version, output):
     double dx = pos.getX() + 0.5 - OptimizationBridge.camX;
     double dy = pos.getY() + 0.5 - OptimizationBridge.camY;
     double dz = pos.getZ() + 0.5 - OptimizationBridge.camZ;
-    if (OptimizationBridge.cullSignText(dx * dx + dy * dy + dz * dz, -1.0)) {
+    double distSq = dx * dx + dy * dy + dz * dz;
+    double dot = -1.0;
+    if (distSq > 2.25) {
+      Minecraft mc = Minecraft.getInstance();
+      BlockState bs = (mc != null && mc.level != null) ? mc.level.getBlockState(pos) : null;
+      if (bs != null && bs.getBlock() instanceof SignBlock) {
+        float deg = ((SignBlock) bs.getBlock()).getYRotationDegrees(bs);
+        double rad = deg * (Math.PI / 180.0);
+        double nx = -Math.sin(rad);
+        double nz = Math.cos(rad);
+        if (!front) {
+          nx = -nx;
+          nz = -nz;
+        }
+        dot = (dx * nx + dz * nz) / Math.sqrt(distSq);
+      }
+    }
+    if (OptimizationBridge.cullSignText(distSq, dot)) {
       ci.cancel();
     }
   }'''
@@ -7982,6 +8023,64 @@ def generate_custom_models(version, output):
     )
 
     replay_main_target = 'mc.gameRenderer.mainRenderTarget()' if v >= (26, 2) else 'mc.getMainRenderTarget()'
+    async_readback_body = (
+        'long frameIntervalNs = 1_000_000_000L / Math.max(30, cfg.fps);\n'
+        '    if (asyncReadbacksInFlight < 2 && now - lastAsyncReadbackNanos >= frameIntervalNs) {\n'
+        '      GpuTexture colorTex = target.getColorTexture();\n'
+        '      if (colorTex != null && !colorTex.isClosed()) {\n'
+        '        final int fw = colorTex.getWidth(0) > 0 ? colorTex.getWidth(0) : target.width;\n'
+        '        final int fh = colorTex.getHeight(0) > 0 ? colorTex.getHeight(0) : target.height;\n'
+        '        final long byteLenLong = (long) fw * (long) fh * 4L;\n'
+        '        if (fw >= 64 && fh >= 64 && byteLenLong > 0L && byteLenLong <= Integer.MAX_VALUE) {\n'
+        '          final int byteLen = (int) byteLenLong;\n'
+        '          lastAsyncReadbackNanos = now;\n'
+        '          GpuBuffer readBuf = null;\n'
+        '          boolean queued = false;\n'
+        '          try {\n'
+        '            readBuf = RenderSystem.getDevice().createBuffer(\n'
+        '                () -> "NightClient replay readback",\n'
+        '                GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_COPY_DST,\n'
+        '                byteLen);\n'
+        '            final GpuBuffer ownedBuf = readBuf;\n'
+        '            asyncReadbacksInFlight++;\n'
+        '            queued = true;\n'
+        '            RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(colorTex, ownedBuf, 0, () -> {\n'
+        '              try {\n'
+        '                if (sessionRunning) {\n'
+        '                  try (var mapped = ownedBuf.map(true, false)) {\n'
+        '                    if (mapped != null) {\n'
+        '                      ByteBuffer data = mapped.data();\n'
+        '                      long addr = data != null ? NightNative.directBufferAddress(data) : 0L;\n'
+        '                      if (addr != 0L && data.capacity() >= byteLen) {\n'
+        '                        NightNative.replaySubmitRgbaFrame(addr, fw, fh, true);\n'
+        '                      }\n'
+        '                    }\n'
+        '                  }\n'
+        '                }\n'
+        '              } catch (Throwable ignored) {\n'
+        '              } finally {\n'
+        '                try {\n'
+        '                  ownedBuf.close();\n'
+        '                } catch (Throwable ignored) {\n'
+        '                }\n'
+        '                asyncReadbacksInFlight = Math.max(0, asyncReadbacksInFlight - 1);\n'
+        '              }\n'
+        '            }, 0);\n'
+        '          } catch (Throwable ex) {\n'
+        '            if (readBuf != null) {\n'
+        '              try {\n'
+        '                readBuf.close();\n'
+        '              } catch (Throwable ignored) {\n'
+        '              }\n'
+        '            }\n'
+        '            if (queued) {\n'
+        '              asyncReadbacksInFlight = Math.max(0, asyncReadbacksInFlight - 1);\n'
+        '            }\n'
+        '          }\n'
+        '        }\n'
+        '      }\n'
+        '    }'
+    )
     if pearl:
         replay_imports = (
             'import com.mojang.blaze3d.systems.RenderSystem;\n'
@@ -7989,41 +8088,43 @@ def generate_custom_models(version, output):
             'import com.mojang.renderpearl.api.textures.GpuTexture;'
         )
         replay_gl_init = ''
-        replay_capture_ready = '(target.getColorTexture() != null)'
-        replay_submit_frame = (
-            'long frameIntervalNs = 1_000_000_000L / Math.max(30, cfg.fps);\n'
-            '    if (asyncReadbacksInFlight < 2 && now - lastAsyncReadbackNanos >= frameIntervalNs) {\n'
-            '      GpuTexture colorTex = target.getColorTexture();\n'
-            '      if (colorTex != null) {\n'
-            '        final int fw = target.width, fh = target.height;\n'
-            '        final int byteLen = fw * fh * 4;\n'
-            '        lastAsyncReadbackNanos = now;\n'
-            '        final GpuBuffer readBuf = RenderSystem.getDevice().createBuffer(\n'
-            '            () -> "NightClient replay readback",\n'
-            '            GpuBuffer.USAGE_MAP_READ | GpuBuffer.USAGE_COPY_DST,\n'
-            '            byteLen);\n'
-            '        asyncReadbacksInFlight++;\n'
-            '        try {\n'
-            '          RenderSystem.getDevice().createCommandEncoder().copyTextureToBuffer(colorTex, readBuf, 0, () -> {\n'
-            '            try (var mapped = readBuf.map(true, false)) {\n'
-            '              if (sessionRunning && mapped != null) {\n'
-            '                ByteBuffer data = mapped.data();\n'
-            '                long addr = data != null ? NightNative.directBufferAddress(data) : 0L;\n'
-            '                if (addr != 0L && data.capacity() >= byteLen) {\n'
-            '                  NightNative.replaySubmitRgbaFrame(addr, fw, fh, true);\n'
-            '                }\n'
-            '              }\n'
-            '            } catch (Throwable ignored) {\n'
-            '            } finally {\n'
-            '              readBuf.close();\n'
-            '              asyncReadbacksInFlight = Math.max(0, asyncReadbacksInFlight - 1);\n'
-            '            }\n'
-            '          }, 0);\n'
-            '        } catch (Throwable ex) {\n'
-            '          readBuf.close();\n'
-            '          asyncReadbacksInFlight = Math.max(0, asyncReadbacksInFlight - 1);\n'
-            '        }\n'
+        replay_capture_ready = '(target.getColorTexture() != null && !target.getColorTexture().isClosed())'
+        replay_submit_frame = async_readback_body
+    elif v >= (26, 2):
+        replay_imports = (
+            'import com.mojang.blaze3d.buffers.GpuBuffer;\n'
+            'import com.mojang.blaze3d.opengl.GlTexture;\n'
+            'import com.mojang.blaze3d.systems.RenderSystem;\n'
+            'import com.mojang.blaze3d.textures.GpuTexture;\n'
+            'import org.lwjgl.opengl.GL;\n'
+            'import org.lwjgl.system.FunctionProvider;'
+        )
+        replay_gl_init = (
+            'try {\n'
+            '      Object dev = RenderSystem.tryGetDevice();\n'
+            '      if (dev == null || !dev.getClass().getSimpleName().startsWith("Gl")) return;\n'
+            '      FunctionProvider fp = GL.getFunctionProvider();\n'
+            '      if (fp == null) return;\n'
+            '      String[] names = NightNative.GL_FUNCTION_NAMES;\n'
+            '      ByteBuffer ptrs = ByteBuffer.allocateDirect(names.length * 8).order(ByteOrder.nativeOrder());\n'
+            '      for (int i = 0; i < names.length; i++) {\n'
+            '        ptrs.putLong(i * 8, fp.getFunctionAddress(names[i]));\n'
             '      }\n'
+            '      long addr = NightNative.directBufferAddress(ptrs);\n'
+            '      if (addr != 0L) NightNative.initGl(addr, names.length);\n'
+            '      java.lang.ref.Reference.reachabilityFence(ptrs);\n'
+            '    } catch (Throwable ignored) {}'
+        )
+        replay_capture_ready = (
+            '(target.getColorTexture() != null && !target.getColorTexture().isClosed() '
+            '&& (!(target.getColorTexture() instanceof GlTexture) '
+            '|| (((GlTexture) target.getColorTexture()).glId() > 0 && NightNative.isReplayGlCaptureReady())))'
+        )
+        replay_submit_frame = (
+            'if (target.getColorTexture() instanceof GlTexture && NightNative.isReplayGlCaptureReady()) {\n'
+            '      NightNative.replaySubmitGlFrame(((GlTexture) target.getColorTexture()).glId(), target.width, target.height);\n'
+            '    } else {\n'
+            '      ' + async_readback_body + '\n'
             '    }'
         )
     else:

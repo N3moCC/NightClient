@@ -26,6 +26,9 @@ struct AudioStreamSession {
 
 static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
 static SESSIONS: Mutex<Option<HashMap<i64, AudioStreamSession>>> = Mutex::new(None);
+const MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;
+const MAX_RESET_RETRIES: u32 = 8;
+const MAX_DECODE_ERRORS: u32 = 64;
 
 fn extension_for_hint(format_hint: i32) -> Option<&'static str> {
     match format_hint {
@@ -36,20 +39,24 @@ fn extension_for_hint(format_hint: i32) -> Option<&'static str> {
     }
 }
 
-fn try_open_with_hint(combined: Vec<u8>, hint: &Hint) -> Option<(AudioStreamSession, u32)> {
+fn try_open_with_hint(
+    combined: Vec<u8>,
+    hint: &Hint,
+) -> Result<(AudioStreamSession, u32), Vec<u8>> {
     let mss = MediaSourceStream::new(Box::new(Cursor::new(combined)), Default::default());
-    let probed = symphonia::default::get_probe()
-        .format(
-            hint,
-            mss,
-            &FormatOptions::default(),
-            &MetadataOptions::default(),
-        )
-        .ok()?;
+    let probed = match symphonia::default::get_probe().format(
+        hint,
+        mss,
+        &FormatOptions::default(),
+        &MetadataOptions::default(),
+    ) {
+        Ok(p) => p,
+        Err(_) => return Err(Vec::new()),
+    };
     let format = probed.format;
 
     let codecs = symphonia::default::get_codecs();
-    let (track_id, sample_rate, decoder) = format.tracks().iter().find_map(|t| {
+    let Some((track_id, sample_rate, decoder)) = format.tracks().iter().find_map(|t| {
         if t.codec_params.codec == CODEC_TYPE_NULL {
             return None;
         }
@@ -57,7 +64,9 @@ fn try_open_with_hint(combined: Vec<u8>, hint: &Hint) -> Option<(AudioStreamSess
             .make(&t.codec_params, &DecoderOptions::default())
             .ok()?;
         Some((t.id, t.codec_params.sample_rate.unwrap_or(44100), decoder))
-    })?;
+    }) else {
+        return Err(Vec::new());
+    };
 
     let mut session = AudioStreamSession {
         format,
@@ -70,27 +79,36 @@ fn try_open_with_hint(combined: Vec<u8>, hint: &Hint) -> Option<(AudioStreamSess
 
     let mut resolved_rate = sample_rate;
     if !session.decode_next_packet(&mut resolved_rate) {
-        return None;
+        return Err(Vec::new());
     }
 
-    Some((session, resolved_rate))
+    Ok((session, resolved_rate))
 }
 
 pub fn open_stream(init_bytes: &[u8], seg_bytes: &[u8], format_hint: i32) -> Option<(i64, AudioMeta)> {
     if init_bytes.is_empty() && seg_bytes.is_empty() {
         return None;
     }
-    let mut combined = Vec::with_capacity(init_bytes.len().saturating_add(seg_bytes.len()));
-    combined.extend_from_slice(init_bytes);
-    combined.extend_from_slice(seg_bytes);
+    let total_len = init_bytes.len().checked_add(seg_bytes.len())?;
+    if total_len > MAX_STREAM_BYTES {
+        return None;
+    }
+    let build_buf = || {
+        let mut combined = Vec::with_capacity(total_len);
+        combined.extend_from_slice(init_bytes);
+        combined.extend_from_slice(seg_bytes);
+        combined
+    };
 
     let (session, resolved_rate) = if let Some(ext) = extension_for_hint(format_hint) {
         let mut hint = Hint::new();
         hint.with_extension(ext);
-        try_open_with_hint(combined.clone(), &hint)
-            .or_else(|| try_open_with_hint(combined, &Hint::new()))?
+        match try_open_with_hint(build_buf(), &hint) {
+            Ok(opened) => opened,
+            Err(_) => try_open_with_hint(build_buf(), &Hint::new()).ok()?,
+        }
     } else {
-        try_open_with_hint(combined, &Hint::new())?
+        try_open_with_hint(build_buf(), &Hint::new()).ok()?
     };
 
     let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
@@ -185,6 +203,9 @@ impl AudioStreamSession {
     }
 
     fn decode_next_packet(&mut self, resolved_rate: &mut u32) -> bool {
+        let mut reset_retries = 0u32;
+        let mut decode_errors = 0u32;
+        let mut empty_packets = 0u32;
         loop {
             let packet = match self.format.next_packet() {
                 Ok(p) => p,
@@ -194,7 +215,8 @@ impl AudioStreamSession {
                     return false;
                 }
                 Err(SymphoniaError::ResetRequired) => {
-                    if !self.rebind_decoder(resolved_rate) {
+                    reset_retries += 1;
+                    if reset_retries > MAX_RESET_RETRIES || !self.rebind_decoder(resolved_rate) {
                         return false;
                     }
                     continue;
@@ -207,8 +229,17 @@ impl AudioStreamSession {
             }
 
             let decoded = match self.decoder.decode(&packet) {
-                Ok(buf) => buf,
-                Err(SymphoniaError::DecodeError(_)) => continue,
+                Ok(buf) => {
+                    decode_errors = 0;
+                    buf
+                }
+                Err(SymphoniaError::DecodeError(_)) => {
+                    decode_errors += 1;
+                    if decode_errors > MAX_DECODE_ERRORS {
+                        return false;
+                    }
+                    continue;
+                }
                 Err(SymphoniaError::IoError(_)) => return false,
                 Err(_) => return false,
             };
@@ -216,6 +247,10 @@ impl AudioStreamSession {
             let spec = *decoded.spec();
             let src_channels = spec.channels.count();
             if src_channels == 0 || decoded.frames() == 0 {
+                empty_packets += 1;
+                if empty_packets > MAX_DECODE_ERRORS {
+                    return false;
+                }
                 continue;
             }
             if spec.rate > 0 {

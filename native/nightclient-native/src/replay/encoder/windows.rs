@@ -55,28 +55,26 @@ const MF_AUDIO_FORMAT_AAC: Guid = guid(0x0000_1610, 0x0000, 0x0010, [0x80, 0x00,
 const MF_MT_MAJOR_TYPE: Guid = guid(0x48EB_A18E, 0xF8C9, 0x4687, [0xBF, 0x11, 0x0A, 0x74, 0xC9, 0xF9, 0x6A, 0x8F]);
 const MF_MT_SUBTYPE: Guid = guid(0xF7E3_4C9A, 0x42E8, 0x4714, [0xB7, 0x4B, 0xCB, 0x29, 0xD7, 0x2C, 0x35, 0xE5]);
 const MF_MT_AVG_BITRATE: Guid = guid(0x2033_2624, 0xFB0D, 0x4D9E, [0xBD, 0x0D, 0xCB, 0xF6, 0x78, 0x6C, 0x10, 0x2E]);
-const MF_MT_INTERLACE_MODE: Guid = guid(0xE272_4BB8, 0xE676, 0x4806, [0xB4, 0xB2, 0xA8, 0xD6, 0xEF, 0xA4, 0x4C, 0xFA]);
+const MF_MT_INTERLACE_MODE: Guid = guid(0xE272_4BB8, 0xE676, 0x4806, [0xB4, 0xB2, 0xA8, 0xD6, 0xEF, 0xB4, 0x4C, 0xCD]);
 const MF_MT_FRAME_SIZE: Guid = guid(0x1652_C33D, 0xD6B2, 0x4012, [0xB8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xA3, 0x7D]);
 const MF_MT_FRAME_RATE: Guid = guid(0xC459_A2E8, 0x3D2C, 0x4E44, [0xB1, 0x32, 0xFE, 0xE5, 0x15, 0x6C, 0x7B, 0xB0]);
 const MF_MT_PIXEL_ASPECT_RATIO: Guid = guid(0xC637_6A1E, 0x8D0A, 0x4027, [0xBE, 0x45, 0x6D, 0x9A, 0x0A, 0xD3, 0x9B, 0xB6]);
 const MF_MT_MPEG2_PROFILE: Guid = guid(0xAD76_A80B, 0x2D5C, 0x4E0B, [0xB3, 0x75, 0x64, 0xE5, 0x20, 0x13, 0x70, 0x36]);
 const MF_MT_YUV_MATRIX: Guid = guid(0x3E23_D450, 0x2C75, 0x4D25, [0xA0, 0x0E, 0xB9, 0x16, 0x70, 0xD1, 0x23, 0x27]);
-const MF_MT_VIDEO_PRIMARIES: Guid = guid(0xDBF9_B64E, 0x571D, 0x4FAE, [0x83, 0xCD, 0x66, 0xE0, 0x22, 0x42, 0x00, 0xDE]);
+const MF_MT_VIDEO_PRIMARIES: Guid = guid(0xDBFB_E4D7, 0x0740, 0x4EE0, [0x81, 0x92, 0x85, 0x0A, 0xB0, 0xE2, 0x19, 0x35]);
 const MF_MT_VIDEO_NOMINAL_RANGE: Guid = guid(0xC21B_8EE5, 0xB956, 0x4071, [0x8D, 0xAF, 0x32, 0x5E, 0xDF, 0x5C, 0xAB, 0x11]);
 const MF_MT_AUDIO_NUM_CHANNELS: Guid = guid(0x37E4_8BF5, 0x645E, 0x4C5B, [0x89, 0xDE, 0xAD, 0xA9, 0xE2, 0x9B, 0x69, 0x6A]);
 const MF_MT_AUDIO_SAMPLES_PER_SECOND: Guid = guid(0x5FAE_EAE7, 0x0290, 0x4C31, [0x9E, 0x8A, 0xC5, 0x34, 0xF6, 0x8D, 0x9D, 0xBA]);
 const MF_MT_AUDIO_BITS_PER_SAMPLE: Guid = guid(0xF2DE_B57F, 0x40FA, 0x4764, [0xAA, 0x33, 0xED, 0x4F, 0x2D, 0x1F, 0xF6, 0x69]);
 const MF_MT_AUDIO_AVG_BYTES_PER_SECOND: Guid = guid(0x1AAB_75C8, 0xCFEF, 0x451C, [0xAB, 0x95, 0xAC, 0x03, 0x4B, 0x8E, 0x17, 0x31]);
 const MF_MT_AUDIO_BLOCK_ALIGNMENT: Guid = guid(0x322D_E230, 0x9EEB, 0x43BD, [0xAB, 0x7A, 0xFF, 0x41, 0x22, 0x51, 0x54, 0x1D]);
-const MF_MT_AAC_PAYLOAD_TYPE: Guid = guid(0xBFBA_B256, 0x182B, 0x44A1, [0x80, 0xB1, 0xD2, 0xB7, 0xAB, 0x4F, 0x9B, 0xCC]);
+const MF_MT_AAC_PAYLOAD_TYPE: Guid = guid(0xBFBA_BE79, 0x7434, 0x4D1C, [0x94, 0xF0, 0x72, 0xA3, 0xB9, 0xE1, 0x71, 0x88]);
 
-// MFT / Async / Metadata attributes
 const MF_TRANSFORM_ASYNC: Guid = guid(0xF81A_699A, 0x649A, 0x497D, [0x8C, 0x73, 0x29, 0xF8, 0xFE, 0xD6, 0xAD, 0x7A]);
 const MF_TRANSFORM_ASYNC_UNLOCK: Guid = guid(0xE566_6D6B, 0x3422, 0x4EB6, [0xA4, 0x21, 0xDA, 0x7D, 0xB1, 0xF8, 0xE2, 0x07]);
-const MFT_FRIENDLY_NAME_ATTRIBUTE: Guid = guid(0x314F_FAB5, 0x6144, 0x475A, [0x9F, 0x9B, 0x64, 0x70, 0x8F, 0x43, 0x2B, 0x3F]);
+const MFT_FRIENDLY_NAME_ATTRIBUTE: Guid = guid(0x314F_FBAE, 0x5B41, 0x4C95, [0x9C, 0x19, 0x4E, 0x7D, 0x58, 0x6F, 0xAC, 0xE3]);
 
-// CodecAPI properties
-const CODECAPI_AV_ENC_COMMON_RATE_CONTROL_MODE: Guid = guid(0x1C06_08E9, 0x370C, 0x4710, [0x8A, 0x58, 0xCB, 0x61, 0x81, 0xC8, 0x49, 0x72]);
+const CODECAPI_AV_ENC_COMMON_RATE_CONTROL_MODE: Guid = guid(0x1C06_08E9, 0x370C, 0x4710, [0x8A, 0x58, 0xCB, 0x61, 0x81, 0xC4, 0x24, 0x23]);
 const CODECAPI_AV_ENC_COMMON_QUALITY: Guid = guid(0xFCBF_57A3, 0x7EA5, 0x4B0C, [0x96, 0x44, 0x69, 0xB4, 0x0C, 0x39, 0xC3, 0x91]);
 const CODECAPI_AV_ENC_COMMON_MEAN_BIT_RATE: Guid = guid(0xF722_2374, 0x2144, 0x4815, [0xB5, 0x50, 0xA3, 0x7F, 0x8E, 0x12, 0xEE, 0x52]);
 const CODECAPI_AV_ENC_MPV_GOP_SIZE: Guid = guid(0x95F3_1B26, 0x95A4, 0x41AA, [0x93, 0x03, 0x24, 0x6A, 0x7F, 0xC6, 0xEE, 0xF1]);
@@ -93,13 +91,13 @@ const MFT_MESSAGE_NOTIFY_BEGIN_STREAMING: u32 = 0x1000_0000;
 const MFT_MESSAGE_NOTIFY_START_OF_STREAM: u32 = 0x1000_0003;
 const MFT_MESSAGE_NOTIFY_END_OF_STREAM: u32 = 0x1000_0002;
 
-const MF_E_TRANSFORM_NEED_MORE_INPUT: i32 = -1072861856; // 0xC00D6D72
-const MF_E_TRANSFORM_STREAM_CHANGE: i32 = -1072861855; // 0xC00D6D71
-const MF_E_NO_EVENTS_AVAILABLE: i32 = -1072875844; // 0xC00D36DC
+const MF_E_TRANSFORM_NEED_MORE_INPUT: i32 = 0xC00D_6D72u32 as i32;
+const MF_E_TRANSFORM_STREAM_CHANGE: i32 = 0xC00D_6D61u32 as i32;
+const MF_E_NO_EVENTS_AVAILABLE: i32 = 0xC00D_3E80u32 as i32;
 const MF_EVENT_FLAG_NO_WAIT: u32 = 1;
-const ME_TRANSFORM_NEED_INPUT: u32 = 600;
-const ME_TRANSFORM_HAVE_OUTPUT: u32 = 601;
-const ME_TRANSFORM_DRAIN_COMPLETE: u32 = 602;
+const ME_TRANSFORM_NEED_INPUT: u32 = 601;
+const ME_TRANSFORM_HAVE_OUTPUT: u32 = 602;
+const ME_TRANSFORM_DRAIN_COMPLETE: u32 = 603;
 
 #[repr(C)]
 struct MftRegisterTypeInfo {
@@ -124,12 +122,13 @@ struct MftOutputDataBuffer {
 
 #[repr(C)]
 struct VariantU32 {
-    vt: u16, // VT_UI4 = 19
+    vt: u16,
     r1: u16,
     r2: u16,
     r3: u16,
     val: u32,
-    _pad: u32,
+    _pad1: u32,
+    _pad2: u64,
 }
 
 unsafe extern "system" {
@@ -235,7 +234,7 @@ unsafe fn attr_get_u32(attr: *mut c_void, key: &Guid) -> Option<u32> {
 unsafe fn attr_get_string(attr: *mut c_void, key: &Guid) -> Option<String> {
     let vtbl = *(attr as *const *const *const c_void);
     let f: unsafe extern "system" fn(*mut c_void, *const Guid, *mut u16, u32, *mut u32) -> i32 =
-        std::mem::transmute(*vtbl.add(15));
+        std::mem::transmute(*vtbl.add(12));
     let mut buf = [0u16; 128];
     let mut len = 0u32;
     if f(attr, key, buf.as_mut_ptr(), buf.len() as u32, &mut len) >= 0 {
@@ -287,6 +286,14 @@ unsafe fn mft_get_output_stream_info(mft: *mut c_void) -> MftOutputStreamInfo {
     info
 }
 
+unsafe fn mft_get_output_available_type(mft: *mut c_void, idx: u32) -> *mut c_void {
+    let vtbl = *(mft as *const *const *const c_void);
+    let f: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> i32 =
+        std::mem::transmute(*vtbl.add(14));
+    let mut mt = ptr::null_mut();
+    if f(mft, 0, idx, &mut mt) >= 0 { mt } else { ptr::null_mut() }
+}
+
 unsafe fn mft_set_input_type(mft: *mut c_void, mt: *mut c_void) -> i32 {
     let vtbl = *(mft as *const *const *const c_void);
     let f: unsafe extern "system" fn(*mut c_void, u32, *mut c_void, u32) -> i32 =
@@ -329,13 +336,33 @@ unsafe fn mft_process_output(
 unsafe fn codec_api_set_u32(mft: *mut c_void, prop: &Guid, val: u32) {
     let api = com_qi(mft, &IID_ICODEC_API);
     if api.is_null() { return; }
-    // ICodecAPI::SetValue is vtable slot 7
     let vtbl = *(api as *const *const *const c_void);
     let set_val: unsafe extern "system" fn(*mut c_void, *const Guid, *const VariantU32) -> i32 =
-        std::mem::transmute(*vtbl.add(7));
-    let v = VariantU32 { vt: 19, r1: 0, r2: 0, r3: 0, val, _pad: 0 };
+        std::mem::transmute(*vtbl.add(9));
+    let v = VariantU32 { vt: 19, r1: 0, r2: 0, r3: 0, val, _pad1: 0, _pad2: 0 };
     let _ = set_val(api, prop, &v);
     com_release(api);
+}
+
+unsafe fn make_empty_output_sample(lib: &MfLib, capacity: u32) -> Result<*mut c_void, String> {
+    let mut buf: *mut c_void = ptr::null_mut();
+    if (lib.mf_create_memory_buffer)(capacity.max(4096), &mut buf) < 0 || buf.is_null() {
+        return Err("MFCreateMemoryBuffer failed".to_string());
+    }
+    let mut sample: *mut c_void = ptr::null_mut();
+    if (lib.mf_create_sample)(&mut sample) < 0 || sample.is_null() {
+        com_release(buf);
+        return Err("MFCreateSample failed".to_string());
+    }
+    let s_vtbl = *(sample as *const *const *const c_void);
+    let add_buf: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32 = std::mem::transmute(*s_vtbl.add(42));
+    let hr = add_buf(sample, buf);
+    com_release(buf);
+    if hr < 0 {
+        com_release(sample);
+        return Err("IMFSample::AddBuffer failed".to_string());
+    }
+    Ok(sample)
 }
 
 unsafe fn make_sample_with_bytes(
@@ -388,9 +415,8 @@ unsafe fn make_sample_with_bytes(
 unsafe fn read_sample_bytes_and_time(sample: *mut c_void) -> Option<(Vec<u8>, i64)> {
     if sample.is_null() { return None; }
     let s_vtbl = *(sample as *const *const *const c_void);
-    // IMFSample: GetSampleTime=35, ConvertToContiguousBuffer=45
     let get_time: unsafe extern "system" fn(*mut c_void, *mut i64) -> i32 = std::mem::transmute(*s_vtbl.add(35));
-    let to_contig: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 = std::mem::transmute(*s_vtbl.add(45));
+    let to_contig: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 = std::mem::transmute(*s_vtbl.add(41));
 
     let mut ts_100ns: i64 = 0;
     let _ = get_time(sample, &mut ts_100ns);
@@ -556,38 +582,62 @@ impl MfVideoEncoder {
         })
     }
 
-    unsafe fn pull_one_output(&mut self, out_samples: &mut Vec<VideoSample>) -> i32 {
-        let mut alloc_sample: *mut c_void = ptr::null_mut();
-        if !self.provides_samples {
-            if let Ok(s) = make_sample_with_bytes(&self.lib, &[&vec![0u8; self.out_buf_size as usize]], 0, 0) {
-                alloc_sample = s;
-            }
+    unsafe fn renegotiate_output_type(&mut self) -> bool {
+        let mt = mft_get_output_available_type(self.mft, 0);
+        if mt.is_null() {
+            return false;
         }
-        let mut odb = MftOutputDataBuffer {
-            dw_stream_id: 0,
-            p_sample: alloc_sample,
-            dw_status: 0,
-            p_events: ptr::null_mut(),
-        };
-        let hr = mft_process_output(self.mft, &mut odb);
-        if hr >= 0 && !odb.p_sample.is_null() {
-            if let Some((raw, pts_us)) = read_sample_bytes_and_time(odb.p_sample) {
-                let (payload, is_keyframe) =
-                    annex_b_to_mp4_sample(self.codec, &raw, &mut self.codec_cfg);
-                if !payload.is_empty() {
-                    out_samples.push(VideoSample {
-                        data: payload,
-                        pts_us,
-                        dts_us: pts_us,
-                        is_keyframe,
-                    });
+        let hr = mft_set_output_type(self.mft, mt);
+        com_release(mt);
+        if hr < 0 {
+            return false;
+        }
+        let info = mft_get_output_stream_info(self.mft);
+        self.provides_samples = (info.dw_flags & 0x300) != 0;
+        if info.cb_size > 0 {
+            self.out_buf_size = info.cb_size.max(self.out_buf_size);
+        }
+        true
+    }
+
+    unsafe fn pull_one_output(&mut self, out_samples: &mut Vec<VideoSample>) -> i32 {
+        for attempt in 0..2 {
+            let mut alloc_sample: *mut c_void = ptr::null_mut();
+            if !self.provides_samples {
+                if let Ok(s) = make_empty_output_sample(&self.lib, self.out_buf_size) {
+                    alloc_sample = s;
                 }
             }
+            let mut odb = MftOutputDataBuffer {
+                dw_stream_id: 0,
+                p_sample: alloc_sample,
+                dw_status: 0,
+                p_events: ptr::null_mut(),
+            };
+            let hr = mft_process_output(self.mft, &mut odb);
+            if hr >= 0 && !odb.p_sample.is_null() {
+                if let Some((raw, pts_us)) = read_sample_bytes_and_time(odb.p_sample) {
+                    let (payload, is_keyframe) =
+                        annex_b_to_mp4_sample(self.codec, &raw, &mut self.codec_cfg);
+                    if !payload.is_empty() {
+                        out_samples.push(VideoSample {
+                            data: payload,
+                            pts_us,
+                            dts_us: pts_us,
+                            is_keyframe,
+                        });
+                    }
+                }
+            }
+            if !odb.p_events.is_null() { com_release(odb.p_events); }
+            if !odb.p_sample.is_null() { com_release(odb.p_sample); }
+            else if !alloc_sample.is_null() { com_release(alloc_sample); }
+            if hr == MF_E_TRANSFORM_STREAM_CHANGE && attempt == 0 && self.renegotiate_output_type() {
+                continue;
+            }
+            return hr;
         }
-        if !odb.p_events.is_null() { com_release(odb.p_events); }
-        if !odb.p_sample.is_null() { com_release(odb.p_sample); }
-        else if !alloc_sample.is_null() { com_release(alloc_sample); }
-        hr
+        MF_E_TRANSFORM_NEED_MORE_INPUT
     }
 
     unsafe fn pump_async_events(&mut self, out_samples: &mut Vec<VideoSample>, max_spins: usize) {
@@ -884,9 +934,8 @@ impl MfAacEncoder {
     }
 
     unsafe fn drain_outputs(&mut self, out_samples: &mut Vec<AudioSample>) {
-        while let Ok(alloc_sample) =
-            make_sample_with_bytes(&self.lib, &[&vec![0u8; self.out_buf_size as usize]], 0, 0)
-        {
+        let mut stream_changes = 0u32;
+        while let Ok(alloc_sample) = make_empty_output_sample(&self.lib, self.out_buf_size) {
             let mut odb = MftOutputDataBuffer {
                 dw_stream_id: 0,
                 p_sample: alloc_sample,
@@ -909,7 +958,21 @@ impl MfAacEncoder {
             if !odb.p_events.is_null() { com_release(odb.p_events); }
             if !odb.p_sample.is_null() { com_release(odb.p_sample); }
             else { com_release(alloc_sample); }
-            if hr == MF_E_TRANSFORM_NEED_MORE_INPUT || hr == MF_E_TRANSFORM_STREAM_CHANGE || hr < 0 {
+            if hr == MF_E_TRANSFORM_STREAM_CHANGE && stream_changes < 2 {
+                stream_changes += 1;
+                let mt = mft_get_output_available_type(self.mft, 0);
+                if !mt.is_null() {
+                    let set_hr = mft_set_output_type(self.mft, mt);
+                    com_release(mt);
+                    if set_hr >= 0 {
+                        let info = mft_get_output_stream_info(self.mft);
+                        self.out_buf_size = info.cb_size.max(8192);
+                        continue;
+                    }
+                }
+                break;
+            }
+            if hr == MF_E_TRANSFORM_NEED_MORE_INPUT || hr < 0 {
                 break;
             }
         }

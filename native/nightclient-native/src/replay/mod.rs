@@ -9,7 +9,7 @@ pub mod types;
 
 use crate::gl_api::{GLuint, GlApi};
 use audio_capture::{GameAudioCapture, PcmChunk};
-use encoder::{AudioEncoder, VideoEncoder, create_best_audio_encoder, create_best_video_encoder};
+use encoder::{create_best_audio_encoder, create_best_video_encoder};
 use gl_capture::{CapturedFrame, GlNv12Capture, rgba_to_nv12_bt709};
 use mp4_muxer::write_mp4_from_snapshot;
 use parking_lot::{Condvar, Mutex};
@@ -17,13 +17,41 @@ use ring_buffer::{PendingDiskSpill, ReplayRingBuffer};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use types::{
     AudioCodecConfig, AudioSample, Nv12Frame, ReplayConfig, ReplayStatus, SaveResult,
     VideoCodecConfig, VideoSample,
 };
+
+static ACTIVE_ASYNC_STOPS: AtomicUsize = AtomicUsize::new(0);
+static ASYNC_STOP_LOCK: Mutex<()> = Mutex::new(());
+static ASYNC_STOP_CV: Condvar = Condvar::new();
+
+pub fn wait_for_async_stops(max_wait: Duration) {
+    let deadline = Instant::now() + max_wait;
+    let mut guard = ASYNC_STOP_LOCK.lock();
+    while ACTIVE_ASYNC_STOPS.load(Ordering::Acquire) > 0 {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        ASYNC_STOP_CV.wait_for(&mut guard, deadline - now);
+    }
+}
+
+struct AsyncStopGuard;
+
+impl Drop for AsyncStopGuard {
+    fn drop(&mut self) {
+        let _guard = ASYNC_STOP_LOCK.lock();
+        ACTIVE_ASYNC_STOPS.fetch_sub(1, Ordering::AcqRel);
+        ASYNC_STOP_CV.notify_all();
+    }
+}
+
+type WorkerInitSync = Arc<(Mutex<Option<Result<String, String>>>, Condvar)>;
 
 struct FrameMailbox {
     frames: VecDeque<CapturedFrame>,
@@ -67,26 +95,7 @@ pub struct ReplayEngine {
 impl ReplayEngine {
     pub fn start(cfg: ReplayConfig) -> Result<Self, String> {
         let cfg = cfg.sanitized();
-        let video_encoder = create_best_video_encoder(&cfg)?;
-        let enc_name = video_encoder.name();
-        let initial_vcfg = video_encoder.codec_config();
-
-        let audio_encoder = if cfg.capture_game_audio {
-            create_best_audio_encoder()
-        } else {
-            None
-        };
-        let initial_acfg = audio_encoder
-            .as_ref()
-            .map(|a| a.config())
-            .unwrap_or_default();
-
         let start_instant = Instant::now();
-        let audio_capture = if cfg.capture_game_audio && audio_encoder.is_some() {
-            Some(GameAudioCapture::start(start_instant, cfg.audio_gain))
-        } else {
-            None
-        };
 
         let use_disk = cfg.use_disk_segments();
         let ring = ReplayRingBuffer::new(cfg.duration_sec, use_disk, &cfg.output_dir);
@@ -94,8 +103,8 @@ impl ReplayEngine {
 
         let ring_state = Arc::new(Mutex::new(RingState {
             ring,
-            video_cfg: initial_vcfg,
-            audio_cfg: initial_acfg,
+            video_cfg: VideoCodecConfig::default(),
+            audio_cfg: AudioCodecConfig::default(),
         }));
         let mailbox = Arc::new(Mutex::new(FrameMailbox {
             frames: VecDeque::with_capacity(8),
@@ -113,10 +122,12 @@ impl ReplayEngine {
         let encoded_frames = Arc::new(AtomicU64::new(0));
         let dropped_frames = Arc::new(AtomicU64::new(0));
 
+        let init_sync: WorkerInitSync = Arc::new((Mutex::new(None), Condvar::new()));
+
         let worker = spawn_encoder_worker(
-            video_encoder,
-            audio_encoder,
-            audio_capture,
+            cfg.clone(),
+            start_instant,
+            Arc::clone(&init_sync),
             Arc::clone(&mailbox),
             Arc::clone(&frame_notify),
             Arc::clone(&ring_state),
@@ -127,6 +138,23 @@ impl ReplayEngine {
             Arc::clone(&buffered_bytes),
             Arc::clone(&encoded_frames),
         )?;
+
+        let init_res = {
+            let (lock, cv) = &*init_sync;
+            let mut guard = lock.lock();
+            while guard.is_none() {
+                cv.wait(&mut guard);
+            }
+            guard.take().unwrap_or_else(|| Err("Replay worker failed to initialize".to_string()))
+        };
+
+        let enc_name = match init_res {
+            Ok(name) => name,
+            Err(err) => {
+                let _ = worker.join();
+                return Err(err);
+            }
+        };
 
         let frame_interval_ns = (1_000_000_000u64 / (cfg.fps.max(1) as u64)).max(1);
 
@@ -426,15 +454,20 @@ impl ReplayEngine {
         self.gl_capture = None;
     }
 
-    /// Finishes stopping encoder/audio workers and cleaning up disk ring off the render thread.
     pub fn shutdown_async(self) {
         self.stop_flag.store(true, Ordering::Release);
         self.frame_notify.notify_all();
-        let _ = thread::Builder::new()
+        ACTIVE_ASYNC_STOPS.fetch_add(1, Ordering::AcqRel);
+        if thread::Builder::new()
             .name("nightclient-replay-stop".to_string())
             .spawn(move || {
+                let _stop_guard = AsyncStopGuard;
                 drop(self);
-            });
+            })
+            .is_err()
+        {
+            let _stop_guard = AsyncStopGuard;
+        }
     }
 
     pub unsafe fn shutdown(&mut self, gl: Option<&GlApi>) {
@@ -484,9 +517,9 @@ fn lower_current_thread_priority() {
 
 #[allow(clippy::too_many_arguments)]
 fn spawn_encoder_worker(
-    mut video_enc: Box<dyn VideoEncoder>,
-    mut audio_enc: Option<Box<dyn AudioEncoder>>,
-    audio_cap: Option<GameAudioCapture>,
+    cfg: ReplayConfig,
+    start_instant: Instant,
+    init_sync: WorkerInitSync,
     mailbox: Arc<Mutex<FrameMailbox>>,
     frame_notify: Arc<Condvar>,
     ring_state: Arc<Mutex<RingState>>,
@@ -500,6 +533,45 @@ fn spawn_encoder_worker(
     thread::Builder::new()
         .name("nightclient-replay-enc".to_string())
         .spawn(move || {
+            let mut video_enc = match create_best_video_encoder(&cfg) {
+                Ok(enc) => enc,
+                Err(err) => {
+                    let (lock, cv) = &*init_sync;
+                    *lock.lock() = Some(Err(err));
+                    cv.notify_all();
+                    return;
+                }
+            };
+            let enc_name = video_enc.name();
+            let initial_vcfg = video_enc.codec_config();
+
+            let mut audio_enc = if cfg.capture_game_audio {
+                create_best_audio_encoder()
+            } else {
+                None
+            };
+            let initial_acfg = audio_enc
+                .as_ref()
+                .map(|a| a.config())
+                .unwrap_or_default();
+
+            let audio_cap = if cfg.capture_game_audio && audio_enc.is_some() {
+                Some(GameAudioCapture::start(start_instant, cfg.audio_gain))
+            } else {
+                None
+            };
+
+            {
+                let mut sh = ring_state.lock();
+                sh.video_cfg = initial_vcfg;
+                sh.audio_cfg = initial_acfg;
+            }
+            {
+                let (lock, cv) = &*init_sync;
+                *lock.lock() = Some(Ok(enc_name));
+                cv.notify_all();
+            }
+
             let mut v_out: Vec<VideoSample> = Vec::with_capacity(8);
             let mut a_out: Vec<AudioSample> = Vec::with_capacity(16);
             let mut pcm_chunks: Vec<PcmChunk> = Vec::with_capacity(16);
@@ -575,6 +647,7 @@ fn spawn_encoder_worker(
                         }
                         Err(e) => {
                             *last_error.lock() = e;
+                            stop_flag.store(true, Ordering::Release);
                             break;
                         }
                     }

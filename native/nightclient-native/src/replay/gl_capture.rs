@@ -193,7 +193,21 @@ impl GlNv12Capture {
         (gl.glSamplerParameteri)(sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         (gl.glSamplerParameteri)(sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-        let (fbo_y, tex_y) = create_color_target(gl, w as GLsizei, h as GLsizei, GL_R8 as GLint, GL_RED)?;
+        let (fbo_y, tex_y) = match create_color_target(gl, w as GLsizei, h as GLsizei, GL_R8 as GLint, GL_RED) {
+            Ok(pair) => pair,
+            Err(e) => {
+                (gl.glDeleteSamplers)(1, &sampler);
+                (gl.glDeleteVertexArrays)(1, &vao);
+                (gl.glDeleteProgram)(prog_y);
+                (gl.glDeleteProgram)(prog_uv);
+                (gl.glBindBuffer)(GL_PIXEL_PACK_BUFFER, prev_pbo as GLuint);
+                (gl.glBindVertexArray)(prev_vao as GLuint);
+                (gl.glBindFramebuffer)(GL_DRAW_FRAMEBUFFER, prev_fbo_draw as GLuint);
+                (gl.glBindFramebuffer)(GL_READ_FRAMEBUFFER, prev_fbo_read as GLuint);
+                (gl.glBindTexture)(GL_TEXTURE_2D, prev_tex as GLuint);
+                return Err(e);
+            }
+        };
         let (fbo_uv, tex_uv) = match create_color_target(
             gl,
             (w / 2) as GLsizei,
@@ -209,6 +223,8 @@ impl GlNv12Capture {
                 (gl.glDeleteVertexArrays)(1, &vao);
                 (gl.glDeleteProgram)(prog_y);
                 (gl.glDeleteProgram)(prog_uv);
+                (gl.glBindBuffer)(GL_PIXEL_PACK_BUFFER, prev_pbo as GLuint);
+                (gl.glBindVertexArray)(prev_vao as GLuint);
                 (gl.glBindFramebuffer)(GL_DRAW_FRAMEBUFFER, prev_fbo_draw as GLuint);
                 (gl.glBindFramebuffer)(GL_READ_FRAMEBUFFER, prev_fbo_read as GLuint);
                 (gl.glBindTexture)(GL_TEXTURE_2D, prev_tex as GLuint);
@@ -232,7 +248,11 @@ impl GlNv12Capture {
             let mut mapped: *const u8 = ptr::null();
             let mut persistent = false;
             if let Some(buf_storage) = gl.glBufferStorage {
-                while (gl.glGetError)() != GL_NO_ERROR {}
+                for _ in 0..16 {
+                    if (gl.glGetError)() == GL_NO_ERROR {
+                        break;
+                    }
+                }
                 let storage_flags = GL_MAP_READ_BIT
                     | GL_MAP_PERSISTENT_BIT
                     | GL_MAP_COHERENT_BIT
@@ -432,9 +452,16 @@ impl GlNv12Capture {
                 continue;
             }
             let wait = (gl.glClientWaitSync)(slot.fence, 0, 0);
-            if wait != GL_ALREADY_SIGNALED && wait != GL_CONDITION_SATISFIED {
-                // Keep chronological order: stop polling newer slots if an older one isn't done yet
+            if wait == GL_TIMEOUT_EXPIRED {
                 break;
+            }
+            if wait != GL_ALREADY_SIGNALED && wait != GL_CONDITION_SATISFIED {
+                (gl.glDeleteSync)(slot.fence);
+                slot.fence = ptr::null_mut();
+                slot.state.store(SLOT_FREE, Ordering::Release);
+                self.read_idx = (self.read_idx + 1) % PBO_SLOTS;
+                self.in_flight_count -= 1;
+                continue;
             }
             (gl.glDeleteSync)(slot.fence);
             slot.fence = ptr::null_mut();

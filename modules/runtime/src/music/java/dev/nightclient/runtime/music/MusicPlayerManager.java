@@ -762,7 +762,7 @@ public final class MusicPlayerManager {
       }
       libraryRevision++;
     }
-    persistLatestLibrary();
+    scheduleLibrarySave();
   }
 
   public void clearRecent() {
@@ -772,7 +772,7 @@ public final class MusicPlayerManager {
       recent.clear();
       libraryRevision++;
     }
-    persistLatestLibrary();
+    scheduleLibrarySave();
   }
 
   public void removeRecent(long trackId) {
@@ -790,7 +790,7 @@ public final class MusicPlayerManager {
       if (!removed) return;
       libraryRevision++;
     }
-    persistLatestLibrary();
+    scheduleLibrarySave();
   }
 
   public MusicPlaylist createPlaylist(String rawName) {
@@ -809,7 +809,7 @@ public final class MusicPlayerManager {
       libraryRevision++;
       createdCopy = created.copy();
     }
-    persistLatestLibrary();
+    scheduleLibrarySave();
     return createdCopy;
   }
 
@@ -825,7 +825,7 @@ public final class MusicPlayerManager {
       target.name = name;
       libraryRevision++;
     }
-    persistLatestLibrary();
+    scheduleLibrarySave();
   }
 
   public void deletePlaylist(String playlistId) {
@@ -843,7 +843,7 @@ public final class MusicPlayerManager {
       if (!removed) return;
       libraryRevision++;
     }
-    persistLatestLibrary();
+    scheduleLibrarySave();
   }
 
   public void addTrackToPlaylist(String playlistId, MusicTrack track) {
@@ -867,7 +867,7 @@ public final class MusicPlayerManager {
       }
       libraryRevision++;
     }
-    persistLatestLibrary();
+    scheduleLibrarySave();
   }
 
   public void removeTrackFromPlaylist(String playlistId, long trackId) {
@@ -888,7 +888,7 @@ public final class MusicPlayerManager {
       target.trackCount = target.tracks.size();
       libraryRevision++;
     }
-    persistLatestLibrary();
+    scheduleLibrarySave();
   }
 
   public void playPlaylist(String playlistId, int startIndex) {
@@ -927,7 +927,7 @@ public final class MusicPlayerManager {
       libraryRevision++;
       createdCopy = created.copy();
     }
-    persistLatestLibrary();
+    scheduleLibrarySave();
     return createdCopy;
   }
 
@@ -1069,8 +1069,9 @@ public final class MusicPlayerManager {
         recSnap = copyTracksLocked(recent);
         plSnap = copyPlaylistsLocked();
       }
-      store.save(favSnap, recSnap, plSnap);
-      lastSavedRevision = rev;
+      if (store.saveChecked(favSnap, recSnap, plSnap)) {
+        lastSavedRevision = rev;
+      }
     }
   }
 
@@ -1143,8 +1144,9 @@ public final class MusicPlayerManager {
       errorKey = "";
       searching = false;
       searchSeq.incrementAndGet();
-      engine.shutdown();
     }
+    engine.shutdown();
+    persistLatestLibrary();
     networkExecutor.shutdownNow();
     artworkExecutor.shutdownNow();
     if (ownsSaveExecutor) {

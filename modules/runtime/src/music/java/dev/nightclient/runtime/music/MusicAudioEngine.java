@@ -2,6 +2,8 @@ package dev.nightclient.runtime.music;
 
 import dev.nightclient.config.MusicTrack;
 import dev.nightclient.runtime.PlatformServices;
+import dev.nightclient.runtime.mp3.Sound;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -31,13 +33,15 @@ public final class MusicAudioEngine {
   }
 
   private interface AudioOutputSink {
-    void write(byte[] pcm, int offset, int length, int gen);
+    void write(byte[] pcm, int offset, int length, int gen) throws LineUnavailableException;
 
     void setPaused(boolean paused);
 
     void flush();
 
-    void drain(int gen);
+    void drain(int gen) throws LineUnavailableException;
+
+    void cancelOutput();
 
     void close();
   }
@@ -63,6 +67,7 @@ public final class MusicAudioEngine {
   private final ReentrantLock sinkLock = new ReentrantLock();
   private final AtomicInteger generation = new AtomicInteger(0);
   private Thread playThread;
+  private volatile AudioOutputSink activeSink;
   private volatile boolean paused;
   private volatile boolean shutdown;
   private volatile float volume = 0.65f;
@@ -116,6 +121,10 @@ public final class MusicAudioEngine {
       Thread prev = playThread;
       if (prev != null && prev != Thread.currentThread()) {
         prev.interrupt();
+      }
+      AudioOutputSink prevSink = activeSink;
+      if (prevSink != null) {
+        prevSink.cancelOutput();
       }
       t = new Thread(new Runnable() {
         @Override
@@ -191,6 +200,10 @@ public final class MusicAudioEngine {
       if (prev != null && prev != Thread.currentThread()) {
         prev.interrupt();
       }
+      AudioOutputSink prevSink = activeSink;
+      if (prevSink != null) {
+        prevSink.cancelOutput();
+      }
       stateLock.notifyAll();
     }
     synchronized (spectrum) {
@@ -229,16 +242,11 @@ public final class MusicAudioEngine {
   private void runPlayback(int gen, MusicTrack track) {
     try {
       if (isCancelled(gen)) return;
-      if (!platform.isNativeAudioReady()) {
-        if (!isCancelled(gen) && listener != null) {
-          listener.onPlaybackError(track.id, "music.err.no_native");
-        }
-        return;
-      }
+      boolean nativeReady = platform.isNativeAudioReady();
 
       SoundCloudClient.ResolvedStream stream;
       try {
-        stream = client.resolveStream(track);
+        stream = client.resolveStream(track, !nativeReady);
       } catch (SoundCloudClient.DrmProtectedException drm) {
         if (!isCancelled(gen) && listener != null) {
           listener.onPlaybackError(track.id, "music.err.drm");
@@ -264,6 +272,13 @@ public final class MusicAudioEngine {
         return;
       }
 
+      if (!nativeReady && !canDecodeInPureJava(stream)) {
+        if (!isCancelled(gen) && listener != null) {
+          listener.onPlaybackError(track.id, "music.err.no_native");
+        }
+        return;
+      }
+
       synchronized (stateLock) {
         if (isCancelled(gen)) return;
         long streamDurMs = Math.round(stream.totalDurationSec * 1000.0);
@@ -275,9 +290,9 @@ public final class MusicAudioEngine {
       }
 
       if (stream.hls) {
-        playHlsStream(gen, track, stream);
+        playHlsStream(gen, track, stream, nativeReady);
       } else {
-        playProgressiveStream(gen, track, stream);
+        playProgressiveStream(gen, track, stream, nativeReady);
       }
     } catch (Throwable unexpected) {
       if (!isCancelled(gen) && listener != null) {
@@ -293,7 +308,35 @@ public final class MusicAudioEngine {
     }
   }
 
-  private void playHlsStream(int gen, MusicTrack track, SoundCloudClient.ResolvedStream stream) {
+  private static boolean canDecodeInPureJava(SoundCloudClient.ResolvedStream stream) {
+    if (stream == null || stream.formatHint != 1) return false;
+    return !stream.hls || stream.initUrl == null || stream.initUrl.isEmpty();
+  }
+
+  private static int readSoundAsStereo(Sound sound, byte[] out, byte[] monoScratch) throws IOException {
+    if (sound.isStereo()) {
+      return sound.read(out, 0, out.length);
+    }
+    int maxMono = Math.min(monoScratch.length, out.length / 2);
+    maxMono -= (maxMono % 2);
+    if (maxMono <= 0) return -1;
+    int read = sound.read(monoScratch, 0, maxMono);
+    if (read <= 0) return read;
+    int even = read & ~1;
+    int dst = 0;
+    for (int i = 0; i < even; i += 2) {
+      byte lo = monoScratch[i];
+      byte hi = monoScratch[i + 1];
+      out[dst++] = lo;
+      out[dst++] = hi;
+      out[dst++] = lo;
+      out[dst++] = hi;
+    }
+    return dst;
+  }
+
+  private void playHlsStream(
+      int gen, MusicTrack track, SoundCloudClient.ResolvedStream stream, boolean nativeReady) {
     byte[] initBytes = new byte[0];
     if (stream.initUrl != null && !stream.initUrl.isEmpty()) {
       try {
@@ -404,11 +447,27 @@ public final class MusicAudioEngine {
           });
         }
 
-        long handle = platform.openNativeAudioDecoder(initBytes, segBytes, stream.formatHint, meta);
-        if (handle <= 0L && stream.formatHint >= 0) {
-          handle = platform.openNativeAudioDecoder(initBytes, segBytes, -1, meta);
+        long handle = 0L;
+        Sound javaMp3 = null;
+        int sampleRate = 44100;
+        if (nativeReady) {
+          handle = platform.openNativeAudioDecoder(initBytes, segBytes, stream.formatHint, meta);
+          if (handle <= 0L && stream.formatHint >= 0) {
+            handle = platform.openNativeAudioDecoder(initBytes, segBytes, -1, meta);
+          }
+          if (handle > 0L) {
+            sampleRate = meta[0] > 0 ? meta[0] : 44100;
+          }
+        } else {
+          try {
+            javaMp3 = new Sound(new ByteArrayInputStream(segBytes));
+            int sr = javaMp3.getSamplingFrequency();
+            sampleRate = sr > 0 ? sr : 44100;
+          } catch (IOException ignored) {
+            javaMp3 = null;
+          }
         }
-        if (handle <= 0L) {
+        if (handle <= 0L && javaMp3 == null) {
           if (pendingSeekMs >= 0L) {
             continue;
           }
@@ -424,13 +483,13 @@ public final class MusicAudioEngine {
           continue;
         }
 
-        int sampleRate = meta[0] > 0 ? meta[0] : 44100;
         long bytesPerSec = (long) sampleRate * 4L;
         long skipBytesRemaining = (skipIntraMs * bytesPerSec) / 1000L;
         skipBytesRemaining -= (skipBytesRemaining % 4L);
         skipIntraMs = 0L;
         long segBaseMs = Math.round(segments.get(segIndex).startSec * 1000.0);
         long segPlayedBytes = 0L;
+        byte[] monoScratch = javaMp3 != null && !javaMp3.isStereo() ? new byte[CHUNK_BYTES / 2] : null;
 
         try {
           if (sink == null || currentSampleRate != sampleRate) {
@@ -439,9 +498,11 @@ public final class MusicAudioEngine {
               holdsSinkLock = true;
               if (isCancelled(gen)) return;
             }
+            if (activeSink == sink) activeSink = null;
             closeSinkQuietly(sink);
             sink = null;
             sink = openOutputSink(sampleRate);
+            activeSink = sink;
             currentSampleRate = sampleRate;
             sink.setPaused(paused);
           }
@@ -457,7 +518,9 @@ public final class MusicAudioEngine {
             if (!waitWhilePaused(gen, sink)) return;
             if (pendingSeekMs >= 0L) break;
 
-            int read = platform.readNativeAudioPcm(handle, pcmChunk, 0, pcmChunk.length);
+            int read = javaMp3 != null
+                ? readSoundAsStereo(javaMp3, pcmChunk, monoScratch)
+                : platform.readNativeAudioPcm(handle, pcmChunk, 0, pcmChunk.length);
             if (read <= 0) break;
 
             int offset = 0;
@@ -485,7 +548,15 @@ public final class MusicAudioEngine {
             updatePositionIfActive(gen, newPos);
           }
         } finally {
-          platform.closeNativeAudioDecoder(handle);
+          if (handle > 0L) {
+            platform.closeNativeAudioDecoder(handle);
+          }
+          if (javaMp3 != null) {
+            try {
+              javaMp3.close();
+            } catch (IOException ignored) {
+            }
+          }
         }
 
         if (pendingSeekMs >= 0L) {
@@ -511,6 +582,7 @@ public final class MusicAudioEngine {
       }
     } finally {
       if (prefetched != null) prefetched.cancel(true);
+      if (activeSink == sink) activeSink = null;
       closeSinkQuietly(sink);
       if (holdsSinkLock) sinkLock.unlock();
     }
@@ -521,7 +593,7 @@ public final class MusicAudioEngine {
   }
 
   private void playProgressiveStream(
-      int gen, MusicTrack track, SoundCloudClient.ResolvedStream stream) {
+      int gen, MusicTrack track, SoundCloudClient.ResolvedStream stream, boolean nativeReady) {
     byte[] rawBytes;
     try {
       rawBytes = client.fetchBytes(stream.progressiveUrl);
@@ -555,11 +627,27 @@ public final class MusicAudioEngine {
           if (sink != null) sink.flush();
         }
 
-        long handle = platform.openNativeAudioDecoder(null, rawBytes, stream.formatHint, meta);
-        if (handle <= 0L && stream.formatHint >= 0) {
-          handle = platform.openNativeAudioDecoder(null, rawBytes, -1, meta);
+        long handle = 0L;
+        Sound javaMp3 = null;
+        int sampleRate = 44100;
+        if (nativeReady) {
+          handle = platform.openNativeAudioDecoder(null, rawBytes, stream.formatHint, meta);
+          if (handle <= 0L && stream.formatHint >= 0) {
+            handle = platform.openNativeAudioDecoder(null, rawBytes, -1, meta);
+          }
+          if (handle > 0L) {
+            sampleRate = meta[0] > 0 ? meta[0] : 44100;
+          }
+        } else {
+          try {
+            javaMp3 = new Sound(new ByteArrayInputStream(rawBytes));
+            int sr = javaMp3.getSamplingFrequency();
+            sampleRate = sr > 0 ? sr : 44100;
+          } catch (IOException ignored) {
+            javaMp3 = null;
+          }
         }
-        if (handle <= 0L) {
+        if (handle <= 0L && javaMp3 == null) {
           if (!isCancelled(gen) && listener != null) {
             System.err.println("[NightClient] Music progressive decode failed: track=" + track.id
                 + " bytes=" + rawBytes.length + " hint=" + stream.formatHint
@@ -568,11 +656,11 @@ public final class MusicAudioEngine {
           }
           return;
         }
-        int sampleRate = meta[0] > 0 ? meta[0] : 44100;
         long bytesPerSec = (long) sampleRate * 4L;
         long skipBytes = (skipMs * bytesPerSec) / 1000L;
         skipBytes -= (skipBytes % 4L);
         long playedBytes = 0L;
+        byte[] monoScratch = javaMp3 != null && !javaMp3.isStereo() ? new byte[CHUNK_BYTES / 2] : null;
 
         try {
           if (sink == null) {
@@ -582,6 +670,7 @@ public final class MusicAudioEngine {
               if (isCancelled(gen)) return;
             }
             sink = openOutputSink(sampleRate);
+            activeSink = sink;
             sink.setPaused(paused);
           }
           if (!notifiedStart) {
@@ -596,7 +685,9 @@ public final class MusicAudioEngine {
             if (!waitWhilePaused(gen, sink)) return;
             if (pendingSeekMs >= 0L) break;
 
-            int read = platform.readNativeAudioPcm(handle, pcmChunk, 0, pcmChunk.length);
+            int read = javaMp3 != null
+                ? readSoundAsStereo(javaMp3, pcmChunk, monoScratch)
+                : platform.readNativeAudioPcm(handle, pcmChunk, 0, pcmChunk.length);
             if (read <= 0) break;
             int offset = 0;
             int len = read;
@@ -623,7 +714,15 @@ public final class MusicAudioEngine {
             updatePositionIfActive(gen, newPos);
           }
         } finally {
-          platform.closeNativeAudioDecoder(handle);
+          if (handle > 0L) {
+            platform.closeNativeAudioDecoder(handle);
+          }
+          if (javaMp3 != null) {
+            try {
+              javaMp3.close();
+            } catch (IOException ignored) {
+            }
+          }
         }
 
         if (isCancelled(gen)) break;
@@ -655,6 +754,7 @@ public final class MusicAudioEngine {
         listener.onPlaybackError(track.id, "music.err.decode");
       }
     } finally {
+      if (activeSink == sink) activeSink = null;
       closeSinkQuietly(sink);
       if (holdsSinkLock) sinkLock.unlock();
     }
@@ -757,6 +857,8 @@ public final class MusicAudioEngine {
     private static final int AL_BUFFERS_PROCESSED = 0x1016;
     private static final int AL_FORMAT_STEREO16 = 0x1103;
     private static final int AL_TRUE = 1;
+    private static final int AL_NO_ERROR = 0;
+    private static final int ALC_CONNECTED = 0x313;
 
     private static volatile boolean apiChecked;
     private static volatile boolean apiAvailable;
@@ -765,6 +867,7 @@ public final class MusicAudioEngine {
     private static Method mAlcDestroyContext;
     private static Method mAlcCloseDevice;
     private static Method mAlcIsExtensionPresent;
+    private static Method mAlcGetInteger;
     private static Method mAlcSetThreadContext;
     private static Method mAlcCreateCaps;
     private static Method mAlGetCaps;
@@ -784,17 +887,19 @@ public final class MusicAudioEngine {
     private static Method mAlSourcef;
     private static Method mAlSource3f;
     private static Method mAlGetSourcei;
+    private static Method mAlGetError;
 
     private final MusicAudioEngine engine;
     private final int sampleRate;
     private final long device;
     private final long context;
     private final boolean restoredThreadCaps;
+    private final boolean disconnectExt;
     private final int source;
     private final int[] buffers;
     private final boolean[] inUse;
     private final ByteBuffer uploadBuf;
-    private boolean closed;
+    private volatile boolean closed;
 
     private OpenAlAudioSink(
         MusicAudioEngine engine,
@@ -802,6 +907,7 @@ public final class MusicAudioEngine {
         long device,
         long context,
         boolean restoredThreadCaps,
+        boolean disconnectExt,
         int source,
         int[] buffers) {
       this.engine = engine;
@@ -809,6 +915,7 @@ public final class MusicAudioEngine {
       this.device = device;
       this.context = context;
       this.restoredThreadCaps = restoredThreadCaps;
+      this.disconnectExt = disconnectExt;
       this.source = source;
       this.buffers = buffers;
       this.inUse = new boolean[buffers.length];
@@ -833,6 +940,11 @@ public final class MusicAudioEngine {
           mAlcDestroyContext = cAlc10.getMethod("alcDestroyContext", long.class);
           mAlcCloseDevice = cAlc10.getMethod("alcCloseDevice", long.class);
           mAlcIsExtensionPresent = cAlc10.getMethod("alcIsExtensionPresent", long.class, CharSequence.class);
+          try {
+            mAlcGetInteger = cAlc10.getMethod("alcGetInteger", long.class, int.class);
+          } catch (Throwable ignored) {
+            mAlcGetInteger = null;
+          }
           mAlcSetThreadContext = cExtTlc.getMethod("alcSetThreadContext", long.class);
           mAlcCreateCaps = cAlc.getMethod("createCapabilities", long.class);
           mAlGetCaps = cAl.getMethod("getCapabilities");
@@ -852,6 +964,11 @@ public final class MusicAudioEngine {
           mAlSourcef = cAl10.getMethod("alSourcef", int.class, int.class, float.class);
           mAlSource3f = cAl10.getMethod("alSource3f", int.class, int.class, float.class, float.class, float.class);
           mAlGetSourcei = cAl10.getMethod("alGetSourcei", int.class, int.class);
+          try {
+            mAlGetError = cAl10.getMethod("alGetError");
+          } catch (Throwable ignored) {
+            mAlGetError = null;
+          }
           apiAvailable = true;
         } catch (Throwable ignored) {
           apiAvailable = false;
@@ -868,6 +985,8 @@ public final class MusicAudioEngine {
       long ctx = 0L;
       boolean bound = false;
       boolean setThreadCaps = false;
+      int src = 0;
+      int[] bufs = null;
       try {
         dev = ((Long) mAlcOpenDevice.invoke(null, new Object[] {null})).longValue();
         if (dev == 0L) return null;
@@ -875,6 +994,11 @@ public final class MusicAudioEngine {
         if (!hasTlc) {
           mAlcCloseDevice.invoke(null, dev);
           return null;
+        }
+        boolean hasDisconnect = false;
+        try {
+          hasDisconnect = ((Boolean) mAlcIsExtensionPresent.invoke(null, dev, "ALC_EXT_disconnect")).booleanValue();
+        } catch (Throwable ignored) {
         }
         ctx = ((Long) mAlcCreateContext.invoke(null, dev, null)).longValue();
         if (ctx == 0L) {
@@ -898,19 +1022,37 @@ public final class MusicAudioEngine {
           mAlSetCurrentThread.invoke(null, alCaps);
           setThreadCaps = true;
         }
-        int src = ((Integer) mAlGenSources.invoke(null)).intValue();
+        src = ((Integer) mAlGenSources.invoke(null)).intValue();
         if (src <= 0) throw new IllegalStateException("alGenSources failed");
         mAlSourcei.invoke(null, src, AL_SOURCE_RELATIVE, AL_TRUE);
         mAlSource3f.invoke(null, src, AL_POSITION, 0f, 0f, 0f);
         mAlSourcef.invoke(null, src, AL_ROLLOFF_FACTOR, 0f);
         mAlSourcef.invoke(null, src, AL_GAIN, 1.0f);
-        int[] bufs = new int[BUFFER_COUNT];
+        bufs = new int[BUFFER_COUNT];
         for (int i = 0; i < BUFFER_COUNT; i++) {
           bufs[i] = ((Integer) mAlGenBuffers.invoke(null)).intValue();
           if (bufs[i] <= 0) throw new IllegalStateException("alGenBuffers failed");
         }
-        return new OpenAlAudioSink(engine, sampleRate, dev, ctx, setThreadCaps, src, bufs);
+        return new OpenAlAudioSink(engine, sampleRate, dev, ctx, setThreadCaps, hasDisconnect, src, bufs);
       } catch (Throwable err) {
+        if (bound) {
+          if (src > 0) {
+            try {
+              mAlDeleteSources.invoke(null, src);
+            } catch (Throwable ignored) {
+            }
+          }
+          if (bufs != null) {
+            for (int i = 0; i < bufs.length; i++) {
+              if (bufs[i] > 0) {
+                try {
+                  mAlDeleteBuffers.invoke(null, bufs[i]);
+                } catch (Throwable ignored) {
+                }
+              }
+            }
+          }
+        }
         try {
           if (setThreadCaps) mAlSetCurrentThread.invoke(null, new Object[] {null});
         } catch (Throwable ignored) {
@@ -931,14 +1073,46 @@ public final class MusicAudioEngine {
       }
     }
 
+    private boolean isDeviceDisconnected() {
+      if (!disconnectExt || mAlcGetInteger == null) return false;
+      try {
+        int connected = ((Integer) mAlcGetInteger.invoke(null, device, ALC_CONNECTED)).intValue();
+        return connected == 0;
+      } catch (Throwable ignored) {
+        return false;
+      }
+    }
+
+    private void clearAlErrors() {
+      if (mAlGetError == null) return;
+      try {
+        for (int i = 0; i < 8; i++) {
+          if (((Integer) mAlGetError.invoke(null)).intValue() == AL_NO_ERROR) break;
+        }
+      } catch (Throwable ignored) {
+      }
+    }
+
+    private int pollAlError() {
+      if (mAlGetError == null) return AL_NO_ERROR;
+      try {
+        return ((Integer) mAlGetError.invoke(null)).intValue();
+      } catch (Throwable ignored) {
+        return -1;
+      }
+    }
+
     @Override
-    public void write(byte[] pcm, int offset, int length, int gen) {
+    public void write(byte[] pcm, int offset, int length, int gen) throws LineUnavailableException {
       if (closed || length <= 0) return;
       int pos = offset;
       int remaining = length;
       while (remaining > 0 && !engine.isCancelled(gen) && engine.pendingSeekMs < 0L) {
         if (!engine.waitWhilePaused(gen, this)) return;
         if (engine.pendingSeekMs >= 0L) return;
+        if (isDeviceDisconnected()) {
+          throw new LineUnavailableException("OpenAL audio device disconnected");
+        }
         int slot = acquireFreeBuffer(gen);
         if (slot < 0) return;
         int chunk = Math.min(remaining, uploadBuf.capacity());
@@ -948,30 +1122,67 @@ public final class MusicAudioEngine {
         uploadBuf.put(pcm, pos, chunk);
         uploadBuf.flip();
         try {
+          clearAlErrors();
           mAlBufferData.invoke(null, buffers[slot], AL_FORMAT_STEREO16, uploadBuf, sampleRate);
           mAlSourceQueueBuffers.invoke(null, source, buffers[slot]);
+          int err = pollAlError();
+          if (err != AL_NO_ERROR) {
+            throw new LineUnavailableException("OpenAL buffer queue error: " + err);
+          }
           inUse[slot] = true;
           int state = ((Integer) mAlGetSourcei.invoke(null, source, AL_SOURCE_STATE)).intValue();
           if (state != AL_PLAYING && !engine.paused) {
             mAlSourcePlay.invoke(null, source);
+            if (isDeviceDisconnected()) {
+              throw new LineUnavailableException("OpenAL audio device disconnected");
+            }
           }
-        } catch (Throwable ignored) {
-          return;
+        } catch (LineUnavailableException devErr) {
+          throw devErr;
+        } catch (Throwable err) {
+          LineUnavailableException ex = new LineUnavailableException("OpenAL write failed");
+          ex.initCause(err);
+          throw ex;
         }
         pos += chunk;
         remaining -= chunk;
       }
     }
 
-    private int acquireFreeBuffer(int gen) {
+    private int acquireFreeBuffer(int gen) throws LineUnavailableException {
+      int stalledPolls = 0;
       while (!engine.isCancelled(gen) && engine.pendingSeekMs < 0L) {
+        if (isDeviceDisconnected()) {
+          throw new LineUnavailableException("OpenAL audio device disconnected");
+        }
         reclaimProcessed();
         for (int i = 0; i < inUse.length; i++) {
           if (!inUse[i]) return i;
         }
         if (engine.paused) {
           if (!engine.waitWhilePaused(gen, this)) return -1;
+          stalledPolls = 0;
           continue;
+        }
+        try {
+          int state = ((Integer) mAlGetSourcei.invoke(null, source, AL_SOURCE_STATE)).intValue();
+          if (state != AL_PLAYING && state != AL_PAUSED) {
+            mAlSourcePlay.invoke(null, source);
+            int after = ((Integer) mAlGetSourcei.invoke(null, source, AL_SOURCE_STATE)).intValue();
+            if (after != AL_PLAYING && isDeviceDisconnected()) {
+              throw new LineUnavailableException("OpenAL audio device disconnected");
+            }
+          }
+        } catch (LineUnavailableException devErr) {
+          throw devErr;
+        } catch (Throwable err) {
+          LineUnavailableException ex = new LineUnavailableException("OpenAL context lost");
+          ex.initCause(err);
+          throw ex;
+        }
+        stalledPolls++;
+        if (stalledPolls > 300) {
+          throw new LineUnavailableException("OpenAL output stalled");
         }
         synchronized (engine.stateLock) {
           if (engine.isCancelled(gen) || engine.pendingSeekMs >= 0L || engine.paused) {
@@ -1021,6 +1232,10 @@ public final class MusicAudioEngine {
     @Override
     public void flush() {
       if (closed) return;
+      flushInternal();
+    }
+
+    private void flushInternal() {
       try {
         mAlSourceStop.invoke(null, source);
         int queued = ((Integer) mAlGetSourcei.invoke(null, source, AL_BUFFERS_QUEUED)).intValue();
@@ -1034,11 +1249,14 @@ public final class MusicAudioEngine {
     }
 
     @Override
-    public void drain(int gen) {
+    public void drain(int gen) throws LineUnavailableException {
       if (closed) return;
       while (!engine.isCancelled(gen) && engine.pendingSeekMs < 0L) {
         if (!engine.waitWhilePaused(gen, this)) return;
         if (engine.pendingSeekMs >= 0L) return;
+        if (isDeviceDisconnected()) {
+          throw new LineUnavailableException("OpenAL audio device disconnected");
+        }
         reclaimProcessed();
         try {
           int state = ((Integer) mAlGetSourcei.invoke(null, source, AL_SOURCE_STATE)).intValue();
@@ -1061,11 +1279,15 @@ public final class MusicAudioEngine {
     }
 
     @Override
+    public void cancelOutput() {
+    }
+
+    @Override
     public void close() {
       if (closed) return;
+      flushInternal();
       closed = true;
       try {
-        flush();
         mAlDeleteSources.invoke(null, source);
         for (int i = 0; i < buffers.length; i++) {
           mAlDeleteBuffers.invoke(null, buffers[i]);
@@ -1168,6 +1390,11 @@ public final class MusicAudioEngine {
         line.drain();
       } catch (Throwable ignored) {
       }
+    }
+
+    @Override
+    public void cancelOutput() {
+      close();
     }
 
     @Override

@@ -293,7 +293,7 @@ public final class SoundCloudClient {
 
   private MusicPlaylist parsePlaylistSummary(JsonObject obj) {
     if (obj == null) return null;
-    long id = obj.has("id") && obj.get("id").isJsonPrimitive() ? obj.get("id").getAsLong() : 0L;
+    long id = optLong(obj, "id", 0L);
     String title = str(obj, "title");
     if (id <= 0L || title.isEmpty()) return null;
     String author = "";
@@ -312,9 +312,7 @@ public final class SoundCloudClient {
     if (artwork.isEmpty() && obj.has("user") && obj.get("user").isJsonObject()) {
       artwork = str(obj.getAsJsonObject("user"), "avatar_url");
     }
-    int count = obj.has("track_count") && obj.get("track_count").isJsonPrimitive()
-        ? obj.get("track_count").getAsInt()
-        : 0;
+    int count = optInt(obj, "track_count", 0);
     MusicPlaylist pl = new MusicPlaylist(
         "sc_" + id, title, author, str(obj, "permalink_url"), artwork);
     pl.trackCount = Math.max(0, count);
@@ -346,7 +344,7 @@ public final class SoundCloudClient {
         MusicTrack t = parsePlayableTrack(obj);
         if (t != null) out.add(t);
       } else if (obj.has("id") && obj.get("id").isJsonPrimitive()) {
-        long tid = obj.get("id").getAsLong();
+        long tid = optLong(obj, "id", 0L);
         if (tid > 0L) stubIds.add(tid);
       }
     }
@@ -380,6 +378,10 @@ public final class SoundCloudClient {
   }
 
   public List<MusicTrack> fetchTracksByIds(List<Long> ids) throws IOException {
+    return fetchTracksByIds(ids, false);
+  }
+
+  private List<MusicTrack> fetchTracksByIds(List<Long> ids, boolean preferMp3) throws IOException {
     if (ids == null || ids.isEmpty()) return Collections.emptyList();
     List<MusicTrack> out = new ArrayList<MusicTrack>();
     int total = Math.min(80, ids.size());
@@ -402,7 +404,7 @@ public final class SoundCloudClient {
       JsonArray arr = parsed.getAsJsonArray();
       for (int i = 0; i < arr.size(); i++) {
         if (!arr.get(i).isJsonObject()) continue;
-        MusicTrack t = parsePlayableTrack(arr.get(i).getAsJsonObject());
+        MusicTrack t = parsePlayableTrack(arr.get(i).getAsJsonObject(), preferMp3);
         if (t != null) out.add(t);
       }
     }
@@ -410,8 +412,12 @@ public final class SoundCloudClient {
   }
 
   public MusicTrack refreshTrack(MusicTrack track) throws IOException {
+    return refreshTrack(track, false);
+  }
+
+  private MusicTrack refreshTrack(MusicTrack track, boolean preferMp3) throws IOException {
     if (track == null || track.id <= 0L) return track;
-    List<MusicTrack> list = fetchTracksByIds(Collections.singletonList(track.id));
+    List<MusicTrack> list = fetchTracksByIds(Collections.singletonList(track.id), preferMp3);
     return list.isEmpty() ? track : list.get(0);
   }
 
@@ -436,20 +442,27 @@ public final class SoundCloudClient {
   }
 
   public ResolvedStream resolveStream(MusicTrack track) throws IOException {
+    return resolveStream(track, false);
+  }
+
+  public ResolvedStream resolveStream(MusicTrack track, boolean preferMp3) throws IOException {
     if (track == null) throw new DrmProtectedException();
     boolean refreshedOnce = false;
-    if (track.streamUrl == null || track.streamUrl.isEmpty()) {
-      MusicTrack refreshed = refreshTrack(track);
+    boolean wantMp3Refresh = preferMp3
+        && track.id > 0L
+        && detectFormatHint(track.streamMime, track.streamUrl) != 1;
+    if (track.streamUrl == null || track.streamUrl.isEmpty() || wantMp3Refresh) {
+      MusicTrack refreshed = refreshTrack(track, preferMp3);
       refreshedOnce = true;
-      if (refreshed == null || refreshed == track
-          || refreshed.streamUrl == null || refreshed.streamUrl.isEmpty()) {
+      if (refreshed != null && refreshed.streamUrl != null && !refreshed.streamUrl.isEmpty()) {
+        track = refreshed;
+      } else if (track.streamUrl == null || track.streamUrl.isEmpty()) {
         throw new DrmProtectedException();
       }
-      track = refreshed;
     }
     String mediaUrl = fetchMediaStreamUrl(track);
     if (mediaUrl.isEmpty() && track.id > 0L && !refreshedOnce) {
-      MusicTrack refreshed = refreshTrack(track);
+      MusicTrack refreshed = refreshTrack(track, preferMp3);
       if (refreshed == null || refreshed == track
           || refreshed.streamUrl == null || refreshed.streamUrl.isEmpty()) {
         throw new DrmProtectedException();
@@ -577,10 +590,11 @@ public final class SoundCloudClient {
       } catch (IOException ignored) {
       }
     }
-    if (bytes == null || bytes.length == 0) return null;
+    if (bytes == null || bytes.length == 0 || bytes.length > 8 * 1024 * 1024) return null;
     try {
       BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes));
-      if (img == null || img.getWidth() <= 0 || img.getHeight() <= 0) return null;
+      if (img == null || img.getWidth() <= 0 || img.getHeight() <= 0
+          || img.getWidth() > 4096 || img.getHeight() > 4096) return null;
       BufferedImage scaled = new BufferedImage(ARTWORK_SIZE, ARTWORK_SIZE, BufferedImage.TYPE_INT_ARGB);
       Graphics2D g = scaled.createGraphics();
       try {
@@ -598,7 +612,7 @@ public final class SoundCloudClient {
       int[] pixels = new int[ARTWORK_SIZE * ARTWORK_SIZE];
       scaled.getRGB(0, 0, ARTWORK_SIZE, ARTWORK_SIZE, pixels, 0, ARTWORK_SIZE);
       int dominant = extractVibrantDominantColor(pixels);
-      String key = "music_art_" + Integer.toHexString(rawUrl.hashCode());
+      String key = "music_art_" + shortUrlHash(rawUrl);
       long rev = artworkRevisionGen.incrementAndGet();
       MusicSnapshot.Artwork art =
           new MusicSnapshot.Artwork(key, rev, ARTWORK_SIZE, ARTWORK_SIZE, pixels, dominant);
@@ -683,8 +697,12 @@ public final class SoundCloudClient {
   }
 
   static MusicTrack parsePlayableTrack(JsonObject obj) {
+    return parsePlayableTrack(obj, false);
+  }
+
+  static MusicTrack parsePlayableTrack(JsonObject obj, boolean preferMp3) {
     if (obj == null) return null;
-    long id = obj.has("id") && obj.get("id").isJsonPrimitive() ? obj.get("id").getAsLong() : 0L;
+    long id = optLong(obj, "id", 0L);
     if (id <= 0L) return null;
     String title = str(obj, "title");
     if (title.isEmpty()) return null;
@@ -704,7 +722,7 @@ public final class SoundCloudClient {
       JsonElement el = transcodings.get(i);
       if (!el.isJsonObject()) continue;
       JsonObject tr = el.getAsJsonObject();
-      if (tr.has("snipped") && tr.get("snipped").isJsonPrimitive() && tr.get("snipped").getAsBoolean()) {
+      if (optBool(tr, "snipped", false)) {
         continue;
       }
       String trUrl = str(tr, "url");
@@ -719,14 +737,26 @@ public final class SoundCloudClient {
       if (proto.contains("encrypted")) continue;
 
       int score = -1;
-      if ("hls".equals(proto) && mime.contains("mp4a")) {
-        score = preset.contains("160") ? 100 : 88;
-      } else if ("progressive".equals(proto) && mime.contains("mpeg")) {
-        score = 82;
-      } else if ("hls".equals(proto) && mime.contains("mpeg") && !mime.contains("mpegurl")) {
-        score = 72;
-      } else if ("hls".equals(proto) && mime.contains("ogg") && !mime.contains("opus")) {
-        score = 60;
+      if (preferMp3) {
+        if ("progressive".equals(proto) && mime.contains("mpeg")) {
+          score = 120;
+        } else if ("hls".equals(proto) && mime.contains("mpeg") && !mime.contains("mpegurl")) {
+          score = 110;
+        } else if ("hls".equals(proto) && mime.contains("mp4a")) {
+          score = preset.contains("160") ? 80 : 70;
+        } else if ("hls".equals(proto) && mime.contains("ogg") && !mime.contains("opus")) {
+          score = 50;
+        }
+      } else {
+        if ("hls".equals(proto) && mime.contains("mp4a")) {
+          score = preset.contains("160") ? 100 : 88;
+        } else if ("progressive".equals(proto) && mime.contains("mpeg")) {
+          score = 82;
+        } else if ("hls".equals(proto) && mime.contains("mpeg") && !mime.contains("mpegurl")) {
+          score = 72;
+        } else if ("hls".equals(proto) && mime.contains("ogg") && !mime.contains("opus")) {
+          score = 60;
+        }
       }
       if (score > bestScore) {
         bestScore = score;
@@ -744,9 +774,7 @@ public final class SoundCloudClient {
     if (artwork.isEmpty() && obj.has("user") && obj.get("user").isJsonObject()) {
       artwork = str(obj.getAsJsonObject("user"), "avatar_url");
     }
-    long duration = obj.has("duration") && obj.get("duration").isJsonPrimitive()
-        ? obj.get("duration").getAsLong()
-        : 0L;
+    long duration = optLong(obj, "duration", 0L);
     MusicTrack track = new MusicTrack(
         id,
         title,
@@ -798,10 +826,58 @@ public final class SoundCloudClient {
     }
   }
 
+  private static final int MAX_HTTP_BODY_BYTES = 64 * 1024 * 1024;
+
+  private static long optLong(JsonObject obj, String key, long fallback) {
+    if (obj == null || !obj.has(key) || !obj.get(key).isJsonPrimitive()) return fallback;
+    try {
+      return obj.get(key).getAsLong();
+    } catch (Exception ignored) {
+      return fallback;
+    }
+  }
+
+  private static int optInt(JsonObject obj, String key, int fallback) {
+    if (obj == null || !obj.has(key) || !obj.get(key).isJsonPrimitive()) return fallback;
+    try {
+      return obj.get(key).getAsInt();
+    } catch (Exception ignored) {
+      return fallback;
+    }
+  }
+
+  private static boolean optBool(JsonObject obj, String key, boolean fallback) {
+    if (obj == null || !obj.has(key) || !obj.get(key).isJsonPrimitive()) return fallback;
+    try {
+      return obj.get(key).getAsBoolean();
+    } catch (Exception ignored) {
+      return fallback;
+    }
+  }
+
+  private static String shortUrlHash(String url) {
+    try {
+      byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+          .digest(url.getBytes(StandardCharsets.UTF_8));
+      StringBuilder sb = new StringBuilder(16);
+      for (int i = 0; i < 8; i++) {
+        sb.append(String.format(Locale.ROOT, "%02x", digest[i] & 0xFF));
+      }
+      return sb.toString();
+    } catch (Exception ignored) {
+      return Integer.toHexString(url.hashCode());
+    }
+  }
+
   private static byte[] defaultHttpGet(String targetUrl) throws IOException {
     String current = targetUrl;
     for (int redirects = 0; redirects < 5; redirects++) {
-      HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+      URL parsedUrl = new URL(current);
+      String proto = parsedUrl.getProtocol();
+      if (!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto)) {
+        throw new IOException("Unsupported URL scheme: " + proto);
+      }
+      HttpURLConnection conn = (HttpURLConnection) parsedUrl.openConnection();
       conn.setInstanceFollowRedirects(false);
       conn.setConnectTimeout(10000);
       conn.setReadTimeout(15000);
@@ -814,19 +890,36 @@ public final class SoundCloudClient {
         if (loc == null || loc.isEmpty()) {
           throw new HttpStatusException(status, current);
         }
-        current = new URL(new URL(current), loc).toString();
+        URL resolved = new URL(parsedUrl, loc);
+        String nextProto = resolved.getProtocol();
+        if (!"http".equalsIgnoreCase(nextProto) && !"https".equalsIgnoreCase(nextProto)) {
+          throw new IOException("Unsupported redirect scheme: " + nextProto);
+        }
+        current = resolved.toString();
         continue;
       }
       if (status < 200 || status >= 300) {
         conn.disconnect();
         throw new HttpStatusException(status, current);
       }
+      long contentLen = conn.getContentLengthLong();
+      if (contentLen > MAX_HTTP_BODY_BYTES) {
+        conn.disconnect();
+        throw new IOException("Response body exceeds limit: " + contentLen);
+      }
       try (InputStream in = conn.getInputStream();
            ByteArrayOutputStream out = new ByteArrayOutputStream(16384)) {
         byte[] buf = new byte[16384];
+        int total = 0;
         int n;
         while ((n = in.read(buf)) >= 0) {
-          if (n > 0) out.write(buf, 0, n);
+          if (n > 0) {
+            total += n;
+            if (total > MAX_HTTP_BODY_BYTES) {
+              throw new IOException("Response body exceeds limit");
+            }
+            out.write(buf, 0, n);
+          }
         }
         return out.toByteArray();
       } finally {

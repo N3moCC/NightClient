@@ -184,7 +184,6 @@ public final class NightNative {
 
   public static synchronized boolean ensureLoaded() {
     if (loadAttempted) return loaded;
-    loadAttempted = true;
     try {
       String enabledProp = System.getProperty("nightclient.native.enabled");
       if ("false".equalsIgnoreCase(enabledProp) || "0".equals(enabledProp)) {
@@ -198,6 +197,8 @@ public final class NightNative {
         loadStatus = "unsupported-platform:" + System.getProperty("os.name") + "/" + System.getProperty("os.arch");
         return false;
       }
+
+      cleanupStaleStageDirs();
 
       boolean candidateAttempted = false;
       Set<Path> triedPaths = new HashSet<Path>();
@@ -277,24 +278,30 @@ public final class NightNative {
           }
           byte[] libBytes = rawOut.toByteArray();
           byte[] expectedDigest = sha256(libBytes);
-          Path stageDir = createPrivateStageDir();
-          Path stagedFile = stageDir.resolve(libFileName);
-          boolean stagedLoaded = false;
-          try {
-            writePrivateExecutable(stagedFile, libBytes);
-            candidateAttempted = true;
-            if (!Files.isRegularFile(stagedFile, LinkOption.NOFOLLOW_LINKS)
-                || !MessageDigest.isEqual(expectedDigest, sha256(Files.readAllBytes(stagedFile)))) {
-              loadStatus = "integrity-mismatch:" + platformDir;
-            } else if (tryLoadFile(stagedFile.toAbsolutePath().toString(), "bundled:" + platformDir, false)) {
-              stagedLoaded = true;
-              stageDir.toFile().deleteOnExit();
-              stagedFile.toFile().deleteOnExit();
-              return true;
-            }
-          } finally {
-            if (!stagedLoaded) {
-              cleanupTempStage(stageDir, stagedFile);
+          Path[] stageRoots = stageRootCandidates();
+          for (int i = 0; i < stageRoots.length; i++) {
+            Path stageDir = null;
+            Path stagedFile = null;
+            boolean stagedLoaded = false;
+            try {
+              stageDir = createPrivateStageDirIn(stageRoots[i]);
+              stagedFile = stageDir.resolve(libFileName);
+              writePrivateExecutable(stagedFile, libBytes);
+              candidateAttempted = true;
+              if (!Files.isRegularFile(stagedFile, LinkOption.NOFOLLOW_LINKS)
+                  || !MessageDigest.isEqual(expectedDigest, sha256(Files.readAllBytes(stagedFile)))) {
+                loadStatus = "integrity-mismatch:" + platformDir;
+              } else if (tryLoadFile(stagedFile.toAbsolutePath().toString(), "bundled:" + platformDir, false)) {
+                stagedLoaded = true;
+                stageDir.toFile().deleteOnExit();
+                stagedFile.toFile().deleteOnExit();
+                return true;
+              }
+            } catch (Throwable ignored) {
+            } finally {
+              if (!stagedLoaded) {
+                cleanupTempStage(stageDir, stagedFile);
+              }
             }
           }
         }
@@ -308,6 +315,8 @@ public final class NightNative {
       loadStatus = "load-error:" + t.getClass().getSimpleName();
       loaded = false;
       return false;
+    } finally {
+      loadAttempted = true;
     }
   }
 
@@ -329,17 +338,69 @@ public final class NightNative {
     }
   }
 
-  private static Path createPrivateStageDir() throws IOException {
+  private static Path[] stageRootCandidates() {
     Path tmpRoot = Paths.get(System.getProperty("java.io.tmpdir"));
-    if (!Files.exists(tmpRoot)) {
-      Files.createDirectories(tmpRoot);
+    Path cfgRoot = Paths.get("config", "nightclient", "natives", ".stage").toAbsolutePath();
+    return new Path[] {tmpRoot, cfgRoot};
+  }
+
+  private static void cleanupStaleStageDirs() {
+    Path[] roots = stageRootCandidates();
+    for (int i = 0; i < roots.length; i++) {
+      Path root = roots[i];
+      if (root == null || !Files.isDirectory(root)) continue;
+      try (java.nio.file.DirectoryStream<Path> ds = Files.newDirectoryStream(root, "nightclient-native-*")) {
+        for (Path dir : ds) {
+          if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) continue;
+          try {
+            long ageMs = System.currentTimeMillis() - Files.getLastModifiedTime(dir).toMillis();
+            if (ageMs < 60_000L) continue;
+          } catch (Throwable ignored) {
+            continue;
+          }
+          try (java.nio.file.DirectoryStream<Path> inner = Files.newDirectoryStream(dir)) {
+            boolean allRemoved = true;
+            for (Path child : inner) {
+              try {
+                Files.deleteIfExists(child);
+              } catch (Throwable locked) {
+                allRemoved = false;
+              }
+            }
+            if (allRemoved) {
+              Files.deleteIfExists(dir);
+            }
+          } catch (Throwable ignored) {
+          }
+        }
+      } catch (Throwable ignored) {
+      }
     }
-    if (supportsPosix(tmpRoot)) {
+  }
+
+  private static Path createPrivateStageDir() throws IOException {
+    IOException last = null;
+    Path[] roots = stageRootCandidates();
+    for (int i = 0; i < roots.length; i++) {
+      try {
+        return createPrivateStageDirIn(roots[i]);
+      } catch (IOException ex) {
+        last = ex;
+      }
+    }
+    throw last != null ? last : new IOException("No writable native stage directory");
+  }
+
+  private static Path createPrivateStageDirIn(Path root) throws IOException {
+    if (!Files.exists(root)) {
+      Files.createDirectories(root);
+    }
+    if (supportsPosix(root)) {
       FileAttribute<Set<PosixFilePermission>> attrs =
           PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"));
-      return Files.createTempDirectory(tmpRoot, "nightclient-native-", attrs);
+      return Files.createTempDirectory(root, "nightclient-native-", attrs);
     }
-    return Files.createTempDirectory(tmpRoot, "nightclient-native-");
+    return Files.createTempDirectory(root, "nightclient-native-");
   }
 
   private static void writePrivateExecutable(Path target, byte[] data) throws IOException {

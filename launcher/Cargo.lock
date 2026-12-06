@@ -3205,7 +3205,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nl-app"
-version = "1.6.4"
+version = "1.6.5"
 dependencies = [
  "chrono",
  "embed-resource",
@@ -3238,7 +3238,7 @@ dependencies = [
 
 [[package]]
 name = "nl-auth"
-version = "1.6.4"
+version = "1.6.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3262,7 +3262,7 @@ dependencies = [
 
 [[package]]
 name = "nl-content"
-version = "1.6.4"
+version = "1.6.5"
 dependencies = [
  "chrono",
  "hex",
@@ -3286,7 +3286,7 @@ dependencies = [
 
 [[package]]
 name = "nl-core"
-version = "1.6.4"
+version = "1.6.5"
 dependencies = [
  "chrono",
  "flate2",
@@ -3311,7 +3311,7 @@ dependencies = [
 
 [[package]]
 name = "nl-java"
-version = "1.6.4"
+version = "1.6.5"
 dependencies = [
  "flate2",
  "nl-net",
@@ -3329,7 +3329,7 @@ dependencies = [
 
 [[package]]
 name = "nl-net"
-version = "1.6.4"
+version = "1.6.5"
 dependencies = [
  "futures",
  "hex",
@@ -3350,7 +3350,7 @@ dependencies = [
 
 [[package]]
 name = "nl-night"
-version = "1.6.4"
+version = "1.6.5"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -3369,7 +3369,7 @@ dependencies = [
 
 [[package]]
 name = "nl-platform"
-version = "1.6.4"
+version = "1.6.5"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",

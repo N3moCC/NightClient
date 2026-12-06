@@ -22,11 +22,21 @@ pub fn advise_dontneed(file: &File, offset: i64, len: i64) {
 #[cfg(not(target_os = "linux"))]
 pub fn advise_dontneed(_file: &File, _offset: i64, _len: i64) {}
 
-/// RAII guard for a temp GOP segment file on disk.
-/// Deleted automatically once dropped by both the ring buffer AND any in-flight save job!
+#[derive(Debug)]
+pub struct DiskRingDirGuard {
+    pub dir: PathBuf,
+}
+
+impl Drop for DiskRingDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
 #[derive(Debug)]
 pub struct DiskGopGuard {
     pub path: PathBuf,
+    _dir_guard: Option<Arc<DiskRingDirGuard>>,
 }
 
 impl Drop for DiskGopGuard {
@@ -50,18 +60,23 @@ pub struct SealedGop {
     pub storage: GopStorage,
 }
 
-/// Returned by `push_video` when a GOP is sealed in Disk mode so the encoder worker can write
-/// the segment to SSD completely OUTSIDE the `SharedState` mutex (zero game-thread blocking!).
 pub struct PendingDiskSpill {
     pub gop_id: u64,
     pub path: PathBuf,
     pub data: SharedRamGop,
+    pub dir_guard: Option<Arc<DiskRingDirGuard>>,
 }
 
 impl PendingDiskSpill {
     pub fn write_to_disk(self) -> Option<(u64, Arc<DiskGopGuard>)> {
         if write_disk_gop(&self.path, &self.data.video, &self.data.audio).is_ok() {
-            Some((self.gop_id, Arc::new(DiskGopGuard { path: self.path })))
+            Some((
+                self.gop_id,
+                Arc::new(DiskGopGuard {
+                    path: self.path,
+                    _dir_guard: self.dir_guard,
+                }),
+            ))
         } else {
             None
         }
@@ -170,11 +185,10 @@ impl RingSnapshot {
     }
 }
 
-/// Bounded GOP ring buffer supporting both pure-RAM and real-SSD segment storage (30s .. 10m).
 pub struct ReplayRingBuffer {
     max_duration_us: i64,
     use_disk: bool,
-    temp_dir: Option<PathBuf>,
+    temp_dir: Option<Arc<DiskRingDirGuard>>,
     next_seg_id: u64,
 
     sealed: VecDeque<SealedGop>,
@@ -203,7 +217,7 @@ impl ReplayRingBuffer {
                 .unwrap_or(0);
             let dir = base.join(format!("{RING_DIR_PREFIX}{}-{stamp}", std::process::id()));
             if fs::create_dir_all(&dir).is_ok() {
-                Some(dir)
+                Some(Arc::new(DiskRingDirGuard { dir }))
             } else {
                 None
             }
@@ -332,10 +346,11 @@ impl ReplayRingBuffer {
 
         let ram = Arc::new(RamGopData { video, audio });
         let spill = if self.use_disk {
-            self.temp_dir.as_ref().map(|dir| PendingDiskSpill {
+            self.temp_dir.as_ref().map(|dir_guard| PendingDiskSpill {
                 gop_id: id,
-                path: dir.join(format!("gop_{id:06}.bin")),
+                path: dir_guard.dir.join(format!("gop_{id:06}.bin")),
                 data: Arc::clone(&ram),
+                dir_guard: Some(Arc::clone(dir_guard)),
             })
         } else {
             None
@@ -375,9 +390,7 @@ impl ReplayRingBuffer {
 impl Drop for ReplayRingBuffer {
     fn drop(&mut self) {
         self.sealed.clear();
-        if let Some(dir) = self.temp_dir.take() {
-            let _ = fs::remove_dir_all(dir);
-        }
+        self.temp_dir.take();
     }
 }
 
@@ -414,7 +427,45 @@ fn is_pid_alive(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        if libc::kill(pid as libc::pid_t, 0) == 0 {
+            return true;
+        }
+        std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut std::ffi::c_void;
+        fn GetExitCodeProcess(process: *mut std::ffi::c_void, exit_code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let mut code: u32 = 0;
+        let ok = GetExitCodeProcess(h, &mut code) != 0 && code == STILL_ACTIVE;
+        CloseHandle(h);
+        ok
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn is_pid_alive(_pid: u32) -> bool {
     false
 }

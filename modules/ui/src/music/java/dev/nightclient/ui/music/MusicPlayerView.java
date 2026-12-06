@@ -2242,7 +2242,7 @@ public final class MusicPlayerView {
       return true;
     }
     if (focus == InputFocus.NONE) return false;
-    boolean ctrl = (modifiers & Keys.MOD_CONTROL) != 0;
+    boolean ctrl = (modifiers & (Keys.MOD_CONTROL | Keys.MOD_SUPER)) != 0;
     if (key == Keys.ESCAPE) {
       if (focus == InputFocus.PLAYLIST_NAME) {
         playlistCreatorOpen = false;

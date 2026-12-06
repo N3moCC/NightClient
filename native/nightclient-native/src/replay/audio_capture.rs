@@ -601,18 +601,35 @@ mod linux_audio {
 
                 let mut read_any = false;
                 if !stream.is_null() && (pa.stream_get_state)(stream) == PA_STREAM_READY {
+                    let mut carry = [0u8; 4];
+                    let mut carry_len = 0usize;
                     loop {
                         let mut data_ptr: *const c_void = ptr::null();
                         let mut nbytes: usize = 0;
                         if (pa.stream_peek)(stream, &mut data_ptr, &mut nbytes) != 0 || nbytes == 0 {
                             break;
                         }
-                        let sample_count = nbytes / 2;
-                        let mut pcm = if !data_ptr.is_null() && sample_count > 0 {
-                            std::slice::from_raw_parts(data_ptr as *const i16, sample_count).to_vec()
+                        let total = carry_len + nbytes;
+                        let usable = total & !3;
+                        let sample_count = usable / 2;
+                        let mut pcm = vec![0i16; sample_count];
+                        if !data_ptr.is_null() {
+                            let src = std::slice::from_raw_parts(data_ptr as *const u8, nbytes);
+                            if usable > 0 {
+                                let dst = std::slice::from_raw_parts_mut(pcm.as_mut_ptr() as *mut u8, usable);
+                                dst[..carry_len].copy_from_slice(&carry[..carry_len]);
+                                let from_src = usable - carry_len;
+                                dst[carry_len..usable].copy_from_slice(&src[..from_src]);
+                                let rem = nbytes - from_src;
+                                carry[..rem].copy_from_slice(&src[from_src..]);
+                                carry_len = rem;
+                            } else {
+                                carry[carry_len..total].copy_from_slice(src);
+                                carry_len = total;
+                            }
                         } else {
-                            vec![0i16; sample_count]
-                        };
+                            carry_len = 0;
+                        }
                         (pa.stream_drop)(stream);
                         if !pcm.is_empty() {
                             apply_gain_i16(&mut pcm, gain);
@@ -747,12 +764,18 @@ mod windows_audio {
     }
 
     #[repr(C)]
-    struct ComHandler {
-        vtbl: *const HandlerVtbl,
-        ref_count: AtomicI32,
+    struct HandlerState {
         done: AtomicBool,
         hr: AtomicI32,
         audio_client: Mutex<usize>,
+        cancelled: AtomicBool,
+    }
+
+    #[repr(C)]
+    struct ComHandler {
+        vtbl: *const HandlerVtbl,
+        ref_count: AtomicI32,
+        state: Arc<HandlerState>,
     }
 
     static HANDLER_VTBL: HandlerVtbl = HandlerVtbl {
@@ -772,7 +795,7 @@ mod windows_audio {
         ppv: *mut *mut c_void,
     ) -> i32 {
         if riid.is_null() || ppv.is_null() {
-            return -2147467261; // E_POINTER
+            return -2147467261;
         }
         let r = &*riid;
         if guid_eq(r, &IID_IUNKNOWN) || guid_eq(r, &IID_IAGILE_OBJECT) || guid_eq(r, &IID_ACTIVATE_HANDLER) {
@@ -781,7 +804,7 @@ mod windows_audio {
             return 0;
         }
         *ppv = ptr::null_mut();
-        -2147467262 // E_NOINTERFACE
+        -2147467262
     }
 
     unsafe extern "system" fn handler_add_ref(this: *mut ComHandler) -> u32 {
@@ -790,15 +813,19 @@ mod windows_audio {
 
     unsafe extern "system" fn handler_release(this: *mut ComHandler) -> u32 {
         let prev = (*this).ref_count.fetch_sub(1, Ordering::AcqRel);
-        (prev - 1).max(0) as u32
+        let remaining = (prev - 1).max(0) as u32;
+        if prev == 1 {
+            drop(Box::from_raw(this));
+        }
+        remaining
     }
 
     unsafe extern "system" fn handler_activate_completed(
         this: *mut ComHandler,
         op: *mut c_void,
     ) -> i32 {
+        let state = &(*this).state;
         if !op.is_null() {
-            // IActivateAudioInterfaceAsyncOperation::GetActivateResult is vtable slot 3
             let vtbl = *(op as *const *const *const c_void);
             let get_result: unsafe extern "system" fn(*mut c_void, *mut i32, *mut *mut c_void) -> i32 =
                 std::mem::transmute(*vtbl.add(3));
@@ -806,21 +833,64 @@ mod windows_audio {
             let mut unk: *mut c_void = ptr::null_mut();
             let hr = get_result(op, &mut hr_act, &mut unk);
             if hr >= 0 && hr_act >= 0 && !unk.is_null() {
-                *(*this).audio_client.lock() = unk as usize;
-                (*this).hr.store(0, Ordering::Release);
+                let mut slot = state.audio_client.lock();
+                if state.cancelled.load(Ordering::Acquire) {
+                    drop(slot);
+                    com_release(unk);
+                } else {
+                    *slot = unk as usize;
+                    state.hr.store(0, Ordering::Release);
+                }
             } else {
-                (*this).hr.store(if hr < 0 { hr } else { hr_act }, Ordering::Release);
+                state.hr.store(if hr < 0 { hr } else { hr_act }, Ordering::Release);
             }
         }
-        (*this).done.store(true, Ordering::Release);
+        state.done.store(true, Ordering::Release);
         0
     }
 
     unsafe extern "system" {
         fn LoadLibraryA(name: *const i8) -> *mut c_void;
         fn GetProcAddress(module: *mut c_void, name: *const i8) -> *mut c_void;
-        fn FreeLibrary(module: *mut c_void) -> i32;
         fn GetCurrentProcessId() -> u32;
+    }
+
+    type ActivateAudioInterfaceAsyncFn = unsafe extern "system" fn(
+        *const u16,
+        *const Guid,
+        *mut PropVariantBlob,
+        *mut ComHandler,
+        *mut *mut c_void,
+    ) -> i32;
+
+    #[derive(Clone, Copy)]
+    struct WinAudioProcs {
+        co_init: unsafe extern "system" fn(*mut c_void, u32) -> i32,
+        co_uninit: unsafe extern "system" fn(),
+        activate_async: ActivateAudioInterfaceAsyncFn,
+    }
+
+    #[allow(clippy::missing_transmute_annotations)]
+    fn load_win_audio_procs() -> Option<WinAudioProcs> {
+        static PROCS: std::sync::OnceLock<Option<WinAudioProcs>> = std::sync::OnceLock::new();
+        *PROCS.get_or_init(|| unsafe {
+            let ole32 = LoadLibraryA(c"ole32.dll".as_ptr().cast::<i8>());
+            let mmdevapi = LoadLibraryA(c"mmdevapi.dll".as_ptr().cast::<i8>());
+            if ole32.is_null() || mmdevapi.is_null() {
+                return None;
+            }
+            let co_init_p = GetProcAddress(ole32, c"CoInitializeEx".as_ptr().cast::<i8>());
+            let co_uninit_p = GetProcAddress(ole32, c"CoUninitialize".as_ptr().cast::<i8>());
+            let act_p = GetProcAddress(mmdevapi, c"ActivateAudioInterfaceAsync".as_ptr().cast::<i8>());
+            if co_init_p.is_null() || co_uninit_p.is_null() || act_p.is_null() {
+                return None;
+            }
+            Some(WinAudioProcs {
+                co_init: std::mem::transmute(co_init_p),
+                co_uninit: std::mem::transmute(co_uninit_p),
+                activate_async: std::mem::transmute(act_p),
+            })
+        })
     }
 
     unsafe fn com_release(obj: *mut c_void) {
@@ -838,44 +908,22 @@ mod windows_audio {
         start_instant: Instant,
         gain: f32,
     ) {
+        let Some(procs) = load_win_audio_procs() else {
+            return;
+        };
         unsafe {
-            let ole32 = LoadLibraryA(c"ole32.dll".as_ptr().cast::<i8>());
-            let mmdevapi = LoadLibraryA(c"mmdevapi.dll".as_ptr().cast::<i8>());
-            if ole32.is_null() || mmdevapi.is_null() {
-                if !ole32.is_null() { FreeLibrary(ole32); }
-                if !mmdevapi.is_null() { FreeLibrary(mmdevapi); }
-                return;
-            }
-            let co_init_p = GetProcAddress(ole32, c"CoInitializeEx".as_ptr().cast::<i8>());
-            let co_uninit_p = GetProcAddress(ole32, c"CoUninitialize".as_ptr().cast::<i8>());
-            let act_p = GetProcAddress(mmdevapi, c"ActivateAudioInterfaceAsync".as_ptr().cast::<i8>());
-            if co_init_p.is_null() || co_uninit_p.is_null() || act_p.is_null() {
-                FreeLibrary(mmdevapi);
-                FreeLibrary(ole32);
-                return;
-            }
-            let co_init: unsafe extern "system" fn(*mut c_void, u32) -> i32 = std::mem::transmute(co_init_p);
-            let co_uninit: unsafe extern "system" fn() = std::mem::transmute(co_uninit_p);
-            let activate_async: unsafe extern "system" fn(
-                *const u16,
-                *const Guid,
-                *mut PropVariantBlob,
-                *mut ComHandler,
-                *mut *mut c_void,
-            ) -> i32 = std::mem::transmute(act_p);
-
-            let co_hr = co_init(ptr::null_mut(), 0); // COINIT_MULTITHREADED
+            let co_hr = (procs.co_init)(ptr::null_mut(), 0);
             let did_co_init = co_hr >= 0;
 
             let mut params = AudioClientActivationParams {
-                activation_type: 1, // PROCESS_LOOPBACK
+                activation_type: 1,
                 process_loopback_params: AudioClientProcessLoopbackParams {
                     target_process_id: GetCurrentProcessId(),
-                    process_loopback_mode: 0, // INCLUDE_TARGET_PROCESS_TREE
+                    process_loopback_mode: 0,
                 },
             };
             let mut prop = PropVariantBlob {
-                vt: 65, // VT_BLOB
+                vt: 65,
                 w_reserved1: 0,
                 w_reserved2: 0,
                 w_reserved3: 0,
@@ -885,28 +933,31 @@ mod windows_audio {
                 },
             };
 
-            let mut handler = Box::new(ComHandler {
-                vtbl: &HANDLER_VTBL,
-                ref_count: AtomicI32::new(1),
+            let state = Arc::new(HandlerState {
                 done: AtomicBool::new(false),
                 hr: AtomicI32::new(-1),
                 audio_client: Mutex::new(0),
+                cancelled: AtomicBool::new(false),
             });
+            let handler_ptr = Box::into_raw(Box::new(ComHandler {
+                vtbl: &HANDLER_VTBL,
+                ref_count: AtomicI32::new(1),
+                state: Arc::clone(&state),
+            }));
 
-            // VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK = L"VAD\\Process_Loopback"
             let device_id: Vec<u16> = "VAD\\Process_Loopback\0".encode_utf16().collect();
             let mut async_op: *mut c_void = ptr::null_mut();
-            let hr = activate_async(
+            let hr = (procs.activate_async)(
                 device_id.as_ptr(),
                 &IID_IAUDIO_CLIENT,
                 &mut prop,
-                handler.as_mut(),
+                handler_ptr,
                 &mut async_op,
             );
 
             if hr >= 0 {
                 let deadline = Instant::now() + Duration::from_secs(3);
-                while !handler.done.load(Ordering::Acquire)
+                while !state.done.load(Ordering::Acquire)
                     && Instant::now() < deadline
                     && !stop.load(Ordering::Relaxed)
                 {
@@ -917,12 +968,29 @@ mod windows_audio {
                 com_release(async_op);
             }
 
-            let client = (*handler.audio_client.lock()) as *mut c_void;
-            if client.is_null() || handler.hr.load(Ordering::Acquire) < 0 {
-                if !client.is_null() { com_release(client); }
-                if did_co_init { co_uninit(); }
-                FreeLibrary(mmdevapi);
-                FreeLibrary(ole32);
+            let client = {
+                let mut slot = state.audio_client.lock();
+                if !state.done.load(Ordering::Acquire) || state.hr.load(Ordering::Acquire) < 0 {
+                    state.cancelled.store(true, Ordering::Release);
+                    let leaked = *slot as *mut c_void;
+                    *slot = 0;
+                    drop(slot);
+                    if !leaked.is_null() {
+                        com_release(leaked);
+                    }
+                    ptr::null_mut()
+                } else {
+                    let c = *slot as *mut c_void;
+                    *slot = 0;
+                    c
+                }
+            };
+            handler_release(handler_ptr);
+
+            if client.is_null() {
+                if did_co_init {
+                    (procs.co_uninit)();
+                }
                 return;
             }
 
@@ -985,12 +1053,14 @@ mod windows_audio {
                         }
                         if num_frames > 0 {
                             let sample_count = (num_frames as usize) * 2;
-                            // AUDCLNT_BUFFERFLAGS_SILENT = 0x2
-                            let mut pcm = if (buf_flags & 0x2) != 0 || data_ptr.is_null() {
-                                vec![0i16; sample_count]
-                            } else {
-                                std::slice::from_raw_parts(data_ptr as *const i16, sample_count).to_vec()
-                            };
+                            let mut pcm = vec![0i16; sample_count];
+                            if (buf_flags & 0x2) == 0 && !data_ptr.is_null() {
+                                ptr::copy_nonoverlapping(
+                                    data_ptr,
+                                    pcm.as_mut_ptr() as *mut u8,
+                                    sample_count * 2,
+                                );
+                            }
                             apply_gain_i16(&mut pcm, gain);
                             let pts_us = start_instant.elapsed().as_micros() as i64;
                             push_chunk(&queue, pcm, pts_us);
@@ -1006,9 +1076,9 @@ mod windows_audio {
 
             active.store(false, Ordering::Relaxed);
             com_release(client);
-            if did_co_init { co_uninit(); }
-            FreeLibrary(mmdevapi);
-            FreeLibrary(ole32);
+            if did_co_init {
+                (procs.co_uninit)();
+            }
         }
     }
 }
