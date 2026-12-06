@@ -570,6 +570,7 @@ pub struct App {
     pub checking_launcher_update: bool,
     github_fetch_seq: u64,
     github_fetch_cancel: Option<CancellationToken>,
+    last_github_fetch: Option<Instant>,
     pub update_changelog_blocks: Vec<MdBlock>,
     pub update_changelog_expanded: HashSet<usize>,
     pub installing_launcher_update: bool,
@@ -763,6 +764,7 @@ impl App {
             checking_launcher_update: false,
             github_fetch_seq: 0,
             github_fetch_cancel: None,
+            last_github_fetch: None,
             update_changelog_blocks: Vec::new(),
             update_changelog_expanded: HashSet::new(),
             installing_launcher_update: false,
@@ -1529,6 +1531,10 @@ impl App {
         if self.any_instance_running() {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
         }
+        subs.push(
+            iced::time::every(Duration::from_secs(900))
+                .map(|_| Message::CheckLauncherUpdates(false)),
+        );
         Subscription::batch(subs)
     }
 
@@ -3896,6 +3902,7 @@ impl App {
                 }
                 self.config.nightclient_channel = ch;
                 self.persist_config();
+                self.last_github_fetch = None;
                 self.launcher_update = None;
                 self.update_changelog_blocks.clear();
                 self.update_changelog_expanded.clear();
@@ -3905,7 +3912,7 @@ impl App {
                 if self.config.net.proxy_url != self.applied_proxy_url {
                     self.apply_pending_proxy_url();
                 }
-                self.spawn_github_releases_check(manual, false)
+                self.spawn_github_releases_check(manual, manual)
             }
             Message::GitHubReleasesLoaded {
                 seq,
@@ -3918,15 +3925,25 @@ impl App {
                 }
                 self.checking_launcher_update = false;
                 self.github_fetch_cancel = None;
-                self.night_manifest = bundle.manifest;
-                self.launcher_update = bundle.launcher_update;
-                self.update_changelog_expanded.clear();
-                self.update_changelog_blocks = match &self.launcher_update {
-                    Some(info) if !info.changelog.trim().is_empty() => {
-                        parse_modrinth_markdown(&info.changelog)
-                    }
-                    _ => Vec::new(),
-                };
+                if bundle.fetched_online {
+                    self.last_github_fetch = Some(Instant::now());
+                    self.night_manifest = bundle.manifest;
+                    self.launcher_update = bundle.launcher_update;
+                    self.update_changelog_expanded.clear();
+                    self.update_changelog_blocks = match &self.launcher_update {
+                        Some(info) if !info.changelog.trim().is_empty() => {
+                            parse_modrinth_markdown(&info.changelog)
+                        }
+                        _ => Vec::new(),
+                    };
+                } else if self
+                    .night_manifest
+                    .channels
+                    .get(self.config.nightclient_channel.key())
+                    .is_none_or(|r| r.jar_url.trim().is_empty())
+                {
+                    self.night_manifest = bundle.manifest;
+                }
                 if manual {
                     if !bundle.fetched_online {
                         self.show_toast(self.tr("toast.update_offline").to_string(), true);
@@ -4798,6 +4815,11 @@ impl App {
             }
         });
 
+        let nightclient_enabled = req.instance.config.nightclient_enabled;
+        let manifest_stale = self.checking_launcher_update
+            || self
+                .last_github_fetch
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
         let cur_ver = self.launcher_version();
         tokio::spawn(async move {
             let _run_guard = tokio::select! {
@@ -4809,11 +4831,12 @@ impl App {
             }
             let needs_manifest = !req.options.repair_only
                 && req.instance.config.nightclient_enabled
-                && req
-                    .night_manifest
-                    .channels
-                    .get(req.config.nightclient_channel.key())
-                    .is_none_or(|r| r.jar_url.trim().is_empty());
+                && (manifest_stale
+                    || req
+                        .night_manifest
+                        .channels
+                        .get(req.config.nightclient_channel.key())
+                        .is_none_or(|r| r.jar_url.trim().is_empty()));
             if needs_manifest {
                 let bundle = fetch_github_releases_bundle(
                     &net,
@@ -4826,15 +4849,27 @@ impl App {
                 if cancel.is_cancelled() {
                     return;
                 }
-                req.night_manifest = bundle.manifest;
+                if bundle.fetched_online
+                    || req
+                        .night_manifest
+                        .channels
+                        .get(req.config.nightclient_channel.key())
+                        .is_none_or(|r| r.jar_url.trim().is_empty())
+                {
+                    req.night_manifest = bundle.manifest;
+                }
             }
             prepare_and_launch_instance(paths, net, req, cancel, user_stopped, inner_tx).await;
         });
 
-        if !repair_only && self.config.minimize_on_launch {
-            return window::latest().and_then(|wid| window::minimize(wid, true));
+        let mut tasks = Vec::new();
+        if !repair_only && nightclient_enabled && manifest_stale {
+            tasks.push(self.spawn_github_releases_check(false, false));
         }
-        Task::none()
+        if !repair_only && self.config.minimize_on_launch {
+            tasks.push(window::latest().and_then(|wid| window::minimize(wid, true)));
+        }
+        Task::batch(tasks)
     }
 
     fn trigger_modrinth_search(&mut self) -> Task<Message> {

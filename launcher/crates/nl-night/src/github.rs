@@ -16,6 +16,8 @@ pub const GITHUB_REPO: &str = "N3moCC/NightClient";
 pub const GITHUB_RELEASES_API: &str =
     "https://api.github.com/repos/N3moCC/NightClient/releases?per_page=15";
 pub const GITHUB_RELEASES_PAGE: &str = "https://github.com/N3moCC/NightClient/releases";
+pub const GITHUB_LATEST_RELEASE_URL: &str =
+    "https://github.com/N3moCC/NightClient/releases/latest";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct GitHubRelease {
@@ -142,36 +144,81 @@ pub async fn fetch_github_releases_bundle(
                 return offline_fallback();
             }
 
-            let existing_manifest = nl_platform::read_json_with_backup::<NightClientManifest>(
-                &paths.nightclient_manifest_cache(),
-            );
-            let mut manifest = build_manifest_from_releases(&releases, &checksums_by_tag);
-            let has_mod_release = manifest
-                .channels
-                .values()
-                .any(|r| !r.jar_url.trim().is_empty());
-            if has_mod_release {
-                if let Some(ref prev) = existing_manifest {
-                    preserve_cached_checksums(&mut manifest, prev);
-                }
-                let _ = write_json_atomic(&paths.nightclient_manifest_cache(), &manifest);
-            } else if let Some(prev) = existing_manifest {
-                manifest = prev;
+            build_bundle_from_releases(
+                &releases,
+                &checksums_by_tag,
+                paths,
+                channel,
+                current_launcher_version,
+            )
+        }
+        Err(NetError::Cancelled) => offline_fallback(),
+        other => {
+            match other {
+                Ok(_) => tracing::warn!("GitHub releases API returned an empty release list"),
+                Err(err) => tracing::warn!("GitHub releases API check failed: {err}"),
             }
-
-            let active_rel = select_release(&releases, channel).or(stable_rel).or(beta_rel);
-            let launcher_update = active_rel.map(|rel| {
-                let hashes = checksums_by_tag.get(&rel.tag_name);
-                build_launcher_update_info(rel, hashes, current_launcher_version)
-            });
-
-            GitHubReleaseBundle {
-                manifest,
-                launcher_update,
-                fetched_online: true,
+            if cancel.is_cancelled() {
+                return offline_fallback();
+            }
+            if let Some((rel, hashes)) =
+                fetch_latest_release_via_redirect(net, &paths.http_cache_dir(), cancel).await
+            {
+                if cancel.is_cancelled() {
+                    return offline_fallback();
+                }
+                let mut checksums_by_tag = HashMap::new();
+                checksums_by_tag.insert(rel.tag_name.clone(), hashes);
+                build_bundle_from_releases(
+                    &[rel],
+                    &checksums_by_tag,
+                    paths,
+                    channel,
+                    current_launcher_version,
+                )
+            } else {
+                offline_fallback()
             }
         }
-        _ => offline_fallback(),
+    }
+}
+
+fn build_bundle_from_releases(
+    releases: &[GitHubRelease],
+    checksums_by_tag: &HashMap<String, HashMap<String, String>>,
+    paths: &LauncherPaths,
+    channel: NightClientChannel,
+    current_launcher_version: &str,
+) -> GitHubReleaseBundle {
+    let existing_manifest = nl_platform::read_json_with_backup::<NightClientManifest>(
+        &paths.nightclient_manifest_cache(),
+    );
+    let mut manifest = build_manifest_from_releases(releases, checksums_by_tag);
+    let has_mod_release = manifest
+        .channels
+        .values()
+        .any(|r| !r.jar_url.trim().is_empty());
+    if has_mod_release {
+        if let Some(ref prev) = existing_manifest {
+            preserve_cached_checksums(&mut manifest, prev);
+        }
+        let _ = write_json_atomic(&paths.nightclient_manifest_cache(), &manifest);
+    } else if let Some(prev) = existing_manifest {
+        manifest = prev;
+    }
+
+    let stable_rel = select_release(releases, NightClientChannel::Stable);
+    let beta_rel = select_release(releases, NightClientChannel::Beta);
+    let active_rel = select_release(releases, channel).or(stable_rel).or(beta_rel);
+    let launcher_update = active_rel.map(|rel| {
+        let hashes = checksums_by_tag.get(&rel.tag_name);
+        build_launcher_update_info(rel, hashes, current_launcher_version)
+    });
+
+    GitHubReleaseBundle {
+        manifest,
+        launcher_update,
+        fetched_online: true,
     }
 }
 
@@ -192,7 +239,7 @@ async fn fetch_releases_online(
     let cached_value = std::fs::read(&body_path)
         .ok()
         .and_then(|raw| serde_json::from_slice::<Vec<GitHubRelease>>(&raw).ok());
-    let existing_etag = if cached_value.is_some() {
+    let mut existing_etag = if cached_value.is_some() {
         std::fs::read_to_string(&etag_path)
             .ok()
             .map(|s| s.trim().to_string())
@@ -204,62 +251,223 @@ async fn fetch_releases_online(
         None
     };
 
-    let mut req = net.inner().get(url);
-    if let Some(etag) = existing_etag.as_deref() {
-        req = req.header("If-None-Match", etag);
-    }
-
-    let send_res = tokio::select! {
-        _ = cancel.cancelled() => return Err(NetError::Cancelled),
-        r = req.send() => r,
-    };
-
-    let resp = send_res?;
-    let status = resp.status();
-    if status.as_u16() == 304 {
-        if let Some(parsed) = cached_value {
-            return Ok(parsed);
+    let mut last_err = None;
+    for attempt in 0..3u32 {
+        if cancel.is_cancelled() {
+            return Err(NetError::Cancelled);
         }
-        let _ = std::fs::remove_file(&etag_path);
-        let bytes = net.fetch_bytes(url, cancel).await?;
+
+        let mut req = net
+            .inner()
+            .get(url)
+            .header("Accept", "application/vnd.github+json");
+        if let Some(etag) = existing_etag.as_deref() {
+            req = req.header("If-None-Match", etag);
+        }
+
+        let send_res = tokio::select! {
+            _ = cancel.cancelled() => return Err(NetError::Cancelled),
+            r = req.send() => r,
+        };
+
+        let resp = match send_res {
+            Ok(resp) => resp,
+            Err(err) => {
+                tracing::warn!(
+                    "GitHub releases API request failed (attempt {}/3): {err}",
+                    attempt + 1
+                );
+                last_err = Some(NetError::Http(err));
+                if attempt < 2 {
+                    let backoff = Duration::from_millis(if attempt == 0 { 300 } else { 700 });
+                    tokio::select! {
+                        _ = cancel.cancelled() => return Err(NetError::Cancelled),
+                        _ = tokio::time::sleep(backoff) => {}
+                    }
+                }
+                continue;
+            }
+        };
+
+        let status = resp.status();
+        if status.as_u16() == 304 {
+            if let Some(parsed) = cached_value {
+                return Ok(parsed);
+            }
+            let _ = std::fs::remove_file(&etag_path);
+            existing_etag = None;
+            continue;
+        }
+
+        if !status.is_success() {
+            let code = status.as_u16();
+            tracing::warn!(
+                "GitHub releases API returned HTTP {code} (attempt {}/3)",
+                attempt + 1
+            );
+            last_err = Some(NetError::HttpStatus {
+                status: code,
+                url: url.to_string(),
+            });
+            if (400..500).contains(&code) && code != 408 && code != 429 {
+                break;
+            }
+            if attempt < 2 {
+                let backoff = Duration::from_millis(if attempt == 0 { 300 } else { 700 });
+                tokio::select! {
+                    _ = cancel.cancelled() => return Err(NetError::Cancelled),
+                    _ = tokio::time::sleep(backoff) => {}
+                }
+            }
+            continue;
+        }
+
+        let new_etag = resp
+            .headers()
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let bytes = tokio::select! {
+            _ = cancel.cancelled() => return Err(NetError::Cancelled),
+            b = resp.bytes() => b,
+        };
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::warn!(
+                    "Failed to read GitHub releases API body (attempt {}/3): {err}",
+                    attempt + 1
+                );
+                last_err = Some(NetError::Http(err));
+                if attempt < 2 {
+                    let backoff = Duration::from_millis(if attempt == 0 { 300 } else { 700 });
+                    tokio::select! {
+                        _ = cancel.cancelled() => return Err(NetError::Cancelled),
+                        _ = tokio::time::sleep(backoff) => {}
+                    }
+                }
+                continue;
+            }
+        };
+
         let parsed: Vec<GitHubRelease> = serde_json::from_slice(&bytes)?;
+
         let _ = std::fs::create_dir_all(cache_dir);
-        let _ = nl_platform::atomic_write(&body_path, &bytes);
-        return Ok(parsed);
-    }
-
-    if !status.is_success() {
-        return Err(NetError::HttpStatus {
-            status: status.as_u16(),
-            url: url.to_string(),
-        });
-    }
-
-    let new_etag = resp
-        .headers()
-        .get("etag")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-
-    let bytes = tokio::select! {
-        _ = cancel.cancelled() => return Err(NetError::Cancelled),
-        b = resp.bytes() => b?,
-    };
-    let parsed: Vec<GitHubRelease> = serde_json::from_slice(&bytes)?;
-
-    let _ = std::fs::create_dir_all(cache_dir);
-    if nl_platform::atomic_write(&body_path, &bytes).is_ok() {
-        if let Some(etag) = new_etag {
-            let _ = nl_platform::atomic_write(&etag_path, etag.as_bytes());
+        if nl_platform::atomic_write(&body_path, &bytes).is_ok() {
+            if let Some(etag) = new_etag {
+                let _ = nl_platform::atomic_write(&etag_path, etag.as_bytes());
+            } else if etag_path.exists() {
+                let _ = std::fs::remove_file(&etag_path);
+            }
         } else if etag_path.exists() {
             let _ = std::fs::remove_file(&etag_path);
         }
-    } else if etag_path.exists() {
-        let _ = std::fs::remove_file(&etag_path);
+
+        return Ok(parsed);
     }
 
-    Ok(parsed)
+    Err(last_err.unwrap_or(NetError::Cancelled))
+}
+
+async fn resolve_latest_release_tag(
+    net: &NetClient,
+    cancel: &CancellationToken,
+) -> Option<String> {
+    for use_head in [true, false] {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let req = if use_head {
+            net.inner().head(GITHUB_LATEST_RELEASE_URL)
+        } else {
+            net.inner().get(GITHUB_LATEST_RELEASE_URL)
+        };
+        let res = tokio::select! {
+            _ = cancel.cancelled() => return None,
+            r = req.send() => r,
+        };
+        match res {
+            Ok(resp) => {
+                if let Some(tag) = extract_tag_from_release_url(resp.url().as_str()) {
+                    return Some(tag);
+                }
+            }
+            Err(err) => {
+                let method = if use_head { "HEAD" } else { "GET" };
+                tracing::warn!(
+                    "GitHub latest release redirect {method} failed: {err}"
+                );
+            }
+        }
+    }
+    None
+}
+
+async fn fetch_latest_release_via_redirect(
+    net: &NetClient,
+    cache_dir: &Path,
+    cancel: &CancellationToken,
+) -> Option<(GitHubRelease, HashMap<String, String>)> {
+    let tag = resolve_latest_release_tag(net, cancel).await?;
+    let sums_url = format!("https://github.com/{GITHUB_REPO}/releases/download/{tag}/SHA256SUMS.txt");
+    let checksums = fetch_sha256sums_with_cache(net, &sums_url, cache_dir, cancel).await?;
+    let release = synthesize_release_from_sha256sums(&tag, &checksums);
+    Some((release, checksums))
+}
+
+fn extract_tag_from_release_url(url: &str) -> Option<String> {
+    let without_fragment = url.split('#').next().unwrap_or(url);
+    let without_query = without_fragment.split('?').next().unwrap_or(without_fragment);
+    let (_, tail) = without_query.split_once("/releases/tag/")?;
+    let tag = tail.trim_matches('/');
+    if tag.is_empty() || tag.contains('/') || tag.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(tag.to_string())
+}
+
+fn synthesize_release_from_sha256sums(
+    tag: &str,
+    checksums: &HashMap<String, String>,
+) -> GitHubRelease {
+    let mut names: Vec<&String> = checksums.keys().collect();
+    names.sort();
+    let mut assets: Vec<GitHubAsset> = names
+        .into_iter()
+        .map(|name| GitHubAsset {
+            name: name.clone(),
+            browser_download_url: format!(
+                "https://github.com/{GITHUB_REPO}/releases/download/{tag}/{name}"
+            ),
+            size: 0,
+        })
+        .collect();
+    if !assets
+        .iter()
+        .any(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
+    {
+        assets.push(GitHubAsset {
+            name: "SHA256SUMS.txt".to_string(),
+            browser_download_url: format!(
+                "https://github.com/{GITHUB_REPO}/releases/download/{tag}/SHA256SUMS.txt"
+            ),
+            size: 0,
+        });
+    }
+
+    let version = strip_v_prefix(tag);
+    GitHubRelease {
+        tag_name: tag.to_string(),
+        name: Some(format!("NightClient {version}")),
+        body: None,
+        html_url: format!("https://github.com/{GITHUB_REPO}/releases/tag/{tag}"),
+        draft: false,
+        prerelease: version.contains('-'),
+        published_at: None,
+        assets,
+    }
 }
 
 async fn fetch_sha256sums_with_cache(
@@ -327,13 +535,32 @@ fn short_sha256(bytes: &[u8]) -> String {
     hex::encode(&digest[..12])
 }
 
+fn pick_latest_matching<F>(
+    releases: &[GitHubRelease],
+    predicate: F,
+) -> Option<&GitHubRelease>
+where
+    F: Fn(&GitHubRelease) -> bool,
+{
+    releases
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| predicate(r))
+        .max_by(|(idx_a, a), (idx_b, b)| {
+            SemVer::parse(&a.tag_name)
+                .cmp(&SemVer::parse(&b.tag_name))
+                .then_with(|| idx_b.cmp(idx_a))
+        })
+        .map(|(_, r)| r)
+}
+
 pub fn select_release(
     releases: &[GitHubRelease],
     channel: NightClientChannel,
 ) -> Option<&GitHubRelease> {
     match channel {
-        NightClientChannel::Stable => releases.iter().find(|r| !r.draft && !r.prerelease),
-        NightClientChannel::Beta => releases.iter().find(|r| !r.draft),
+        NightClientChannel::Stable => pick_latest_matching(releases, |r| !r.draft && !r.prerelease),
+        NightClientChannel::Beta => pick_latest_matching(releases, |r| !r.draft),
     }
 }
 
@@ -341,7 +568,7 @@ fn select_mod_release(
     releases: &[GitHubRelease],
     channel: NightClientChannel,
 ) -> Option<&GitHubRelease> {
-    releases.iter().find(|r| {
+    pick_latest_matching(releases, |r| {
         !r.draft
             && (channel == NightClientChannel::Beta || !r.prerelease)
             && pick_mod_jar_asset(&r.assets)
@@ -1095,5 +1322,135 @@ mod tests {
         assert!(remove_file_with_retry(&backup, 2, Duration::from_millis(1)));
         assert!(!backup.exists());
         assert!(remove_file_with_retry(&backup, 2, Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn extracts_tag_from_github_release_redirect_url() {
+        assert_eq!(
+            extract_tag_from_release_url(
+                "https://github.com/N3moCC/NightClient/releases/tag/v1.6.5"
+            )
+            .as_deref(),
+            Some("v1.6.5")
+        );
+        assert_eq!(
+            extract_tag_from_release_url(
+                "https://github.com/N3moCC/NightClient/releases/tag/v1.6.5/?ref=test#top"
+            )
+            .as_deref(),
+            Some("v1.6.5")
+        );
+        assert!(
+            extract_tag_from_release_url("https://github.com/N3moCC/NightClient/releases/latest")
+                .is_none()
+        );
+        assert!(
+            extract_tag_from_release_url(
+                "https://github.com/N3moCC/NightClient/releases/tag/v1.6.5/extra"
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn selects_highest_semver_even_when_releases_are_out_of_order() {
+        let mut releases = vec![
+            GitHubRelease {
+                tag_name: "v1.6.4".to_string(),
+                name: Some("NightClient 1.6.4".to_string()),
+                body: None,
+                html_url: "https://github.com/N3moCC/NightClient/releases/tag/v1.6.4".to_string(),
+                draft: false,
+                prerelease: false,
+                published_at: None,
+                assets: vec![GitHubAsset {
+                    name: "NightClient-1.6.4.jar".to_string(),
+                    browser_download_url: "https://example.invalid/1.6.4.jar".to_string(),
+                    size: 10_000_000,
+                }],
+            },
+            GitHubRelease {
+                tag_name: "v1.6.5".to_string(),
+                name: Some("NightClient 1.6.5".to_string()),
+                body: None,
+                html_url: "https://github.com/N3moCC/NightClient/releases/tag/v1.6.5".to_string(),
+                draft: false,
+                prerelease: false,
+                published_at: None,
+                assets: vec![GitHubAsset {
+                    name: "NightClient-1.6.5.jar".to_string(),
+                    browser_download_url: "https://example.invalid/1.6.5.jar".to_string(),
+                    size: 10_500_000,
+                }],
+            },
+        ];
+
+        assert_eq!(
+            select_release(&releases, NightClientChannel::Stable).map(|r| r.tag_name.as_str()),
+            Some("v1.6.5")
+        );
+        assert_eq!(
+            select_mod_release(&releases, NightClientChannel::Stable).map(|r| r.tag_name.as_str()),
+            Some("v1.6.5")
+        );
+
+        releases.reverse();
+        assert_eq!(
+            select_release(&releases, NightClientChannel::Stable).map(|r| r.tag_name.as_str()),
+            Some("v1.6.5")
+        );
+    }
+
+    #[test]
+    fn synthesizes_release_manifest_and_update_from_sha256sums() {
+        let jar_hash = "1".repeat(64);
+        let launcher_hash = "2".repeat(64);
+        let nonative_hash = "3".repeat(64);
+        let mut checksums = HashMap::new();
+        checksums.insert("NightClient-1.6.5.jar".to_string(), jar_hash.clone());
+        checksums.insert(
+            "NightClient-1.6.5-no-native.jar".to_string(),
+            nonative_hash,
+        );
+        let platform_asset = current_launcher_asset_name();
+        if !platform_asset.is_empty() {
+            checksums.insert(platform_asset.to_string(), launcher_hash.clone());
+        }
+
+        let rel = synthesize_release_from_sha256sums("v1.6.5", &checksums);
+        assert!(!rel.draft);
+        assert!(!rel.prerelease);
+        assert_eq!(
+            rel.html_url,
+            "https://github.com/N3moCC/NightClient/releases/tag/v1.6.5"
+        );
+
+        let mut sums_by_tag = HashMap::new();
+        sums_by_tag.insert("v1.6.5".to_string(), checksums.clone());
+        let manifest = build_manifest_from_releases(std::slice::from_ref(&rel), &sums_by_tag);
+        let stable = manifest.release(NightClientChannel::Stable).unwrap();
+        assert_eq!(stable.version, "1.6.5");
+        assert_eq!(
+            stable.jar_url,
+            "https://github.com/N3moCC/NightClient/releases/download/v1.6.5/NightClient-1.6.5.jar"
+        );
+        assert_eq!(stable.sha256.as_deref(), Some(jar_hash.as_str()));
+
+        let update = build_launcher_update_info(&rel, Some(&checksums), "1.6.4");
+        assert!(update.is_update_available);
+        assert_eq!(update.latest_version, "1.6.5");
+        if !platform_asset.is_empty() {
+            assert_eq!(update.asset_name.as_deref(), Some(platform_asset));
+            assert_eq!(update.asset_sha256.as_deref(), Some(launcher_hash.as_str()));
+            assert_eq!(
+                update.download_url.as_deref(),
+                Some(
+                    format!(
+                        "https://github.com/N3moCC/NightClient/releases/download/v1.6.5/{platform_asset}"
+                    )
+                    .as_str()
+                )
+            );
+        }
     }
 }
