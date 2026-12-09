@@ -104,7 +104,9 @@ public final class FeatureBridge {
     public static double zoomFov(double original){
         ClientRuntime runtime=ClientRuntime.get();if(runtime==null)return original;
         pollZoom();float factor=runtime.zoomFactor();
-        double result=factor<=1.00001f?original:Math.toDegrees(2*Math.atan(Math.tan(Math.toRadians(original)*.5)/factor));
+        float killBoost=dev.nightclient.renderer.killeffects.KillPostState.shared().cameraFovFactor;
+        if(Float.isFinite(killBoost)&&killBoost>0.5f&&killBoost<2.0f)factor*=killBoost;
+        double result=Math.abs(factor-1.0f)<=0.00001f?original:Math.toDegrees(2*Math.atan(Math.tan(Math.toRadians(original)*.5)/factor));
         runtime.effectiveFov((float)result);return result;
     }
     public static double zoomSensitivity(double original){

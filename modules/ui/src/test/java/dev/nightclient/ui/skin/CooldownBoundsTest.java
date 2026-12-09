@@ -90,7 +90,7 @@ class CooldownBoundsTest {
       s.hud.names = s.hud.time = s.hud.icons = true;
       s.hud.width = 260;
       s.inventory.enabled = s.tnt.enabled = s.crosshair.enabled = s.armor.enabled =
-          s.potions.enabled = s.target.enabled = false;
+          s.potions.enabled = s.target.enabled = s.watermark.enabled = false;
       SkinView v = new SkinView(DefaultSkin.document(), s, new SkinViewTest.Actions() {
         @Override
         public List<Cooldown> cooldowns() {

@@ -81,6 +81,18 @@ final class UiCanvas implements Canvas {
         cornerRadius * scale, intensity * opacity, frost, snowRim);
   }
 
+  public boolean glassSpecularRim(float a, float b, float w, float h, float cornerRadius,
+      float intensity) {
+    return delegate.glassSpecularRim(x + a * scale, y + b * scale, w * scale, h * scale,
+        cornerRadius * scale, intensity * opacity);
+  }
+
+  public boolean softDropShadow(float a, float b, float w, float h, float cornerRadius,
+      float spread, float offsetY, float intensity) {
+    return delegate.softDropShadow(x + a * scale, y + b * scale, w * scale, h * scale,
+        cornerRadius * scale, spread * scale, offsetY * scale, intensity * opacity);
+  }
+
   private int color(int value) {
     return Colors.alpha(value, opacity);
   }
@@ -206,14 +218,16 @@ final class UiCanvas implements Canvas {
 
   public void backdrop(
       float a, float b, float w, float h, float r, float blur, int quality, float alpha) {
-    delegate.backdrop(x + a * scale, y + b * scale, w * scale, h * scale, r * scale, blur * scale,
-        quality, alpha * opacity);
+    float blurScale = (scale >= 0.85f && scale <= 1.15f) ? 1f : scale;
+    delegate.backdrop(x + a * scale, y + b * scale, w * scale, h * scale, r * scale,
+        blur * blurScale, quality, alpha * opacity);
   }
 
   public void backdropCorners(float a, float b, float w, float h, float tl, float tr, float bl,
       float br, float blur, int quality, float alpha) {
+    float blurScale = (scale >= 0.85f && scale <= 1.15f) ? 1f : scale;
     delegate.backdropCorners(x + a * scale, y + b * scale, w * scale, h * scale, tl * scale,
-        tr * scale, bl * scale, br * scale, blur * scale, quality, alpha * opacity);
+        tr * scale, bl * scale, br * scale, blur * blurScale, quality, alpha * opacity);
   }
 
   public boolean entityHead(

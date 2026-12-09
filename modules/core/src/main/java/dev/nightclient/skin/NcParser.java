@@ -33,7 +33,7 @@ public final class NcParser {
       "player-preview", "cape-preview", "account-face", "button", "toggle", "switch", "slider", "input", "repeat", "item",
       "progress", "spacer", "crosshair", "rect", "circle", "line", "cooldowns", "inventory", "tnt",
       "waypoints", "armor", "potions", "food", "target", "scoreboard", "keystrokes", "coordinates",
-      "ping", "fps", "betterChat", "minimap", "music", "effectAlert", "choice", "color",
+      "ping", "fps", "watermark", "betterChat", "minimap", "music", "effectAlert", "choice", "color",
       "pixel-grid", "nametag-layout", "color-plane", "hue-strip", "alpha-strip", "color-swatch"));
   private static final Set<String> ATTRIBUTES = new LinkedHashSet<String>(Arrays.asList("id",
       "auto-layout", "style", "class", "bind", "commit", "action", "dismiss-action",

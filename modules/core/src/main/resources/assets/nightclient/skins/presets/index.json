@@ -5,6 +5,11 @@
       "id": "default",
       "label": "NightClient",
       "directory": ""
+    },
+    {
+      "id": "classic",
+      "label": "Classic",
+      "directory": "presets/classic/"
     }
   ]
 }

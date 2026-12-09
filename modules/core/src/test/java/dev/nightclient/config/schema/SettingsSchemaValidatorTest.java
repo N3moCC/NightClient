@@ -118,8 +118,9 @@ class SettingsSchemaValidatorTest {
     assertEquals("vanilla", s.swing.style);
     assertEquals(30.0f, s.freelook.returnSpeed, 0.0001f);
     assertSame(s.effectAlert, SettingsSchemaValidator.panelFor(s, "effectAlert"));
+    assertSame(s.watermark, SettingsSchemaValidator.panelFor(s, "watermark"));
     assertEquals(0.4f, s.styleTheme("effectAlert").backgroundOpacity, 0.001f);
-    assertEquals(14, SettingsSchemaValidator.hudPanels().size());
+    assertEquals(15, SettingsSchemaValidator.hudPanels().size());
 
     assertEquals("Hello World",
         dev.nightclient.api.FormattedText.stripFormatting("§#ff00aaHello §x§1§2§3§4§5§6§lWorld"));

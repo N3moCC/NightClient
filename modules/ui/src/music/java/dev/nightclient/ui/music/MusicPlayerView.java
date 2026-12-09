@@ -565,7 +565,8 @@ public final class MusicPlayerView {
 
     String badge = I18n.text(lang, "music.source_badge");
     float bw = canvas.textWidthFamily(MusicUiStyle.FONT_MEDIUM, badge, 5.8f, false, 0f) + 10f;
-    canvas.roundedRect(x + pad, topRowY, bw, pillH, pillH * 0.5f,
+    canvas.roundedRect(x + pad, topRowY, bw, pillH,
+        Math.min(pillH * 0.5f, MusicUiStyle.radiusSm(theme)),
         Colors.alpha(MusicUiStyle.SOUNDCLOUD_ORANGE, 0.16f));
     canvas.textFamily(MusicUiStyle.FONT_MEDIUM, badge, x + pad + 5f,
         topRowY + (pillH - 5.8f) * 0.5f, 5.8f, MusicUiStyle.SOUNDCLOUD_ORANGE, false, 0f);
@@ -844,9 +845,9 @@ public final class MusicPlayerView {
 
     String curT = MusicTrack.formatTime(snap.positionMs);
     String durT = MusicTrack.formatTime(snap.durationMs);
-    canvas.textFamily(MusicUiStyle.FONT_REGULAR, curT, x, y + 9.5f, 5.6f, MusicUiStyle.textMuted(theme), false, 0f);
-    float dw = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, durT, 5.6f, false, 0f);
-    canvas.textFamily(MusicUiStyle.FONT_REGULAR, durT, x + w - dw, y + 9.5f, 5.6f, MusicUiStyle.textMuted(theme), false, 0f);
+    canvas.textFamily(MusicUiStyle.FONT_MONO, curT, x, y + 9.5f, 5.4f, MusicUiStyle.textMuted(theme), false, 0f);
+    float dw = canvas.textWidthFamily(MusicUiStyle.FONT_MONO, durT, 5.4f, false, 0f);
+    canvas.textFamily(MusicUiStyle.FONT_MONO, durT, x + w - dw, y + 9.5f, 5.4f, MusicUiStyle.textMuted(theme), false, 0f);
   }
 
   private void renderTransportControls(
@@ -869,7 +870,8 @@ public final class MusicPlayerView {
     float playX = cx - playSize * 0.5f;
     boolean playHov = mouseX >= playX && mouseY >= py && mouseX < playX + playSize && mouseY < py + playSize;
     int playBg = playHov ? Colors.mix(accent, MusicUiStyle.textPrimary(theme), 0.12f) : accent;
-    canvas.roundedRect(playX, py, playSize, playSize, playSize * 0.5f, playBg);
+    canvas.roundedRect(playX, py, playSize, playSize,
+        Math.min(playSize * 0.5f, MusicUiStyle.radiusCtrl(theme)), playBg);
     MusicUiStyle.drawCenteredIcon(canvas, playing ? "pause" : "play",
         playX, py, playSize, playSize, 10.5f, MusicUiStyle.onAccent(accent), 1.55f);
     hits.add(new HitRegion(playX, py, playSize, playSize, new Runnable() {
@@ -1444,7 +1446,8 @@ public final class MusicPlayerView {
             MusicUiStyle.textMuted(theme), false, 0f);
 
         boolean pHov = isHoveredClipped(playX, btnY, btnSize, btnSize, y, clipBottom, mouseX, mouseY);
-        canvas.roundedRect(playX, btnY, btnSize, btnSize, btnSize * 0.5f,
+        canvas.roundedRect(playX, btnY, btnSize, btnSize,
+            Math.min(btnSize * 0.5f, MusicUiStyle.radiusSm(theme)),
             pHov ? accent : Colors.alpha(accent, 0.20f));
         MusicUiStyle.drawCenteredIcon(canvas, "play", playX, btnY, btnSize, btnSize, 8.5f,
             pHov ? MusicUiStyle.onAccent(accent) : accent, 1.5f);
@@ -1559,7 +1562,8 @@ public final class MusicPlayerView {
             MusicUiStyle.textMuted(theme), false, 0f);
 
         boolean pHov = isHoveredClipped(playX, btnY, btnSize, btnSize, y, clipBottom, mouseX, mouseY);
-        canvas.roundedRect(playX, btnY, btnSize, btnSize, btnSize * 0.5f,
+        canvas.roundedRect(playX, btnY, btnSize, btnSize,
+            Math.min(btnSize * 0.5f, MusicUiStyle.radiusSm(theme)),
             pHov ? accent : Colors.alpha(accent, 0.20f));
         MusicUiStyle.drawCenteredIcon(canvas, "play", playX, btnY, btnSize, btnSize, 8.5f,
             pHov ? MusicUiStyle.onAccent(accent) : accent, 1.5f);
@@ -1681,7 +1685,7 @@ public final class MusicPlayerView {
         float btn1X = btn2X - btnSize - btnGap;
 
         String dur = MusicTrack.formatTime(track.durationMs);
-        float durW = canvas.textWidthFamily(MusicUiStyle.FONT_REGULAR, dur, 5.9f, false, 0f);
+        float durW = canvas.textWidthFamily(MusicUiStyle.FONT_MONO, dur, 5.6f, false, 0f);
         float durX = btn1X - durW - 5f;
 
         float textX = thumbX + thumbSize + 7f;
@@ -1693,7 +1697,7 @@ public final class MusicPlayerView {
         canvas.textFamily(MusicUiStyle.FONT_REGULAR, artistStr, textX, ry + 19.5f, 6.0f,
             MusicUiStyle.textMuted(theme), false, 0f);
 
-        canvas.textFamily(MusicUiStyle.FONT_REGULAR, dur, durX, ry + (rowH - 5.9f) * 0.5f, 5.9f,
+        canvas.textFamily(MusicUiStyle.FONT_MONO, dur, durX, ry + (rowH - 5.6f) * 0.5f, 5.6f,
             MusicUiStyle.textMuted(theme), false, 0f);
 
         boolean liked = snap.isFavorite(track.id);

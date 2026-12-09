@@ -147,10 +147,34 @@ public final class ConfigStore implements AutoCloseable {
       s.menu.scale = defaults.scale;
       s.menu.hudScale = defaults.hudScale;
     }
+    JsonObject savedSkinObj = object(object, "skin");
+    Integer savedAppearanceRev = savedSkinObj != null && savedSkinObj.has("appearanceRevision")
+            && savedSkinObj.get("appearanceRevision").isJsonPrimitive()
+        ? Integer.valueOf(savedSkinObj.get("appearanceRevision").getAsInt())
+        : null;
     restoreAppearance(s, object);
+    if (savedAppearanceRev != null && savedAppearanceRev.intValue() == 3) {
+      if (s.skin != null && s.skin.appearance != null) {
+        Theme defStored = s.skin.appearance.get("default");
+        if (defStored != null) {
+          if (defStored.effects != null) defStored.effects.backgroundBlur = false;
+          defStored.backgroundOpacity = 1.0f;
+        }
+      }
+      if (s.skin == null || "default".equals(s.skin.preset)) {
+        if (s.theme != null) {
+          if (s.theme.effects != null) s.theme.effects.backgroundBlur = false;
+          s.theme.backgroundOpacity = 1.0f;
+        }
+      }
+      if (s.holidayDecor != null) {
+        s.holidayDecor.frost = false;
+        s.holidayDecor.snowCaps = false;
+      }
+    }
     s.theme.applySavedMode();
     s.skin.appearance.put(s.skin.preset, s.theme.copy());
-    s.skin.appearanceRevision = 3;
+    s.skin.appearanceRevision = 4;
     return s;
   }
 

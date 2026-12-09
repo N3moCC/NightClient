@@ -187,6 +187,70 @@ public final class WorldFeatureBridge {
         @Override protected boolean removeEldestEntry(Map.Entry<String,Long> eldest){return size()>64;}
     };
     private static volatile String lastTabHeader="";
+    private static final class KillVictimTrack {
+        final int entityId;
+        final boolean isPlayer;
+        LivingEntity entityRef;
+        double x,y,z,groundY;
+        float bbH,yaw,lastHp;
+        long lastAttackNanos;
+        long lastSeenNanos;
+        KillVictimTrack(int id,boolean isPlayer){this.entityId=id;this.isPlayer=isPlayer;}
+    }
+    private static final class HiddenCorpseEntry {
+        final int entityId;
+        double x,y,z;
+        final long expiresNanos;
+        HiddenCorpseEntry(int entityId,double x,double y,double z,long expiresNanos){
+            this.entityId=entityId;this.x=x;this.y=y;this.z=z;this.expiresNanos=expiresNanos;
+        }
+    }
+    private static final class PendingDroneBlast {
+        final double x,groundY,z;
+        final float scale,speed;
+        final long impactAtNanos;
+        final long smokeUntilNanos;
+        boolean burstFired;
+        int smokeTick;
+        PendingDroneBlast(double x,double groundY,double z,float scale,float speed,long now){
+            this.x=x;this.groundY=groundY;this.z=z;this.scale=scale;this.speed=speed;
+            long delayNs=(long)((dev.nightclient.renderer.killeffects.KillEffectsEngine.DRONE_IMPACT_SEC/Math.max(0.45f,speed))*1_000_000_000.0);
+            this.impactAtNanos=now+delayNs;
+            this.smokeUntilNanos=this.impactAtNanos+(long)((14.0/Math.max(0.45f,speed))*1_000_000_000.0);
+        }
+    }
+    private static final class AbyssVictimEntry {
+        static final int MODE_ABYSS=0;
+        static final int MODE_PYRE=1;
+        static final int MODE_DRONE=2;
+        final LivingEntity entity;
+        final double x,groundY,z;
+        final float bbH,yaw,scale,speed;
+        final long startNanos;
+        final int modeKind;
+        boolean burstFired;
+        int tickCount;
+        AbyssVictimEntry(LivingEntity entity,double x,double groundY,double z,float bbH,float yaw,float scale,float speed,long now,int modeKind){
+            this.entity=entity;this.x=x;this.groundY=groundY;this.z=z;this.bbH=bbH;this.yaw=yaw;this.scale=scale;this.speed=speed;this.startNanos=now;this.modeKind=modeKind;
+        }
+    }
+    public static final class AbyssVictimView {
+        public LivingEntity entity;
+        public double x,y,z;
+        public float yaw;
+        public float scaleXZ=1.0f;
+        public float scaleY=1.0f;
+        public boolean onFire;
+        public boolean redGlow;
+        public boolean darkLit;
+    }
+    private static final Map<Integer,KillVictimTrack> killTrackedVictims=new LinkedHashMap<Integer,KillVictimTrack>();
+    private static final Map<Integer,Long> killTriggeredDedup=new HashMap<Integer,Long>();
+    private static final List<HiddenCorpseEntry> hiddenCorpses=new ArrayList<HiddenCorpseEntry>();
+    private static final List<PendingDroneBlast> pendingDroneBlasts=new ArrayList<PendingDroneBlast>();
+    private static final List<AbyssVictimEntry> abyssVictims=new ArrayList<AbyssVictimEntry>();
+    private static final java.util.Random killParticleRng=new java.util.Random(0x4B494C4C50415254L);
+    private static volatile boolean renderingAbyssVictim;
 
     private WorldFeatureBridge(){}
 
@@ -319,6 +383,7 @@ public final class WorldFeatureBridge {
             pollHwTrapActionTimer(mc,runtime);
             syncHwHolograms(mc,runtime);
             tickTapeMouse(mc,runtime);
+            tickKillEffects(mc,runtime);
             WorldMapBridge.tick();
             if(mc.player==null||mc.level==null){clear();world=mc.level;player=mc.player;return;}
         }
@@ -350,7 +415,7 @@ public final class WorldFeatureBridge {
         vitals=new VitalsView(mc.player.getFoodData().getFoodLevel(),mc.player.getFoodData().getSaturationLevel(),true,hungerVisible(mc));
         if(!( @@SCREEN@@ instanceof AbstractContainerScreen)){bulkDrag=false;bulkDropHeld=false;gestureScreen=null;gestureItem=ItemStack.EMPTY;dragged.clear();lastDragNanos=0L;hoveredTooltipStack=ItemStack.EMPTY;hoveredHwInfo=TooltipsLogic.HwItemInfo.NONE;lockedPeekStack=ItemStack.EMPTY;lastLockedPeekBoundsValid=false;lastCenteredContainerScreen=null;altFlippedPeekMode=false;altTogglePrevDown=false;}
     }
-    private static void clear(){armorHitColorActive=false;tabAnimator.reset();leaveCommandWarnings.clear();lastTabHeader="";armor=Collections.emptyList();potions=Collections.emptyList();vitals=VitalsView.EMPTY;Arrays.fill(armorStacks,null);Arrays.fill(tooltipItemCache,null);tick=Integer.MIN_VALUE;attacked=null;attackNanos=0;targetEspAttacked=null;targetEspAttackNanos=0L;targetEspWorld=null;targetEspLosTick=Integer.MIN_VALUE;targetEspLosEntityId=Integer.MIN_VALUE;targetEspPickTick=Integer.MIN_VALUE;targetEspPickLevel=null;targetEspPickCached=null;CustomModelBridge.clearTargetEsp();clearCombatState();localPlayerEntityId=Integer.MIN_VALUE;replayingPendingLeave=false;lastLeaveBlockedNanos=0L;lastLeaveBlockedReason="";lastCtWarnChatNanos=0L;bulkDrag=false;bulkDropHeld=false;gestureScreen=null;gestureItem=ItemStack.EMPTY;dragged.clear();lastDragNanos=0L;deathLatched=false;spawnLockedLevel=null;spawnLockedKey="";enchantedAppleUntil.clear();totemPops.clear();totemLastPopMs.clear();damageTargets.clear();losCache.clear();losCacheTick=Integer.MIN_VALUE;blockLerpValid=false;tntLastCountdownTick.clear();recentBrokenBlocks.clear();customTntSoundTags.clear();lastHwHoloScanTick=Integer.MIN_VALUE;hoveredTooltipStack=ItemStack.EMPTY;hoveredHwInfo=TooltipsLogic.HwItemInfo.NONE;lockedPeekStack=ItemStack.EMPTY;lastLockedPeekBoundsValid=false;lastCenteredContainerScreen=null;releaseTapeMouseKeys(Minecraft.getInstance());WavyCapeBridge.clear();WorldMapBridge.clear();ClientRuntime runtime=ClientRuntime.get();if(runtime!=null){runtime.damageIndicators().clear();if(runtime.hwhelper()!=null)runtime.hwhelper().trapActionTimer().reset();}}
+    private static void clear(){armorHitColorActive=false;tabAnimator.reset();leaveCommandWarnings.clear();lastTabHeader="";armor=Collections.emptyList();potions=Collections.emptyList();vitals=VitalsView.EMPTY;Arrays.fill(armorStacks,null);Arrays.fill(tooltipItemCache,null);tick=Integer.MIN_VALUE;attacked=null;attackNanos=0;targetEspAttacked=null;targetEspAttackNanos=0L;targetEspWorld=null;targetEspLosTick=Integer.MIN_VALUE;targetEspLosEntityId=Integer.MIN_VALUE;targetEspPickTick=Integer.MIN_VALUE;targetEspPickLevel=null;targetEspPickCached=null;CustomModelBridge.clearTargetEsp();CustomModelBridge.clearKillEffects();killTrackedVictims.clear();killTriggeredDedup.clear();hiddenCorpses.clear();pendingDroneBlasts.clear();abyssVictims.clear();renderingAbyssVictim=false;clearCombatState();localPlayerEntityId=Integer.MIN_VALUE;replayingPendingLeave=false;lastLeaveBlockedNanos=0L;lastLeaveBlockedReason="";lastCtWarnChatNanos=0L;bulkDrag=false;bulkDropHeld=false;gestureScreen=null;gestureItem=ItemStack.EMPTY;dragged.clear();lastDragNanos=0L;deathLatched=false;spawnLockedLevel=null;spawnLockedKey="";enchantedAppleUntil.clear();totemPops.clear();totemLastPopMs.clear();damageTargets.clear();losCache.clear();losCacheTick=Integer.MIN_VALUE;blockLerpValid=false;tntLastCountdownTick.clear();recentBrokenBlocks.clear();customTntSoundTags.clear();lastHwHoloScanTick=Integer.MIN_VALUE;hoveredTooltipStack=ItemStack.EMPTY;hoveredHwInfo=TooltipsLogic.HwItemInfo.NONE;lockedPeekStack=ItemStack.EMPTY;lastLockedPeekBoundsValid=false;lastCenteredContainerScreen=null;releaseTapeMouseKeys(Minecraft.getInstance());WavyCapeBridge.clear();WorldMapBridge.clear();ClientRuntime runtime=ClientRuntime.get();if(runtime!=null){runtime.damageIndicators().clear();if(runtime.hwhelper()!=null)runtime.hwhelper().trapActionTimer().reset();}}
     public static List<InventorySlot> armor(float delta){tick();return armor;}
     public static List<PotionView> potions(float delta){tick();return potions;}
     private static boolean hungerVisible(Minecraft mc){return mc.player!=null&&mc.getCameraEntity()==mc.player&&!@@FOOD_HUD_HIDDEN@@&&mc.gameMode!=null&&mc.gameMode.canHurtPlayer()&&!(mc.player.getVehicle() instanceof LivingEntity&&((LivingEntity)mc.player.getVehicle()).showVehicleHealth());}
@@ -401,6 +466,7 @@ public final class WorldFeatureBridge {
                 targetEspWorld=mc.level;
                 CustomModelBridge.onTargetEspAttack(living.getId(),critical,teCfg);
             }
+            recordKillEffectAttack(mc,runtime,living);
             if(!FeaturePolicy.isBlocked("target")&&runtime.settings().target.enabled){attacked=living;attackNanos=System.nanoTime();world=mc.level;player=mc.player;}
         }else if(!FeaturePolicy.isBlocked("target")&&runtime.settings().target.enabled){attacked=null;attackNanos=0;}
     }
@@ -602,6 +668,9 @@ public final class WorldFeatureBridge {
                     CustomModelBridge.onTargetEspDeath(entity.getId(),rt.settings().targetEsp);
                 }
             }
+            if(eventId==3&&rt!=null){
+                onKillEffectEntityDeath((LivingEntity)entity,rt);
+            }
         }
         if(!(entity instanceof Player))return;
         UUID uuid=entity.getUUID();
@@ -709,10 +778,23 @@ public final class WorldFeatureBridge {
         @@TAB_PING_DRAW_TEXT@@
         return !cfg.pingTabKeepBars;
     }
+    private static TargetView cachedLocalPlayer;
+    private static int cachedLocalId = -1;
+    private static String cachedLocalUuid = "", cachedLocalNick = "", cachedLocalSkin = "";
+    private static float cachedLocalHp = Float.NaN, cachedLocalMaxHp = Float.NaN, cachedLocalAbs = Float.NaN;
     public static TargetView localPlayer(float delta){
-        Minecraft mc=Minecraft.getInstance();if(mc.player==null)return null;
+        Minecraft mc=Minecraft.getInstance();if(mc.player==null){cachedLocalPlayer=null;return null;}
+        int id=mc.player.getId();
+        String uuid=mc.player.getUUID().toString();
+        String nick=FeatureBridge.ownNickname();
         String skin=@@LOCAL_PLAYER_SKIN@@;
-        return new TargetView(mc.player.getId(),mc.player.getUUID().toString(),FeatureBridge.ownNickname(),mc.player.getHealth(),mc.player.getMaxHealth(),mc.player.getAbsorptionAmount(),0,true,skin,Collections.<InventorySlot>emptyList());
+        float hp=mc.player.getHealth(),maxHp=mc.player.getMaxHealth(),abs=mc.player.getAbsorptionAmount();
+        TargetView cur=cachedLocalPlayer;
+        if(cur!=null && cachedLocalId==id && Float.compare(cachedLocalHp,hp)==0 && Float.compare(cachedLocalMaxHp,maxHp)==0 && Float.compare(cachedLocalAbs,abs)==0 && uuid.equals(cachedLocalUuid) && nick.equals(cachedLocalNick) && skin.equals(cachedLocalSkin))return cur;
+        cachedLocalId=id;cachedLocalUuid=uuid;cachedLocalNick=nick;cachedLocalSkin=skin;cachedLocalHp=hp;cachedLocalMaxHp=maxHp;cachedLocalAbs=abs;
+        cur=new TargetView(id,uuid,nick,hp,maxHp,abs,0,true,skin,Collections.<InventorySlot>emptyList());
+        cachedLocalPlayer=cur;
+        return cur;
     }
     private static final EquipmentSlot[] TARGET_SLOTS={EquipmentSlot.MAINHAND,EquipmentSlot.OFFHAND,EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET};
     public static TargetView target(float delta){
@@ -3105,7 +3187,7 @@ public final class WorldFeatureBridge {
     }
     static boolean hasWorldOverlays(){
         Policy current=policy;
-        return current.blockOverlay||current.hwHelperEsp||CustomModelBridge.hasActiveTargetEspRibbons();
+        return current.blockOverlay||current.hwHelperEsp||CustomModelBridge.hasActiveTargetEspRibbons()||CustomModelBridge.hasActiveKillEffectRibbons();
     }
     static dev.nightclient.renderer.WorldRibbon.View worldRibbonView(Minecraft mc){
         @@WORLD_RIBBON_VIEW@@
@@ -3117,6 +3199,633 @@ public final class WorldFeatureBridge {
         emitBlockOverlay(mc,runtime,out,view);
         emitHwHelperEsp(mc,runtime,out,view,delta);
         CustomModelBridge.emitTargetEspRibbons(out,view);
+        CustomModelBridge.emitKillEffectRibbons(out,view);
+    }
+    private static boolean isEligibleKillTarget(Minecraft mc,LivingEntity e,Settings.KillEffects cfg){
+        if(e==null||mc==null||mc.player==null||e==mc.player)return false;
+        if(e instanceof net.minecraft.world.entity.decoration.ArmorStand)return false;
+        if(e instanceof Player)return cfg.players;
+        return cfg.mobs;
+    }
+    private static void snapshotKillTrack(Minecraft mc,KillVictimTrack tr,LivingEntity e,long now){
+        tr.entityRef=e;
+        tr.x=e.getX();tr.y=e.getY();tr.z=e.getZ();
+        tr.groundY=sampleSolidGroundY(mc,tr.x,tr.y,tr.z);
+        tr.bbH=e.getBbHeight();
+        tr.yaw=e.yBodyRot;
+        tr.lastHp=e.getHealth()+e.getAbsorptionAmount();
+        tr.lastSeenNanos=now;
+    }
+    private static int sampleGroundBlockRgb(Minecraft mc,double x,double groundY,double z){
+        if(mc==null||mc.level==null)return 0x5C5242;
+        try{
+            BlockPos bp=BlockPos.containing(x,groundY-0.5,z);
+            BlockState st=mc.level.getBlockState(bp);
+            if(st!=null&&!st.isAir()){
+                int col=st.getMapColor(mc.level,bp).col;
+                if(col!=0)return col&0xFFFFFF;
+            }
+        }catch(Throwable ignored){}
+        return 0x5C5242;
+    }
+    private static void tickPendingDroneBlasts(Minecraft mc,long now){
+        if(pendingDroneBlasts.isEmpty()||mc==null||mc.level==null)return;
+        for(int i=pendingDroneBlasts.size()-1;i>=0;i--){
+            PendingDroneBlast b=pendingDroneBlasts.get(i);
+            if(now>=b.smokeUntilNanos){pendingDroneBlasts.remove(i);continue;}
+            if(!b.burstFired&&now>=b.impactAtNanos){
+                b.burstFired=true;
+                spawnRealDroneBlockDebris(mc,b);
+            }else if(b.burstFired){
+                b.smokeTick++;
+                // Gentle lingering smoke wisps rising out of the scorched blast crater for 14 seconds!
+                if((b.smokeTick&3)==0){
+                    double ang=killParticleRng.nextDouble()*Math.PI*2.0;
+                    double rad=killParticleRng.nextDouble()*1.15*b.scale;
+                    double sx=b.x+Math.cos(ang)*rad;
+                    double sz=b.z+Math.sin(ang)*rad;
+                    try{
+                        mc.level.addParticle(
+                            (b.smokeTick%8==0)?net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE:net.minecraft.core.particles.ParticleTypes.SMOKE,
+                            true,false,sx,b.groundY+0.12,sz,
+                            (killParticleRng.nextDouble()-0.5)*0.025,
+                            0.045+killParticleRng.nextDouble()*0.035,
+                            (killParticleRng.nextDouble()-0.5)*0.025);
+                        if(now-b.impactAtNanos<4_500_000_000L&&(b.smokeTick%12==0)){
+                            mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.LAVA,
+                                true,false,sx,b.groundY+0.15,sz,0.0,0.08,0.0);
+                        }
+                    }catch(Throwable ignored){}
+                }
+            }
+        }
+    }
+    private static void spawnRealDroneBlockDebris(Minecraft mc,PendingDroneBlast b){
+        if(mc==null||mc.level==null)return;
+        List<BlockState> realBlocks=new ArrayList<BlockState>(32);
+        BlockPos.MutableBlockPos bp=new BlockPos.MutableBlockPos();
+        int cx=(int)Math.floor(b.x);
+        int cy=(int)Math.floor(b.groundY)-1;
+        int cz=(int)Math.floor(b.z);
+        for(int dx=-2;dx<=2;dx++){
+            for(int dz=-2;dz<=2;dz++){
+                if(dx*dx+dz*dz>5)continue;
+                for(int dy=0;dy>=-1;dy--){
+                    bp.set(cx+dx,cy+dy,cz+dz);
+                    BlockState st=mc.level.getBlockState(bp);
+                    if(st!=null&&!st.isAir()&&st.getFluidState().isEmpty()){
+                        realBlocks.add(st);
+                        break;
+                    }
+                }
+            }
+        }
+        if(realBlocks.isEmpty()){
+            realBlocks.add(net.minecraft.world.level.block.Blocks.COARSE_DIRT.defaultBlockState());
+        }
+        try{
+            // Real Minecraft explosion fireball shock puffs right at ground zero
+            mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.EXPLOSION_EMITTER,
+                true,false,b.x,b.groundY+0.65,b.z,0.0,0.0,0.0);
+            for(int k=0;k<6;k++){
+                double ang=(k/6.0)*Math.PI*2.0+killParticleRng.nextDouble()*0.5;
+                double rad=(0.45+killParticleRng.nextDouble()*0.85)*b.scale;
+                mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.EXPLOSION,
+                    true,false,b.x+Math.cos(ang)*rad,b.groundY+0.4+killParticleRng.nextDouble()*0.9,b.z+Math.sin(ang)*rad,
+                    0.0,0.05,0.0);
+            }
+            // 76 REAL Minecraft textured block particles from the exact ground blocks at the blast site!
+            for(int k=0;k<76;k++){
+                BlockState st=realBlocks.get(killParticleRng.nextInt(realBlocks.size()));
+                net.minecraft.core.particles.BlockParticleOption opt=
+                    new net.minecraft.core.particles.BlockParticleOption(net.minecraft.core.particles.ParticleTypes.BLOCK,st);
+                double ang=killParticleRng.nextDouble()*Math.PI*2.0;
+                double rad=killParticleRng.nextDouble()*1.75*b.scale;
+                double spd=(0.24+killParticleRng.nextDouble()*0.46)*b.scale;
+                double px=b.x+Math.cos(ang)*rad;
+                double py=b.groundY+0.12+killParticleRng.nextDouble()*0.45;
+                double pz=b.z+Math.sin(ang)*rad;
+                mc.level.addParticle(opt,true,false,px,py,pz,
+                    Math.cos(ang)*spd,0.36+killParticleRng.nextDouble()*0.56,Math.sin(ang)*spd);
+            }
+            // Billowing crater smoke & fireburst particles
+            for(int k=0;k<22;k++){
+                double ang=killParticleRng.nextDouble()*Math.PI*2.0;
+                double rad=killParticleRng.nextDouble()*1.4*b.scale;
+                mc.level.addParticle(
+                    (k<10)?net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE:net.minecraft.core.particles.ParticleTypes.LARGE_SMOKE,
+                    true,false,b.x+Math.cos(ang)*rad,b.groundY+0.25+killParticleRng.nextDouble()*0.6,b.z+Math.sin(ang)*rad,
+                    Math.cos(ang)*0.11,0.11+killParticleRng.nextDouble()*0.15,Math.sin(ang)*0.11);
+            }
+            for(int k=0;k<26;k++){
+                double ang=killParticleRng.nextDouble()*Math.PI*2.0;
+                double spd=(0.14+killParticleRng.nextDouble()*0.30)*b.scale;
+                mc.level.addParticle(
+                    (k%3==0)?net.minecraft.core.particles.ParticleTypes.LAVA:net.minecraft.core.particles.ParticleTypes.FLAME,
+                    true,false,b.x+Math.cos(ang)*0.4,b.groundY+0.30,b.z+Math.sin(ang)*0.4,
+                    Math.cos(ang)*spd,0.18+killParticleRng.nextDouble()*0.32,Math.sin(ang)*spd);
+            }
+        }catch(Throwable ignored){}
+    }
+    private static void tickAbyssVictimParticles(Minecraft mc,long now){
+        if(abyssVictims.isEmpty()||mc==null||mc.level==null)return;
+        for(int i=abyssVictims.size()-1;i>=0;i--){
+            AbyssVictimEntry e=abyssVictims.get(i);
+            float ageSec=(float)((now-e.startNanos)*1.0e-9)*e.speed;
+            e.tickCount++;
+            if(e.modeKind==AbyssVictimEntry.MODE_DRONE){
+                // Frozen victim stays locked upright until the exact Drone impact millisecond!
+                if(ageSec>=dev.nightclient.renderer.killeffects.KillEffectsEngine.DRONE_IMPACT_SEC){
+                    abyssVictims.remove(i);
+                }
+                continue;
+            }
+            if(e.modeKind==AbyssVictimEntry.MODE_PYRE){
+                float endT=dev.nightclient.renderer.killeffects.KillEffectsEngine.PYRE_BURN_END;
+                if(ageSec>=endT+3.5f){abyssVictims.remove(i);continue;}
+                try{
+                    if(ageSec<endT){
+                        float sY=dev.nightclient.renderer.killeffects.KillEffectsEngine.computePyreVictimScaleY(ageSec);
+                        float sXZ=dev.nightclient.renderer.killeffects.KillEffectsEngine.computePyreVictimScaleXZ(ageSec);
+                        float curH=Math.max(0.25f,e.bbH*sY);
+                        // Continuous roaring flames, glowing sparks, ash & smoke stripping off the burning entity!
+                        for(int k=0;k<5;k++){
+                            double ang=killParticleRng.nextDouble()*Math.PI*2.0;
+                            double r=(0.12+killParticleRng.nextDouble()*0.32)*sXZ*e.scale;
+                            double py=e.groundY+0.08+killParticleRng.nextDouble()*curH;
+                            mc.level.addParticle(
+                                (k<3)?net.minecraft.core.particles.ParticleTypes.FLAME:net.minecraft.core.particles.ParticleTypes.LARGE_SMOKE,
+                                true,false,e.x+Math.cos(ang)*r,py,e.z+Math.sin(ang)*r,
+                                Math.cos(ang)*0.035,0.06+killParticleRng.nextDouble()*0.07,Math.sin(ang)*0.035);
+                        }
+                        for(int k=0;k<4;k++){
+                            double ang=killParticleRng.nextDouble()*Math.PI*2.0;
+                            double r=(0.10+killParticleRng.nextDouble()*0.36)*e.scale;
+                            double py=e.groundY+0.10+killParticleRng.nextDouble()*curH;
+                            mc.level.addParticle(
+                                (k%2==0)?net.minecraft.core.particles.ParticleTypes.ASH:net.minecraft.core.particles.ParticleTypes.WHITE_ASH,
+                                true,false,e.x+Math.cos(ang)*r,py,e.z+Math.sin(ang)*r,
+                                (killParticleRng.nextDouble()-0.5)*0.05,0.08+killParticleRng.nextDouble()*0.08,(killParticleRng.nextDouble()-0.5)*0.05);
+                        }
+                        if((e.tickCount&1)==0){
+                            mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.LAVA,
+                                true,false,e.x+(killParticleRng.nextDouble()-0.5)*0.35,e.groundY+curH*0.5,e.z+(killParticleRng.nextDouble()-0.5)*0.35,
+                                0.0,0.09,0.0);
+                        }
+                    }else if(!e.burstFired){
+                        e.burstFired=true;
+                        for(int k=0;k<28;k++){
+                            double ang=killParticleRng.nextDouble()*Math.PI*2.0;
+                            double r=killParticleRng.nextDouble()*0.55*e.scale;
+                            mc.level.addParticle(
+                                (k<12)?net.minecraft.core.particles.ParticleTypes.ASH:((k<20)?net.minecraft.core.particles.ParticleTypes.WHITE_ASH:net.minecraft.core.particles.ParticleTypes.CAMPFIRE_COSY_SMOKE),
+                                true,false,e.x+Math.cos(ang)*r,e.groundY+0.12+killParticleRng.nextDouble()*0.35,e.z+Math.sin(ang)*r,
+                                Math.cos(ang)*0.06,0.07+killParticleRng.nextDouble()*0.09,Math.sin(ang)*0.06);
+                        }
+                    }else if((e.tickCount%4)==0){
+                        mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.SMOKE,
+                            true,false,e.x+(killParticleRng.nextDouble()-0.5)*0.6,e.groundY+0.08,e.z+(killParticleRng.nextDouble()-0.5)*0.6,
+                            0.0,0.045,0.0);
+                    }
+                }catch(Throwable ignored){}
+            }else{
+                if(ageSec>=dev.nightclient.renderer.killeffects.KillEffectsEngine.ABYSS_SLAM_END+0.6f){
+                    abyssVictims.remove(i);
+                    continue;
+                }
+                try{
+                    if(e.tickCount<=8){
+                        // Dark void mist & soul wisps erupting as the pixel chasm tears open
+                        for(int k=0;k<3;k++){
+                            double ang=killParticleRng.nextDouble()*Math.PI*2.0;
+                            double r=(0.35+killParticleRng.nextDouble()*1.15)*e.scale;
+                            mc.level.addParticle(
+                                (k==0)?net.minecraft.core.particles.ParticleTypes.SQUID_INK:((k==1)?net.minecraft.core.particles.ParticleTypes.SOUL_FIRE_FLAME:net.minecraft.core.particles.ParticleTypes.PORTAL),
+                                true,false,e.x+Math.cos(ang)*r,e.groundY+0.12,e.z+Math.sin(ang)*r,
+                                Math.cos(ang)*0.04,0.12+killParticleRng.nextDouble()*0.10,Math.sin(ang)*0.04);
+                        }
+                    }else if(ageSec<dev.nightclient.renderer.killeffects.KillEffectsEngine.ABYSS_DRAG_START&&(e.tickCount%3)==0){
+                        // Metallic chain-latch sparks & dark wisps swirling around the hoisted victim
+                        float offY=dev.nightclient.renderer.killeffects.KillEffectsEngine.computeAbyssVictimOffsetY(ageSec,e.bbH,e.scale);
+                        double ang=killParticleRng.nextDouble()*Math.PI*2.0;
+                        mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.ENCHANTED_HIT,
+                            true,false,e.x+Math.cos(ang)*0.32,e.groundY+offY+e.bbH*0.55,e.z+Math.sin(ang)*0.32,
+                            Math.cos(ang)*0.12,0.06,Math.sin(ang)*0.12);
+                        mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.SQUID_INK,
+                            true,false,e.x+Math.cos(ang)*0.55,e.groundY+0.10,e.z+Math.sin(ang)*0.55,
+                            0.0,0.08,0.0);
+                    }
+                    if(!e.burstFired&&ageSec>=dev.nightclient.renderer.killeffects.KillEffectsEngine.ABYSS_DRAG_START){
+                        e.burstFired=true;
+                        for(int k=0;k<32;k++){
+                            double ang=killParticleRng.nextDouble()*Math.PI*2.0;
+                            double r=(0.25+killParticleRng.nextDouble()*1.05)*e.scale;
+                            net.minecraft.core.particles.SimpleParticleType pt=(k%4==0)
+                                ?net.minecraft.core.particles.ParticleTypes.SQUID_INK
+                                :((k%4==1)?net.minecraft.core.particles.ParticleTypes.SOUL_FIRE_FLAME
+                                :((k%4==2)?net.minecraft.core.particles.ParticleTypes.LARGE_SMOKE
+                                :net.minecraft.core.particles.ParticleTypes.PORTAL));
+                            mc.level.addParticle(pt,true,false,e.x+Math.cos(ang)*r,e.groundY+0.18,e.z+Math.sin(ang)*r,
+                                Math.cos(ang)*0.09,0.16+killParticleRng.nextDouble()*0.22,Math.sin(ang)*0.09);
+                        }
+                    }
+                }catch(Throwable ignored){}
+            }
+        }
+    }
+    public static boolean hasAbyssVictims(){
+        return !abyssVictims.isEmpty();
+    }
+    public static boolean isRenderingAbyssVictim(){
+        return renderingAbyssVictim;
+    }
+    public static void setRenderingAbyssVictim(boolean active){
+        renderingAbyssVictim=active;
+    }
+    public static int snapshotAbyssVictims(AbyssVictimView[] out){
+        if(abyssVictims.isEmpty()||out==null||out.length==0)return 0;
+        long now=System.nanoTime();
+        int count=0;
+        for(int i=abyssVictims.size()-1;i>=0&&count<out.length;i--){
+            AbyssVictimEntry e=abyssVictims.get(i);
+            if(e==null||e.entity==null)continue;
+            float ageSec=(float)((now-e.startNanos)*1.0e-9)*e.speed;
+            if(e.modeKind==AbyssVictimEntry.MODE_DRONE){
+                if(ageSec>=dev.nightclient.renderer.killeffects.KillEffectsEngine.DRONE_IMPACT_SEC){
+                    continue;
+                }
+                AbyssVictimView v=out[count];
+                if(v==null){v=new AbyssVictimView();out[count]=v;}
+                v.entity=e.entity;
+                v.x=e.x;
+                v.y=e.groundY;
+                v.z=e.z;
+                v.yaw=e.yaw;
+                v.scaleXZ=1.0f;
+                v.scaleY=1.0f;
+                v.onFire=false;
+                v.redGlow=false;
+                v.darkLit=false;
+                count++;
+            }else if(e.modeKind==AbyssVictimEntry.MODE_PYRE){
+                if(ageSec>=dev.nightclient.renderer.killeffects.KillEffectsEngine.PYRE_BURN_END){
+                    continue;
+                }
+                float offY=dev.nightclient.renderer.killeffects.KillEffectsEngine.computePyreVictimOffsetY(ageSec,e.scale);
+                float shiv=dev.nightclient.renderer.killeffects.KillEffectsEngine.computePyreVictimShiver(ageSec);
+                AbyssVictimView v=out[count];
+                if(v==null){v=new AbyssVictimView();out[count]=v;}
+                v.entity=e.entity;
+                v.x=e.x+shiv;
+                v.y=e.groundY+offY;
+                v.z=e.z-shiv;
+                v.yaw=e.yaw;
+                // Natural proportions (ZERO cartoon pancake squashing!) & brief ignition flash only
+                v.scaleXZ=dev.nightclient.renderer.killeffects.KillEffectsEngine.computePyreVictimScaleXZ(ageSec);
+                v.scaleY=dev.nightclient.renderer.killeffects.KillEffectsEngine.computePyreVictimScaleY(ageSec);
+                v.onFire=true;
+                v.redGlow=(ageSec<0.28f);
+                v.darkLit=false;
+                count++;
+            }else{
+                if(ageSec>=dev.nightclient.renderer.killeffects.KillEffectsEngine.ABYSS_SLAM_END){
+                    continue;
+                }
+                float offY=dev.nightclient.renderer.killeffects.KillEffectsEngine.computeAbyssVictimOffsetY(ageSec,e.bbH,e.scale);
+                float shiv=dev.nightclient.renderer.killeffects.KillEffectsEngine.computeAbyssVictimShiver(ageSec);
+                float sc=dev.nightclient.renderer.killeffects.KillEffectsEngine.computeAbyssVictimScale(ageSec);
+                AbyssVictimView v=out[count];
+                if(v==null){v=new AbyssVictimView();out[count]=v;}
+                v.entity=e.entity;
+                v.x=e.x+shiv;
+                v.y=e.groundY+offY;
+                v.z=e.z-shiv;
+                v.yaw=e.yaw;
+                v.scaleXZ=sc;
+                v.scaleY=sc;
+                v.onFire=false;
+                v.redGlow=false;
+                v.darkLit=true;
+                count++;
+            }
+        }
+        return count;
+    }
+    private static double sampleSolidGroundY(Minecraft mc,double x,double y,double z){
+        if(mc==null||mc.level==null)return y;
+        int bx=(int)Math.floor(x);
+        int bz=(int)Math.floor(z);
+        int startY=(int)Math.floor(y+0.25);
+        BlockPos.MutableBlockPos bp=new BlockPos.MutableBlockPos();
+        for(int dy=0;dy<=8;dy++){
+            int cy=startY-dy;
+            bp.set(bx,cy,bz);
+            BlockState st=mc.level.getBlockState(bp);
+            if(st!=null&&!st.isAir()&&st.getFluidState().isEmpty()){
+                return cy+1.0;
+            }
+        }
+        return y;
+    }
+    private static void resolveThemeAccents(Settings settings,int[] out){
+        int primary=0x7C5CFF;
+        int secondary=0x38D4FF;
+        if(settings!=null&&settings.theme!=null){
+            int ta=settings.theme.accent&0xFFFFFF;
+            int ts=settings.theme.secondaryAccent&0xFFFFFF;
+            primary=ta;
+            if(ts!=ta){
+                secondary=ts;
+            }else{
+                int r=(ta>>>16)&0xFF,g=(ta>>>8)&0xFF,b=ta&0xFF;
+                int maxC=Math.max(r,Math.max(g,b)),minC=Math.min(r,Math.min(g,b));
+                if(maxC-minC<18){
+                    primary=(maxC>128)?0xE6ECFF:0x6E8CFF;
+                    secondary=(maxC>128)?0x7AB8FF:0x38D4FF;
+                }else{
+                    int sr=Math.min(255,(int)(r*0.72f+b*0.34f+26));
+                    int sg=Math.min(255,(int)(g*0.85f+r*0.16f+32));
+                    int sb=Math.min(255,(int)(b*0.80f+g*0.28f+38));
+                    secondary=(sr<<16)|(sg<<8)|sb;
+                }
+            }
+        }
+        out[0]=primary;out[1]=secondary;
+    }
+    private static void recordKillEffectAttack(Minecraft mc,ClientRuntime runtime,LivingEntity living){
+        if(mc==null||mc.level==null||mc.player==null||runtime==null||living==null)return;
+        Settings.KillEffects cfg=runtime.settings().killEffects;
+        if(FeaturePolicy.isBlocked("killEffects")||cfg==null||!cfg.enabled)return;
+        if(!isEligibleKillTarget(mc,living,cfg))return;
+        long now=System.nanoTime();
+        KillVictimTrack tr=killTrackedVictims.get(living.getId());
+        if(tr==null){
+            if(killTrackedVictims.size()>=24){
+                Iterator<Integer> it=killTrackedVictims.keySet().iterator();
+                if(it.hasNext()){it.next();it.remove();}
+            }
+            tr=new KillVictimTrack(living.getId(),living instanceof Player);
+            killTrackedVictims.put(living.getId(),tr);
+        }
+        tr.lastAttackNanos=now;
+        snapshotKillTrack(mc,tr,living,now);
+    }
+    private static void onKillEffectEntityDeath(LivingEntity victim,ClientRuntime runtime){
+        Minecraft mc=Minecraft.getInstance();
+        if(mc==null||mc.level==null||mc.player==null||victim==null||runtime==null)return;
+        Settings.KillEffects cfg=runtime.settings().killEffects;
+        if(FeaturePolicy.isBlocked("killEffects")||cfg==null||!cfg.enabled)return;
+        if(!isEligibleKillTarget(mc,victim,cfg))return;
+        long now=System.nanoTime();
+        KillVictimTrack tr=killTrackedVictims.get(victim.getId());
+        boolean ownKill=(tr!=null&&(now-tr.lastAttackNanos)<=3_200_000_000L)
+            ||(victim.getKillCredit()==mc.player)
+            ||(victim.getLastHurtByMob()==mc.player);
+        if(cfg.onlyOwnKills&&!ownKill)return;
+        double maxDistSq=(double)cfg.maxDistance*(double)cfg.maxDistance;
+        if(distanceSquared(victim,mc.player)>maxDistSq)return;
+        if(tr==null)tr=new KillVictimTrack(victim.getId(),victim instanceof Player);
+        snapshotKillTrack(mc,tr,victim,now);
+        fireKillEffectFromTrack(mc,runtime,cfg,tr,now);
+    }
+    private static void tickKillEffects(Minecraft mc,ClientRuntime runtime){
+        long now=System.nanoTime();
+        tickPendingDroneBlasts(mc,now);
+        tickAbyssVictimParticles(mc,now);
+        if(!hiddenCorpses.isEmpty()){
+            for(int i=hiddenCorpses.size()-1;i>=0;i--){
+                HiddenCorpseEntry hc=hiddenCorpses.get(i);
+                if(hc.expiresNanos<=now){hiddenCorpses.remove(i);continue;}
+                Entity dead=mc.level.getEntity(hc.entityId);
+                if(dead!=null){
+                    hc.x=dead.getX();hc.y=dead.getY();hc.z=dead.getZ();
+                }
+            }
+        }
+        if(!killTriggeredDedup.isEmpty()){
+            Iterator<Map.Entry<Integer,Long>> dit=killTriggeredDedup.entrySet().iterator();
+            while(dit.hasNext()){
+                if(now-dit.next().getValue()>4_000_000_000L)dit.remove();
+            }
+        }
+        Settings.KillEffects cfg=runtime.settings().killEffects;
+        if(FeaturePolicy.isBlocked("killEffects")||cfg==null||!cfg.enabled){
+            killTrackedVictims.clear();
+            return;
+        }
+        double maxDistSq=(double)cfg.maxDistance*(double)cfg.maxDistance;
+        // 1. Update tracked recently-attacked victims + detect death or server despawn-after-hit
+        if(!killTrackedVictims.isEmpty()){
+            Iterator<Map.Entry<Integer,KillVictimTrack>> it=killTrackedVictims.entrySet().iterator();
+            while(it.hasNext()){
+                KillVictimTrack tr=it.next().getValue();
+                long sinceAtk=now-tr.lastAttackNanos;
+                if(sinceAtk>3_200_000_000L){it.remove();continue;}
+                Entity live=mc.level.getEntity(tr.entityId);
+                if(live instanceof LivingEntity){
+                    LivingEntity le=(LivingEntity)live;
+                    snapshotKillTrack(mc,tr,le,now);
+                    if(!le.isAlive()||le.getHealth()<=0f||le.deathTime>0){
+                        if(distanceSquared(le,mc.player)<=maxDistSq){
+                            fireKillEffectFromTrack(mc,runtime,cfg,tr,now);
+                        }
+                        it.remove();
+                    }
+                }else{
+                    // Despawn-after-hit fallback (duel servers / FunTime / HolyWorld instant teleport on death)
+                    double dx=tr.x-mc.player.getX(),dy=tr.y-mc.player.getY(),dz=tr.z-mc.player.getZ();
+                    double dSq=dx*dx+dy*dy+dz*dz;
+                    boolean recentEnough=sinceAtk<=2_200_000_000L;
+                    boolean likelyKilled=(tr.lastHp<=9.0f)||(sinceAtk<=1_100_000_000L);
+                    if(recentEnough&&likelyKilled&&dSq<=maxDistSq&&dSq<=(48.0*48.0)){
+                        fireKillEffectFromTrack(mc,runtime,cfg,tr,now);
+                    }
+                    it.remove();
+                }
+            }
+        }
+        // 2. When onlyOwnKills is false, also catch nearby player deaths without prior attack
+        if(!cfg.onlyOwnKills&&cfg.players){
+            for(Player p:mc.level.players()){
+                if(p==null||p==mc.player)continue;
+                if((!p.isAlive()||p.getHealth()<=0f||p.deathTime>0)&&distanceSquared(p,mc.player)<=maxDistSq){
+                    if(!killTriggeredDedup.containsKey(p.getId())){
+                        KillVictimTrack tr=new KillVictimTrack(p.getId(),true);
+                        snapshotKillTrack(mc,tr,p,now);
+                        fireKillEffectFromTrack(mc,runtime,cfg,tr,now);
+                    }
+                }
+            }
+        }
+    }
+    private static String killEffectSoundKey(String mode){
+        if("abyss".equals(mode)||"singularity".equals(mode)||"pyre".equals(mode)){
+            return "nightclient:kill."+mode;
+        }
+        return "nightclient:kill.drone";
+    }
+    private static void playKillSound3D(Minecraft mc,Settings.KillEffects cfg,double x,double y,double z){
+        if(mc==null||mc.getSoundManager()==null||cfg==null||!cfg.sound||cfg.soundVolume<=0.01f)return;
+        try{
+            float vol=Math.max(0.02f,Math.min(1.5f,cfg.soundVolume));
+            float pitch=Math.max(0.55f,Math.min(1.85f,cfg.speed));
+            @@COSMETICS_IDENTIFIER@@ id=GameBridge.identifier(killEffectSoundKey(cfg.mode));
+            net.minecraft.sounds.SoundEvent ev=net.minecraft.sounds.SoundEvent.createVariableRangeEvent(id);
+            mc.getSoundManager().play(new net.minecraft.client.resources.sounds.SimpleSoundInstance(
+                ev,net.minecraft.sounds.SoundSource.MASTER,vol,pitch,
+                net.minecraft.client.resources.sounds.SoundInstance.createUnseededRandom(),
+                x,y,z));
+        }catch(Throwable ignored){}
+    }
+    private static float[] sampleTerrainSurfaceGrid(Minecraft mc,double x,double groundY,double z,int[] outOrigin){
+        int rad=dev.nightclient.renderer.killeffects.KillEffectsEngine.TERRAIN_GRID_RADIUS;
+        int side=dev.nightclient.renderer.killeffects.KillEffectsEngine.TERRAIN_GRID_SIDE;
+        int ox=(int)Math.floor(x)-rad;
+        int oz=(int)Math.floor(z)-rad;
+        outOrigin[0]=ox;
+        outOrigin[1]=oz;
+        float[] grid=new float[side*side];
+        java.util.Arrays.fill(grid,Float.NaN);
+        if(mc==null||mc.level==null)return grid;
+        int baseY=(int)Math.floor(groundY)-1;
+        BlockPos.MutableBlockPos bp=new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos bpAbove=new BlockPos.MutableBlockPos();
+        for(int gz=0;gz<side;gz++){
+            int wz=oz+gz;
+            int row=gz*side;
+            for(int gx=0;gx<side;gx++){
+                int wx=ox+gx;
+                for(int dy=2;dy>=-3;dy--){
+                    int wy=baseY+dy;
+                    bp.set(wx,wy,wz);
+                    BlockState st=mc.level.getBlockState(bp);
+                    if(st==null||st.isAir()||!st.getFluidState().isEmpty())continue;
+                    net.minecraft.world.phys.shapes.VoxelShape shape=st.getCollisionShape(mc.level,bp);
+                    if(shape.isEmpty())continue;
+                    if(shape.min(net.minecraft.core.Direction.Axis.X)>0.125
+                        ||shape.max(net.minecraft.core.Direction.Axis.X)<0.875
+                        ||shape.min(net.minecraft.core.Direction.Axis.Z)>0.125
+                        ||shape.max(net.minecraft.core.Direction.Axis.Z)<0.875){
+                        continue;
+                    }
+                    double topFrac=shape.max(net.minecraft.core.Direction.Axis.Y);
+                    if(topFrac<=0.05||topFrac>1.0)continue;
+                    if(topFrac>=0.98){
+                        bpAbove.set(wx,wy+1,wz);
+                        BlockState ab=mc.level.getBlockState(bpAbove);
+                        if(ab!=null&&!ab.isAir()){
+                            net.minecraft.world.phys.shapes.VoxelShape abShape=ab.getCollisionShape(mc.level,bpAbove);
+                            if(!abShape.isEmpty()
+                                &&abShape.min(net.minecraft.core.Direction.Axis.Y)<=0.02
+                                &&abShape.min(net.minecraft.core.Direction.Axis.X)<=0.125
+                                &&abShape.max(net.minecraft.core.Direction.Axis.X)>=0.875
+                                &&abShape.min(net.minecraft.core.Direction.Axis.Z)<=0.125
+                                &&abShape.max(net.minecraft.core.Direction.Axis.Z)>=0.875){
+                                continue;
+                            }
+                        }
+                    }
+                    grid[row+gx]=(float)(wy+topFrac);
+                    break;
+                }
+            }
+        }
+        return grid;
+    }
+    private static void fireKillEffectFromTrack(Minecraft mc,ClientRuntime runtime,Settings.KillEffects cfg,KillVictimTrack tr,long now){
+        Long prev=killTriggeredDedup.get(tr.entityId);
+        if(prev!=null&&(now-prev.longValue())<3_500_000_000L)return;
+        killTriggeredDedup.put(tr.entityId,now);
+        boolean isDrone="drone".equals(cfg.mode)||cfg.mode==null;
+        boolean isAbyss="abyss".equals(cfg.mode);
+        boolean isPyre="pyre".equals(cfg.mode);
+        if(cfg.hideCorpse||isDrone||isAbyss||isPyre){
+            long hideDur=isDrone?Math.max(4_000_000_000L,(long)(3_200_000_000L/Math.max(0.45f,cfg.speed))):3_500_000_000L;
+            hiddenCorpses.add(new HiddenCorpseEntry(tr.entityId,tr.x,tr.y,tr.z,now+hideDur));
+        }
+        int[] accents=new int[2];
+        resolveThemeAccents(runtime.settings(),accents);
+        float delta=1f;
+        @@CAMERA_POS_SETUP@@
+        float bbH=tr.bbH>0.1f?tr.bbH:1.8f;
+        int groundRgb=sampleGroundBlockRgb(mc,tr.x,tr.groundY,tr.z);
+        int[] gridOrigin=new int[2];
+        float[] surfaceGrid=sampleTerrainSurfaceGrid(mc,tr.x,tr.groundY,tr.z,gridOrigin);
+        CustomModelBridge.triggerKillEffect(
+            tr.x,tr.y,tr.z,tr.groundY,bbH,groundRgb,
+            camPos.x,camPos.y,camPos.z,mc.player.getYRot(),
+            cfg,accents[0],accents[1],gridOrigin[0],gridOrigin[1],surfaceGrid);
+        if(isDrone){
+            if(pendingDroneBlasts.size()>=8)pendingDroneBlasts.remove(0);
+            pendingDroneBlasts.add(new PendingDroneBlast(tr.x,tr.groundY,tr.z,cfg.scale,cfg.speed,now));
+            if(tr.entityRef!=null){
+                if(abyssVictims.size()>=8)abyssVictims.remove(0);
+                abyssVictims.add(new AbyssVictimEntry(tr.entityRef,tr.x,tr.groundY,tr.z,bbH,tr.yaw,cfg.scale,cfg.speed,now,AbyssVictimEntry.MODE_DRONE));
+            }
+        }else if((isAbyss||isPyre)&&tr.entityRef!=null){
+            if(abyssVictims.size()>=8)abyssVictims.remove(0);
+            int mk=isPyre?AbyssVictimEntry.MODE_PYRE:AbyssVictimEntry.MODE_ABYSS;
+            abyssVictims.add(new AbyssVictimEntry(tr.entityRef,tr.x,tr.groundY,tr.z,bbH,tr.yaw,cfg.scale,cfg.speed,now,mk));
+        }
+        playKillSound3D(mc,cfg,tr.x,tr.y+bbH*0.5,tr.z);
+    }
+    public static void previewKillEffect(){
+        Minecraft mc=Minecraft.getInstance();
+        ClientRuntime runtime=ClientRuntime.get();
+        if(mc==null||mc.player==null||mc.level==null||runtime==null)return;
+        Settings.KillEffects cfg=runtime.settings().killEffects;
+        if(FeaturePolicy.isBlocked("killEffects")||cfg==null)return;
+        double yawRad=Math.toRadians(mc.player.getYRot());
+        double fx=-Math.sin(yawRad);
+        double fz=Math.cos(yawRad);
+        double px=mc.player.getX()+fx*4.2;
+        double pz=mc.player.getZ()+fz*4.2;
+        double py=sampleSolidGroundY(mc,px,mc.player.getY(),pz);
+        int[] accents=new int[2];
+        resolveThemeAccents(runtime.settings(),accents);
+        float delta=1f;
+        @@CAMERA_POS_SETUP@@
+        int groundRgb=sampleGroundBlockRgb(mc,px,py,pz);
+        int[] gridOrigin=new int[2];
+        float[] surfaceGrid=sampleTerrainSurfaceGrid(mc,px,py,pz,gridOrigin);
+        long now=System.nanoTime();
+        CustomModelBridge.triggerKillEffect(
+            px,py,pz,py,1.8f,groundRgb,
+            camPos.x,camPos.y,camPos.z,mc.player.getYRot(),
+            cfg,accents[0],accents[1],gridOrigin[0],gridOrigin[1],surfaceGrid);
+        boolean isDrone="drone".equals(cfg.mode)||cfg.mode==null;
+        if(isDrone){
+            if(pendingDroneBlasts.size()>=8)pendingDroneBlasts.remove(0);
+            pendingDroneBlasts.add(new PendingDroneBlast(px,py,pz,cfg.scale,cfg.speed,now));
+            if(abyssVictims.size()>=8)abyssVictims.remove(0);
+            abyssVictims.add(new AbyssVictimEntry(mc.player,px,py,pz,1.8f,mc.player.getYRot()+180f,cfg.scale,cfg.speed,now,AbyssVictimEntry.MODE_DRONE));
+        }else if("abyss".equals(cfg.mode)||"pyre".equals(cfg.mode)){
+            if(abyssVictims.size()>=8)abyssVictims.remove(0);
+            int mk="pyre".equals(cfg.mode)?AbyssVictimEntry.MODE_PYRE:AbyssVictimEntry.MODE_ABYSS;
+            abyssVictims.add(new AbyssVictimEntry(mc.player,px,py,pz,1.8f,mc.player.getYRot()+180f,cfg.scale,cfg.speed,now,mk));
+        }
+        playKillSound3D(mc,cfg,px,py+0.9,pz);
+    }
+    public static boolean shouldHideKilledCorpse(int entityId){
+        if(renderingAbyssVictim||hiddenCorpses.isEmpty())return false;
+        long now=System.nanoTime();
+        for(int i=hiddenCorpses.size()-1;i>=0;i--){
+            HiddenCorpseEntry e=hiddenCorpses.get(i);
+            if(e==null||e.expiresNanos<=now)continue;
+            if(e.entityId==entityId)return true;
+        }
+        return false;
+    }
+    public static boolean shouldHideKilledCorpseAt(double x,double y,double z){
+        if(renderingAbyssVictim||hiddenCorpses.isEmpty())return false;
+        long now=System.nanoTime();
+        for(int i=hiddenCorpses.size()-1;i>=0;i--){
+            HiddenCorpseEntry e=hiddenCorpses.get(i);
+            if(e==null||e.expiresNanos<=now)continue;
+            double dx=e.x-x,dy=e.y-y,dz=e.z-z;
+            if(dx*dx+dy*dy+dz*dz<=9.0)return true;
+        }
+        return false;
     }
     private static boolean isHwPreviewTarget(Minecraft mc,Player other){
         if(other==null||other==mc.player||!other.isAlive()||other.isSpectator())return false;

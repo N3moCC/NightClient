@@ -495,6 +495,7 @@ public class WaypointPixelParityTest {
       try {
         Settings s = runtime.settings();
         s.theme.effects.backgroundBlur = true;
+        s.theme.backgroundOpacity = 0.74f;
         s.waypoints.enabled = true;
         s.waypoints.badge = 1.0f;
 

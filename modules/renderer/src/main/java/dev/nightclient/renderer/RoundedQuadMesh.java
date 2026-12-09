@@ -15,6 +15,8 @@ public final class RoundedQuadMesh {
   private static final float FROST_ONLY_V = 44f;
   private static final float FROST_AND_SNOW_V = 46f;
   private static final float SNOW_ONLY_V = 48f;
+  private static final float GLASS_SPECULAR_V = 52f;
+  private static final float SOFT_SHADOW_V = 54f;
   private static final float SNOW_CYCLE_SECONDS = 48f;
   private static final float FROST_TOP_PAD = 6f;
   private static final float BULB_PIVOT_LOCAL_Y = -0.17f;
@@ -117,11 +119,67 @@ public final class RoundedQuadMesh {
     return appendQuad(out, at, x, top, x + w, top + stripH, 0f, v0, 1f, v0 + 1f, data);
   }
 
+  public static int appendGlassSpecularRim(float[] out, int at, float x, float y, float w, float h,
+      float cornerRadius, float intensity) {
+    if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(w) || !Float.isFinite(h)
+        || w < 4f || h < 4f || !Float.isFinite(intensity) || intensity <= 0.001f) {
+      return at;
+    }
+    float safeR = Float.isFinite(cornerRadius)
+        ? Math.max(0f, Math.min(cornerRadius, Math.min(w, h) * 0.5f))
+        : 0f;
+    int rIdx = safeR >= Math.min(w, h) * 0.5f - 0.125f
+        ? 255
+        : Math.max(0, Math.min(254, Math.round(clamp(safeR * 4f, 0f, 254f))));
+    float u0 = rIdx * 4f + 1f;
+    int wFixed = Math.max(8, Math.min(4095, Math.round(clamp(w * 2f, 8f, 4095f))));
+    int hFixed = Math.max(8, Math.min(4095, Math.round(clamp(h * 2f, 8f, 4095f))));
+    int r = (wFixed >>> 4) & 255;
+    int g = ((wFixed & 15) << 4) | ((hFixed >>> 8) & 15);
+    int b = hFixed & 255;
+    int a = Math.max(0, Math.min(255, Math.round(clamp(intensity, 0f, 1f) * 255f)));
+    int data = (a << 24) | (r << 16) | (g << 8) | b;
+    return appendQuad(out, at, x, y, x + w, y + h, u0, GLASS_SPECULAR_V, u0 + 1f,
+        GLASS_SPECULAR_V + 1f, data);
+  }
+
+  public static int appendSoftDropShadow(float[] out, int at, float x, float y, float w, float h,
+      float cornerRadius, float spread, float offsetY, float intensity) {
+    if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(w) || !Float.isFinite(h)
+        || w < 8f || h < 8f || !Float.isFinite(spread) || spread <= 0.5f
+        || !Float.isFinite(intensity) || intensity <= 0.001f) {
+      return at;
+    }
+    float safeR = Float.isFinite(cornerRadius)
+        ? Math.max(0f, Math.min(cornerRadius, Math.min(w, h) * 0.5f))
+        : 0f;
+    float safeOffY = Float.isFinite(offsetY) ? Math.max(0f, offsetY) : 0f;
+    boolean fullPill = safeR >= Math.min(w, h) * 0.5f - 0.25f;
+    int rIdx = fullPill ? 127 : Math.max(0, Math.min(126, Math.round(clamp(safeR * 2f, 0f, 126f))));
+    int sIdx = Math.max(1, Math.min(31, Math.round(clamp(spread, 1f, 31f))));
+    int offIdx = Math.max(0, Math.min(15, Math.round(clamp(safeOffY * 2f, 0f, 15f))));
+    int headerIdx = (rIdx << 5) | sIdx;
+    float u0 = headerIdx * 2f + 0.5f;
+    float v0 = SOFT_SHADOW_V + offIdx * 0.0625f + 0.015625f;
+    float v1 = v0 + 0.03125f;
+    float exactSpread = (float) sIdx;
+    float exactOffY = offIdx * 0.5f;
+    int wFixed = Math.max(16, Math.min(4095, Math.round(clamp(w * 2f, 16f, 4095f))));
+    int hFixed = Math.max(16, Math.min(4095, Math.round(clamp(h * 2f, 16f, 4095f))));
+    int r = (wFixed >>> 4) & 255;
+    int g = ((wFixed & 15) << 4) | ((hFixed >>> 8) & 15);
+    int b = hFixed & 255;
+    int a = Math.max(0, Math.min(255, Math.round(clamp(intensity, 0f, 1f) * 255f)));
+    int data = (a << 24) | (r << 16) | (g << 8) | b;
+    return appendQuad(out, at, x - exactSpread, y - exactSpread, x + w + exactSpread,
+        y + h + exactOffY + exactSpread, u0, v0, u0 + 1f, v1, data);
+  }
+
   public static int appendCircle(
       float[] out, int at, float x, float y, float radius, float density, int color) {
     if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(radius) || radius <= 0f) return at;
     float aa = .75f / Math.max(1f, density);
-    float edge = 1f + aa / radius;
+    float edge = 1f + aa / Math.max(0.25f, radius);
     return appendQuad(out, at, x - aa, y - aa, x + 2 * radius + aa, y + 2 * radius + aa, edge, color);
   }
 

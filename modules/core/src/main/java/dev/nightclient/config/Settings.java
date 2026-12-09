@@ -67,6 +67,8 @@ public final class Settings {
   public Ping ping = new Ping();
   @HudPanelMeta(id = "fps", order = 110, minScale = 0.1f, maxScale = 3.0f, customScale = false)
   public Fps fps = new Fps();
+  @HudPanelMeta(id = "watermark", order = 115, minScale = 0.5f, maxScale = 2.0f, customScale = false)
+  public Watermark watermark = new Watermark();
   public HwHelper hwhelper = new HwHelper();
   public Nametags nametags = new Nametags();
   public SafeCtLeave safeCtLeave = new SafeCtLeave();
@@ -77,6 +79,7 @@ public final class Settings {
   public BlockOverlay blockOverlay = new BlockOverlay();
   public EnchantGlint enchantGlint = new EnchantGlint();
   public TargetEsp targetEsp = new TargetEsp();
+  public KillEffects killEffects = new KillEffects();
   public Replay replay = new Replay();
   public HolidayDecor holidayDecor = new HolidayDecor();
   public Tooltips tooltips = new Tooltips();
@@ -109,7 +112,7 @@ public final class Settings {
 
     public String appliedPreset = "default";
 
-    public int appearanceRevision = 3;
+    public int appearanceRevision = 4;
 
     public java.util.LinkedHashMap<String, dev.nightclient.config.Theme> appearance =
         new java.util.LinkedHashMap<String, dev.nightclient.config.Theme>();
@@ -208,13 +211,13 @@ public final class Settings {
     @Range(min = 0.0, max = 1.0, fallback = 1.0)
     public float opacity = 1;
     @Range(min = 0.1, max = 2.0, fallback = 1.0)
-    public float scale = 0.85818136f;
+    public float scale = 0.92f;
     @Range(min = 0.0, max = 1.0, fallback = 1.0)
-    public float anchorX = 0;
+    public float anchorX = 1;
     @Range(min = 0.0, max = 1.0, fallback = 0.0)
     public float anchorY = 0;
-    public float offsetX = 0;
-    public float offsetY = 191.46875f;
+    public float offsetX = -12;
+    public float offsetY = 38;
     @Range(min = 120.0, max = 380.0, fallback = 148.0)
     public float width = 148;
     @Range(min = 0.0, max = 20.0, fallback = 7.0)
@@ -264,13 +267,13 @@ public final class Settings {
 
     public Inventory() {
       layoutOrder = 30;
-      scale = 0.76730776f;
+      scale = 0.85f;
       width = 198;
       height = 80;
       anchorX = 0.5f;
       anchorY = 1;
       offsetX = 0;
-      offsetY = -63.291016f;
+      offsetY = -58;
     }
   }
 
@@ -281,11 +284,11 @@ public final class Settings {
 
     public Tnt() {
       layoutOrder = 5;
-      scale = 0.9173077f;
+      scale = 0.88f;
       anchorX = 0.5f;
       anchorY = 0;
       offsetX = 0;
-      offsetY = 0;
+      offsetY = 12;
       width = 168;
       height = 96;
     }
@@ -371,8 +374,8 @@ public final class Settings {
   }
 
   public static final class Armor extends Panel {
-    public boolean horizontal = true, durability = true, percent = false, names = false;
-    public String style = "minecraft";
+    public boolean horizontal = true, durability = true, percent = true, names = false;
+    public String style = "visual";
     public String durabilityStyle = "auto";
     public String durabilityPosition = "above";
 
@@ -380,10 +383,10 @@ public final class Settings {
       enabled = true;
       layoutOrder = 24;
       scale = 1;
-      anchorX = 1;
+      anchorX = 0.5f;
       anchorY = 1;
-      offsetX = 0;
-      offsetY = 0;
+      offsetX = 144;
+      offsetY = -8;
       width = 128;
       height = 50;
     }
@@ -398,11 +401,11 @@ public final class Settings {
 
     public Potions() {
       layoutOrder = 25;
-      scale = 0.9730009f;
-      anchorX = 1;
+      scale = 0.88f;
+      anchorX = 0;
       anchorY = 0;
-      offsetX = -87.34f;
-      offsetY = 0;
+      offsetX = 12;
+      offsetY = 58;
       width = 148;
       height = 160;
     }
@@ -421,13 +424,13 @@ public final class Settings {
 
     public Target() {
       layoutOrder = 44;
-      scale = 0.98274916f;
+      scale = 1.0f;
       anchorX = .5f;
       anchorY = .5f;
       offsetX = 0;
-      offsetY = 102.99281f;
-      width = 115;
-      height = 36;
+      offsetY = 96;
+      width = 140;
+      height = 48;
     }
   }
 
@@ -789,11 +792,11 @@ public final class Settings {
 
     public Scoreboard() {
       layoutOrder = 32;
-      scale = 0.94999933f;
+      scale = 0.95f;
       anchorX = 1;
       anchorY = .5f;
-      offsetX = 0;
-      offsetY = -34.3916f;
+      offsetX = -12;
+      offsetY = 0;
       width = 140;
       height = 120;
     }
@@ -807,13 +810,13 @@ public final class Settings {
 
     public Keystrokes() {
       layoutOrder = 8;
-      scale = 0.6985047f;
+      scale = 0.72f;
       anchorX = 0;
-      anchorY = 0;
-      offsetX = 0;
-      offsetY = 269.67578f;
-      width = 80;
-      height = 70;
+      anchorY = 1;
+      offsetX = 12;
+      offsetY = -34;
+      width = 82;
+      height = 93;
     }
   }
 
@@ -822,13 +825,13 @@ public final class Settings {
 
     public Coordinates() {
       layoutOrder = 41;
-      scale = 0.9173077f;
+      scale = 0.92f;
       anchorX = 0;
       anchorY = 1;
-      offsetX = 0;
-      offsetY = -136.23633f;
+      offsetX = 12;
+      offsetY = -8;
       width = 160;
-      height = 24;
+      height = 20;
     }
   }
 
@@ -839,13 +842,13 @@ public final class Settings {
     public Fps() {
       enabled = false;
       layoutOrder = 40;
-      scale = 0.6130545f;
+      scale = 0.95f;
       width = 84;
       height = 20;
       anchorX = 0;
       anchorY = 0;
-      offsetX = 116;
-      offsetY = 0;
+      offsetX = 136;
+      offsetY = 10;
       opacity = 1;
     }
   }
@@ -855,14 +858,35 @@ public final class Settings {
     public boolean background = true;
 
     public Ping() {
-      layoutOrder = 18;
-      scale = 0.7064995f;
+      layoutOrder = 38;
+      scale = 0.95f;
       anchorX = 1;
       anchorY = 0;
-      offsetX = 0;
-      offsetY = 0;
-      width = 60;
+      offsetX = -12;
+      offsetY = 10;
+      width = 64;
       height = 20;
+    }
+  }
+
+  public static final class Watermark extends Panel {
+    public String style = "island";
+    public boolean showServer = true;
+    public boolean showTime = false;
+    public boolean showToasts = true;
+    public boolean background = true;
+
+    public Watermark() {
+      enabled = true;
+      layoutOrder = 50;
+      scale = 1.0f;
+      opacity = 1.0f;
+      anchorX = 0.5f;
+      anchorY = 0.0f;
+      offsetX = 0.0f;
+      offsetY = 10.0f;
+      width = 160.0f;
+      height = 24.0f;
     }
   }
 
@@ -1349,6 +1373,48 @@ public final class Settings {
     public boolean totemBurst = true;
   }
 
+  public static final class KillEffects {
+    public boolean enabled = false;
+    @OneOf(
+        value = {
+          "drone",
+          "abyss",
+          "singularity",
+          "pyre"
+        },
+        fallback = "drone")
+    public String mode = "drone";
+    @OneOf(value = {"black", "grey", "theme"}, fallback = "black")
+    public String dronePaint = "black";
+    public boolean groundCrater = true;
+    @OneOf(value = {"theme", "custom", "gradient"}, fallback = "theme")
+    public String colorMode = "theme";
+    @OpaqueColor
+    public int color = 0xff7c9cff;
+    @OpaqueColor
+    public int secondaryColor = 0xff38bdf8;
+    @Range(min = 0.6, max = 1.6, fallback = 1.0)
+    public float scale = 1.0f;
+    @Range(min = 0.5, max = 1.8, fallback = 1.0)
+    public float speed = 1.0f;
+    @Range(min = 0.4, max = 1.6, fallback = 1.0)
+    public float intensity = 1.0f;
+    public boolean distortion = true;
+    public boolean terrainScan = true;
+    public boolean cameraPunch = true;
+    @Range(min = 0.2, max = 1.5, fallback = 0.75)
+    public float cameraStrength = 0.75f;
+    public boolean sound = true;
+    @Range(min = 0.1, max = 1.5, fallback = 0.85)
+    public float soundVolume = 0.85f;
+    public boolean hideCorpse = true;
+    public boolean onlyOwnKills = true;
+    public boolean players = true;
+    public boolean mobs = false;
+    @Range(min = 6.0, max = 64.0, fallback = 40.0)
+    public float maxDistance = 40.0f;
+  }
+
   public static final class Replay {
     public boolean enabled = false;
     @Range(min = 30, max = 600)
@@ -1389,8 +1455,8 @@ public final class Settings {
     @OneOf(value = {"wave", "twinkle", "breathe", "steady"}, fallback = "wave")
     public String garlandStyle = "wave";
     public boolean hudGarland = false;
-    public boolean frost = true;
-    public boolean snowCaps = true;
+    public boolean frost = false;
+    public boolean snowCaps = false;
     public boolean countdown = true;
     @Range(min = 0.25, max = 1.25, fallback = 0.85)
     public float intensity = 0.85f;
@@ -1881,7 +1947,7 @@ public final class Settings {
       anchorX = 0.5f;
       anchorY = 0.0f;
       offsetX = 0.0f;
-      offsetY = 10.0f;
+      offsetY = 44.0f;
       width = 186f;
       height = 50f;
       scale = 1.0f;
@@ -2115,6 +2181,7 @@ public final class Settings {
     if (coordinates == null) coordinates = new Coordinates();
     if (ping == null) ping = new Ping();
     if (fps == null) fps = new Fps();
+    if (watermark == null) watermark = new Watermark();
     if (hwhelper == null) hwhelper = new HwHelper();
     if (hwhelper.aucprice == null) hwhelper.aucprice = new AucPrice();
     if (hwhelper.answap == null) hwhelper.answap = new AnarchySwap();
@@ -2143,6 +2210,7 @@ public final class Settings {
     validatePanel(coordinates, 160, 24);
     validatePanel(ping, 60, 20);
     validatePanel(fps, 60, 20);
+    validatePanel(watermark, 188, 22);
     if (nametags == null) nametags = new Nametags();
     validateNametags(nametags);
     if (waypoints.points == null) waypoints.points = new ArrayList<Waypoint>();
@@ -2189,6 +2257,10 @@ public final class Settings {
     ping.opacity = finite(ping.opacity, 1, 0, 1);
     fps.scale = finite(fps.scale, 1, 0.5f, 2.0f);
     fps.opacity = finite(fps.opacity, 1, 0, 1);
+    watermark.scale = finite(watermark.scale, 1, 0.5f, 2.0f);
+    watermark.opacity = finite(watermark.opacity, 1, 0, 1);
+    if (!Arrays.asList("island", "minimal", "pill").contains(watermark.style))
+      watermark.style = "island";
     if (cosmetics == null) cosmetics = new Cosmetics();
     cosmetics.officialCape = cleanCosmeticValue(cosmetics.officialCape, 64);
     cosmetics.customCapePath = cleanCosmeticValue(cosmetics.customCapePath, 1024);
@@ -2274,11 +2346,12 @@ public final class Settings {
     if (blockOverlay == null) blockOverlay = new BlockOverlay();
     if (enchantGlint == null) enchantGlint = new EnchantGlint();
     if (targetEsp == null) targetEsp = new TargetEsp();
+    if (killEffects == null) killEffects = new KillEffects();
     if (replay == null) replay = new Replay();
     if (holidayDecor == null) holidayDecor = new HolidayDecor();
     if (tooltips == null) tooltips = new Tooltips();
     if (minimap == null) minimap = new Minimap();
-    validateMinimap(minimap);
+    validateMinimap(minimap, coordinates);
     if (music == null) music = new Music();
     validateMusic(music);
     if (discordRpc == null) discordRpc = new DiscordRpc();
@@ -2375,7 +2448,7 @@ public final class Settings {
     tm.jitterTicks = Math.max(0, Math.min(10, tm.jitterTicks));
   }
 
-  private static void validateMinimap(Minimap mm) {
+  private static void validateMinimap(Minimap mm, Coordinates coords) {
     validatePanel(mm, 116f, 132f);
     mm.scale = finite(mm.scale, 1.0f, 0.5f, 2.0f);
     if (!Arrays.asList("square", "circle", "sharp", "diamond", "hexagon", "octagon")
@@ -2403,7 +2476,8 @@ public final class Settings {
     mm.mobScale = finite(mm.mobScale, 1.0f, 0.6f, 1.8f);
     mm.frameOpacity = finite(mm.frameOpacity, 0.85f, 0.0f, 1.0f);
     mm.width = mm.size;
-    mm.height = mm.size + (mm.showCoords ? 16f : 0f);
+    boolean showCoords = mm.showCoords && (coords == null || !coords.enabled);
+    mm.height = mm.size + (showCoords ? 16f : 0f);
   }
 
   private static void validateMusic(Music m) {

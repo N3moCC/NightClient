@@ -54,14 +54,21 @@ final class HudDataCache {
   private boolean targetKnown;
   private List<Map<String, Object>> targetRows = Collections.emptyList();
 
-  private boolean pingKnown, pingAvail, pingConn;
+  private boolean pingKnown, pingAvail, pingConn, pingLight;
   private int pingVal;
   private String pingServer, pingLang;
   private Map<String, Object> pingCached;
 
-  private boolean fpsKnown;
+  private boolean fpsKnown, fpsLight;
   private int fpsVal;
   private Map<String, Object> fpsCached;
+
+  private boolean watermarkKnown, watermarkEditing;
+  private String watermarkStyle, watermarkServer, watermarkTime;
+  private String watermarkToastTitle, watermarkToastBadge;
+  private boolean watermarkShowServer, watermarkShowTime;
+  private boolean watermarkToastActive, watermarkToastPositive, watermarkLight;
+  private Map<String, Object> watermarkCached;
 
   private boolean keystrokesKnown, keystrokesEditing;
   private Map<String, Object> keystrokesSourceCopy;
@@ -218,14 +225,18 @@ final class HudDataCache {
                                             : ping >= 0);
     boolean connected = editing || Boolean.TRUE.equals(source.get("connected"));
     Object address = source.get("serverAddress");
-    String server = editing ? "example.org" : address instanceof String ? (String) address : "";
+    if (address == null) address = source.get("serverIp");
+    String rawServer = editing ? "example.org"
+        : (address instanceof String ? ((String) address).trim() : "");
+    String server = rawServer;
     if (server.isEmpty())
       server = dev.nightclient.i18n.I18n.text(
           settings.language, connected ? "ui.network_unknown_server" : "ui.network_disconnected");
     String lang = dev.nightclient.i18n.I18n.language(settings.language);
+    boolean light = settings.theme != null && settings.theme.isLightPalette();
     int clampedPing = available ? Math.max(0, ping) : -1;
     if (pingKnown && pingVal == clampedPing && pingAvail == available && pingConn == connected
-        && same(pingServer, server) && same(pingLang, lang)) {
+        && pingLight == light && same(pingServer, server) && same(pingLang, lang)) {
       return pingCached;
     }
     Map<String, Object> data = new LinkedHashMap<String, Object>(8);
@@ -235,16 +246,18 @@ final class HudDataCache {
                         Collections.<String, Object>singletonMap("value", Integer.valueOf(clampedPing)))
                   : dev.nightclient.i18n.I18n.text(lang, "hud.unit.ms_empty"));
     data.put("pingColor",
-        !available              ? "#9299A6"
-            : clampedPing < 80  ? "#72C69B"
-            : clampedPing < 150 ? "#D7B46A"
-                                : "#E18B91");
+        !available              ? (light ? "#5A647A" : "#9299A6")
+            : clampedPing < 80  ? (light ? "#0F8A50" : "#5CD69C")
+            : clampedPing < 150 ? (light ? "#B56E08" : "#F2BC57")
+                                : (light ? "#D13030" : "#FF6E6E"));
     data.put("serverIp", server);
+    data.put("rawServerIp", editing ? "HolyWorld #12" : rawServer);
     data.put("available", available);
     data.put("connected", connected);
     pingVal = clampedPing;
     pingAvail = available;
     pingConn = connected;
+    pingLight = light;
     pingServer = server;
     pingLang = lang;
     pingCached = Collections.unmodifiableMap(data);
@@ -254,15 +267,100 @@ final class HudDataCache {
 
   Map<String, Object> fps(Settings settings, int measured, boolean editing) {
     int value = editing ? 144 : Math.max(0, measured);
-    if (fpsKnown && fpsVal == value) return fpsCached;
+    boolean light = settings != null && settings.theme != null && settings.theme.isLightPalette();
+    if (fpsKnown && fpsVal == value && fpsLight == light) return fpsCached;
     Map<String, Object> data = new LinkedHashMap<String, Object>(4);
     data.put("value", value);
     data.put("text", value + " FPS");
-    data.put("color", value >= 60 ? "#72C69B" : value >= 30 ? "#D7B46A" : "#E18B91");
+    data.put("color", value >= 60 ? (light ? "#0F8A50" : "#5CD69C")
+        : value >= 30             ? (light ? "#B56E08" : "#F2BC57")
+                                  : (light ? "#D13030" : "#FF6E6E"));
     fpsVal = value;
+    fpsLight = light;
     fpsCached = Collections.unmodifiableMap(data);
     fpsKnown = true;
     return fpsCached;
+  }
+
+  Map<String, Object> watermark(Settings settings, Map<String, Object> pingData,
+      Map<String, Object> toast, boolean editing) {
+    Settings.Watermark cfg = settings != null && settings.watermark != null
+        ? settings.watermark : new Settings.Watermark();
+    String style = cfg.style == null ? "island" : cfg.style;
+    boolean light = settings != null && settings.theme != null && settings.theme.isLightPalette();
+    boolean pingConn = pingData != null && Boolean.TRUE.equals(pingData.get("connected"));
+    Object rawAddrObj = pingData == null ? null
+        : (pingData.containsKey("rawServerIp") ? pingData.get("rawServerIp") : pingData.get("serverIp"));
+    String rawServer = rawAddrObj != null ? String.valueOf(rawAddrObj).trim() : "";
+    String server = editing ? "HolyWorld #12"
+        : (pingConn && !rawServer.isEmpty() ? rawServer : "");
+    String clock = "";
+    if (cfg.showTime) {
+      if (editing) {
+        clock = "21:40";
+      } else {
+        java.time.LocalTime now = java.time.LocalTime.now();
+        int h = now.getHour(), m = now.getMinute();
+        clock = (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
+      }
+    }
+    boolean toastActive = !editing && cfg.showToasts && toast != null
+        && Boolean.TRUE.equals(toast.get("active"));
+    String toastTitle = toastActive && toast.get("title") != null
+        ? String.valueOf(toast.get("title")) : "";
+    String toastBadge = toastActive && toast.get("badge") != null
+        ? String.valueOf(toast.get("badge")) : "";
+    boolean toastPositive = toastActive && Boolean.TRUE.equals(toast.get("positive"));
+
+    if (watermarkKnown && watermarkEditing == editing && watermarkLight == light
+        && same(watermarkStyle, style) && same(watermarkServer, server)
+        && same(watermarkTime, clock)
+        && watermarkShowServer == cfg.showServer && watermarkShowTime == cfg.showTime
+        && watermarkToastActive == toastActive && watermarkToastPositive == toastPositive
+        && same(watermarkToastTitle, toastTitle) && same(watermarkToastBadge, toastBadge)) {
+      return watermarkCached;
+    }
+
+    boolean showSrv = !"minimal".equals(style) && cfg.showServer && !server.isEmpty();
+    boolean showClk = cfg.showTime && !clock.isEmpty();
+    StringBuilder telemetry = new StringBuilder(40);
+    if (showSrv) telemetry.append(server);
+    if (showClk) {
+      if (telemetry.length() > 0) telemetry.append("  \u00b7  ");
+      telemetry.append(clock);
+    }
+    String telemetryText = telemetry.toString();
+
+    Map<String, Object> data = new LinkedHashMap<String, Object>(16);
+    data.put("brand", "NightClient");
+    data.put("telemetry", telemetryText);
+    data.put("hasTelemetry", showSrv || showClk);
+    data.put("server", showSrv ? server : "");
+    data.put("hasServer", Boolean.valueOf(showSrv));
+    data.put("clock", showClk ? clock : "");
+    data.put("hasClock", Boolean.valueOf(showClk));
+    data.put("toastActive", toastActive);
+    data.put("toastTitle", toastTitle);
+    data.put("toastBadge", toastBadge);
+    data.put("toastPositive", toastPositive);
+    data.put("toastColor", toastPositive
+        ? (light ? "#0F8A50" : "#5CD69C")
+        : (light ? "#D13030" : "#FF6E6E"));
+
+    watermarkEditing = editing;
+    watermarkLight = light;
+    watermarkStyle = style;
+    watermarkServer = server;
+    watermarkTime = clock;
+    watermarkShowServer = cfg.showServer;
+    watermarkShowTime = cfg.showTime;
+    watermarkToastActive = toastActive;
+    watermarkToastPositive = toastPositive;
+    watermarkToastTitle = toastTitle;
+    watermarkToastBadge = toastBadge;
+    watermarkCached = Collections.unmodifiableMap(data);
+    watermarkKnown = true;
+    return watermarkCached;
   }
 
   Map<String, Object> keystrokes(Settings settings, Map<String, Object> raw, boolean editing) {

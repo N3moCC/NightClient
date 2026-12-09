@@ -117,6 +117,8 @@ public interface UiActions {
 
   default void openReplayFolder() {}
 
+  default void previewKillEffect() {}
+
   default List<InventorySlot> armor() {
     return Collections.emptyList();
   }
@@ -467,6 +469,12 @@ public interface UiActions {
   default void musicToggleShuffle() {}
 
   default void musicToggleAutoRadio() {}
+
+  default Map<String, Object> islandToast() {
+    return Collections.emptyMap();
+  }
+
+  default void notifyIsland(String title, String badge, boolean positive) {}
 
   String saveStatus();
 }

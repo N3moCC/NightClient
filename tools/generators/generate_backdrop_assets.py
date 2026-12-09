@@ -65,6 +65,26 @@ vec4 ncKawase(sampler2D image, vec2 uv, vec2 step, float up, float samples) {
 float ncBlurDither(vec2 px) {
     return (fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
 }
+vec3 ncSaturateBackdrop(vec3 rgb, bool lightMode) {
+    float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    if (lightMode) {
+        // 1:1 with HTML Light backdrop-filter: blur(32px) saturate(190%) brightness(1.05)
+        // Damp deep-shadow chroma + cool porcelain screen lift so dark grass never turns muddy olive
+        float sat = mix(1.32, 1.90, smoothstep(0.08, 0.45, luma));
+        vec3 boosted = mix(vec3(luma), rgb, sat) * 1.05;
+        float shadowWeight = (1.0 - luma) * (1.0 - luma);
+        boosted += (vec3(1.0) - clamp(boosted, vec3(0.0), vec3(1.0))) * vec3(0.145, 0.158, 0.185) * shadowWeight;
+        vec3 hi = max(boosted - vec3(0.90), vec3(0.0));
+        boosted = min(boosted, vec3(0.90)) + hi / (vec3(1.0) + hi * 5.5);
+        return clamp(boosted, vec3(0.0), vec3(1.0));
+    }
+    // 1:1 with HTML Dark backdrop-filter: blur(32px) saturate(170%) — Rec.709 luma-preserving chroma boost
+    vec3 boosted = mix(vec3(luma), rgb, 1.70);
+    // Soft highlight roll-off above 0.88 prevents harsh channel clipping on bright skies/lava
+    vec3 hi = max(boosted - vec3(0.88), vec3(0.0));
+    boosted = min(boosted, vec3(0.88)) + hi / (vec3(1.0) + hi * 6.5);
+    return clamp(boosted, vec3(0.0), vec3(1.0));
+}
 '''
 
 
@@ -86,7 +106,11 @@ layout(std140) uniform NightBlurConfig {{ vec2 BlurStep; float Upsample; float K
 // The sampled scene is RGB; per-surface opacity is supplied by GUI vertices.
 void main() {{
     vec3 rgb=ncKawase(InSampler,texCoord,BlurStep,Upsample,KernelSamples).rgb;
-    if(Upsample >= 0.5) rgb=clamp(rgb + vec3(ncBlurDither(gl_FragCoord.xy)), vec3(0.0), vec3(1.0));
+    if(Upsample >= 1.5 || Upsample <= -0.5) {{
+        bool lightMode = (Upsample >= 2.5 || Upsample <= -1.5);
+        rgb=ncSaturateBackdrop(rgb, lightMode);
+        rgb=clamp(rgb + vec3(ncBlurDither(gl_FragCoord.xy)), vec3(0.0), vec3(1.0));
+    }}
     fragColor=vec4(rgb,1.0);
 }}
 '''

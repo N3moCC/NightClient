@@ -1,5 +1,5 @@
 state {
-  search = ""; expanded = false; sidebarCollapsed = false; settingsSection = "appearance"
+  search = ""; expanded = false; onlyEnabled = false; sidebarCollapsed = false; settingsSection = "appearance"
   scriptsOpen = false; profileCreateOpen = false
   profileSearch = ""; profileRenameTarget = ""; profileRenameDraft = ""
   keybindSearch = ""; keybindFilter = "all"
@@ -9,189 +9,204 @@ state {
 }
 
 style element menu {
-  let m-w = "min(616,viewportWidth-20)"
-  let m-h = "min(388,viewportHeight-20)"
-  let m-compact = "ui.sidebarCollapsed != (viewportWidth<560)"
-  let m-rail = "vars.m_compact ? 48 : 148"
-  let m-sheet-x = "vars.m_rail"
-  let m-sheet-w = "max(0,vars.m_w-vars.m_rail-6)"
-  let m-sheet-h = "max(0,vars.m_h-12)"
-  let m-nav-step = "28"
+  let m-w = "min(668,viewportWidth-20)"
+  let m-h = "viewportHeight>=440 ? min(418,viewportHeight-72) : viewportHeight-16"
+  let m-compact = "vars.m_w < (hwhelper.enabled && hwhelper.events.enabled ? 608 : 548)"
+  let m-tiny = "vars.m_w<440"
+  let m-mod-page = "page!='settings' && page!='cosmetics' && page!='waypoints' && page!='events' && page!='music'"
+  let m-bar-h = "38"
+  let m-gap = "8"
+  let m-hdr-h = "38"
   let m-prefix = "page=='all' ? 'all-' : page=='player' ? 'player-' : page=='hud' ? 'hud-' : ''"
   viewportMinWidth = 320px; viewportMinHeight = 240px
   position = absolute; x = 50%; y = 50%; anchorX = .5; anchorY = .5
-  width = "{{= vars.m_w}}"; height = "{{= vars.m_h}}"; layout = absolute; padding = 0px; overflow = hidden
-  background = "{{= vars.d_bg}}"; backgroundOpacity = "{{= menu.opacity*theme.backgroundOpacity}}"; tintOpacity = -1
-  borderRadius = "{{= vars.r_outer}}"; borderWidth = .65px; borderColor = "{{= vars.d_border_hi}}"
+  width = "{{= vars.m_w}}"; height = "{{= vars.m_h}}"; layout = absolute; padding = 0px; overflow = visible
+  blur = false; background = #00000000; tintOpacity = -1; borderWidth = 0px
   fontFamily = studio-sans; fontSize = 8px; color = "{{= vars.d_text}}"
-  enterScale = .985; enterOpacity = 0%; enterOffsetY = 6px; enterDuration = 210ms; exitDuration = 140ms
-  transitionDuration = 170ms; easing = "cubic-bezier(0.22,1,0.36,1)"; animateLayout = false; pressScale = 1
+  enterScale = .975; enterOpacity = 0%; enterOffsetY = 7px; enterDuration = 230ms; exitDuration = 150ms
+  transitionDuration = 200ms; easing = "spring-snappy"; animateLayout = false; pressScale = 1
 }
 
 style element panel { blur = false; layout = column; padding = 0px; gap = 0px; background = #00000000; borderWidth = 0px; borderRadius = "{{= vars.r_card}}"; enterOpacity = 100%; enterOffsetY = 0px; animateLayout = false }
-style element text { padding = 0px; fontFamily = studio-sans; fontSize = 7.2px; color = "{{= vars.d_text}}"; textOverflow = ellipsis; enterOpacity = 100%; enterOffsetY = 0px; animateLayout = false }
-style element icon { color = "{{= vars.d_subtle}}"; strokeWidth = 1.55px; enterOpacity = 100%; enterOffsetY = 0px; animateLayout = false }
+style element rect { enterOpacity = 100%; enterOffsetY = 0px; enterScale = 1; enterDuration = 0ms; exitDuration = 0ms; animateLayout = false }
+style element circle { enterOpacity = 100%; enterOffsetY = 0px; enterScale = 1; enterDuration = 0ms; exitDuration = 0ms; animateLayout = false }
+style element row { blur = false; enterOpacity = 100%; enterOffsetY = 0px; enterScale = 1; exitDuration = 0ms }
+style element column { blur = false }
+style element text { blur = false; padding = 0px; fontFamily = studio-sans; fontSize = 7.4px; color = "{{= vars.d_text}}"; textOverflow = ellipsis; enterOpacity = 100%; enterOffsetY = 0px; enterScale = 1; enterDuration = 0ms; exitDuration = 0ms; animateLayout = false }
+style element icon { color = "{{= vars.d_subtle}}"; strokeWidth = 1.55px; enterOpacity = 100%; enterOffsetY = 0px; enterScale = 1; enterDuration = 0ms; exitDuration = 0ms; animateLayout = false }
 style element button {
   blur = false; height = 24px; padding = "0px 8px"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = 0px
-  background = #00000000; color = "{{= vars.d_text}}"; fontFamily = studio-sans; fontSize = 7.2px; textAlign = left
-  enterOpacity = 100%; enterOffsetY = 0px; hoverScale = 1; pressScale = .985; animateLayout = false
-  transitionDuration = 150ms; easing = "cubic-bezier(0.22,1,0.36,1)"
-  hover { background = "{{= alphaColor(vars.d_text,.045)}}" }
-  active { background = "{{= alphaColor(vars.d_text,.07)}}" }
+  background = #00000000; color = "{{= vars.d_text}}"; fontFamily = studio-sans; fontSize = 7.4px; textAlign = left
+  enterOpacity = 100%; enterOffsetY = 0px; hoverScale = 1; pressScale = .98; animateLayout = false
+  transitionDuration = 160ms; easing = "spring-snappy"
 }
 style element input {
-  height = 24px; width = 100%; padding = "0px 8px"; fontSize = 7px; color = "{{= vars.d_text}}"
-  background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .6px; borderColor = "{{= vars.d_border_hi}}"
+  blur = false; height = 24px; width = 100%; padding = "0px 8px"; fontSize = 7.2px; color = "{{= vars.d_text}}"
+  background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth*.92}}"; borderColor = "{{= vars.d_pill_border}}"
   enterOpacity = 100%; enterOffsetY = 0px; animateLayout = false
-  focus { borderColor = "{{= alphaColor(vars.d_accent,.65)}}"; background = "{{= vars.d_raised_hi}}" }
+  focus { borderColor = "{{= alphaColor(vars.d_accent,.65)}}"; background = "{{= vars.d_raised}}" }
 }
-style element toggle { height = 22px; padding = 0px; borderWidth = 0px; fontSize = 7.1px; color = "{{= vars.d_text}}"; enterOpacity = 100%; enterOffsetY = 0px }
-style element slider { height = 28px; padding = 0px; borderWidth = 0px; fontSize = 7px; color = "{{= vars.d_text}}"; enterOpacity = 100%; enterOffsetY = 0px }
-style element choice { height = 22px; padding = 0px; borderWidth = 0px; fontSize = 6.9px; color = "{{= vars.d_text}}"; enterOpacity = 100%; enterOffsetY = 0px }
-style element color { height = 24px; padding = 0px; borderWidth = 0px; fontSize = 6.9px; color = "{{= vars.d_text}}"; enterOpacity = 100%; enterOffsetY = 0px }
-style element pixel-grid { height = 112px; width = 112px; borderWidth = 0px; pressScale = 1 }
+style element toggle { blur = false; height = 24px; padding = 0px; borderWidth = 0px; fontSize = 7.2px; color = "{{= vars.d_text}}"; enterOpacity = 100%; enterOffsetY = 0px }
+style element slider { blur = false; height = 32px; padding = 0px; borderWidth = 0px; fontSize = 7.0px; color = "{{= vars.d_text}}"; enterOpacity = 100%; enterOffsetY = 0px }
+style element choice { blur = false; height = 24px; padding = 0px; borderWidth = 0px; fontSize = 7.0px; color = "{{= vars.d_text}}"; enterOpacity = 100%; enterOffsetY = 0px }
+style element color { blur = false; height = 24px; padding = 0px; borderWidth = 0px; fontSize = 7.1px; color = "{{= vars.d_text}}"; enterOpacity = 100%; enterOffsetY = 0px }
+style element pixel-grid { blur = false; height = 105px; width = 105px; borderWidth = 0px; pressScale = 1 }
 
-style class nc-nav-btn {
-  position = absolute; x = 8px; width = "{{= max(0,boxWidth-16)}}"; height = 26px; layout = absolute; padding = 0px
-  borderRadius = "{{= vars.r_ctrl}}"; borderWidth = 0px; background = #00000000; pressScale = .985
-  transitionDuration = 150ms; easing = "cubic-bezier(0.22,1,0.36,1)"; animateLayout = true
-  hover { background = "{{= alphaColor(vars.d_text,.045)}}" }
-  active { background = #00000000 }
+style class nc-ws-tab {
+  height = 26px; layout = absolute; padding = 0px
+  borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth}}"; pressScale = .975
+  transitionDuration = 170ms; easing = "spring-snappy"; animateValue = true
+  hover { background = "{{= vars.t_off}}" }
 }
-style class nc-nav-label {
-  position = absolute; x = 32px; y = 0px; width = "{{= max(0,boxWidth-38)}}"; height = 100%
-  fontSize = 7.6px; fontFamily = studio-sans-medium; contentOpacity = "{{= vars.m_compact ? 0 : 1}}"
-  animateValue = true; transitionDuration = 130ms
+style class nc-cat-pill {
+  height = 22px; layout = absolute; padding = 0px
+  borderRadius = "{{= vars.r_pill}}"; borderWidth = "{{= theme.borderWidth}}"; pressScale = .975
+  transitionDuration = 170ms; easing = "spring-snappy"; animateValue = true
+  hover { background = "{{= vars.t_off_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
 }
+style class nc-top-icon {
+  width = 26px; height = 26px; padding = 0px; layout = row; align = center; justify = center
+  borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth}}"; borderColor = "{{= vars.d_well_border}}"; background = "{{= vars.t_off}}"
+  pressScale = .95; transitionDuration = 160ms; easing = "spring-snappy"
+  hover { background = "{{= vars.t_off_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
+}
+
 style class nc-scroll {
-  layoutReflow = true; position = absolute; x = 0px; y = 44px; width = 100%; height = "{{= max(0,boxHeight-44)}}"
-  layout = column; padding = "10px 14px 12px 14px"; gap = 8px; overflow = scroll; scrollbarWidth = 2px
-  scrollStep = 34px; scrollDuration = 180ms
-  animateEnter = true; enterOpacity = 0%; enterOffsetY = 4px; enterDuration = 190ms
-  transitionDuration = 180ms; easing = "cubic-bezier(0.22,1,0.36,1)"; animateLayout = true
+  layoutReflow = true; position = absolute; x = 0px; y = "{{= vars.m_hdr_h}}"; width = 100%; height = "{{= max(0,boxHeight-vars.m_hdr_h)}}"
+  layout = column; padding = "10px 13px 14px 13px"; gap = 8px; overflow = scroll; scrollbarWidth = 2.5px
+  scrollStep = 34px; scrollDuration = 150ms; easing = "cubic-out"
+  animateEnter = true; enterOpacity = 0%; enterOffsetY = 3px; enterDuration = 150ms; exitDuration = 0ms
+  transitionDuration = 170ms; animateLayout = false
 }
 style class nc-drawer {
-  width = 100%; layout = column; padding = "8px 10px 10px 10px"; gap = 7px
+  width = 100%; layout = column; padding = "8px 9px 9px 9px"; gap = 6px
   background = #00000000
-  borderRadius = 0px; borderWidth = 0px
-  animateEnter = true; enterOpacity = 0%; enterOffsetY = -3px; enterDuration = 170ms
-  transitionDuration = 190ms; easing = "cubic-bezier(0.22,1,0.36,1)"; animateLayout = true
+  radiusTopLeft = 0px; radiusTopRight = 0px; radiusBottomLeft = "{{= vars.r_card}}"; radiusBottomRight = "{{= vars.r_card}}"
+  borderWidth = 0px
+  animateEnter = true; enterOpacity = 0%; enterOffsetY = -3px; enterDuration = 190ms; exitDuration = 150ms
+  transitionDuration = 200ms; easing = "spring-gentle"; animateLayout = true
 }
-style class nc-controls { width = 100%; layout = grid; columns = 1; gap = 8px; padding = 0px; animationStagger = 0ms }
-style class nc-sub { width = 100%; layout = column; gap = 6px; padding = "7px 8px"; background = "{{= vars.d_raised}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_ctrl}}" }
+style class nc-controls { width = 100%; layout = grid; columns = 1; gap = 6px; padding = 0px; animationStagger = 0ms }
+style class nc-sub { width = 100%; layout = column; gap = 6px; padding = "7px 8px"; background = "{{= vars.d_well}}"; borderWidth = "{{= theme.borderWidth*.92}}"; borderColor = "{{= vars.d_well_border}}"; borderRadius = "{{= vars.r_ctrl}}" }
 style class nc-section { height = 14px; fontSize = 6.7px; fontFamily = studio-sans-medium; color = "{{= vars.d_muted}}" }
 style class nc-caption { height = 9px; fontSize = 6.3px; color = "{{= vars.d_muted}}" }
 style class nc-actions { width = 100%; height = 24px; layout = row; align = center; gap = 5px; padding = 0px }
 style class nc-btn {
   height = 24px; grow = 1; layout = row; align = center; justify = center; gap = 5px; textAlign = center
   fontSize = 6.9px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}"
-  background = "{{= vars.d_hover}}"; borderWidth = .55px; borderColor = "{{= vars.d_border_hi}}"; borderRadius = "{{= vars.r_ctrl}}"
-  hover { background = "{{= lerpColor(vars.d_hover,vars.d_text,.06)}}" }
+  background = "{{= vars.d_pill_bg}}"; borderWidth = "{{= theme.borderWidth*.92}}"; borderColor = "{{= vars.d_pill_border}}"; borderRadius = "{{= vars.r_ctrl}}"
+  transitionDuration = 160ms; easing = "spring-snappy"
+  hover { background = "{{= vars.d_pill_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
+  active { background = "{{= vars.d_pill_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
 }
 style class nc-btn-primary {
   background = "{{= vars.d_accent}}"; color = "{{= vars.d_on_accent}}"; borderWidth = 0px
-  hover { background = "{{= lerpColor(vars.d_accent,vars.d_surface,.1)}}" }
+  hover { background = "{{= lerpColor(vars.d_accent,vars.d_surface,.12)}}" }
+  active { background = "{{= lerpColor(vars.d_accent,vars.d_surface,.18)}}" }
 }
 style class nc-icon-btn {
   width = 24px; height = 24px; padding = 0px; layout = row; justify = center; align = center
-  borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .55px; borderColor = "{{= vars.d_border_hi}}"; background = "{{= vars.d_hover}}"
-  hover { background = "{{= lerpColor(vars.d_hover,vars.d_text,.06)}}" }
+  borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth*.92}}"; borderColor = "{{= vars.d_pill_border}}"; background = "{{= vars.d_pill_bg}}"
+  hover { background = "{{= vars.d_pill_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
+  active { background = "{{= vars.d_pill_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
 }
 style class nc-bind-row {
   width = 100%; height = 24px; layout = row; align = center; padding = "0px 8px"; gap = 6px
-  background = "{{= vars.d_well}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_ctrl}}"
-  hover { background = "{{= vars.d_raised}}" }
+  background = "{{= vars.t_off}}"; borderWidth = "{{= theme.borderWidth*.84}}"; borderColor = "{{= vars.d_well_border}}"; borderRadius = "{{= vars.r_ctrl}}"
+  hover { background = "{{= vars.t_off_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
 }
 style class nc-keycap {
-  minWidth = 32px; maxWidth = 48%; height = 16px; padding = "0px 6px"
-  fontFamily = studio-sans-medium; fontSize = 6.3px; textAlign = center
-  background = "{{= vars.d_well}}"; borderColor = "{{= vars.d_border_hi}}"; borderWidth = .55px; borderRadius = "{{= vars.r_sm}}"; color = "{{= vars.d_text}}"
+  minWidth = 32px; maxWidth = 54%; height = 16px; padding = "0px 6px"
+  fontFamily = geist-mono; fontSize = 5.9px; textAlign = center
+  background = "{{= vars.d_well}}"; borderColor = "{{= vars.d_well_border}}"; borderWidth = "{{= theme.borderWidth*.84}}"; borderRadius = "{{= vars.r_sm}}"; color = "{{= vars.d_subtle}}"
 }
 style class nc-menu-key {
-  width = "{{= min(max(40,boxWidth*.5),max(40,textWidth(menuBindingLabel,6.6,'studio-sans-medium')+14))}}"
-  height = 18px; padding = "0px 6px"; fontFamily = studio-sans-medium; fontSize = 6.6px; textAlign = center
-  background = "{{= vars.d_well}}"; borderColor = "{{= vars.d_border_hi}}"; borderWidth = .55px; borderRadius = "{{= vars.r_sm}}"; color = "{{= vars.d_text}}"
+  width = "{{= min(max(42,boxWidth*.5),max(42,textWidth(menuBindingLabel,6.2,'geist-mono')+14))}}"
+  height = 18px; padding = "0px 6px"; fontFamily = geist-mono; fontSize = 6.2px; textAlign = center
+  background = "{{= vars.d_well}}"; borderColor = "{{= vars.d_border_hi}}"; borderWidth = "{{= theme.borderWidth*.84}}"; borderRadius = "{{= vars.r_sm}}"; color = "{{= vars.d_text}}"
 }
 style class nc-binding {
   width = 100%; height = 32px; layout = row; align = center; padding = "0px 10px"; gap = 8px
-  background = "{{= vars.d_raised}}"; borderWidth = .6px; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_card}}"
-  hover { background = "{{= vars.d_raised_hi}}" }
+  background = "{{= vars.t_off}}"; borderWidth = "{{= theme.borderWidth*.92}}"; borderColor = "{{= vars.d_well_border}}"; borderRadius = "{{= vars.r_card}}"
+  hover { background = "{{= vars.t_off_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
 }
-style class nc-card { width = 100%; layout = column; gap = 7px; padding = "10px"; background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = .6px; borderColor = "{{= vars.d_border}}" }
-style class nc-seg-tab { grow = 1; height = 100%; padding = 0px; textAlign = center; fontFamily = studio-sans-medium; fontSize = 6.7px; borderRadius = "{{= vars.r_sm}}"; animateValue = true; transitionDuration = 150ms }
+style class nc-card { width = 100%; layout = column; gap = 7px; padding = "10px"; background = "{{= vars.d_card}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = "{{= theme.borderWidth*.92}}"; borderColor = "{{= vars.d_well_border}}" }
+style class nc-seg-tab { grow = 1; height = 100%; padding = 0px; textAlign = center; fontFamily = studio-sans-medium; fontSize = 6.7px; borderRadius = "{{= vars.r_sm}}"; animateValue = true; transitionDuration = 160ms; easing = "spring-snappy" }
 style class nc-seg-tab-abs {
   position = absolute; y = 2px; height = 20px; padding = "0px 3px"; textAlign = center
   fontFamily = studio-sans-medium; fontSize = 6.5px; borderRadius = "{{= vars.r_sm}}"; borderWidth = 0px
-  background = #00000000; pressScale = .98; animateValue = true; transitionDuration = 150ms
-  hover { background = "{{= alphaColor(vars.d_text,.045)}}" }
+  background = #00000000; pressScale = .975; animateValue = true; transitionDuration = 160ms; easing = "spring-snappy"
+  hover { background = #00000000 }
+  active { background = #00000000 }
 }
 style class nc-card-head { width = 100%; height = 16px; layout = row; align = center; gap = 6px; padding = 0px }
 style class nc-card-title { grow = 1; height = 100%; fontFamily = studio-sans-medium; fontSize = 7.6px; color = "{{= vars.d_text}}" }
 style class nc-divider { width = 100%; height = .55px; fill = "{{= vars.d_border}}" }
 style class nc-theme-card {
   grow = 1; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"
-  background = "{{= vars.d_well}}"; pressScale = .985; animateValue = true; transitionDuration = 160ms
-  hover { background = "{{= lerpColor(vars.d_well,vars.d_text,.05)}}" }
+  background = "{{= vars.t_off}}"; pressScale = .98; animateValue = true; transitionDuration = 170ms; easing = "spring-snappy"
+  hover { background = "{{= vars.t_off_hover}}" }
 }
 style class nc-palette-chip {
   grow = 1; height = 21px; layout = row; align = center; justify = center; gap = 4px; padding = "0px 5px"
-  borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .55px; pressScale = .97; transitionDuration = 150ms
+  borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth*.84}}"; pressScale = .97; transitionDuration = 150ms; easing = "spring-snappy"
 }
 style class nc-color-tile {
   width = 100%; height = 26px; layout = row; align = center; padding = "0px 7px"
-  background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .5px; borderColor = "{{= vars.d_border}}"
+  background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth*.78}}"; borderColor = "{{= vars.d_border}}"
 }
 style class nc-setting-row { width = 100%; height = 32px; layout = row; align = center; gap = 8px; padding = 0px }
 style class nc-setting-icon {
   width = 22px; height = 22px; layout = row; align = center; justify = center; padding = 0px
-  background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_sm}}"; borderWidth = .5px; borderColor = "{{= vars.d_border}}"
+  background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_sm}}"; borderWidth = "{{= theme.borderWidth*.78}}"; borderColor = "{{= vars.d_border}}"
 }
 style class nc-scale-pill {
-  grow = 1; height = 18px; padding = "0px 4px"; fontSize = 6px; fontFamily = studio-sans-medium; textAlign = center
-  borderRadius = "{{= vars.r_sm}}"; borderWidth = .5px; pressScale = .97; transitionDuration = 140ms
+  grow = 1; height = 18px; padding = "0px 4px"; fontSize = 5.9px; fontFamily = geist-mono; textAlign = center
+  borderRadius = "{{= vars.r_sm}}"; borderWidth = "{{= theme.borderWidth*.78}}"; pressScale = .97; transitionDuration = 150ms; easing = "spring-snappy"
 }
 style class nc-kb-card {
   width = 100%; height = 36px; layout = row; align = center; gap = 4px; padding = "0px 6px"
-  background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = .6px
-  borderColor = "{{= vars.d_border}}"; transitionDuration = 150ms
+  background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = "{{= theme.borderWidth*.92}}"
+  borderColor = "{{= vars.d_border}}"; transitionDuration = 160ms; easing = "spring-snappy"
 }
 style class nc-profile-card {
   width = 100%; layout = column; gap = 6px; padding = "9px"
-  background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = .65px; borderColor = "{{= vars.d_border}}"
-  animateEnter = true; enterOpacity = 0%; enterOffsetY = 4px; enterDuration = 180ms; transitionDuration = 160ms
+  background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = "{{= theme.borderWidth}}"; borderColor = "{{= vars.d_border}}"
+  animateEnter = true; enterOpacity = 0%; enterOffsetY = 4px; enterDuration = 190ms; transitionDuration = 170ms; easing = "spring-snappy"
 }
-style class nc-badge { height = 14px; padding = "0px 5px"; fontSize = 5.7px; fontFamily = studio-sans-medium; textAlign = center; borderRadius = "{{= vars.r_sm}}" }
+style class nc-badge { minWidth = 24px; height = 14px; padding = "0px 6px"; fontSize = 5.6px; fontFamily = geist-mono; textAlign = center; borderRadius = "{{= vars.r_sm}}" }
 
-style class nc-pill { grow = 1; height = 21px; padding = "0px 6px"; fontSize = 6.5px; textAlign = center; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}"; background = "{{= vars.d_hover}}" }
+style class nc-pill { grow = 1; height = 21px; padding = "0px 6px"; fontSize = 6.5px; textAlign = center; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth*.84}}"; borderColor = "{{= vars.d_pill_border}}"; background = "{{= vars.d_pill_bg}}" }
 style class nc-filter { grow = 1; height = 18px; padding = "0px 3px"; fontSize = 6.1px; textAlign = center; borderRadius = "{{= vars.r_sm}}"; borderWidth = 0px; background = #00000000 }
 style class nc-cape-grid { width = 100%; layout = grid; columns = 2; min-cell-width = 92px; gap = 6px; padding = 0px; animationStagger = 0ms }
-style class nc-cape-card { width = 100%; height = 46px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_card}}"; borderWidth = .6px; background = "{{= vars.d_raised}}"; pressScale = .985; animateLayout = false; hover { background = "{{= vars.d_raised_hi}}" } }
-style class nc-mini-icon { width = 19px; height = 19px; padding = 0px; borderRadius = "{{= vars.r_sm}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}"; background = "{{= vars.d_hover}}"; layout = row; align = center; justify = center }
-style class nc-swatch { width = 18px; height = 18px; padding = 0px; borderRadius = "{{= vars.r_sm}}"; borderWidth = .75px; borderColor = "{{= vars.d_border_hi}}"; pressScale = .92 }
+style class nc-cape-card { width = 100%; height = 46px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_card}}"; borderWidth = "{{= theme.borderWidth*.92}}"; background = "{{= vars.d_raised}}"; pressScale = .985; animateLayout = false; hover { background = "{{= vars.d_raised_hi}}" } }
+style class nc-mini-icon { width = 19px; height = 19px; padding = 0px; borderRadius = "{{= vars.r_sm}}"; borderWidth = "{{= theme.borderWidth*.84}}"; borderColor = "{{= vars.d_pill_border}}"; background = "{{= vars.d_pill_bg}}"; layout = row; align = center; justify = center }
+style class nc-swatch { width = 18px; height = 18px; padding = 0px; borderRadius = "{{= vars.r_sm}}"; borderWidth = "{{= theme.borderWidth*1.1}}"; borderColor = "{{= vars.d_border_hi}}"; pressScale = .92 }
 
 style class nc-modal {
   position = overlay; x = 50%; y = 50%; anchorX = .5; anchorY = .5; width = 284px; maxWidth = 92%; height = auto; maxHeight = 88%
-  layout = column; padding = 13px; gap = 9px; background = "{{= setAlphaColor(vars.d_surface,1)}}"; backgroundOpacity = 100%; surfaceOpacity = 100%; tintOpacity = -1
-  borderColor = "{{= vars.d_border_hi}}"; borderWidth = .65px; borderRadius = "{{= vars.r_outer}}"; zIndex = 60
-  animateEnter = true; enterOpacity = 0%; enterOffsetY = 6px; enterDuration = 200ms; transitionDuration = 200ms; animateLayout = true
+  layout = column; padding = 13px; gap = 9px; blur = false
+  background = "{{= setAlphaColor(vars.d_surface,1)}}"; backgroundOpacity = 100%; surfaceOpacity = "{{= theme.surfaceOpacity}}"; tintOpacity = -1
+  borderColor = "{{= vars.d_border_hi}}"; borderWidth = "{{= min(2.4,theme.borderWidth*1.16)}}"; borderRadius = "{{= vars.r_outer}}"; zIndex = 60
+  animateEnter = true; enterOpacity = 0%; enterOffsetY = 6px; enterDuration = 210ms; transitionDuration = 200ms; easing = "spring-snappy"; animateLayout = true
 }
 style class nc-modal-head { width = 100%; height = 22px; layout = row; align = center; gap = 7px }
 style class nc-modal-title { height = 100%; grow = 1; fontSize = 8.8px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
 style class nc-scrim { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; background = #00000072; borderWidth = 0px; borderRadius = "{{= vars.r_outer}}"; zIndex = 80 }
 style class nc-wp-modal {
   position = absolute; x = 50%; y = 50%; anchorX = .5; anchorY = .5; layout = column; padding = 13px; gap = 8px
-  blur = "{{= theme.effects.backgroundBlur}}"; background = "{{= vars.d_surface}}"; backgroundOpacity = 94%; surfaceOpacity = 100%; tintOpacity = -1
-  borderWidth = .65px; borderColor = "{{= vars.d_border_hi}}"; borderRadius = "{{= vars.r_outer}}"; zIndex = 81
-  enterOpacity = 0%; enterOffsetY = 6px; enterDuration = 200ms; animateLayout = true
+  blur = "{{= waypointStandalone ? theme.effects.backgroundBlur : false}}"; background = "{{= setAlphaColor(vars.d_surface,1)}}"; backgroundOpacity = 100%; surfaceOpacity = "{{= theme.surfaceOpacity}}"; tintOpacity = -1
+  borderWidth = "{{= min(2.4,theme.borderWidth*1.16)}}"; borderColor = "{{= vars.d_border_hi}}"; borderRadius = "{{= vars.r_outer}}"; zIndex = 81
+  enterOpacity = 0%; enterOffsetY = 6px; enterDuration = 210ms; easing = "spring-snappy"; animateLayout = true
 }
 style class nc-wp-close { width = 22px; height = 22px; padding = 0px; borderWidth = 0px; borderRadius = "{{= vars.r_ctrl}}"; layout = row; align = center; justify = center }
 style class nc-wp-scroll { height = 0px; grow = 1; layout = column; gap = 5px; padding = 0px; overflow = scroll; scrollbarWidth = 2px; scrollStep = 30px; scrollDuration = 180ms }
-style class nc-wp-row { layout = row; height = 38px; width = 100%; align = center; gap = 7px; padding = "0px 8px"; background = "{{= vars.d_raised}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_card}}" }
+style class nc-wp-row { layout = row; height = 38px; width = 100%; align = center; gap = 7px; padding = "0px 8px"; background = "{{= vars.d_raised}}"; borderWidth = "{{= theme.borderWidth*.84}}"; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_card}}" }
 style class nc-wp-swatch { width = 4px; height = 18px; radius = 2px }
 style class nc-wp-copy { layout = column; grow = 1; height = 100%; justify = center; gap = 2.5px; overflow = hidden }
 style class nc-wp-name { height = 9.5px; fontSize = 7.4px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
-style class nc-wp-meta { height = 7.5px; fontSize = 6px; color = "{{= vars.d_muted}}" }
-style class nc-wp-icon { width = 22px; height = 22px; padding = 0px; borderWidth = .5px; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_ctrl}}"; background = "{{= vars.d_hover}}"; layout = row; align = center; justify = center }
+style class nc-wp-meta { height = 7.5px; fontFamily = geist-mono; fontSize = 5.6px; color = "{{= vars.d_muted}}" }
+style class nc-wp-icon { width = 22px; height = 22px; padding = 0px; borderWidth = "{{= theme.borderWidth*.78}}"; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_ctrl}}"; background = "{{= vars.d_pill_bg}}"; layout = row; align = center; justify = center }
 style class nc-wp-footer { layout = row; height = 24px; width = 100%; gap = 6px; padding = 0px }
 style class nc-wp-form { layout = column; width = 100%; height = 0px; grow = 1; gap = 8px; padding = 0px; overflow = scroll; scrollbarWidth = 0px }
 style class nc-wp-field { layout = column; width = 100%; gap = 3px; padding = 0px }
@@ -199,335 +214,475 @@ style class nc-wp-label { height = 9px; fontSize = 6.4px; color = "{{= vars.d_mu
 style class nc-wp-color-row { layout = row; width = 100%; height = 24px; align = center; gap = 7px }
 style class nc-wp-color { width = 18px; height = 18px; radius = "{{= vars.r_sm}}" }
 style class nc-wp-world-bar { layout = row; width = 100%; height = 22px; align = center; gap = 5px; padding = "0px 2px" }
-style class nc-wp-scope-tabs { layout = row; width = 132px; height = 21px; gap = 2px; padding = 2px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}" }
+style class nc-wp-scope-tabs { layout = row; width = 132px; height = 21px; gap = 2px; padding = 2px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth*.84}}"; borderColor = "{{= vars.d_border}}" }
 style class nc-wp-scope-tab { grow = 1; height = 17px; padding = "0px 4px"; fontSize = 6.2px; textAlign = center; borderRadius = "{{= vars.r_sm}}"; borderWidth = 0px }
 
 style class nc-acc-scrim { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; background = #00000072; borderWidth = 0px; borderRadius = "{{= vars.r_outer}}"; zIndex = 84 }
 style class nc-acc-modal {
   position = absolute; x = 50%; y = 50%; anchorX = .5; anchorY = .5; layout = column; padding = 13px; gap = 7px
-  blur = "{{= theme.effects.backgroundBlur}}"; background = "{{= vars.d_surface}}"; backgroundOpacity = 96%; surfaceOpacity = 100%; tintOpacity = -1
-  borderWidth = .65px; borderColor = "{{= vars.d_border_hi}}"; borderRadius = "{{= vars.r_outer}}"; zIndex = 85
-  enterOpacity = 0%; enterOffsetY = 6px; enterDuration = 200ms; animateLayout = true
+  blur = "{{= accountStandalone ? theme.effects.backgroundBlur : false}}"; background = "{{= setAlphaColor(vars.d_surface,1)}}"; backgroundOpacity = 100%; surfaceOpacity = "{{= theme.surfaceOpacity}}"; tintOpacity = -1
+  borderWidth = "{{= min(2.4,theme.borderWidth*1.16)}}"; borderColor = "{{= vars.d_border_hi}}"; borderRadius = "{{= vars.r_outer}}"; zIndex = 85
+  enterOpacity = 0%; enterOffsetY = 6px; enterDuration = 210ms; easing = "spring-snappy"; animateLayout = true
 }
-style class nc-acc-mode-tabs { layout = row; width = 80px; height = 20px; gap = 2px; padding = 2px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}" }
+style class nc-acc-mode-tabs { layout = row; width = 80px; height = 20px; gap = 2px; padding = 2px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth*.84}}"; borderColor = "{{= vars.d_border}}" }
 style class nc-acc-mode-tab { grow = 1; height = 16px; padding = "0px 3px"; fontSize = 6px; textAlign = center; borderRadius = "{{= vars.r_sm}}"; borderWidth = 0px }
-style class nc-acc-stage { width = 148px; height = 100%; layout = column; padding = 8px; gap = 5px; background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}" }
-style class nc-acc-row { layout = row; height = 34px; width = 100%; align = center; gap = 7px; padding = "0px 7px"; background = "{{= vars.d_raised}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_card}}"; pressScale = .99 }
-style class nc-acc-face-frame { width = 20px; height = 20px; padding = 0px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_sm}}"; borderWidth = .5px; borderColor = "{{= vars.d_border}}"; layout = absolute }
+style class nc-acc-stage { width = 148px; height = 100%; layout = column; padding = 8px; gap = 5px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = "{{= theme.borderWidth*.84}}"; borderColor = "{{= vars.d_well_border}}" }
+style class nc-acc-row { layout = row; height = 34px; width = 100%; align = center; gap = 7px; padding = "0px 7px"; background = "{{= vars.d_raised}}"; borderWidth = "{{= theme.borderWidth*.84}}"; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_card}}"; pressScale = .99 }
+style class nc-acc-face-frame { width = 20px; height = 20px; padding = 0px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_sm}}"; borderWidth = "{{= theme.borderWidth*.78}}"; borderColor = "{{= vars.d_border}}"; layout = absolute }
 style class nc-acc-face { position = absolute; x = 2px; y = 2px; width = 16px; height = 16px }
 style class nc-acc-pill { height = 13px; padding = "0px 5px"; fontSize = 5.6px; textAlign = center; borderRadius = "{{= vars.r_sm}}" }
-style class nc-acc-icon { width = 20px; height = 20px; padding = 0px; borderWidth = .5px; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_sm}}"; background = "{{= vars.d_hover}}"; layout = row; align = center; justify = center }
+style class nc-acc-icon { width = 20px; height = 20px; padding = 0px; borderWidth = "{{= theme.borderWidth*.78}}"; borderColor = "{{= vars.d_border}}"; borderRadius = "{{= vars.r_sm}}"; background = "{{= vars.d_pill_bg}}"; layout = row; align = center; justify = center }
 
 menu (id = "menu") {
-  panel (id = "topbar") { position = absolute; x = 0px; y = 0px; width = 100%; height = 46px; layout = absolute; background = #00000000; borderWidth = 0px }
-
-  button (id = "sidebar-toggle", action = "ui-toggle:sidebarCollapsed", tooltip = "{{i18n.ui.toggle_sidebar}}") {
-    layoutReflow = true; position = absolute; x = 8px; y = 10px; width = "{{= max(0,vars.m_rail-16)}}"; height = 30px
-    layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = 0px; background = #00000000; pressScale = .98
-    animateLayout = true; transitionDuration = 190ms; easing = "cubic-bezier(0.22,1,0.36,1)"
-    hover { background = "{{= alphaColor(vars.d_text,.045)}}" }
-    icon (src = "nightclient-mark") { position = absolute; x = 8px; y = 7px; width = 16px; height = 16px; color = "{{= vars.d_text}}" }
-    text "NightClient" {
-      position = absolute; x = 32px; y = 0px; width = "{{= max(0,boxWidth-36)}}"; height = 100%
-      fontFamily = studio-sans-medium; fontSize = 8.4px; color = "{{= vars.d_text}}"
-      contentOpacity = "{{= vars.m_compact ? 0 : 1}}"; animateValue = true; transitionDuration = 130ms
-    }
+  // Compact Floating Music HUD Pill above topbar (1:1 with reference .hud-music-pill!)
+  panel (id = "music-sidebar-mini", if = "{{= musicSidebarMiniVisible && page!='music' && !vars.m_compact && (viewportHeight-vars.m_h)>=54}}") {
+    position = absolute; x = 50%; anchorX = .5; y = -27px; width = 168px; height = 21px; zIndex = 20
+    layout = absolute; padding = 0px; background = #00000000; borderWidth = 0px; exitDuration = 0ms
   }
 
-  panel (id = "navigation") {
-    layoutReflow = true; position = absolute; x = 0px; y = 46px; width = "{{= vars.m_rail}}"; height = "{{= max(0,vars.m_h-46)}}"
-    layout = absolute; overflow = hidden; padding = 0px; background = #00000000
-    animateLayout = true; transitionDuration = 190ms; easing = "cubic-bezier(0.22,1,0.36,1)"
+  // 1. Detached Top Command Bar (1:1 with reference .cmd-bar)
+  panel (id = "topbar") {
+    let srch-open = "searchFocused || len(ui.search)>0"
+    let r-hud-w = "vars.m_tiny ? 22 : vars.m_w<560 ? 26 : 48"
+    let r-srch-w = "vars.m_tiny ? 56 : vars.m_compact ? (vars.srch_open ? 108 : 80) : (vars.srch_open ? ((hwhelper.enabled && hwhelper.events.enabled && vars.m_w<656) ? 132 : 148) : ((hwhelper.enabled && hwhelper.events.enabled && vars.m_w<656) ? 100 : 108))"
+    position = absolute; x = 0px; y = 0px; width = 100%; height = "{{= vars.m_bar_h}}"; layout = absolute; padding = 0px; overflow = hidden
+    blur = "{{= theme.effects.backgroundBlur}}"
+    background = "{{= setAlphaColor(vars.d_bg,1)}}"; backgroundOpacity = 100%; surfaceOpacity = "{{= theme.surfaceOpacity}}"; tintOpacity = -1
+    borderRadius = "{{= vars.r_bar}}"; borderWidth = "{{= min(2.4,theme.borderWidth*1.16)}}"; borderColor = "{{= vars.d_border}}"
 
-    column (id = "sidebar-scroll") {
-      position = absolute; x = 0px; y = 2px; width = 100%; height = "{{= max(0,boxHeight-(musicSidebarMiniVisible && !vars.m_compact ? 104 : 44))}}"
-      padding = 0px; overflow = scroll; scrollbarWidth = 0px; scrollStep = 28px; scrollDuration = 180ms
-      panel {
-        let m-ev = "(hwhelper.enabled && hwhelper.events.enabled) ? 1 : 0"
-        let m-mu = "musicTabVisible ? 1 : 0"
-        width = 100%; height = "{{= (8.4 + vars.m_ev + vars.m_mu)*vars.m_nav_step}}"; layout = absolute
-        panel (id = "sidebar-selection", if = "{{= page!='cosmetics'}}") {
-          position = absolute; x = 8px
-          y = "{{= (page=='all' ? 0 : page=='features' ? 1 : page=='camera' ? 2 : page=='world' ? 3 : page=='player' ? 4 : page=='waypoints' ? 5.32 : page=='events' ? 6.32 : page=='music' ? (6.32 + vars.m_ev) : page=='hud' ? (6.32 + vars.m_ev + vars.m_mu) : (7.32 + vars.m_ev + vars.m_mu))*vars.m_nav_step}}"
-          width = "{{= max(0,boxWidth-16)}}"; height = 26px; borderRadius = "{{= vars.r_ctrl}}"
-          background = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.08) : theme.mode=='light' ? '#FFFFFF' : '#FFFFFF12')}}"; borderWidth = .55px; borderColor = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.12) : theme.mode=='light' ? '#18181B18' : '#FFFFFF18')}}"
-          animateLayout = true; transitionDuration = 170ms; easing = "cubic-bezier(0.22,1,0.36,1)"
-        }
+    // Brand mark (id="sidebar-toggle" preserved as holiday hat anchor; clicks return to Modules)
+    button (id = "sidebar-toggle", action = "page:all", tooltip = "NightClient") {
+      position = absolute; x = "{{= vars.m_tiny ? 4 : 6}}"; y = 6px
+      width = "{{= vars.m_tiny ? 22 : 76}}"; height = 26px; layout = row; align = center; justify = "{{= vars.m_tiny ? 'center' : 'start'}}"; gap = 5.5px; padding = "{{= vars.m_tiny ? '0px' : '0px 6px'}}"
+      borderRadius = "{{= vars.r_ctrl}}"; borderWidth = 0px; background = #00000000; pressScale = .97
+      hover { background = "{{= vars.t_off}}" }
+      icon (src = "nightclient-mark") { width = 13.5px; height = 13.5px; color = "{{= vars.d_text}}" }
+      text "NightClient" (if = "{{= !vars.m_tiny}}") { height = 100%; fontFamily = studio-sans-medium; fontSize = 8.2px; color = "{{= vars.d_text}}" }
+    }
 
-        button (id = "nav-all", action = "page:all", style = "nc-nav-btn", tooltip = "{{i18n.ui.all}}") { y = "{{= vars.m_nav_step*0}}"
-          icon (src = "grid") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='all' ? vars.d_text : vars.d_muted}}" }
-          text "{{i18n.ui.all}}" (style = "nc-nav-label") { color = "{{= page=='all' ? vars.d_text : vars.d_subtle}}" }
-        }
-        button (id = "nav0", action = "page:features", style = "nc-nav-btn", tooltip = "{{i18n.ui.visuals}}") { y = "{{= vars.m_nav_step*1}}"
-          icon (src = "eye") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='features' ? vars.d_text : vars.d_muted}}" }
-          text "{{i18n.ui.visuals}}" (style = "nc-nav-label") { color = "{{= page=='features' ? vars.d_text : vars.d_subtle}}" }
-        }
-        button (id = "nav-camera", action = "page:camera", style = "nc-nav-btn", tooltip = "{{i18n.ui.camera}}") { y = "{{= vars.m_nav_step*2}}"
-          icon (src = "camera") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='camera' ? vars.d_text : vars.d_muted}}" }
-          text "{{i18n.ui.camera}}" (style = "nc-nav-label") { color = "{{= page=='camera' ? vars.d_text : vars.d_subtle}}" }
-        }
-        button (id = "nav-world", action = "page:world", style = "nc-nav-btn", tooltip = "{{i18n.ui.world}}") { y = "{{= vars.m_nav_step*3}}"
-          icon (src = "world") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='world' ? vars.d_text : vars.d_muted}}" }
-          text "{{i18n.ui.world}}" (style = "nc-nav-label") { color = "{{= page=='world' ? vars.d_text : vars.d_subtle}}" }
-        }
-        button (id = "nav-player", action = "page:player", style = "nc-nav-btn", tooltip = "{{i18n.ui.player}}") { y = "{{= vars.m_nav_step*4}}"
-          icon (src = "user") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='player' ? vars.d_text : vars.d_muted}}" }
-          text "{{i18n.ui.player}}" (style = "nc-nav-label") { color = "{{= page=='player' ? vars.d_text : vars.d_subtle}}" }
-        }
+    // Vertical hairline separator
+    rect { position = absolute; x = "{{= vars.m_tiny ? 28.5 : 85}}"; y = 11px; width = .65px; height = 16px; fill = "{{= vars.d_hairline}}" }
 
-        rect { position = absolute; x = 14px; y = "{{= vars.m_nav_step*5.12}}"; width = "{{= max(0,boxWidth-28)}}"; height = .55px; fill = "{{= vars.d_border}}" }
+    // Workspace Nav Tabs: Модули · Косметика · Музыка • · Мир
+    row (id = "navigation") {
+      layoutReflow = true
+      position = absolute; x = "{{= vars.m_tiny ? 32 : 92}}"; y = 6px
+      width = "{{= max(0,boxWidth - (vars.m_tiny ? 32 : 94) - ((vars.m_tiny ? 84 : 110) + vars.r_hud_w + vars.r_srch_w))}}"; height = 26px
+      layout = row; align = center; gap = "{{= vars.m_tiny ? 1.5 : 2.5}}"; padding = 0px; overflow = hidden
+      animateLayout = true; transitionDuration = 220ms; easing = "cubic-bezier(0.22, 1, 0.36, 1)"
 
-        button (id = "nav-waypoints", action = "page:waypoints", style = "nc-nav-btn", tooltip = "{{i18n.module.waypoints.label}}") { y = "{{= vars.m_nav_step*5.32}}"
-          icon (src = "anchor") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='waypoints' ? vars.d_text : vars.d_muted}}" }
-          text "{{i18n.module.waypoints.label}}" (style = "nc-nav-label") { color = "{{= page=='waypoints' ? vars.d_text : vars.d_subtle}}" }
+      button (id = "ws-modules", action = "page:all", style = "nc-ws-tab", tooltip = "{{i18n.ui.modules_tab}}") {
+        width = "{{= vars.m_tiny ? 22 : vars.m_compact ? 26 : max(50,textWidth(i18n.ui.modules_tab,7.4,'studio-sans-medium')+22)}}"
+        background = "{{= vars.m_mod_page ? vars.t_on_solid : '#00000000'}}"
+        borderColor = "{{= vars.m_mod_page ? vars.t_on_border : '#00000000'}}"
+        hover { background = "{{= vars.m_mod_page ? vars.t_on_solid : vars.t_off}}" }
+        row { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; layout = row; align = center; justify = center; gap = 5px; padding = 0px
+          icon (src = "grid") { width = 9.5px; height = 9.5px; color = "{{= vars.m_mod_page ? vars.d_text : vars.d_muted}}" }
+          text "{{i18n.ui.modules_tab}}" (if = "{{= !vars.m_compact}}") { height = 100%; fontFamily = studio-sans-medium; fontSize = 7.4px; color = "{{= vars.m_mod_page ? vars.d_text : vars.d_muted}}" }
         }
-        button (id = "nav-events", if = "{{= hwhelper.enabled && hwhelper.events.enabled}}", action = "page:events", style = "nc-nav-btn", tooltip = "{{i18n.hwEvents.title}}") { y = "{{= vars.m_nav_step*6.32}}"
-          icon (src = "events") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='events' ? vars.d_text : vars.d_muted}}" }
-          text "{{i18n.hwEvents.tab}}" (style = "nc-nav-label") { color = "{{= page=='events' ? vars.d_text : vars.d_subtle}}" }
+      }
+
+      button (id = "ws-cosmetics", action = "cosmetics-open", style = "nc-ws-tab", tooltip = "{{i18n.ui.cosmetics}}") {
+        width = "{{= vars.m_tiny ? 22 : vars.m_compact ? 26 : max(54,textWidth(i18n.ui.cosmetics,7.4,'studio-sans-medium')+22)}}"
+        background = "{{= page=='cosmetics' ? vars.t_on_solid : '#00000000'}}"
+        borderColor = "{{= page=='cosmetics' ? vars.t_on_border : '#00000000'}}"
+        hover { background = "{{= page=='cosmetics' ? vars.t_on_solid : vars.t_off}}" }
+        row { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; layout = row; align = center; justify = center; gap = 5px; padding = 0px
+          icon (src = "wavy-capes") { width = 9.5px; height = 9.5px; color = "{{= page=='cosmetics' ? vars.d_text : vars.d_muted}}" }
+          text "{{i18n.ui.cosmetics}}" (if = "{{= !vars.m_compact}}") { height = 100%; fontFamily = studio-sans-medium; fontSize = 7.4px; color = "{{= page=='cosmetics' ? vars.d_text : vars.d_muted}}" }
         }
-        button (id = "nav-music", if = "musicTabVisible", action = "page:music", style = "nc-nav-btn", tooltip = "{{i18n.music.tab}}") { y = "{{= vars.m_nav_step*(6.32 + vars.m_ev)}}"
-          icon (src = "music") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='music' ? vars.d_text : vars.d_muted}}" }
-          text "{{i18n.music.tab}}" (style = "nc-nav-label") { color = "{{= page=='music' ? vars.d_text : vars.d_subtle}}" }
+      }
+
+      button (id = "nav-music", if = "musicTabVisible", action = "page:music", style = "nc-ws-tab", tooltip = "{{i18n.music.tab}}") {
+        width = "{{= vars.m_tiny ? 22 : vars.m_compact ? 26 : max(52,textWidth(i18n.music.tab,7.4,'studio-sans-medium')+28)}}"
+        background = "{{= page=='music' ? vars.t_on_solid : '#00000000'}}"
+        borderColor = "{{= page=='music' ? vars.t_on_border : '#00000000'}}"
+        hover { background = "{{= page=='music' ? vars.t_on_solid : vars.t_off}}" }
+        row { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; layout = row; align = center; justify = center; gap = 5px; padding = 0px
+          icon (src = "music") { width = 9.5px; height = 9.5px; color = "{{= page=='music' ? vars.d_text : vars.d_muted}}" }
+          text "{{i18n.music.tab}}" (if = "{{= !vars.m_compact}}") { height = 100%; fontFamily = studio-sans-medium; fontSize = 7.4px; color = "{{= page=='music' ? vars.d_text : vars.d_muted}}" }
+          circle (if = "{{= !vars.m_compact}}") { width = 4.2px; height = 4.2px; fill = "{{= vars.d_pos}}" }
         }
-        button (id = "nav2", action = "page:hud", style = "nc-nav-btn", tooltip = "{{i18n.section.hud}}") { y = "{{= vars.m_nav_step*(6.32 + vars.m_ev + vars.m_mu)}}"
-          icon (src = "layout") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='hud' ? vars.d_text : vars.d_muted}}" }
-          text "{{i18n.section.hud}}" (style = "nc-nav-label") { color = "{{= page=='hud' ? vars.d_text : vars.d_subtle}}" }
+      }
+
+      button (id = "nav-waypoints", action = "page:waypoints", style = "nc-ws-tab", tooltip = "{{i18n.module.waypoints.label}}") {
+        width = "{{= vars.m_tiny ? 22 : vars.m_compact ? 26 : max(42,textWidth(i18n.ui.world,7.4,'studio-sans-medium')+20)}}"
+        background = "{{= page=='waypoints' ? vars.t_on_solid : '#00000000'}}"
+        borderColor = "{{= page=='waypoints' ? vars.t_on_border : '#00000000'}}"
+        hover { background = "{{= page=='waypoints' ? vars.t_on_solid : vars.t_off}}" }
+        row { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; layout = row; align = center; justify = center; gap = 5px; padding = 0px
+          icon (src = "coordinates") { width = 9.5px; height = 9.5px; color = "{{= page=='waypoints' ? vars.d_text : vars.d_muted}}" }
+          text "{{i18n.ui.world}}" (if = "{{= !vars.m_compact}}") { height = 100%; fontFamily = studio-sans-medium; fontSize = 7.4px; color = "{{= page=='waypoints' ? vars.d_text : vars.d_muted}}" }
         }
-        button (id = "nav-settings", action = "page:settings", style = "nc-nav-btn", tooltip = "{{i18n.ui.settings}}") { y = "{{= vars.m_nav_step*(7.32 + vars.m_ev + vars.m_mu)}}"
-          icon (src = "sliders") { position = absolute; x = 10px; y = 7px; width = 12px; height = 12px; color = "{{= page=='settings' ? vars.d_text : vars.d_muted}}" }
-          text "{{i18n.ui.settings}}" (style = "nc-nav-label") { color = "{{= page=='settings' ? vars.d_text : vars.d_subtle}}" }
+      }
+
+      button (id = "nav-events", if = "{{= hwhelper.enabled && hwhelper.events.enabled}}", action = "page:events", style = "nc-ws-tab", tooltip = "{{i18n.hwEvents.title}}") {
+        width = "{{= vars.m_tiny ? 22 : vars.m_compact ? 26 : max(48,textWidth(i18n.hwEvents.tab,7.1,'studio-sans-medium')+20)}}"
+        background = "{{= page=='events' ? vars.t_on_solid : '#00000000'}}"
+        borderColor = "{{= page=='events' ? vars.t_on_border : '#00000000'}}"
+        hover { background = "{{= page=='events' ? vars.t_on_solid : vars.t_off}}" }
+        row { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; layout = row; align = center; justify = center; gap = 5px; padding = 0px
+          icon (src = "events") { width = 9.5px; height = 9.5px; color = "{{= page=='events' ? vars.d_text : vars.d_muted}}" }
+          text "{{i18n.hwEvents.tab}}" (if = "{{= !vars.m_compact}}") { height = 100%; fontFamily = studio-sans-medium; fontSize = 7.1px; color = "{{= page=='events' ? vars.d_text : vars.d_muted}}" }
         }
       }
     }
 
-    panel (id = "music-sidebar-mini", if = "{{= musicSidebarMiniVisible && !vars.m_compact}}") {
-      position = absolute; x = 8px; bottom = 46px; width = "{{= max(0,boxWidth-16)}}"; height = 52px
-      layout = absolute; padding = 0px; background = #00000000; borderWidth = 0px
+    // Right Command Group: [Animated Search] [HUD] [Theme] [Settings] [Skin Avatar]
+    panel (id = "search-wrap") {
+      layoutReflow = true
+      position = absolute; right = "{{= (vars.m_tiny ? 83 : 105) + vars.r_hud_w}}"; y = 6px
+      width = "{{= vars.r_srch_w}}"; height = 26px; layout = absolute; overflow = hidden
+      background = "{{= vars.d_well}}"
+      borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth}}"
+      borderColor = "{{= searchFocused ? vars.d_border_hi : len(ui.search)>0 ? vars.t_ring : vars.d_well_border}}"
+      hover { borderColor = "{{= searchFocused ? vars.d_border_hi : vars.d_border}}" }
+      animateLayout = true; animateValue = true; transitionDuration = 220ms; easing = "cubic-bezier(0.22, 1, 0.36, 1)"
+      input (id = "module-search", bind = "ui.search", placeholder = "{{i18n.ui.search_short}}", maxlength = "96", search-input = "true", search-pages = "all features camera world player hud", search-page = "all") {
+        position = absolute; x = 0px; y = 0px; width = 100%; height = 26px
+        padding = "{{= len(ui.search)>0 ? '0px 21px 0px 22px' : '0px 8px 0px 22px'}}"
+        borderRadius = "{{= vars.r_ctrl}}"; fontSize = 6.9px
+        background = #00000000; borderWidth = 0px; borderColor = #00000000
+        focus { background = #00000000; borderColor = #00000000 }
+      }
+      icon (src = "search") {
+        position = absolute; x = 7.5px; y = 8.5px; width = 9px; height = 9px
+        color = "{{= vars.srch_open ? vars.d_text : vars.d_muted}}"
+        animateValue = true; transitionDuration = 180ms
+      }
+      button (id = "search-clear", if = "{{= len(ui.search)>0}}", action = "ui-set:search:") {
+        position = absolute; right = 4px; y = 5px; width = 16px; height = 16px; padding = 0px; borderRadius = "{{= vars.r_sm}}"
+        layout = row; align = center; justify = center
+        animateEnter = true; enterOpacity = 0%; enterScale = .82; enterOffsetY = 0px; enterDuration = 150ms
+        hover { background = "{{= vars.t_off_hover}}" }
+        icon (src = "close") { width = 7px; height = 7px; color = "{{= vars.d_subtle}}" }
+      }
     }
 
-    button (id = "local-profile", action = "cosmetics-open", tooltip = "{{i18n.ui.cosmetics}}") {
-      position = absolute; x = 8px; bottom = 8px; width = "{{= max(0,boxWidth-16)}}"; height = 32px
-      layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .55px
-      borderColor = "{{= page=='cosmetics' ? (theme.mode=='custom' ? alphaColor(theme.text,.12) : theme.mode=='light' ? '#18181B18' : '#FFFFFF18') : '#00000000'}}"
-      background = "{{= page=='cosmetics' ? (theme.mode=='custom' ? alphaColor(theme.text,.08) : theme.mode=='light' ? '#FFFFFF' : '#FFFFFF12') : '#00000000'}}"
-      hover { background = "{{= alphaColor(vars.d_text,.05)}}" }
-      entity-head (id = "local-player-head", source = "localPlayerData") { position = absolute; x = 7px; y = 7px; width = 18px; height = 18px; radius = "{{= vars.r_sm}}" }
-      text "{{localPlayerData.name}}" (id = "local-player-name") {
-        position = absolute; x = 32px; y = 0px; width = "{{= max(0,boxWidth-38)}}"; height = 100%
-        fontSize = 7.6px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}"
-        contentOpacity = "{{= vars.m_compact ? 0 : 1}}"; animateValue = true; transitionDuration = 130ms
-      }
+    button (id = "edit-hud", action = "editor-open", tooltip = "{{i18n.ui.hud_editor}}") {
+      position = absolute; right = "{{= vars.m_tiny ? 80 : 100}}"; y = 6px
+      width = "{{= vars.r_hud_w}}"; height = 26px; padding = 0px
+      layout = row; align = center; justify = center; gap = 4.5px
+      borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth}}"; borderColor = "{{= vars.d_well_border}}"; background = "{{= vars.t_off}}"
+      pressScale = .96; transitionDuration = 160ms; easing = "spring-snappy"
+      hover { background = "{{= vars.t_off_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
+      icon (src = "hud-layout-edit") { width = 10px; height = 10px; color = "{{= vars.d_subtle}}" }
+      text "{{i18n.ui.hud_short}}" (if = "{{= vars.m_w>=560}}") { height = 100%; fontFamily = studio-sans-medium; fontSize = 6.9px; color = "{{= vars.d_subtle}}" }
+    }
+
+    button (id = "quick-theme-toggle", action = "theme-mode-toggle", style = "nc-top-icon", tooltip = "{{i18n.ui.quick_theme_toggle}}") {
+      position = absolute; right = "{{= vars.m_tiny ? 55 : 69}}"; y = 6px; width = "{{= vars.m_tiny ? 22 : 26}}"
+      icon (src = "{{= vars.is_light ? 'glow' : 'custom-sky'}}") { width = 10.5px; height = 10.5px; color = "{{= vars.d_subtle}}" }
+    }
+
+    button (id = "nav-settings", action = "page:settings", style = "nc-top-icon", tooltip = "{{i18n.ui.settings}}") {
+      position = absolute; right = "{{= vars.m_tiny ? 30 : 38}}"; y = 6px; width = "{{= vars.m_tiny ? 22 : 26}}"
+      background = "{{= page=='settings' ? vars.t_on_solid : vars.t_off}}"
+      borderColor = "{{= page=='settings' ? vars.t_ring : vars.d_well_border}}"
+      icon (src = "sliders") { width = 10.5px; height = 10.5px; color = "{{= page=='settings' ? vars.d_text : vars.d_subtle}}" }
+    }
+
+    // Far-right edge-to-edge player skin avatar button
+    button (id = "local-profile", action = "cosmetics-open", secondary-action = "account-manager-open", tooltip = "{{i18n.ui.cosmetics}}") {
+      position = absolute; right = "{{= vars.m_tiny ? 5 : 6}}"; y = 6.5px; width = "{{= vars.m_tiny ? 22 : 25}}"; height = 25px; layout = absolute; padding = 0px
+      borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= min(2.4,theme.borderWidth*1.16)}}"
+      borderColor = "{{= page=='cosmetics' ? vars.t_ring : vars.d_border_hi}}"
+      background = "{{= vars.t_off}}"; pressScale = .95
+      hover { background = "{{= vars.t_off_hover}}"; borderColor = "{{= vars.t_ring}}" }
+      entity-head (id = "local-player-head", source = "localPlayerData") { position = absolute; x = .65px; y = .65px; width = "{{= max(0,boxWidth-1.3)}}"; height = "{{= max(0,boxHeight-1.3)}}"; radius = "{{= max(0,vars.r_ctrl-.65)}}" }
     }
   }
 
+  // 2. Detached Main Stage (1:1 with reference .main-stage, 8px floating gap!)
   panel (id = "main-sheet") {
     layoutReflow = true
-    position = absolute; x = "{{= vars.m_sheet_x}}"; y = 6px
-    width = "{{= vars.m_sheet_w}}"; height = "{{= vars.m_sheet_h}}"
+    position = absolute; x = 0px; y = "{{= vars.m_bar_h + vars.m_gap}}"
+    width = 100%; height = "{{= max(0,vars.m_h - vars.m_bar_h - vars.m_gap)}}"
     layout = absolute; overflow = hidden
-    background = "{{= vars.d_surface}}"
-    borderWidth = .65px; borderColor = "{{= vars.d_border}}"
-    borderRadius = "{{= vars.r_card}}"
-    animateLayout = true; transitionDuration = 190ms; easing = "cubic-bezier(0.22,1,0.36,1)"
+    blur = "{{= theme.effects.backgroundBlur}}"
+    background = "{{= setAlphaColor(vars.d_surface,1)}}"; backgroundOpacity = 100%; surfaceOpacity = "{{= theme.surfaceOpacity}}"; tintOpacity = -1
+    borderWidth = "{{= min(2.4,theme.borderWidth*1.16)}}"; borderColor = "{{= vars.d_border}}"
+    borderRadius = "{{= vars.r_win}}"
+    animateLayout = true; transitionDuration = 190ms; easing = "spring-snappy"
 
     panel (id = "menu-header") {
-      layoutReflow = true; position = absolute; x = 0px; y = 0px; width = 100%; height = 44px; layout = absolute; padding = 0px
-      animateLayout = true; transitionDuration = 190ms; easing = "cubic-bezier(0.22,1,0.36,1)"
+      layoutReflow = true; position = absolute; x = 0px; y = 0px; width = 100%; height = "{{= vars.m_hdr_h}}"; layout = absolute; padding = 0px
+      animateLayout = true; transitionDuration = 180ms; easing = "spring-snappy"
 
-      text "{{= page=='all' ? i18n.ui.all : page=='features' ? i18n.ui.visuals : page=='camera' ? i18n.ui.camera : page=='world' ? i18n.ui.world : page=='player' ? i18n.ui.player : page=='waypoints' ? i18n.module.waypoints.label : page=='events' ? i18n.hwEvents.title : page=='music' ? i18n.music.title : page=='hud' ? i18n.nav.hud : page=='cosmetics' ? i18n.cosmetics.title : i18n.ui.settings}}" (id = "page-title", if = "{{= page!='settings' || boxWidth>=320}}") {
+      // Module Sub-Bar: Visually Separated Category Pills (NO counters!) + Active Filter + Profile Pill
+      row (id = "category-pills", if = "{{= vars.m_mod_page}}") {
+        let cat-tight = "boxWidth<460"
+        position = absolute; x = 13px; y = 8px; exitDuration = 0ms
+        width = "{{= vars.cat_tight ? max(0,boxWidth-26) : max(0,boxWidth-196)}}"; height = 22px
+        layout = row; align = center; gap = 5px; padding = 0px; overflow = hidden
+
+        button (id = "nav-all", action = "page:all", style = "nc-cat-pill", tooltip = "{{i18n.ui.all}}") {
+          width = "{{= vars.cat_tight ? max(30,(boxWidth-25)/6) : max(36,textWidth(i18n.ui.all,7.2,'studio-sans-medium')+18)}}"
+          background = "{{= page=='all' ? vars.t_on_solid : vars.t_off}}"
+          borderColor = "{{= page=='all' ? vars.t_ring : vars.t_off_border}}"
+          hover { background = "{{= page=='all' ? vars.t_on_solid : vars.t_off_hover}}"; borderColor = "{{= page=='all' ? vars.t_ring : vars.d_border_hi}}" }
+          text "{{i18n.ui.all}}" { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; fontFamily = studio-sans-medium; fontSize = "{{= vars.cat_tight ? 6.4 : 7.2}}"; textAlign = center; color = "{{= page=='all' ? vars.d_text : vars.d_subtle}}" }
+        }
+        button (id = "nav0", action = "page:features", style = "nc-cat-pill", tooltip = "{{i18n.ui.visuals}}") {
+          width = "{{= vars.cat_tight ? max(30,(boxWidth-25)/6) : max(44,textWidth(i18n.ui.visuals,7.2,'studio-sans-medium')+18)}}"
+          background = "{{= page=='features' ? vars.t_on_solid : vars.t_off}}"
+          borderColor = "{{= page=='features' ? vars.t_ring : vars.t_off_border}}"
+          hover { background = "{{= page=='features' ? vars.t_on_solid : vars.t_off_hover}}"; borderColor = "{{= page=='features' ? vars.t_ring : vars.d_border_hi}}" }
+          text "{{i18n.ui.visuals}}" { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; fontFamily = studio-sans-medium; fontSize = "{{= vars.cat_tight ? 6.4 : 7.2}}"; textAlign = center; color = "{{= page=='features' ? vars.d_text : vars.d_subtle}}" }
+        }
+        button (id = "nav-camera", action = "page:camera", style = "nc-cat-pill", tooltip = "{{i18n.ui.camera}}") {
+          width = "{{= vars.cat_tight ? max(30,(boxWidth-25)/6) : max(44,textWidth(i18n.ui.camera,7.2,'studio-sans-medium')+18)}}"
+          background = "{{= page=='camera' ? vars.t_on_solid : vars.t_off}}"
+          borderColor = "{{= page=='camera' ? vars.t_ring : vars.t_off_border}}"
+          hover { background = "{{= page=='camera' ? vars.t_on_solid : vars.t_off_hover}}"; borderColor = "{{= page=='camera' ? vars.t_ring : vars.d_border_hi}}" }
+          text "{{i18n.ui.camera}}" { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; fontFamily = studio-sans-medium; fontSize = "{{= vars.cat_tight ? 6.4 : 7.2}}"; textAlign = center; color = "{{= page=='camera' ? vars.d_text : vars.d_subtle}}" }
+        }
+        button (id = "nav-world", action = "page:world", style = "nc-cat-pill", tooltip = "{{i18n.ui.world}}") {
+          width = "{{= vars.cat_tight ? max(30,(boxWidth-25)/6) : max(36,textWidth(i18n.ui.world,7.2,'studio-sans-medium')+18)}}"
+          background = "{{= page=='world' ? vars.t_on_solid : vars.t_off}}"
+          borderColor = "{{= page=='world' ? vars.t_ring : vars.t_off_border}}"
+          hover { background = "{{= page=='world' ? vars.t_on_solid : vars.t_off_hover}}"; borderColor = "{{= page=='world' ? vars.t_ring : vars.d_border_hi}}" }
+          text "{{i18n.ui.world}}" { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; fontFamily = studio-sans-medium; fontSize = "{{= vars.cat_tight ? 6.4 : 7.2}}"; textAlign = center; color = "{{= page=='world' ? vars.d_text : vars.d_subtle}}" }
+        }
+        button (id = "nav-player", action = "page:player", style = "nc-cat-pill", tooltip = "{{i18n.ui.player}}") {
+          width = "{{= vars.cat_tight ? max(30,(boxWidth-25)/6) : max(40,textWidth(i18n.ui.player,7.2,'studio-sans-medium')+18)}}"
+          background = "{{= page=='player' ? vars.t_on_solid : vars.t_off}}"
+          borderColor = "{{= page=='player' ? vars.t_ring : vars.t_off_border}}"
+          hover { background = "{{= page=='player' ? vars.t_on_solid : vars.t_off_hover}}"; borderColor = "{{= page=='player' ? vars.t_ring : vars.d_border_hi}}" }
+          text "{{i18n.ui.player}}" { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; fontFamily = studio-sans-medium; fontSize = "{{= vars.cat_tight ? 6.4 : 7.2}}"; textAlign = center; color = "{{= page=='player' ? vars.d_text : vars.d_subtle}}" }
+        }
+        button (id = "nav2", action = "page:hud", style = "nc-cat-pill", tooltip = "{{i18n.section.hud}}") {
+          width = "{{= vars.cat_tight ? max(30,(boxWidth-25)/6) : max(36,textWidth(i18n.section.hud,7.2,'studio-sans-medium')+18)}}"
+          background = "{{= page=='hud' ? vars.t_on_solid : vars.t_off}}"
+          borderColor = "{{= page=='hud' ? vars.t_ring : vars.t_off_border}}"
+          hover { background = "{{= page=='hud' ? vars.t_on_solid : vars.t_off_hover}}"; borderColor = "{{= page=='hud' ? vars.t_ring : vars.d_border_hi}}" }
+          text "{{i18n.section.hud}}" { position = absolute; x = 0px; y = 0px; width = 100%; height = 100%; fontFamily = studio-sans-medium; fontSize = "{{= vars.cat_tight ? 6.4 : 7.2}}"; textAlign = center; color = "{{= page=='hud' ? vars.d_text : vars.d_subtle}}" }
+        }
+      }
+
+      // Right sub-bar filter chips: [• Активные] + [Профиль ▾]
+      row (id = "sub-right", if = "{{= vars.m_mod_page && boxWidth>=460}}") {
+        let p-lbl = "len(activeProfileName)>0 ? activeProfileName : (settings.language=='ru' ? 'Основной' : 'Default')"
+        let p-w = "min(108,max(58,textWidth(vars.p_lbl,6.6,'studio-sans-medium')+24))"
+        let f-w = "max(60,textWidth(i18n.ui.active_only,6.7,'studio-sans-medium')+23)"
+        position = absolute; right = 12px; y = 8px; exitDuration = 0ms
+        width = "{{= vars.f_w + 6 + vars.p_w}}"; height = 22px
+        layout = row; align = center; justify = end; gap = 6px; padding = 0px
+
+        button (id = "filter-active", action = "ui-toggle:onlyEnabled", tooltip = "{{i18n.ui.active_only}}") {
+          width = "{{= vars.f_w}}"; height = 22px; padding = "0px 9px"
+          layout = row; align = center; justify = center; gap = 5px
+          borderRadius = "{{= vars.r_pill}}"; borderWidth = "{{= theme.borderWidth}}"
+          background = "{{= ui.onlyEnabled ? vars.d_accent_soft : vars.t_off}}"
+          borderColor = "{{= ui.onlyEnabled ? vars.t_ring : vars.t_off_border}}"
+          pressScale = .97; transitionDuration = 160ms; easing = "spring-snappy"
+          hover { background = "{{= ui.onlyEnabled ? vars.d_accent_soft : vars.t_off_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
+          circle { width = 3.8px; height = 3.8px; fill = "{{= vars.d_bead_on}}" }
+          text "{{i18n.ui.active_only}}" { height = 100%; fontFamily = studio-sans-medium; fontSize = 6.7px; color = "{{= ui.onlyEnabled ? vars.d_text : vars.d_subtle}}" }
+        }
+
+        button (id = "profile-quick", action = "sequence:page:settings;ui-set:settingsSection:profiles", tooltip = "{{i18n.ui.settings_profiles}}") {
+          width = "{{= vars.p_w}}"; height = 22px; padding = "0px 8px"
+          layout = row; align = center; justify = center; gap = 4.5px
+          borderRadius = "{{= vars.r_pill}}"; borderWidth = "{{= theme.borderWidth}}"
+          background = "{{= vars.t_off}}"; borderColor = "{{= vars.t_off_border}}"
+          pressScale = .97; transitionDuration = 160ms; easing = "spring-snappy"
+          hover { background = "{{= vars.t_off_hover}}"; borderColor = "{{= vars.d_border_hi}}" }
+          text "{{= vars.p_lbl}}" { maxWidth = 80px; height = 100%; fontFamily = studio-sans-medium; fontSize = 6.6px; color = "{{= vars.d_subtle}}" }
+          icon (src = "chevron-down") { width = 6.5px; height = 6.5px; color = "{{= vars.d_muted}}" }
+        }
+      }
+
+      // Non-module pages sub-header title (Settings, Cosmetics, Waypoints, Events, Music)
+      text "{{= page=='waypoints' ? i18n.module.waypoints.label : page=='events' ? i18n.hwEvents.title : page=='music' ? i18n.music.title : page=='cosmetics' ? i18n.cosmetics.title : i18n.ui.settings}}" (id = "page-title", if = "{{= !vars.m_mod_page && (page!='settings' || boxWidth>=340)}}") {
         position = absolute; x = 14px; y = 0px
-        width = "{{= max(0, boxWidth - (page=='settings' ? min(304,boxWidth-16) : page=='hud' ? min(278,boxWidth-16) : (page=='cosmetics' || page=='waypoints' || page=='events' || page=='music') ? 28 : min(198,boxWidth-16)))}}"
-        height = 100%; fontFamily = studio-sans-medium; fontSize = 11.2px; color = "{{= vars.d_text}}"
-      }
-
-      panel (id = "search-wrap", if = "{{= page!='settings' && page!='cosmetics' && page!='waypoints' && page!='events' && page!='music'}}") {
-        position = absolute; right = "{{= page=='hud' ? (boxWidth<240 ? 78 : 96) : 14}}"; y = 10px
-        width = "{{= min(168,max(64,boxWidth-(page=='hud' ? (boxWidth<240 ? 92 : 178) : 112)))}}"; height = 24px; layout = absolute
-        input (id = "module-search", bind = "ui.search", placeholder = "{{i18n.ui.find_a_feature}}", maxlength = "96", search-input = "true", search-pages = "all features camera world player hud", search-page = "all") {
-          position = absolute; x = 0px; y = 0px; width = 100%; height = 24px
-          padding = "0px 22px 0px 24px"; borderRadius = "{{= vars.r_ctrl}}"; fontSize = 7px
-          background = "{{= vars.d_raised}}"; borderColor = "{{= vars.d_border_hi}}"
-        }
-        icon (src = "search") { position = absolute; x = 8px; y = 7.5px; width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
-        button (id = "search-clear", if = "{{= len(ui.search)>0}}", action = "ui-set:search:") {
-          position = absolute; right = 4px; y = 4px; width = 16px; height = 16px; padding = 0px; borderRadius = "{{= vars.r_sm}}"
-          layout = row; align = center; justify = center
-          icon (src = "close") { width = 7.5px; height = 7.5px; color = "{{= vars.d_muted}}" }
-        }
-      }
-
-      button "{{i18n.ui.hud_editor}}" (id = "edit-hud", if = "page=hud", action = "editor-open", style = "nc-btn nc-btn-primary") {
-        position = absolute; right = 14px; y = 10px; width = "{{= boxWidth<240 ? 60 : 76}}"; height = 24px; grow = 0; fontSize = 6.8px
+        width = "{{= max(0, boxWidth - (page=='settings' ? min(296,boxWidth-16) : 28))}}"
+        height = 100%; fontFamily = studio-sans-medium; fontSize = 9.4px; color = "{{= vars.d_text}}"
       }
 
       panel (id = "settings-tabs", if = "page=settings") {
         let st-cell = "max(0,(boxWidth-4)/4)"
-        position = absolute; right = "{{= boxWidth<320 ? 10 : 14}}"; y = 10px
-        width = "{{= boxWidth<320 ? max(168,boxWidth-20) : min(276,max(196,boxWidth-124))}}"; height = 24px
+        position = absolute; right = "{{= boxWidth<340 ? 10 : 12}}"; y = 7px; exitDuration = 0ms
+        width = "{{= boxWidth<340 ? max(168,boxWidth-20) : min(286,max(196,boxWidth-120))}}"; height = 24px
         layout = absolute; padding = 0px
-        background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}"
+        background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth*.92}}"; borderColor = "{{= vars.d_well_border}}"
         panel (id = "settings-tab-pill") {
           position = absolute
           x = "{{= 2 + (ui.settingsSection=='interface' ? 1 : ui.settingsSection=='keybinds' ? 2 : ui.settingsSection=='profiles' ? 3 : 0)*vars.st_cell}}"
-          y = 2px; width = "{{= vars.st_cell}}"; height = 20px
-          background = "{{= vars.d_accent}}"; borderRadius = "{{= vars.r_sm}}"
-          animateLayout = true; transitionDuration = 170ms; easing = "cubic-bezier(0.22,1,0.36,1)"
+          y = 2px; width = "{{= vars.st_cell}}"; height = 20px; layout = absolute
+          background = "{{= vars.t_on_solid}}"; borderWidth = "{{= theme.borderWidth*.92}}"; borderColor = "{{= vars.t_on_border}}"; borderRadius = "{{= vars.r_sm}}"
+          animateLayout = true; transitionDuration = 190ms; easing = "spring-snappy"
         }
         button "{{i18n.ui.appearance}}" (id = "settings-appearance", action = "ui-set:settingsSection:appearance", style = "nc-seg-tab-abs") {
           x = 2px; width = "{{= vars.st_cell}}"
-          color = "{{= ui.settingsSection=='appearance' ? vars.d_on_accent : vars.d_muted}}"
+          color = "{{= ui.settingsSection=='appearance' ? vars.d_text : vars.d_muted}}"
         }
         button "{{i18n.ui.interface}}" (id = "settings-interface", action = "ui-set:settingsSection:interface", style = "nc-seg-tab-abs") {
           x = "{{= 2 + vars.st_cell}}"; width = "{{= vars.st_cell}}"
-          color = "{{= ui.settingsSection=='interface' ? vars.d_on_accent : vars.d_muted}}"
+          color = "{{= ui.settingsSection=='interface' ? vars.d_text : vars.d_muted}}"
         }
         button "{{i18n.ui.key_bindings}}" (id = "settings-keybinds", action = "ui-set:settingsSection:keybinds", style = "nc-seg-tab-abs") {
           x = "{{= 2 + vars.st_cell*2}}"; width = "{{= vars.st_cell}}"
-          color = "{{= ui.settingsSection=='keybinds' ? vars.d_on_accent : vars.d_muted}}"
+          color = "{{= ui.settingsSection=='keybinds' ? vars.d_text : vars.d_muted}}"
         }
         button "{{i18n.ui.settings_profiles}}" (id = "settings-profiles", action = "ui-set:settingsSection:profiles", style = "nc-seg-tab-abs") {
           x = "{{= 2 + vars.st_cell*3}}"; width = "{{= vars.st_cell}}"
-          color = "{{= ui.settingsSection=='profiles' ? vars.d_on_accent : vars.d_muted}}"
+          color = "{{= ui.settingsSection=='profiles' ? vars.d_text : vars.d_muted}}"
         }
       }
 
-      rect { position = absolute; x = 0px; bottom = 0px; width = 100%; height = .55px; fill = "{{= vars.d_border}}" }
+      rect { position = absolute; x = 0px; bottom = 0px; width = 100%; height = .65px; fill = "{{= vars.d_hairline}}" }
     }
 
-    column (id = "modules-list", if = "{{= page!='settings' && page!='cosmetics' && page!='waypoints' && page!='events' && page!='music'}}", style = "nc-scroll") {
+    // 3-Column Masonry of Translucent Frosted Glass Module Pads (1:1 with reference .mod-card!)
+    column (id = "modules-list", if = "{{= vars.m_mod_page}}", style = "nc-scroll") {
       text "{{i18n.ui.no_results}}" (if = "{{= retainedCount('categoryModules')==0}}", style = "nc-caption") { height = 28px; fontSize = 7.2px; textAlign = center }
       repeat (source = "categoryModules", as = "module", key = "{{module.id}}") {
-        width = 100%; layout = masonry; columns = 2; minCellWidth = 180px; masonryStable = true; gap = 8px; padding = "0px 0px 8px 0px"
+        width = 100%; layout = masonry; columns = 3; minCellWidth = 172px; masonryStable = true; gap = 8px; padding = "0px 0px 8px 0px"
         panel (id = "card.{{module.id}}", scope = "module.{{module.id}}", selection-state = "expanded") {
           width = 100%; layout = column; gap = 0px; padding = 0px; overflow = hidden
-          background = "{{= (module.enabled || local.expanded) ? vars.d_raised_hi : vars.d_raised}}"
-          borderRadius = "{{= vars.r_card}}"; borderWidth = .6px
-          borderColor = "{{= (local.expanded || module.enabled) ? vars.d_border_hi : vars.d_border}}"
-          animateEnter = true; enterOpacity = 0%; enterOffsetY = 4px; enterDuration = 200ms; animationStagger = 14ms
-          transitionDuration = 220ms; easing = "cubic-bezier(0.22,1,0.36,1)"; animateLayout = true; animateValue = true
+          background = "{{= module.enabled ? vars.t_on_solid : vars.t_off}}"
+          borderRadius = "{{= vars.r_card}}"; borderWidth = "{{= local.expanded ? min(2.4,theme.borderWidth*1.16) : theme.borderWidth}}"
+          borderColor = "{{= local.expanded ? vars.t_ring : module.enabled ? vars.t_on_border : vars.t_off_border}}"
+          animateEnter = true; enterOpacity = 0%; enterOffsetY = 3px; enterDuration = 180ms; exitDuration = 0ms; animationStagger = 3ms
+          transitionDuration = 190ms; easing = "spring-gentle"; animateLayout = true; animateValue = true
+
+          // Inset drawer backdrop & seam driven by live boxHeight so rapid expand/collapse never flashes or leaks corners
+          rect {
+            position = absolute; x = .75px; y = 48px; width = "{{= max(0,boxWidth-1.5)}}"; height = "{{= max(0,boxHeight-48.75)}}"
+            radiusTopLeft = 0px; radiusTopRight = 0px
+            radiusBottomLeft = "{{= max(0,vars.r_card-.75)}}"; radiusBottomRight = "{{= max(0,vars.r_card-.75)}}"
+            fill = "{{= vars.d_glass_deep}}"; animateLayout = false; exitDuration = 0ms
+          }
+          rect {
+            position = absolute; x = .75px; y = 47.6px; width = "{{= max(0,boxWidth-1.5)}}"; height = "{{= boxHeight>49.2 ? .65 : 0}}"
+            fill = "{{= vars.d_hairline}}"; animateLayout = false; exitDuration = 0ms
+          }
 
           button (id = "{{= vars.m_prefix}}{{module.id}}", action = "toggle:{{module.bind}}", secondary-action = "local-toggle:expanded", middle-action = "bind-module:{{module.id}}", tooltip = "{{module.label}}") {
-            width = 100%; height = 60px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_card}}"; borderWidth = 0px; background = #00000000; pressScale = .992
-            hover { background = "{{= alphaColor(vars.d_text,.025)}}" }
+            width = 100%; height = 48px; layout = absolute; padding = 0px; borderWidth = 0px; background = #00000000; pressScale = 1
+            radiusTopLeft = "{{= vars.r_card}}"; radiusTopRight = "{{= vars.r_card}}"
+            radiusBottomLeft = "{{= local.expanded ? 0 : vars.r_card}}"; radiusBottomRight = "{{= local.expanded ? 0 : vars.r_card}}"
+            hover { background = "{{= alphaColor(vars.d_text,.035)}}" }
+            active { background = "{{= alphaColor(vars.d_text,.055)}}" }
 
-            rect {
-              position = absolute; x = 10px; y = 10px; width = 24px; height = 24px; radius = "{{= vars.r_sm}}"
-              fill = "{{= module.enabled ? vars.d_hover : vars.d_well}}"
-              stroke = "{{= module.enabled ? vars.d_border_hi : vars.d_border}}"; strokeWidth = .5px
-            }
+            // Top row: direct icon + title left, persistent crossfading status bead right (zero 1-frame pop on rapid clicks)
             icon (src = "{{module.icon}}") {
-              position = absolute; x = 16px; y = 16px; width = 12px; height = 12px; strokeWidth = 1.5px
-              color = "{{= module.enabled ? vars.d_text : vars.d_muted}}"
+              position = absolute; x = 9.5px; y = 7.75px; width = 11px; height = 11px; strokeWidth = 1.55px
+              color = "{{= (module.enabled || local.expanded) ? vars.d_text : vars.d_muted}}"
             }
-
             text "{{module.label}}" {
-              position = absolute; x = 42px; y = 10px; width = "{{= max(0,boxWidth-86)}}"; height = 11px
-              fontFamily = studio-sans-medium; fontSize = 8.2px; color = "{{= vars.d_text}}"
+              position = absolute; x = 25px; y = 7.25px
+              width = "{{= max(0,boxWidth-46)}}"; height = 12px
+              fontFamily = studio-sans-medium; fontSize = 8.0px
+              color = "{{= module.enabled ? vars.d_text : vars.d_text_off}}"
             }
+
+            // Status Bead: persistent concentric glow + ring/dot crossfade (smooth at any click speed)
+            circle {
+              position = absolute; right = 6.6px; y = 7.6px; width = 11px; height = 11px
+              fill = "{{= (module.enabled && (!vars.is_light || vars.has_acc)) ? alphaColor(vars.d_bead_on, vars.is_light ? .04 : .06) : '#00000000'}}"
+              animateValue = true; transitionDuration = 170ms; easing = "spring-snappy"
+            }
+            circle {
+              position = absolute; right = 7.9px; y = 8.9px; width = 8.4px; height = 8.4px
+              fill = "{{= module.enabled ? alphaColor(vars.d_bead_on, vars.is_light ? .045 : .11) : '#00000000'}}"
+              animateValue = true; transitionDuration = 170ms; easing = "spring-snappy"
+            }
+            circle {
+              position = absolute; right = 8.8px; y = 9.8px; width = 6.6px; height = 6.6px
+              fill = "{{= module.enabled ? alphaColor(vars.d_bead_on, vars.is_light ? .09 : .18) : '#00000000'}}"
+              animateValue = true; transitionDuration = 170ms; easing = "spring-snappy"
+            }
+            rect {
+              position = absolute; right = 9.5px; y = 10.5px; width = 5.2px; height = 5.2px; radius = 2.6px
+              fill = "{{= module.enabled ? vars.d_bead_on : '#00000000'}}"
+              stroke = "{{= module.enabled ? '#00000000' : vars.d_bead_off}}"; strokeWidth = .95px
+              animateValue = true; transitionDuration = 170ms; easing = "spring-snappy"
+            }
+
+            // Bottom row: concise summary left, optional Geist Mono bind keycap + subtle chevron right
             text "{{module.summary}}" {
-              position = absolute; x = 42px; y = 23px; width = "{{= max(0,boxWidth-86)}}"; height = 10px
-              fontSize = 6.5px; color = "{{= vars.d_muted}}"
+              position = absolute; x = 9.5px; y = 28px
+              width = "{{= max(0,boxWidth - (bindingCaptureModule==module.id || len(module.cardBindingLabel)>0 ? 52 : 26))}}"; height = 10.5px
+              fontSize = 6.8px; color = "{{= module.enabled ? vars.d_subtle : vars.d_muted}}"
             }
-
-            rect {
-              position = absolute; right = 10px; y = 14px; width = 26px; height = 14px; radius = 7px
-              fillTopLeft = "{{= module.enabled ? vars.d_sw_rim_on : vars.d_sw_rim_off}}"
-              fillTopRight = "{{= module.enabled ? vars.d_sw_rim_on : vars.d_sw_rim_off}}"
-              fillBottomLeft = "{{= module.enabled ? vars.d_sw_track_on : vars.d_sw_track_off}}"
-              fillBottomRight = "{{= module.enabled ? vars.d_sw_track_on : vars.d_sw_track_off}}"
-              stroke = "{{= module.enabled ? vars.d_border_hi : vars.d_border}}"; strokeWidth = .55px
-              animateValue = true; transitionDuration = 160ms
+            rect (if = "{{= bindingCaptureModule==module.id || len(module.cardBindingLabel)>0}}") {
+              position = absolute; right = 21.5px; y = 26.5px
+              width = "{{= bindingCaptureModule==module.id ? 19 : min(42,max(14,textWidth(module.cardBindingLabel,5.9,'geist-mono')+7))}}"; height = 13.5px
+              radius = "{{= vars.r_sm}}"
+              fill = "{{= bindingCaptureModule==module.id ? vars.d_accent : vars.d_well}}"
+              stroke = "{{= bindingCaptureModule==module.id ? vars.d_accent : vars.d_well_border}}"; strokeWidth = "{{= theme.borderWidth*.84}}"
             }
-            rect {
-              position = absolute; right = "{{= module.enabled ? 12 : 24}}"; y = 17px; width = 10px; height = 10px; radius = 5px
-              fill = "{{= (theme.mode=='light' ? '#00000028' : '#00000058')}}"
-              animateLayout = true; transitionDuration = 170ms; easing = "cubic-bezier(0.22,1,0.36,1)"
+            text "{{= bindingCaptureModule==module.id ? '...' : module.cardBindingLabel}}" (if = "{{= bindingCaptureModule==module.id || len(module.cardBindingLabel)>0}}") {
+              position = absolute; right = 21.5px; y = 26.5px
+              width = "{{= bindingCaptureModule==module.id ? 19 : min(42,max(14,textWidth(module.cardBindingLabel,5.9,'geist-mono')+7))}}"; height = 13.5px
+              fontFamily = geist-mono; fontSize = 5.9px; textAlign = center
+              color = "{{= bindingCaptureModule==module.id ? vars.d_on_accent : vars.d_subtle}}"
             }
-            rect {
-              position = absolute; right = "{{= module.enabled ? 12 : 24}}"; y = 16px; width = 10px; height = 10px; radius = 5px
-              fillTopLeft = "{{= module.enabled ? vars.d_sw_knob_on : vars.d_sw_knob_off}}"
-              fillTopRight = "{{= module.enabled ? vars.d_sw_knob_on : vars.d_sw_knob_off}}"
-              fillBottomLeft = "{{= module.enabled ? vars.d_sw_knob_rim_on : vars.d_sw_knob_rim_off}}"
-              fillBottomRight = "{{= module.enabled ? vars.d_sw_knob_rim_on : vars.d_sw_knob_rim_off}}"
-              stroke = "{{= (theme.mode=='light' ? '#FFFFFF42' : '#FFFFFF34')}}"; strokeWidth = .45px
-              animateLayout = true; animateValue = true; transitionDuration = 170ms; easing = "cubic-bezier(0.22,1,0.36,1)"
+            icon (src = "{{= local.expanded ? 'chevron-up' : 'chevron-down'}}") {
+              position = absolute; right = 8.5px; y = 29.5px; width = 7.5px; height = 7.5px
+              color = "{{= local.expanded ? vars.d_text : vars.d_dim}}"
             }
-
-            rect { position = absolute; x = 10px; y = 40px; width = "{{= max(0,boxWidth-20)}}"; height = .5px; fill = "{{= (theme.mode=='custom' ? alphaColor(theme.text,.06) : theme.mode=='light' ? '#18181B0D' : '#FFFFFF0C')}}" }
-
-            rect (if = "{{= len(module.cardBindingLabel)>0}}") {
-              position = absolute; x = 10px; y = 44px; width = "{{= min(74,max(24,textWidth(module.cardBindingLabel,5.8,'studio-sans-medium')+12))}}"; height = 12px; radius = "{{= min(vars.r_sm,4)}}"
-              fill = "{{= vars.d_well}}"; stroke = "{{= vars.d_border}}"; strokeWidth = .5px
-            }
-            text "{{module.cardBindingLabel}}" (if = "{{= len(module.cardBindingLabel)>0}}") {
-              position = absolute; x = 10px; y = 44px; width = "{{= min(74,max(24,textWidth(module.cardBindingLabel,5.8,'studio-sans-medium')+12))}}"; height = 12px
-              fontFamily = studio-sans-medium; fontSize = 5.8px; textAlign = center; color = "{{= vars.d_muted}}"
-            }
-
-            icon (src = "{{= local.expanded ? 'minus' : 'sliders'}}") {
-              position = absolute; right = 10px; y = 46px; width = 8px; height = 8px
-              color = "{{= local.expanded ? vars.d_text : vars.d_muted}}"
-            }
-            text "{{= local.expanded ? i18n.ui.close : i18n.ui.settings}}" {
-              position = absolute; right = 21px; y = 44px; width = 56px; height = 12px
-              fontSize = 6.1px; textAlign = right; color = "{{= local.expanded ? vars.d_text : vars.d_muted}}"
-            }
-            rect (if = "local.expanded") { position = absolute; x = 10px; bottom = 0px; width = "{{= max(0,boxWidth-20)}}"; height = .55px; fill = "{{= vars.d_border}}" }
           }
 
-          button (id = "module-toggle.{{module.id}}", action = "toggle:{{module.bind}}", secondary-action = "local-toggle:expanded", middle-action = "bind-module:{{module.id}}") {
-            position = absolute; right = 8px; y = 11px; width = 30px; height = 20px; padding = 0px; borderWidth = 0px; background = #00000000; hoverScale = 1; pressScale = 1
+          button (id = "module-toggle.{{module.id}}", action = "toggle:{{module.bind}}", secondary-action = "local-toggle:expanded", middle-action = "bind-module:{{module.id}}", tooltip = "{{module.label}}", visual = "none") {
+            position = absolute; right = 4px; y = 4px; width = 20px; height = 19px; padding = 0px; borderWidth = 0px; background = #00000000; hoverScale = 1; pressScale = 1
             hover { background = #00000000 }
           }
-          button (id = "expand.{{module.id}}", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", middle-action = "bind-module:{{module.id}}", tooltip = "{{= local.expanded ? i18n.ui.collapse_module : i18n.ui.expand_module}}") {
-            position = absolute; right = 6px; y = 40px; width = 76px; height = 20px; padding = 0px; borderWidth = 0px; background = #00000000; hoverScale = 1; pressScale = 1
+          button (id = "expand.{{module.id}}", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", middle-action = "bind-module:{{module.id}}", tooltip = "{{= local.expanded ? i18n.ui.collapse_module : i18n.ui.expand_module}}", visual = "none") {
+            position = absolute; right = 4px; y = 26px; width = 22px; height = 20px; padding = 0px; borderWidth = 0px; borderRadius = "{{= vars.r_sm}}"; background = #00000000; hoverScale = 1; pressScale = 1
             hover { background = #00000000 }
           }
 
           column (if = "local.expanded", style = "nc-drawer") {
                 button (id = "binding-zoom", if = "module.id=zoom", action = "bind-key:zoom", style = "nc-bind-row") {
                   icon (src = "studio-bind") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
-                  text "{{i18n.ui.hold_keybind}}" { height = 100%; grow = 1; padding = 0px; fontSize = 7.2px; textOverflow = ellipsis }
+                  text "{{i18n.ui.hold_keybind}}" { height = 100%; grow = 1; padding = 0px; fontSize = 6.8px; color = "{{= vars.d_subtle}}"; textOverflow = ellipsis }
                   text "{{zoomBindingLabel}}" (style = "nc-keycap")
                 }
                 button (id = "binding-freelook", if = "module.id=freelook", action = "bind-key:freelook", style = "nc-bind-row") {
                   icon (src = "studio-bind") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
-                  text "{{i18n.ui.hold_keybind}}" { height = 100%; grow = 1; padding = 0px; fontSize = 7.2px; textOverflow = ellipsis }
+                  text "{{i18n.ui.hold_keybind}}" { height = 100%; grow = 1; padding = 0px; fontSize = 6.8px; color = "{{= vars.d_subtle}}"; textOverflow = ellipsis }
                   text "{{freelookBindingLabel}}" (style = "nc-keycap")
                 }
                 button (id = "binding-waypoint", if = "module.id=waypoints", action = "bind-key:waypoint", style = "nc-bind-row") {
                   icon (src = "studio-bind") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
-                  text "{{i18n.ui.quick_waypoint_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 7.2px; textOverflow = ellipsis }
+                  text "{{i18n.ui.quick_waypoint_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 6.8px; color = "{{= vars.d_subtle}}"; textOverflow = ellipsis }
                   text "{{waypointBindingLabel}}" (style = "nc-keycap")
                 }
                 button (id = "binding-mapSettings", if = "{{= module.id=='minimap' || module.id=='worldMap'}}", action = "bind-key:mapSettings", style = "nc-bind-row") {
                   icon (src = "studio-bind") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
-                  text "{{i18n.ui.map_settings_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 7.2px; textOverflow = ellipsis }
+                  text "{{i18n.ui.map_settings_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 6.8px; color = "{{= vars.d_subtle}}"; textOverflow = ellipsis }
                   text "{{mapSettingsBindingLabel}}" (style = "nc-keycap")
                 }
                 button (id = "binding-mapEnlarge", if = "module.id=minimap", action = "bind-key:mapEnlarge", style = "nc-bind-row") {
                   icon (src = "studio-bind") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
-                  text "{{i18n.ui.map_enlarge_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 7.2px; textOverflow = ellipsis }
+                  text "{{i18n.ui.map_enlarge_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 6.8px; color = "{{= vars.d_subtle}}"; textOverflow = ellipsis }
                   text "{{mapEnlargeBindingLabel}}" (style = "nc-keycap")
                 }
                 button (id = "binding-worldMap", if = "module.id=worldMap", action = "bind-key:worldMap", style = "nc-bind-row") {
                   icon (src = "studio-bind") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
-                  text "{{i18n.ui.world_map_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 7.2px; textOverflow = ellipsis }
+                  text "{{i18n.ui.world_map_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 6.8px; color = "{{= vars.d_subtle}}"; textOverflow = ellipsis }
                   text "{{worldMapBindingLabel}}" (style = "nc-keycap")
                 }
                 button (id = "binding-replay", if = "module.id=replay", action = "bind-key:replay", style = "nc-bind-row") {
                   icon (src = "studio-bind") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
-                  text "{{i18n.ui.replay_save_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 7.2px; textOverflow = ellipsis }
+                  text "{{i18n.ui.replay_save_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 6.8px; color = "{{= vars.d_subtle}}"; textOverflow = ellipsis }
                   text "{{replayBindingLabel}}" (style = "nc-keycap")
                 }
                 button (id = "bind-module.{{module.id}}", action = "bind-module:{{module.id}}", style = "nc-bind-row") {
                   icon (src = "studio-bind") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
-                  text "{{i18n.ui.module_keybind}}" { height = 100%; grow = 1; padding = 0px; fontSize = 7.2px; textOverflow = ellipsis }
-                  text "{{= bindingCaptureModule==module.id ? i18n.ui.press_a_key : module.bindingLabel}}" (style = "nc-keycap")
+                  text "{{i18n.ui.module_keybind}}" { height = 100%; grow = 1; padding = 0px; fontSize = 6.8px; color = "{{= vars.d_subtle}}"; textOverflow = ellipsis }
+                  text "{{= bindingCaptureModule==module.id ? i18n.ui.press_a_key : module.bindingLabel}}" (style = "nc-keycap") {
+                    background = "{{= bindingCaptureModule==module.id ? vars.d_accent : vars.d_well}}"
+                    borderColor = "{{= bindingCaptureModule==module.id ? vars.d_accent : vars.d_well_border}}"
+                    color = "{{= bindingCaptureModule==module.id ? vars.d_on_accent : vars.d_subtle}}"
+                  }
                 }
                 button (id = "binding-waypointsMenu", if = "module.id=waypoints", action = "bind-key:waypointsMenu", style = "nc-bind-row") {
                   icon (src = "studio-bind") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
-                  text "{{i18n.ui.waypoints_menu_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 7.2px; textOverflow = ellipsis }
+                  text "{{i18n.ui.waypoints_menu_key}}" { height = 100%; grow = 1; padding = 0px; fontSize = 6.8px; color = "{{= vars.d_subtle}}"; textOverflow = ellipsis }
                   text "{{waypointsMenuBindingLabel}}" (style = "nc-keycap")
                 }
                 text "{{i18n.ui.escape_cancels_delete_unbinds}}" (if = "{{= bindingCaptureModule==module.id || (module.id=='zoom' && bindingCapture=='zoom') || (module.id=='freelook' && bindingCapture=='freelook') || (module.id=='waypoints' && (bindingCapture=='waypoint' || bindingCapture=='waypointsMenu')) || (module.id=='minimap' && (bindingCapture=='mapSettings' || bindingCapture=='mapEnlarge')) || (module.id=='worldMap' && (bindingCapture=='worldMap' || bindingCapture=='mapSettings'))}}", style = "nc-caption")
@@ -544,12 +699,25 @@ menu (id = "menu") {
                     button "{{i18n.crosshair.copy_to_target}}" (id = "crosshair-copy-target", style = "nc-btn", action = "pixel-copy-to-target")
                   }
                   row (style = "nc-actions") {
-                    button "15" (style = "nc-btn", action = "pixel-size:15")
-                    button "21" (style = "nc-btn", action = "pixel-size:21")
-                    button "31" (style = "nc-btn", action = "pixel-size:31")
-                    button (style = "nc-btn", action = "pixel-clear", tooltip = "{{i18n.ui.delete}}") { icon (src = "trash") { width = 9px; height = 9px } }
+                    button "15" (style = "nc-btn", action = "pixel-size:15") {
+                      background = "{{= crosshair.pattern.size==15 ? vars.t_on_solid : vars.d_pill_bg}}"
+                      borderColor = "{{= crosshair.pattern.size==15 ? vars.t_ring : vars.d_pill_border}}"
+                    }
+                    button "21" (style = "nc-btn", action = "pixel-size:21") {
+                      background = "{{= crosshair.pattern.size==21 ? vars.t_on_solid : vars.d_pill_bg}}"
+                      borderColor = "{{= crosshair.pattern.size==21 ? vars.t_ring : vars.d_pill_border}}"
+                    }
+                    button "31" (style = "nc-btn", action = "pixel-size:31") {
+                      background = "{{= crosshair.pattern.size==31 ? vars.t_on_solid : vars.d_pill_bg}}"
+                      borderColor = "{{= crosshair.pattern.size==31 ? vars.t_ring : vars.d_pill_border}}"
+                    }
+                    button (style = "nc-icon-btn", action = "pixel-clear", tooltip = "{{i18n.ui.delete}}") { grow = 0; width = 24px; icon (src = "trash") { width = 9px; height = 9px } }
                   }
-                  pixel-grid (id = "pixel-grid")
+                  panel {
+                    padding = 5px; align = center; justify = center
+                    background = "{{= vars.d_well}}"; borderWidth = .6px; borderColor = "{{= vars.d_well_border}}"; borderRadius = "{{= vars.r_ctrl}}"
+                    pixel-grid (id = "pixel-grid")
+                  }
                   color "{{i18n.ui.brush_colour}}" (if = "crosshair.colorMode=pixels", bind = "ui.brushColor")
                   row (style = "nc-actions") { gap = 3px
                     button "MC" (style = "nc-btn", action = "pixel-preset:vanilla", tooltip = "{{i18n.ui.minecraft}}") { padding = 0px }
@@ -557,7 +725,7 @@ menu (id = "menu") {
                     button "+" (style = "nc-btn", action = "pixel-preset:cross") { padding = 0px }
                     button "×" (style = "nc-btn", action = "pixel-preset:x") { padding = 0px }
                     button (style = "nc-btn", action = "pixel-preset:ring") { padding = 0px; icon (src = "crosshair") { width = 9px; height = 9px } }
-                    button (style = "nc-btn", action = "pixel-preset:diamond") { padding = 0px; icon (src = "grid") { width = 9px; height = 9px } }
+                    button "◇" (style = "nc-btn", action = "pixel-preset:diamond") { padding = 0px }
                     button "[ ]" (style = "nc-btn", action = "pixel-preset:brackets") { padding = 0px }
                   }
                   column (if = "{{= crosshair.targetShapeEnabled || crosshair.targetHighlight}}") { width = 100%; gap = 4px; align = center
@@ -695,7 +863,7 @@ menu (id = "menu") {
                     toggle "{{i18n.field.minimap.blockLight}}" (id = "minimap.blockLight", bind = "minimap.blockLight", visual = "compact")
                     toggle "{{i18n.field.minimap.chunkGrid}}" (id = "minimap.chunkGrid", bind = "minimap.chunkGrid", visual = "compact")
                     toggle "{{i18n.field.minimap.showCompass}}" (id = "minimap.showCompass", bind = "minimap.showCompass", visual = "compact")
-                    toggle "{{i18n.field.minimap.showCoords}}" (id = "minimap.showCoords", bind = "minimap.showCoords", visual = "compact")
+                    toggle "{{i18n.field.minimap.showCoords}}" (id = "minimap.showCoords", if = "!coordinates.enabled", bind = "minimap.showCoords", visual = "compact")
                     toggle "{{i18n.field.minimap.showWaypoints}}" (id = "minimap.showWaypoints", bind = "minimap.showWaypoints", visual = "compact")
                     toggle "{{i18n.field.minimap.offscreenWaypoints}}" (id = "minimap.offscreenWaypoints", if = "minimap.showWaypoints", bind = "minimap.offscreenWaypoints", visual = "compact")
                   }
@@ -777,13 +945,13 @@ menu (id = "menu") {
                     }
                     row (if = "{{= soundControl.muteBlocks && !soundMutedEmpty}}") { width = 100%; height = 18px; layout = row; align = center; gap = 4px
                       text "{{i18n.soundControl.active_hint}}" (style = "nc-caption") { grow = 1 }
-                      button "{{i18n.soundControl.clear_blocks}}" (id = "sound-block-clear-btn", style = "nc-btn", action = "sound-block-clear") { grow = 0; width = 84px; height = 18px; fontSize = 6.1px; color = "#FF8A80" }
+                      button "{{i18n.soundControl.clear_blocks}}" (id = "sound-block-clear-btn", style = "nc-btn", action = "sound-block-clear") { grow = 0; width = 84px; height = 18px; fontSize = 6.1px; color = "{{= vars.d_danger}}" }
                     }
                     text "{{i18n.soundControl.empty_blocks}}" (if = "{{= soundControl.muteBlocks && soundMutedEmpty}}", style = "nc-caption") { height = 16px; textOverflow = wrap }
                     repeat (if = "soundControl.muteBlocks", source = "mutedBlocks", as = "blk", key = "{{blk.id}}") { gap = 4px
                       row { width = 100%; height = 23px; layout = row; align = center; gap = 6px; padding = "0px 7px"; background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .5px; borderColor = "{{= vars.d_border}}"
                         text "{{blk.label}}" { grow = 1; height = 100%; fontSize = 6.9px }
-                        button (id = "sound-remove-{{blk.id}}", style = "nc-wp-icon", action = "sound-block-remove:{{blk.id}}", tooltip = "{{i18n.ui.delete}}") { width = 18px; height = 18px; icon (src = "trash") { width = 6px; height = 6px; color = "#FF6B5F" } }
+                        button (id = "sound-remove-{{blk.id}}", style = "nc-wp-icon", action = "sound-block-remove:{{blk.id}}", tooltip = "{{i18n.ui.delete}}") { width = 18px; height = 18px; icon (src = "trash") { width = 6px; height = 6px; color = "{{= vars.d_danger}}" } }
                       }
                     }
                   }
@@ -799,7 +967,7 @@ menu (id = "menu") {
                           text "{{tntFuseMp3Label}}" { fontSize = 5.9px; color = "{{= tntFuseMp3Loaded ? vars.d_accent : vars.d_muted}}" }
                         }
                         button "{{i18n.soundControl.mp3_browse}}" (id = "sound-tnt-fuse-mp3-btn", style = "nc-btn nc-btn-primary", action = "sound-tnt-fuse-mp3-browse") { grow = 0; width = 58px; height = 17px; padding = "0px 7px"; fontSize = 6.2px; borderRadius = "{{= vars.r_sm}}" }
-                        button (id = "sound-tnt-fuse-mp3-clear", if = "tntFuseMp3Loaded", style = "nc-wp-icon", action = "sound-tnt-fuse-mp3-clear", tooltip = "{{i18n.ui.delete}}") { width = 17px; height = 17px; icon (src = "trash") { width = 6px; height = 6px; color = "#FF6B5F" } }
+                        button (id = "sound-tnt-fuse-mp3-clear", if = "tntFuseMp3Loaded", style = "nc-wp-icon", action = "sound-tnt-fuse-mp3-clear", tooltip = "{{i18n.ui.delete}}") { width = 17px; height = 17px; icon (src = "trash") { width = 6px; height = 6px; color = "{{= vars.d_danger}}" } }
                       }
                       row { width = 100%; height = 24px; layout = row; align = center; gap = 5px; padding = "0px 7px"; background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .5px; borderColor = "{{= vars.d_border}}"
                         column { grow = 1; gap = 1px
@@ -807,7 +975,7 @@ menu (id = "menu") {
                           text "{{tntExplodeMp3Label}}" { fontSize = 5.9px; color = "{{= tntExplodeMp3Loaded ? vars.d_accent : vars.d_muted}}" }
                         }
                         button "{{i18n.soundControl.mp3_browse}}" (id = "sound-tnt-explode-mp3-btn", style = "nc-btn nc-btn-primary", action = "sound-tnt-explode-mp3-browse") { grow = 0; width = 58px; height = 17px; padding = "0px 7px"; fontSize = 6.2px; borderRadius = "{{= vars.r_sm}}" }
-                        button (id = "sound-tnt-explode-mp3-clear", if = "tntExplodeMp3Loaded", style = "nc-wp-icon", action = "sound-tnt-explode-mp3-clear", tooltip = "{{i18n.ui.delete}}") { width = 17px; height = 17px; icon (src = "trash") { width = 6px; height = 6px; color = "#FF6B5F" } }
+                        button (id = "sound-tnt-explode-mp3-clear", if = "tntExplodeMp3Loaded", style = "nc-wp-icon", action = "sound-tnt-explode-mp3-clear", tooltip = "{{i18n.ui.delete}}") { width = 17px; height = 17px; icon (src = "trash") { width = 6px; height = 6px; color = "{{= vars.d_danger}}" } }
                       }
                     }
                     column (if = "{{= soundControl.customTnt && (soundControl.tntFusePreset=='custom' || soundControl.tntExplodePreset=='custom')}}") { width = 100%; gap = 3px
@@ -871,22 +1039,34 @@ menu (id = "menu") {
                 repeat (if = "module.hasSections", source = "moduleSections", as = "section", key = "{{section.id}}", style = "nc-controls") {
                   repeat (if = "{{= !section.collapsible && section.plain}}", source = "sectionControls", as = "control", key = "{{control.id}}", style = "nc-controls") {
                     toggle "{{control.label}}" (id = "{{control.id}}", if = "control.kind=toggle", bind = "{{control.bind}}", tooltip = "{{control.tooltip}}", visual = "compact")
-                    slider "{{control.label}}" (id = "{{control.id}}", if = "control.kind=slider", bind = "{{control.bind}}", min = "{{control.min}}", max = "{{control.max}}", step = "{{control.step}}", tooltip = "{{control.tooltip}}")
+                    slider "{{control.label}}" (id = "{{control.id}}", if = "control.kind=slider", bind = "{{control.bind}}", min = "{{control.min}}", max = "{{control.max}}", step = "{{control.step}}", unit = "{{control.unit}}", tooltip = "{{control.tooltip}}")
                     column (if = "control.kind=input") { width = 100%; gap = 3px; text "{{control.label}}" (style = "nc-caption"); input (id = "{{control.id}}", bind = "{{control.bind}}", maxlength = "128") }
                     color "{{control.label}}" (id = "{{control.id}}", if = "control.kind=color", bind = "{{control.bind}}", tooltip = "{{control.tooltip}}")
-                    choice "{{control.label}}" (id = "{{control.id}}", if = "control.kind=choice", bind = "{{control.bind}}", options = "{{control.options}}", option-labels = "{{control.optionLabels}}", tooltip = "{{control.tooltip}}")
+                    choice "{{control.label}}" (id = "{{control.id}}", if = "control.kind=choice", bind = "{{control.bind}}", options = "{{control.options}}", option-labels = "{{control.optionLabels}}", visual = "{{control.visual}}", tooltip = "{{control.tooltip}}")
                     button "{{control.label}}" (id = "{{control.id}}", if = "{{= control.kind=='button' && control.primary}}", style = "nc-btn nc-btn-primary", action = "{{control.action}}") { height = 24px; fontSize = 7px }
                     button "{{control.label}}" (id = "{{control.id}}", if = "{{= control.kind=='button' && !control.primary}}", style = "nc-btn", action = "{{control.action}}") { height = 22px; fontSize = 6.8px }
                   }
-                  panel (if = "{{= !section.collapsible && !section.plain}}", style = "nc-sub") {
-                    text "{{section.title}}" (if = "{{= len(section.title)>0}}", style = "nc-section")
+                  column (if = "{{= !section.collapsible && !section.plain && len(section.title)==0}}") { width = 100%; layout = column; gap = 6px; padding = 0px
                     repeat (source = "sectionControls", as = "control", key = "{{control.id}}") {
                       width = 100%; layout = column; gap = 6px; padding = 0px
                       toggle "{{control.label}}" (id = "{{control.id}}", if = "control.kind=toggle", bind = "{{control.bind}}", tooltip = "{{control.tooltip}}", visual = "compact")
-                      slider "{{control.label}}" (id = "{{control.id}}", if = "control.kind=slider", bind = "{{control.bind}}", min = "{{control.min}}", max = "{{control.max}}", step = "{{control.step}}", tooltip = "{{control.tooltip}}")
+                      slider "{{control.label}}" (id = "{{control.id}}", if = "control.kind=slider", bind = "{{control.bind}}", min = "{{control.min}}", max = "{{control.max}}", step = "{{control.step}}", unit = "{{control.unit}}", tooltip = "{{control.tooltip}}")
                       column (if = "control.kind=input") { width = 100%; gap = 3px; text "{{control.label}}" (style = "nc-caption"); input (id = "{{control.id}}", bind = "{{control.bind}}", maxlength = "128") }
                       color "{{control.label}}" (id = "{{control.id}}", if = "control.kind=color", bind = "{{control.bind}}", tooltip = "{{control.tooltip}}")
-                      choice "{{control.label}}" (id = "{{control.id}}", if = "control.kind=choice", bind = "{{control.bind}}", options = "{{control.options}}", option-labels = "{{control.optionLabels}}", tooltip = "{{control.tooltip}}")
+                      choice "{{control.label}}" (id = "{{control.id}}", if = "control.kind=choice", bind = "{{control.bind}}", options = "{{control.options}}", option-labels = "{{control.optionLabels}}", visual = "{{control.visual}}", tooltip = "{{control.tooltip}}")
+                      button "{{control.label}}" (id = "{{control.id}}", if = "{{= control.kind=='button' && control.primary}}", style = "nc-btn nc-btn-primary", action = "{{control.action}}") { height = 24px; fontSize = 7px }
+                      button "{{control.label}}" (id = "{{control.id}}", if = "{{= control.kind=='button' && !control.primary}}", style = "nc-btn", action = "{{control.action}}") { height = 22px; fontSize = 6.8px }
+                    }
+                  }
+                  panel (if = "{{= !section.collapsible && !section.plain && len(section.title)>0}}", style = "nc-sub") {
+                    text "{{section.title}}" (style = "nc-section")
+                    repeat (source = "sectionControls", as = "control", key = "{{control.id}}") {
+                      width = 100%; layout = column; gap = 6px; padding = 0px
+                      toggle "{{control.label}}" (id = "{{control.id}}", if = "control.kind=toggle", bind = "{{control.bind}}", tooltip = "{{control.tooltip}}", visual = "compact")
+                      slider "{{control.label}}" (id = "{{control.id}}", if = "control.kind=slider", bind = "{{control.bind}}", min = "{{control.min}}", max = "{{control.max}}", step = "{{control.step}}", unit = "{{control.unit}}", tooltip = "{{control.tooltip}}")
+                      column (if = "control.kind=input") { width = 100%; gap = 3px; text "{{control.label}}" (style = "nc-caption"); input (id = "{{control.id}}", bind = "{{control.bind}}", maxlength = "128") }
+                      color "{{control.label}}" (id = "{{control.id}}", if = "control.kind=color", bind = "{{control.bind}}", tooltip = "{{control.tooltip}}")
+                      choice "{{control.label}}" (id = "{{control.id}}", if = "control.kind=choice", bind = "{{control.bind}}", options = "{{control.options}}", option-labels = "{{control.optionLabels}}", visual = "{{control.visual}}", tooltip = "{{control.tooltip}}")
                       button "{{control.label}}" (id = "{{control.id}}", if = "{{= control.kind=='button' && control.primary}}", style = "nc-btn nc-btn-primary", action = "{{control.action}}") { height = 24px; fontSize = 7px }
                       button "{{control.label}}" (id = "{{control.id}}", if = "{{= control.kind=='button' && !control.primary}}", style = "nc-btn", action = "{{control.action}}") { height = 22px; fontSize = 6.8px }
                     }
@@ -894,26 +1074,28 @@ menu (id = "menu") {
                   panel (if = "section.collapsible", id = "{{section.id}}", scope = "{{section.scope}}", selection-state = "expanded", style = "nc-sub") {
                     button (id = "{{section.headerId}}", action = "local-toggle:expanded", secondary-action = "local-toggle:expanded", tooltip = "{{section.desc}}") {
                       width = 100%; height = 24px; layout = absolute; padding = 0px; borderRadius = "{{= vars.r_ctrl}}"; background = #00000000
+                      hover { background = #00000000 }
                       text "{{section.title}}" { position = absolute; x = 2px; y = 1px; width = "{{= max(0,boxWidth-20)}}"; height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
                       text "{{section.desc}}" { position = absolute; x = 2px; y = 13px; width = "{{= max(0,boxWidth-20)}}"; height = 9px; fontSize = 6.1px; color = "{{= vars.d_muted}}" }
-                      icon (src = "{{= local.expanded ? 'arrow-up' : 'chevron-down'}}") { position = absolute; right = 3px; y = 7.5px; width = 8px; height = 8px; color = "{{= vars.d_muted}}" }
+                      icon (src = "{{= local.expanded ? 'chevron-up' : 'chevron-down'}}") { position = absolute; right = 3px; y = 8px; width = 8px; height = 8px; color = "{{= vars.d_muted}}" }
                     }
+                    rect (if = "local.expanded") { width = 100%; height = .55px; fill = "{{= vars.d_hairline}}" }
                     repeat (if = "local.expanded", source = "sectionControls", as = "control", key = "{{control.id}}", style = "nc-controls") {
-                      padding = "3px 0px 1px 0px"; gap = 8px
+                      padding = "1px 0px 1px 0px"; gap = 6px
                       toggle "{{control.label}}" (id = "{{control.id}}", if = "control.kind=toggle", bind = "{{control.bind}}", tooltip = "{{control.tooltip}}", visual = "compact")
-                      slider "{{control.label}}" (id = "{{control.id}}", if = "control.kind=slider", bind = "{{control.bind}}", min = "{{control.min}}", max = "{{control.max}}", step = "{{control.step}}", tooltip = "{{control.tooltip}}")
+                      slider "{{control.label}}" (id = "{{control.id}}", if = "control.kind=slider", bind = "{{control.bind}}", min = "{{control.min}}", max = "{{control.max}}", step = "{{control.step}}", unit = "{{control.unit}}", tooltip = "{{control.tooltip}}")
                       column (if = "control.kind=input") { width = 100%; gap = 3px; text "{{control.label}}" (style = "nc-caption"); input (id = "{{control.id}}", bind = "{{control.bind}}", maxlength = "128") }
                       color "{{control.label}}" (id = "{{control.id}}", if = "control.kind=color", bind = "{{control.bind}}", tooltip = "{{control.tooltip}}")
-                      choice "{{control.label}}" (id = "{{control.id}}", if = "control.kind=choice", bind = "{{control.bind}}", options = "{{control.options}}", option-labels = "{{control.optionLabels}}", tooltip = "{{control.tooltip}}")
+                      choice "{{control.label}}" (id = "{{control.id}}", if = "control.kind=choice", bind = "{{control.bind}}", options = "{{control.options}}", option-labels = "{{control.optionLabels}}", visual = "{{control.visual}}", tooltip = "{{control.tooltip}}")
                     }
                   }
                 }
                 repeat (if = "{{= !module.hasSections && module.id!='waypoints' && module.id!='nametags' && module.id!='viewmodel' && module.id!='replay' && module.id!='tooltips' && module.id!='minimap' && module.id!='worldMap' && module.id!='soundControl' && module.id!='tapeMouse'}}", source = "controls", as = "control", key = "{{control.bind}}", style = "nc-controls") {
-            toggle "{{control.label}}" (id = "{{control.bind}}", if = "control.kind=toggle", bind = "{{control.bind}}", visual = "compact")
-            slider "{{control.label}}" (id = "{{control.bind}}", if = "control.kind=slider", bind = "{{control.bind}}", min = "{{control.min}}", max = "{{control.max}}", step = "{{control.step}}")
-            column (if = "control.kind=input") { width = 100%; gap = 3px; text "{{control.label}}" (style = "nc-caption"); input (id = "{{control.bind}}", bind = "{{control.bind}}", maxlength = "128") }
-            color "{{control.label}}" (id = "{{control.bind}}", if = "control.kind=color", bind = "{{control.bind}}")
-            choice "{{control.label}}" (id = "{{control.bind}}", if = "control.kind=choice", bind = "{{control.bind}}", options = "{{control.options}}", option-labels = "{{control.optionLabels}}")
+                  toggle "{{control.label}}" (id = "{{control.bind}}", if = "control.kind=toggle", bind = "{{control.bind}}", visual = "compact")
+                  slider "{{control.label}}" (id = "{{control.bind}}", if = "control.kind=slider", bind = "{{control.bind}}", min = "{{control.min}}", max = "{{control.max}}", step = "{{control.step}}", unit = "{{control.unit}}")
+                  column (if = "control.kind=input") { width = 100%; gap = 3px; text "{{control.label}}" (style = "nc-caption"); input (id = "{{control.bind}}", bind = "{{control.bind}}", maxlength = "128") }
+                  color "{{control.label}}" (id = "{{control.bind}}", if = "control.kind=color", bind = "{{control.bind}}")
+                  choice "{{control.label}}" (id = "{{control.bind}}", if = "control.kind=choice", bind = "{{control.bind}}", options = "{{control.options}}", option-labels = "{{control.optionLabels}}", visual = "{{control.visual}}")
                 }
           }
         }
@@ -921,42 +1103,42 @@ menu (id = "menu") {
     }
 
     panel (id = "cosmetics-page", if = "page=cosmetics") {
-      let cos-stage-w = "boxWidth >= 310 ? min(158, round(boxWidth * .36)) : max(0, boxWidth - 24)"
-      let cos-right-x = "boxWidth >= 310 ? vars.cos_stage_w + 22 : 12"
-      let cos-right-w = "boxWidth >= 310 ? max(0, boxWidth - vars.cos_stage_w - 34) : max(0, boxWidth - 24)"
-      position = absolute; x = 0px; y = 44px; width = 100%; height = "{{= max(0,boxHeight-44)}}"; layout = absolute
-      animateEnter = true; enterOpacity = 0%; enterOffsetY = 4px; enterDuration = 190ms; easing = "cubic-bezier(0.22,1,0.36,1)"
+      let cos-stage-w = "boxWidth >= 340 ? min(180, round(boxWidth * .33)) : max(0, boxWidth - 24)"
+      let cos-right-x = "boxWidth >= 340 ? vars.cos_stage_w + 22 : 12"
+      let cos-right-w = "boxWidth >= 340 ? max(0, boxWidth - vars.cos_stage_w - 34) : max(0, boxWidth - 24)"
+      position = absolute; x = 0px; y = "{{= vars.m_hdr_h}}"; width = 100%; height = "{{= max(0,boxHeight-vars.m_hdr_h)}}"; layout = absolute
+      animateEnter = true; enterOpacity = 0%; enterOffsetY = 3px; enterDuration = 150ms; exitDuration = 0ms; easing = "spring-gentle"
 
       panel (id = "cosmetics-stage") {
-        position = absolute; x = 10px; y = 8px; width = "{{= vars.cos_stage_w}}"; height = "{{= boxWidth >= 310 ? max(0, boxHeight - 16) : 132}}"
-        layout = absolute; background = "{{= vars.d_raised}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = .6px; borderColor = "{{= vars.d_border}}"
+        position = absolute; x = 10px; y = 8px; width = "{{= vars.cos_stage_w}}"; height = "{{= boxWidth >= 340 ? max(0, boxHeight - 16) : 132}}"
+        layout = absolute; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_card}}"; borderWidth = .6px; borderColor = "{{= vars.d_well_border}}"
         rect { position = absolute; x = 1px; y = 1px; width = "{{= max(0,boxWidth-2)}}"; height = "{{= max(0,boxHeight-2)}}"; radius = "{{= max(0,vars.r_card-1)}}"; fill = "{{= alphaColor(vars.d_text,.015)}}" }
         text "{{= ui.cosmeticsTab=='skins' ? cosmeticsSkinSummary : ui.cosmeticsTab=='weapons' ? cosmeticsWeaponSummary : ui.cosmeticsTab=='spheres' ? cosmeticsSpheresSummary : cosmeticsCapeSummary}}" (id = "cosmetics-stage-status") { position = absolute; x = 9px; y = 9px; width = "{{= max(0, boxWidth - 60)}}"; height = 11px; fontSize = 6.2px; fontFamily = studio-sans-medium; color = "{{= vars.d_muted}}" }
-        button (id = "cosmetics-auto-btn", action = "cosmetics-auto", style = "nc-mini-icon", tooltip = "{{i18n.cosmetics.auto}}") { position = absolute; right = 29px; y = 6px; borderColor = "{{= previewAuto ? vars.d_accent : vars.d_border}}"; icon (src = "motion") { width = 9px; height = 9px; color = "{{= previewAuto ? vars.d_text : vars.d_muted}}" } }
+        button (id = "cosmetics-auto-btn", action = "cosmetics-auto", style = "nc-mini-icon", tooltip = "{{i18n.cosmetics.auto}}") { position = absolute; right = 29px; y = 6px; borderColor = "{{= previewAuto ? vars.t_ring : vars.d_border}}"; icon (src = "motion") { width = 9px; height = 9px; color = "{{= previewAuto ? vars.d_text : vars.d_muted}}" } }
         button (id = "cosmetics-reset-btn", action = "cosmetics-reset", style = "nc-mini-icon", tooltip = "{{i18n.cosmetics.reset}}") { position = absolute; right = 7px; y = 6px; icon (src = "reset") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" } }
         player-preview (id = "player-showcase") { position = absolute; x = 4px; y = 24px; width = "{{= max(0, boxWidth - 8)}}"; height = "{{= max(0, boxHeight - 58)}}" }
         row (id = "cosmetics-stage-model") { position = absolute; x = 8px; bottom = 7px; width = "{{= max(0, boxWidth - 16)}}"; height = 20px; layout = row; gap = 2px; padding = 2px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .5px; borderColor = "{{= vars.d_border}}"
-          button "{{i18n.cosmetics.model.auto}}" (style = "nc-filter", action = "cosmetics-skin-model:auto") { height = 16px; background = "{{= cosmetics.skinModel=='auto' ? vars.d_accent : '#00000000'}}"; color = "{{= cosmetics.skinModel=='auto' ? vars.d_on_accent : vars.d_muted}}" }
-          button "{{i18n.cosmetics.model.classic}}" (style = "nc-filter", action = "cosmetics-skin-model:classic") { height = 16px; background = "{{= cosmetics.skinModel=='classic' ? vars.d_accent : '#00000000'}}"; color = "{{= cosmetics.skinModel=='classic' ? vars.d_on_accent : vars.d_muted}}" }
-          button "{{i18n.cosmetics.model.slim}}" (style = "nc-filter", action = "cosmetics-skin-model:slim") { height = 16px; background = "{{= cosmetics.skinModel=='slim' ? vars.d_accent : '#00000000'}}"; color = "{{= cosmetics.skinModel=='slim' ? vars.d_on_accent : vars.d_muted}}" }
+          button "{{i18n.cosmetics.model.auto}}" (style = "nc-filter", action = "cosmetics-skin-model:auto") { height = 16px; borderWidth = "{{= cosmetics.skinModel=='auto' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= cosmetics.skinModel=='auto' ? vars.t_on_solid : '#00000000'}}"; color = "{{= cosmetics.skinModel=='auto' ? vars.d_text : vars.d_muted}}" }
+          button "{{i18n.cosmetics.model.classic}}" (style = "nc-filter", action = "cosmetics-skin-model:classic") { height = 16px; borderWidth = "{{= cosmetics.skinModel=='classic' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= cosmetics.skinModel=='classic' ? vars.t_on_solid : '#00000000'}}"; color = "{{= cosmetics.skinModel=='classic' ? vars.d_text : vars.d_muted}}" }
+          button "{{i18n.cosmetics.model.slim}}" (style = "nc-filter", action = "cosmetics-skin-model:slim") { height = 16px; borderWidth = "{{= cosmetics.skinModel=='slim' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= cosmetics.skinModel=='slim' ? vars.t_on_solid : '#00000000'}}"; color = "{{= cosmetics.skinModel=='slim' ? vars.d_text : vars.d_muted}}" }
         }
       }
 
-      column (id = "cosmetics-studio") { position = absolute; x = "{{= vars.cos_right_x}}"; y = "{{= boxWidth >= 310 ? 8 : 148}}"; width = "{{= vars.cos_right_w}}"; height = "{{= boxWidth >= 310 ? max(0, boxHeight - 16) : max(0, boxHeight - 156)}}"; layout = column; gap = 5px; padding = 0px
+      column (id = "cosmetics-studio") { position = absolute; x = "{{= vars.cos_right_x}}"; y = "{{= boxWidth >= 340 ? 8 : 148}}"; width = "{{= vars.cos_right_w}}"; height = "{{= boxWidth >= 340 ? max(0, boxHeight - 16) : max(0, boxHeight - 156)}}"; layout = column; gap = 5px; padding = 0px
         row (id = "cosmetics-tabs") { width = 100%; height = 22px; layout = row; gap = 2px; padding = 2px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}"
-          button "{{i18n.cosmetics.tab.capes}}" (id = "cosmetics-tab-capes", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:capes") { fontSize = 6.7px; background = "{{= ui.cosmeticsTab=='capes' ? vars.d_accent : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='capes' ? vars.d_on_accent : vars.d_muted}}" }
-          button "{{i18n.cosmetics.tab.skins}}" (id = "cosmetics-tab-skins", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:skins") { fontSize = 6.7px; background = "{{= ui.cosmeticsTab=='skins' ? vars.d_accent : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='skins' ? vars.d_on_accent : vars.d_muted}}" }
-          button "{{i18n.cosmetics.tab.weapons}}" (id = "cosmetics-tab-weapons", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:weapons") { fontSize = 6.7px; background = "{{= ui.cosmeticsTab=='weapons' ? vars.d_accent : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='weapons' ? vars.d_on_accent : vars.d_muted}}" }
-          button "{{i18n.cosmetics.tab.spheres}}" (id = "cosmetics-tab-spheres", if = "hwhelper.enabled", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:spheres") { fontSize = 6.7px; background = "{{= ui.cosmeticsTab=='spheres' ? vars.d_accent : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='spheres' ? vars.d_on_accent : vars.d_muted}}" }
+          button "{{i18n.cosmetics.tab.capes}}" (id = "cosmetics-tab-capes", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:capes") { fontSize = 6.7px; borderWidth = "{{= ui.cosmeticsTab=='capes' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= ui.cosmeticsTab=='capes' ? vars.t_on_solid : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='capes' ? vars.d_text : vars.d_muted}}" }
+          button "{{i18n.cosmetics.tab.skins}}" (id = "cosmetics-tab-skins", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:skins") { fontSize = 6.7px; borderWidth = "{{= ui.cosmeticsTab=='skins' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= ui.cosmeticsTab=='skins' ? vars.t_on_solid : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='skins' ? vars.d_text : vars.d_muted}}" }
+          button "{{i18n.cosmetics.tab.weapons}}" (id = "cosmetics-tab-weapons", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:weapons") { fontSize = 6.7px; borderWidth = "{{= ui.cosmeticsTab=='weapons' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= ui.cosmeticsTab=='weapons' ? vars.t_on_solid : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='weapons' ? vars.d_text : vars.d_muted}}" }
+          button "{{i18n.cosmetics.tab.spheres}}" (id = "cosmetics-tab-spheres", if = "hwhelper.enabled", style = "nc-seg-tab", action = "ui-set:cosmeticsTab:spheres") { fontSize = 6.7px; borderWidth = "{{= ui.cosmeticsTab=='spheres' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= ui.cosmeticsTab=='spheres' ? vars.t_on_solid : '#00000000'}}"; color = "{{= ui.cosmeticsTab=='spheres' ? vars.d_text : vars.d_muted}}" }
         }
         row (if = "{{= cosmeticsError!='' || cosmeticsLoading}}") { width = 100%; height = 16px; padding = "0px 7px"; background = "{{= cosmeticsError!='' ? '#E5565624' : alphaColor(vars.d_accent,.12)}}"; borderRadius = "{{= vars.r_sm}}"; align = center
-          text "{{= cosmeticsError!='' ? cosmeticsError : i18n.cosmetics.status.loading}}" { width = 100%; height = 10px; fontSize = 6.4px; color = "{{= cosmeticsError!='' ? (theme.mode=='light' ? '#DC2626' : '#E55656') : vars.d_text}}" }
+          text "{{= cosmeticsError!='' ? cosmeticsError : i18n.cosmetics.status.loading}}" { width = 100%; height = 10px; fontSize = 6.4px; color = "{{= cosmeticsError!='' ? vars.d_danger : vars.d_text}}" }
         }
 
         column (id = "cosmetics-capes-pane", if = "ui.cosmeticsTab=='capes'") { width = 100%; height = 0px; grow = 1; layout = column; gap = 4px; padding = 0px; animateEnter = true; enterOpacity = 0%; enterOffsetY = 3px; enterDuration = 160ms
           row { width = 100%; height = 20px; layout = row; gap = 5px
-            button "{{i18n.cosmetics.cape_default}}" (id = "cosmetics-cape-default", style = "nc-pill", action = "cosmetics-cape-reset") { height = 20px; borderColor = "{{= cosmetics.capeMode=='default' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.capeMode=='default' ? alphaColor(vars.d_accent,.12) : vars.d_hover}}"; color = "{{= cosmetics.capeMode=='default' ? vars.d_text : vars.d_muted}}" }
-            button "{{i18n.cosmetics.cape_disable}}" (id = "cosmetics-cape-disable", style = "nc-pill", action = "cosmetics-cape-none") { height = 20px; borderColor = "{{= cosmetics.capeMode=='none' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.capeMode=='none' ? alphaColor(vars.d_accent,.12) : vars.d_hover}}"; color = "{{= cosmetics.capeMode=='none' ? vars.d_text : vars.d_muted}}" }
+            button "{{i18n.cosmetics.cape_default}}" (id = "cosmetics-cape-default", style = "nc-pill", action = "cosmetics-cape-reset") { height = 20px; borderColor = "{{= cosmetics.capeMode=='default' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.capeMode=='default' ? alphaColor(vars.d_accent,.12) : vars.d_pill_bg}}"; color = "{{= cosmetics.capeMode=='default' ? vars.d_text : vars.d_muted}}" }
+            button "{{i18n.cosmetics.cape_disable}}" (id = "cosmetics-cape-disable", style = "nc-pill", action = "cosmetics-cape-none") { height = 20px; borderColor = "{{= cosmetics.capeMode=='none' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.capeMode=='none' ? alphaColor(vars.d_accent,.12) : vars.d_pill_bg}}"; color = "{{= cosmetics.capeMode=='none' ? vars.d_text : vars.d_muted}}" }
           }
           panel (if = "officialCapesEnabled") { width = 100%; height = 20px; layout = absolute
             input (id = "cosmetics-cape-search", bind = "ui.cosmeticsCapeQuery", placeholder = "{{i18n.cosmetics.search_capes}}", maxlength = "64") { position = absolute; x = 0px; y = 0px; width = 100%; height = 20px; padding = "0px 8px 0px 22px"; fontSize = 6.7px; borderRadius = "{{= vars.r_ctrl}}" }
@@ -978,7 +1160,7 @@ menu (id = "menu") {
                 rect { position = absolute; x = 4px; y = 4px; width = 28px; height = 38px; radius = "{{= vars.r_sm}}"; fill = "{{= cape.selected ? alphaColor(vars.d_accent,.12) : vars.d_well}}" }
                 cape-preview (source = "{{cape.id}}") { position = absolute; x = 5px; y = 4.5px; width = 26px; height = 37px }
                 text "{{cape.name}}" { position = absolute; x = 36px; y = 10px; width = "{{= max(0, boxWidth - 42)}}"; height = 12px; fontSize = 7px; fontFamily = studio-sans-medium }
-                text "{{cape.year}}" { position = absolute; x = 36px; y = 25px; width = "{{= max(0, boxWidth - 42)}}"; height = 9px; fontSize = 6px; color = "{{= cape.selected ? vars.d_text : vars.d_muted}}" }
+                text "{{cape.year}}" { position = absolute; x = 36px; y = 25px; width = "{{= max(0, boxWidth - 42)}}"; height = 9px; fontFamily = geist-mono; fontSize = 5.6px; color = "{{= cape.selected ? vars.d_text : vars.d_muted}}" }
               }
             }
           }
@@ -994,7 +1176,7 @@ menu (id = "menu") {
           }
         }
 
-        column (id = "cosmetics-skins-pane", if = "ui.cosmeticsTab=='skins'") { width = 100%; height = 0px; grow = 1; layout = column; gap = 7px; padding = 0px; overflow = scroll; scrollbarWidth = 2px; animateEnter = true; enterOpacity = 0%; enterOffsetY = 3px; enterDuration = 160ms
+        column (id = "cosmetics-skins-pane", if = "ui.cosmeticsTab=='skins'") { width = 100%; height = 0px; grow = 1; layout = column; gap = 7px; padding = 0px; overflow = scroll; scrollbarWidth = 2px; scrollStep = 34px; scrollDuration = 180ms; animateEnter = true; enterOpacity = 0%; enterOffsetY = 3px; enterDuration = 160ms
           panel (id = "cosmetics-nick-card", style = "nc-card") { padding = "9px 10px"; gap = 6px
             text "{{i18n.cosmetics.skin_nick_title}}" { height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium }
             text "{{i18n.cosmetics.skin_nick_hint}}" (style = "nc-caption")
@@ -1018,16 +1200,16 @@ menu (id = "menu") {
           panel (id = "cosmetics-model-card", style = "nc-card") { padding = "9px 10px"; gap = 6px
             text "{{i18n.cosmetics.model_title}}" { height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium }
             row { width = 100%; height = 23px; layout = row; gap = 4px
-              button "{{i18n.cosmetics.model.auto}}" (style = "nc-pill", action = "cosmetics-skin-model:auto") { height = 23px; borderColor = "{{= cosmetics.skinModel=='auto' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.skinModel=='auto' ? alphaColor(vars.d_accent,.14) : vars.d_hover}}"; color = "{{= cosmetics.skinModel=='auto' ? vars.d_text : vars.d_muted}}" }
-              button "{{i18n.cosmetics.model.classic}}" (style = "nc-pill", action = "cosmetics-skin-model:classic") { height = 23px; borderColor = "{{= cosmetics.skinModel=='classic' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.skinModel=='classic' ? alphaColor(vars.d_accent,.14) : vars.d_hover}}"; color = "{{= cosmetics.skinModel=='classic' ? vars.d_text : vars.d_muted}}" }
-              button "{{i18n.cosmetics.model.slim}}" (style = "nc-pill", action = "cosmetics-skin-model:slim") { height = 23px; borderColor = "{{= cosmetics.skinModel=='slim' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.skinModel=='slim' ? alphaColor(vars.d_accent,.14) : vars.d_hover}}"; color = "{{= cosmetics.skinModel=='slim' ? vars.d_text : vars.d_muted}}" }
+              button "{{i18n.cosmetics.model.auto}}" (style = "nc-pill", action = "cosmetics-skin-model:auto") { height = 23px; borderColor = "{{= cosmetics.skinModel=='auto' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.skinModel=='auto' ? alphaColor(vars.d_accent,.14) : vars.d_pill_bg}}"; color = "{{= cosmetics.skinModel=='auto' ? vars.d_text : vars.d_muted}}" }
+              button "{{i18n.cosmetics.model.classic}}" (style = "nc-pill", action = "cosmetics-skin-model:classic") { height = 23px; borderColor = "{{= cosmetics.skinModel=='classic' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.skinModel=='classic' ? alphaColor(vars.d_accent,.14) : vars.d_pill_bg}}"; color = "{{= cosmetics.skinModel=='classic' ? vars.d_text : vars.d_muted}}" }
+              button "{{i18n.cosmetics.model.slim}}" (style = "nc-pill", action = "cosmetics-skin-model:slim") { height = 23px; borderColor = "{{= cosmetics.skinModel=='slim' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.skinModel=='slim' ? alphaColor(vars.d_accent,.14) : vars.d_pill_bg}}"; color = "{{= cosmetics.skinModel=='slim' ? vars.d_text : vars.d_muted}}" }
             }
           }
         }
 
         column (id = "cosmetics-weapons-pane", if = "ui.cosmeticsTab=='weapons'") { width = 100%; height = 0px; grow = 1; layout = column; gap = 6px; padding = 0px; overflow = scroll; scrollbarWidth = 2px; scrollStep = 34px; scrollDuration = 180ms; animateEnter = true; enterOpacity = 0%; enterOffsetY = 3px; enterDuration = 160ms
           row { width = 100%; height = 22px; layout = row; gap = 5px
-            button "{{i18n.cosmetics.weapon_none}}" (id = "cosmetics-weapon-reset", style = "nc-pill", action = "cosmetics-weapon-reset") { borderColor = "{{= cosmetics.weaponMode=='none' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.weaponMode=='none' ? alphaColor(vars.d_accent,.12) : vars.d_hover}}"; color = "{{= cosmetics.weaponMode=='none' ? vars.d_text : vars.d_muted}}" }
+            button "{{i18n.cosmetics.weapon_none}}" (id = "cosmetics-weapon-reset", style = "nc-pill", action = "cosmetics-weapon-reset") { borderColor = "{{= cosmetics.weaponMode=='none' ? vars.d_accent : vars.d_border}}"; background = "{{= cosmetics.weaponMode=='none' ? alphaColor(vars.d_accent,.12) : vars.d_pill_bg}}"; color = "{{= cosmetics.weaponMode=='none' ? vars.d_text : vars.d_muted}}" }
           }
           text "{{i18n.cosmetics.weapon_materials_title}}" { height = 10px; fontSize = 6.7px; fontFamily = studio-sans-medium; color = "{{= vars.d_muted}}" }
           repeat (source = "cosmeticWeaponMaterials", as = "mat", key = "{{mat.id}}", style = "nc-cape-grid") {
@@ -1057,10 +1239,10 @@ menu (id = "menu") {
           panel (id = "cosmetics-weapon-options", style = "nc-card") { padding = "8px 9px"; gap = 6px
             text "{{i18n.cosmetics.weapon_target_title}}" { height = 10px; fontSize = 6.8px; fontFamily = studio-sans-medium }
             row { width = 100%; height = 21px; layout = row; gap = 2px; padding = 1.5px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .5px; borderColor = "{{= vars.d_border}}"
-              button "{{i18n.cosmetics.weapon_target.swords}}" (style = "nc-filter", action = "cosmetics-weapon-target:swords") { background = "{{= cosmetics.weaponTarget=='swords' ? vars.d_accent : '#00000000'}}"; color = "{{= cosmetics.weaponTarget=='swords' ? vars.d_on_accent : vars.d_muted}}" }
-              button "{{i18n.cosmetics.weapon_target.weapons}}" (style = "nc-filter", action = "cosmetics-weapon-target:weapons") { background = "{{= cosmetics.weaponTarget=='weapons' ? vars.d_accent : '#00000000'}}"; color = "{{= cosmetics.weaponTarget=='weapons' ? vars.d_on_accent : vars.d_muted}}" }
-              button "{{i18n.cosmetics.weapon_target.tools}}" (style = "nc-filter", action = "cosmetics-weapon-target:tools") { background = "{{= cosmetics.weaponTarget=='tools' ? vars.d_accent : '#00000000'}}"; color = "{{= cosmetics.weaponTarget=='tools' ? vars.d_on_accent : vars.d_muted}}" }
-              button "{{i18n.cosmetics.weapon_target.all}}" (style = "nc-filter", action = "cosmetics-weapon-target:all") { background = "{{= cosmetics.weaponTarget=='all' ? vars.d_accent : '#00000000'}}"; color = "{{= cosmetics.weaponTarget=='all' ? vars.d_on_accent : vars.d_muted}}" }
+              button "{{i18n.cosmetics.weapon_target.swords}}" (style = "nc-filter", action = "cosmetics-weapon-target:swords") { borderWidth = "{{= cosmetics.weaponTarget=='swords' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= cosmetics.weaponTarget=='swords' ? vars.t_on_solid : '#00000000'}}"; color = "{{= cosmetics.weaponTarget=='swords' ? vars.d_text : vars.d_muted}}" }
+              button "{{i18n.cosmetics.weapon_target.weapons}}" (style = "nc-filter", action = "cosmetics-weapon-target:weapons") { borderWidth = "{{= cosmetics.weaponTarget=='weapons' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= cosmetics.weaponTarget=='weapons' ? vars.t_on_solid : '#00000000'}}"; color = "{{= cosmetics.weaponTarget=='weapons' ? vars.d_text : vars.d_muted}}" }
+              button "{{i18n.cosmetics.weapon_target.tools}}" (style = "nc-filter", action = "cosmetics-weapon-target:tools") { borderWidth = "{{= cosmetics.weaponTarget=='tools' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= cosmetics.weaponTarget=='tools' ? vars.t_on_solid : '#00000000'}}"; color = "{{= cosmetics.weaponTarget=='tools' ? vars.d_text : vars.d_muted}}" }
+              button "{{i18n.cosmetics.weapon_target.all}}" (style = "nc-filter", action = "cosmetics-weapon-target:all") { borderWidth = "{{= cosmetics.weaponTarget=='all' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= cosmetics.weaponTarget=='all' ? vars.t_on_solid : '#00000000'}}"; color = "{{= cosmetics.weaponTarget=='all' ? vars.d_text : vars.d_muted}}" }
             }
             slider "{{i18n.cosmetics.weapon_scale}}" (id = "cosmetics.weaponScale", bind = "cosmetics.weaponScale", min = "0.4", max = "2.0", step = "0.05")
             toggle "{{i18n.cosmetics.weapon_first_person}}" (id = "cosmetics.weaponFirstPerson", bind = "cosmetics.weaponFirstPerson", visual = "compact")
@@ -1117,7 +1299,7 @@ menu (id = "menu") {
               }
               button "{{= sphere.enabled ? i18n.cosmetics.sphere_on : i18n.cosmetics.sphere_off}}" (id = "sphere-toggle-{{sphere.id}}", action = "cosmetics-sphere-toggle:{{sphere.id}}") {
                 position = absolute; right = 5px; y = 5px; width = 28px; height = 14px; padding = 0px; textAlign = center
-                fontSize = 5.4px; fontFamily = studio-sans-medium; borderRadius = "{{= vars.r_sm}}"; borderWidth = .5px
+                fontSize = 5.4px; fontFamily = geist-mono; borderRadius = "{{= vars.r_sm}}"; borderWidth = .5px
                 borderColor = "{{= sphere.enabled ? vars.d_accent : vars.d_border}}"
                 background = "{{= sphere.enabled ? alphaColor(vars.d_accent,.18) : vars.d_well}}"
                 color = "{{= sphere.enabled ? vars.d_text : vars.d_muted}}"
@@ -1166,7 +1348,7 @@ menu (id = "menu") {
           row (style = "nc-actions") {
             button "{{i18n.ui.waypoint_add_here}}" (id = "waypoints-tab-here", style = "nc-btn", action = "waypoint-here")
             button "{{i18n.waypoint.create}}" (id = "waypoints-tab-create", style = "nc-btn nc-btn-primary", action = "waypoint-create-open")
-            button "{{= ui.waypointDeleteConfirm ? i18n.waypoint.delete_all_confirm : i18n.waypoint.delete_all}}" (if = "!markersEmpty", id = "waypoints-tab-delete-all", style = "nc-btn", action = "waypoint-delete-all") { grow = 0; width = 96px; color = "{{= (theme.mode=='light' ? '#DC2626' : '#E55656')}}" }
+            button "{{= ui.waypointDeleteConfirm ? i18n.waypoint.delete_all_confirm : i18n.waypoint.delete_all}}" (if = "!markersEmpty", id = "waypoints-tab-delete-all", style = "nc-btn", action = "waypoint-delete-all") { grow = 0; width = 96px; color = "{{= vars.d_danger}}" }
           }
         }
         text "{{i18n.waypoint.empty}}" (if = "markersEmpty", style = "nc-caption") { height = 26px; textAlign = center }
@@ -1180,7 +1362,7 @@ menu (id = "menu") {
             button (if = "marker.otherWorld", id = "waypoint-tab-bind-{{marker.id}}", style = "nc-wp-icon", action = "waypoint-bind-world:{{marker.id}}", tooltip = "{{i18n.waypoint.bind_current_world}}") { icon (src = "link") { width = 6.5px; height = 6.5px; color = "{{= vars.d_accent}}" } }
             button (style = "nc-wp-icon", action = "waypoint-visibility:{{marker.id}}", tooltip = "{{i18n.ui.visibility}}") { icon (src = "{{= marker.visible ? 'eye' : 'minus'}}") { width = 6.5px; height = 6.5px; color = "{{= marker.visible ? vars.d_text : vars.d_muted}}" } }
             button (id = "waypoint-tab-edit-{{marker.id}}", style = "nc-wp-icon", action = "waypoint-edit:{{marker.id}}", tooltip = "{{i18n.ui.rename}}") { icon (src = "edit") { width = 6.5px; height = 6.5px; color = "{{= vars.d_muted}}" } }
-            button (style = "nc-wp-icon", action = "waypoint-remove:{{marker.id}}", tooltip = "{{i18n.ui.delete}}") { icon (src = "trash") { width = 6.5px; height = 6.5px; color = "{{= (theme.mode=='light' ? '#DC2626' : '#E55656')}}" } }
+            button (style = "nc-wp-icon", action = "waypoint-remove:{{marker.id}}", tooltip = "{{i18n.ui.delete}}") { icon (src = "trash") { width = 6.5px; height = 6.5px; color = "{{= vars.d_danger}}" } }
           }
         }
       }
@@ -1194,9 +1376,9 @@ menu (id = "menu") {
           input (id = "waypoints-tab-draft-name", bind = "ui.waypointDraftName", maxlength = "32", placeholder = "{{i18n.ui.waypoint_name_hint}}") { height = 22px }
         }
         row { height = 34px; width = 100%; gap = 4px
-          column (style = "nc-wp-field") { grow = 1; text "X" (style = "nc-wp-label"); input (id = "waypoints-tab-draft-x", bind = "ui.waypointDraftX", maxlength = "20") { height = 22px } }
-          column (style = "nc-wp-field") { grow = 1; text "Y" (style = "nc-wp-label"); input (id = "waypoints-tab-draft-y", bind = "ui.waypointDraftY", maxlength = "20") { height = 22px } }
-          column (style = "nc-wp-field") { grow = 1; text "Z" (style = "nc-wp-label"); input (id = "waypoints-tab-draft-z", bind = "ui.waypointDraftZ", maxlength = "20") { height = 22px } }
+          column (style = "nc-wp-field") { grow = 1; text "X" (style = "nc-wp-label"); input (id = "waypoints-tab-draft-x", bind = "ui.waypointDraftX", maxlength = "20") { height = 22px; fontFamily = geist-mono } }
+          column (style = "nc-wp-field") { grow = 1; text "Y" (style = "nc-wp-label"); input (id = "waypoints-tab-draft-y", bind = "ui.waypointDraftY", maxlength = "20") { height = 22px; fontFamily = geist-mono } }
+          column (style = "nc-wp-field") { grow = 1; text "Z" (style = "nc-wp-label"); input (id = "waypoints-tab-draft-z", bind = "ui.waypointDraftZ", maxlength = "20") { height = 22px; fontFamily = geist-mono } }
         }
         column (style = "nc-wp-field", if = "ui.waypointManager=='edit'") {
           text "{{i18n.waypoint.dimension}}" (style = "nc-wp-label")
@@ -1204,7 +1386,7 @@ menu (id = "menu") {
         }
         row (style = "nc-wp-color-row") {
           text "{{i18n.waypoint.color}}" (style = "nc-wp-label") { grow = 1; height = 100% }
-          rect (style = "nc-wp-color") { fill = "{{= ui.waypointDraftColor}}" }
+          rect (style = "nc-wp-color") { fill = "{{= ui.waypointDraftColor}}"; stroke = "{{= vars.d_border_hi}}"; strokeWidth = .55px }
           button "{{i18n.waypoint.random_color}}" (id = "waypoints-tab-shuffle", style = "nc-btn", action = "waypoint-shuffle-color") { grow = 0; width = 96px; height = 22px }
         }
         row (style = "nc-wp-footer") {
@@ -1219,7 +1401,7 @@ menu (id = "menu") {
         row { width = 100%; height = 22px; layout = row; align = center; gap = 6px
           icon (src = "events") { width = 10px; height = 10px; color = "{{= vars.d_accent}}" }
           text "{{hwEventsSummary}}" { grow = 1; height = 100%; fontSize = 7.2px; fontFamily = studio-sans-medium }
-          button "{{i18n.hwEvents.hud_toggle}}" (id = "hw-events-hud-pill", style = "nc-pill", action = "toggle:hwhelper.events.showHud") { grow = 0; width = 46px; height = 20px; fontSize = 6.3px; borderColor = "{{= hwhelper.events.showHud ? vars.d_accent : vars.d_border}}"; background = "{{= hwhelper.events.showHud ? alphaColor(vars.d_accent,.14) : vars.d_hover}}"; color = "{{= hwhelper.events.showHud ? vars.d_text : vars.d_muted}}" }
+          button "{{i18n.hwEvents.hud_toggle}}" (id = "hw-events-hud-pill", style = "nc-pill", action = "toggle:hwhelper.events.showHud") { grow = 0; width = 46px; height = 20px; fontSize = 6.3px; borderColor = "{{= hwhelper.events.showHud ? vars.d_accent : vars.d_border}}"; background = "{{= hwhelper.events.showHud ? alphaColor(vars.d_accent,.14) : vars.d_pill_bg}}"; color = "{{= hwhelper.events.showHud ? vars.d_text : vars.d_muted}}" }
           button "{{i18n.hwEvents.refresh}}" (id = "hw-events-refresh-btn", style = "nc-btn nc-btn-primary", action = "hw-events-refresh") { grow = 0; width = 66px; height = 20px; fontSize = 6.5px }
         }
         row { width = 100%; height = 21px; layout = row; gap = 2px; padding = 1.5px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .5px; borderColor = "{{= vars.d_border}}"
@@ -1232,9 +1414,9 @@ menu (id = "menu") {
         }
         row { width = 100%; height = 20px; layout = row; gap = 4px
           button "{{i18n.hwEvents.rarity.all}}" (style = "nc-pill", action = "set:hwhelper.events.rarityFilter:all") { height = 19px; fontSize = 6.2px; borderColor = "{{= hwhelper.events.rarityFilter=='all' ? vars.d_accent : vars.d_border}}" }
-          button "{{i18n.hwEvents.rarity.legendary}}" (style = "nc-pill", action = "set:hwhelper.events.rarityFilter:legendary") { height = 19px; fontSize = 6.2px; borderColor = "{{= hwhelper.events.rarityFilter=='legendary' ? '#FBBF24' : vars.d_border}}"; color = "{{= hwhelper.events.rarityFilter=='legendary' ? '#FBBF24' : vars.d_muted}}" }
-          button "{{i18n.hwEvents.rarity.mythic}}" (style = "nc-pill", action = "set:hwhelper.events.rarityFilter:mythic") { height = 19px; fontSize = 6.2px; borderColor = "{{= hwhelper.events.rarityFilter=='mythic' ? '#E879F9' : vars.d_border}}"; color = "{{= hwhelper.events.rarityFilter=='mythic' ? '#E879F9' : vars.d_muted}}" }
-          button "{{i18n.hwEvents.rarity.rare}}" (style = "nc-pill", action = "set:hwhelper.events.rarityFilter:rare") { height = 19px; fontSize = 6.2px; borderColor = "{{= hwhelper.events.rarityFilter=='rare' ? '#38BDF8' : vars.d_border}}"; color = "{{= hwhelper.events.rarityFilter=='rare' ? '#38BDF8' : vars.d_muted}}" }
+          button "{{i18n.hwEvents.rarity.legendary}}" (style = "nc-pill", action = "set:hwhelper.events.rarityFilter:legendary") { height = 19px; fontSize = 6.2px; borderColor = "{{= hwhelper.events.rarityFilter=='legendary' ? vars.d_warn : vars.d_border}}"; color = "{{= hwhelper.events.rarityFilter=='legendary' ? vars.d_warn : vars.d_muted}}" }
+          button "{{i18n.hwEvents.rarity.mythic}}" (style = "nc-pill", action = "set:hwhelper.events.rarityFilter:mythic") { height = 19px; fontSize = 6.2px; borderColor = "{{= hwhelper.events.rarityFilter=='mythic' ? (vars.is_light ? '#A21CAF' : '#E879F9') : vars.d_border}}"; color = "{{= hwhelper.events.rarityFilter=='mythic' ? (vars.is_light ? '#A21CAF' : '#E879F9') : vars.d_muted}}" }
+          button "{{i18n.hwEvents.rarity.rare}}" (style = "nc-pill", action = "set:hwhelper.events.rarityFilter:rare") { height = 19px; fontSize = 6.2px; borderColor = "{{= hwhelper.events.rarityFilter=='rare' ? (vars.is_light ? '#0284C7' : '#38BDF8') : vars.d_border}}"; color = "{{= hwhelper.events.rarityFilter=='rare' ? (vars.is_light ? '#0284C7' : '#38BDF8') : vars.d_muted}}" }
         }
       }
       text "{{= hwEventsLoading ? i18n.hwEvents.loading : i18n.hwEvents.empty}}" (if = "hwEventsEmpty", style = "nc-caption") { height = 28px; textAlign = center }
@@ -1246,139 +1428,163 @@ menu (id = "menu") {
               text "{{ev.title}}" { height = 11px; fontSize = 7.6px; fontFamily = studio-sans-medium }
               text "{{ev.rarityBadge}}" { height = 11px; fontSize = 6px; fontFamily = studio-sans-medium; color = "{{= ev.rarityColor}}" }
             }
-            text "{{ev.meta}}" (style = "nc-wp-meta") { height = 8px; fontSize = 6.3px }
+            text "{{ev.meta}}" (style = "nc-wp-meta") { height = 8px; fontSize = 6px }
           }
-          button "{{= ev.canJoin ? i18n.hwEvents.join : '1.21'}}" (id = "hw-join-{{ev.id}}", style = "nc-btn", action = "hw-event-join:{{ev.id}}") { grow = 0; width = 62px; height = 22px; fontSize = 6.6px; borderWidth = "{{= ev.canJoin ? 0 : .55}}"; background = "{{= ev.canJoin ? vars.d_accent : vars.d_hover}}"; color = "{{= ev.canJoin ? vars.d_on_accent : vars.d_muted}}" }
+          button "{{= ev.canJoin ? i18n.hwEvents.join : '1.21'}}" (id = "hw-join-{{ev.id}}", style = "nc-btn", action = "hw-event-join:{{ev.id}}") { grow = 0; width = 62px; height = 22px; fontSize = 6.6px; borderWidth = "{{= ev.canJoin ? 0 : .55}}"; background = "{{= ev.canJoin ? vars.d_accent : vars.d_pill_bg}}"; color = "{{= ev.canJoin ? vars.d_on_accent : vars.d_muted}}" }
         }
       }
     }
 
     panel (id = "music-page", if = "{{= page=='music'}}") {
-      position = absolute; x = 0px; y = 44px; width = 100%; height = "{{= max(0,boxHeight-44)}}"
-      layout = absolute; padding = 0px; background = #00000000; borderWidth = 0px
+      position = absolute; x = 0px; y = "{{= vars.m_hdr_h}}"; width = 100%; height = "{{= max(0,boxHeight-vars.m_hdr_h)}}"
+      layout = absolute; padding = 0px; background = #00000000; borderWidth = 0px; exitDuration = 0ms
     }
 
-    column (id = "settings-list", if = "{{= page=='settings' && ui.settingsSection=='appearance'}}", style = "nc-scroll") { padding = "8px 14px 12px 14px"; gap = 7px
-      panel (style = "nc-card") { padding = "7px 10px"; gap = 5px
-        row (style = "nc-card-head") { height = 14px
-          icon (src = "palette") { width = 9.5px; height = 9.5px; color = "{{= vars.d_muted}}" }
+    column (id = "settings-list", if = "{{= page=='settings' && ui.settingsSection=='appearance'}}", style = "nc-scroll") { padding = "6px 13px 10px 13px"; gap = 5.5px
+      panel (style = "nc-card") { padding = "6px 9px"; gap = 4.5px
+        row (style = "nc-card-head") { height = 19px
+          icon (src = "palette") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
           text "{{i18n.ui.theme}}" (style = "nc-card-title")
-          text "{{= theme.mode=='light' ? i18n.theme.light : theme.mode=='custom' ? i18n.theme.custom : i18n.theme.dark}}" (style = "nc-badge") {
-            background = "{{= alphaColor(vars.d_accent,.14)}}"; color = "{{= vars.d_text}}"
+          panel { width = 128px; height = 19px; layout = row; padding = 1.5px; gap = 2px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = "{{= theme.borderWidth*.92}}"; borderColor = "{{= vars.d_well_border}}"
+            button "{{i18n.ui.theme_style_new}}" (id = "theme-skin-default", action = "theme-skin:default", style = "nc-seg-tab") {
+              borderWidth = "{{= (!skin.enabled && skin.preset!='classic') ? theme.borderWidth*.84 : 0}}"; borderColor = "{{= vars.t_on_border}}"
+              background = "{{= (!skin.enabled && skin.preset!='classic') ? vars.t_on_solid : '#00000000'}}"
+              color = "{{= (!skin.enabled && skin.preset!='classic') ? vars.d_text : vars.d_muted}}"
+            }
+            button "{{i18n.ui.theme_style_classic}}" (id = "theme-skin-classic", action = "theme-skin:classic", style = "nc-seg-tab") {
+              borderWidth = "{{= (!skin.enabled && skin.preset=='classic') ? theme.borderWidth*.84 : 0}}"; borderColor = "{{= vars.t_on_border}}"
+              background = "{{= (!skin.enabled && skin.preset=='classic') ? vars.t_on_solid : '#00000000'}}"
+              color = "{{= (!skin.enabled && skin.preset=='classic') ? vars.d_text : vars.d_muted}}"
+            }
           }
         }
-        row { width = 100%; height = "{{= boxWidth<250 ? 38 : 44}}"; gap = 6px
-          button (id = "option.theme-mode.dark", action = "set:theme.mode:dark", style = "nc-theme-card", tooltip = "{{i18n.theme.dark}}") {
-            height = "{{= boxWidth<250 ? 38 : 44}}"
-            borderWidth = "{{= theme.mode=='dark' ? 1 : .55}}"
-            borderColor = "{{= theme.mode=='dark' ? vars.d_accent : vars.d_border}}"
-            rect { position = absolute; x = 4px; y = 4px; width = "{{= max(0,boxWidth-8)}}"; height = "{{= boxHeight<42 ? 17 : 22}}"; radius = "{{= vars.r_sm}}"; fill = #101012; stroke = #FFFFFF1C; strokeWidth = .5px }
-            rect { position = absolute; x = 6px; y = 6px; width = "{{= max(0,(boxWidth-12)*.24)}}"; height = "{{= boxHeight<42 ? 13 : 18}}"; radius = 1.8px; fill = #17171A }
-            rect { position = absolute; x = "{{= 8 + max(0,(boxWidth-12)*.24)}}"; y = 6px; width = "{{= max(0,(boxWidth-12)*.72 - 2)}}"; height = "{{= boxHeight<42 ? 13 : 18}}"; radius = 1.8px; fill = #1B1B20 }
-            rect { position = absolute; x = "{{= 11 + max(0,(boxWidth-12)*.24)}}"; y = 8.5px; width = "{{= max(0,(boxWidth-12)*.42)}}"; height = 3px; radius = 1.5px; fill = #F2F2EF }
-            rect (if = "{{= boxHeight>=42}}") { position = absolute; x = "{{= 11 + max(0,(boxWidth-12)*.24)}}"; y = 14px; width = "{{= max(0,(boxWidth-12)*.56)}}"; height = 6px; radius = 1.8px; fill = #24242A }
+        row { width = 100%; height = 42px; gap = 6px
+          button (id = "option.theme-mode.dark", action = "theme-base:dark", style = "nc-theme-card", tooltip = "{{i18n.theme.dark}}") {
+            let isDarkCard = "!vars.is_light && !vars.is_user_custom"
+            height = 42px
+            background = "{{= vars.isDarkCard ? vars.t_on_solid : vars.t_off}}"
+            borderWidth = "{{= vars.isDarkCard ? .75 : .55}}"
+            borderColor = "{{= vars.isDarkCard ? vars.t_ring : vars.t_off_border}}"
+            rect { position = absolute; x = 4.5px; y = 3.5px; width = "{{= max(0,boxWidth-9)}}"; height = 21px; radius = "{{= vars.r_sm}}"; fill = #0A0C11; stroke = #FFFFFF20; strokeWidth = .5px }
+            rect { position = absolute; x = 7px; y = 5.5px; width = "{{= max(0,boxWidth-14)}}"; height = 3px; radius = 1.5px; fill = #FFFFFF1C }
+            rect { position = absolute; x = 7px; y = 10px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #FFFFFF26 }
+            rect { position = absolute; x = "{{= 10 + max(0,(boxWidth-20)/3)}}"; y = 10px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #FFFFFF12 }
+            rect { position = absolute; x = "{{= 13 + max(0,(boxWidth-20)*2/3)}}"; y = 10px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #FFFFFF1C }
+            rect { position = absolute; x = 7px; y = 16.5px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #FFFFFF12 }
+            rect { position = absolute; x = "{{= 10 + max(0,(boxWidth-20)/3)}}"; y = 16.5px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #FFFFFF22 }
+            rect { position = absolute; x = "{{= 13 + max(0,(boxWidth-20)*2/3)}}"; y = 16.5px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #FFFFFF12 }
             text "{{i18n.theme.dark}}" {
-              position = absolute; x = 6px; bottom = 3.5px; width = "{{= max(0,boxWidth-22)}}"; height = 11px
-              fontFamily = studio-sans-medium; fontSize = 6.6px
-              color = "{{= theme.mode=='dark' ? vars.d_text : vars.d_muted}}"
+              position = absolute; x = 6.5px; bottom = 3px; width = "{{= max(0,boxWidth-22)}}"; height = 10.5px
+              fontFamily = studio-sans-medium; fontSize = 6.8px
+              color = "{{= vars.isDarkCard ? vars.d_text : vars.d_muted}}"
             }
-            circle (if = "theme.mode=dark") { position = absolute; right = 5px; bottom = 4.5px; width = 9px; height = 9px; fill = "{{= vars.d_accent}}" }
-            icon (src = "check", if = "theme.mode=dark") { position = absolute; right = 6.75px; bottom = 6.25px; width = 5.5px; height = 5.5px; strokeWidth = 2.1px; color = "{{= vars.d_on_accent}}" }
+            circle (if = "{{= vars.isDarkCard}}") { position = absolute; right = 5.5px; bottom = 4px; width = 8.5px; height = 8.5px; fill = "{{= vars.d_accent}}" }
+            icon (src = "check", if = "{{= vars.isDarkCard}}") { position = absolute; right = 7px; bottom = 5.5px; width = 5.5px; height = 5.5px; strokeWidth = 2.1px; color = "{{= vars.d_on_accent}}" }
           }
-          button (id = "option.theme-mode.light", action = "set:theme.mode:light", style = "nc-theme-card", tooltip = "{{i18n.theme.light}}") {
-            height = "{{= boxWidth<250 ? 38 : 44}}"
-            borderWidth = "{{= theme.mode=='light' ? 1 : .55}}"
-            borderColor = "{{= theme.mode=='light' ? vars.d_accent : vars.d_border}}"
-            rect { position = absolute; x = 4px; y = 4px; width = "{{= max(0,boxWidth-8)}}"; height = "{{= boxHeight<42 ? 17 : 22}}"; radius = "{{= vars.r_sm}}"; fill = #EFEFED; stroke = #18181B22; strokeWidth = .5px }
-            rect { position = absolute; x = 6px; y = 6px; width = "{{= max(0,(boxWidth-12)*.24)}}"; height = "{{= boxHeight<42 ? 13 : 18}}"; radius = 1.8px; fill = #E4E4DF }
-            rect { position = absolute; x = "{{= 8 + max(0,(boxWidth-12)*.24)}}"; y = 6px; width = "{{= max(0,(boxWidth-12)*.72 - 2)}}"; height = "{{= boxHeight<42 ? 13 : 18}}"; radius = 1.8px; fill = #FFFFFF }
-            rect { position = absolute; x = "{{= 11 + max(0,(boxWidth-12)*.24)}}"; y = 8.5px; width = "{{= max(0,(boxWidth-12)*.42)}}"; height = 3px; radius = 1.5px; fill = #18181B }
-            rect (if = "{{= boxHeight>=42}}") { position = absolute; x = "{{= 11 + max(0,(boxWidth-12)*.24)}}"; y = 14px; width = "{{= max(0,(boxWidth-12)*.56)}}"; height = 6px; radius = 1.8px; fill = #F2F2EE }
+          button (id = "option.theme-mode.light", action = "theme-base:light", style = "nc-theme-card", tooltip = "{{i18n.theme.light}}") {
+            let isLightCard = "vars.is_light && !vars.is_user_custom"
+            height = 42px
+            background = "{{= vars.isLightCard ? vars.t_on_solid : vars.t_off}}"
+            borderWidth = "{{= vars.isLightCard ? .75 : .55}}"
+            borderColor = "{{= vars.isLightCard ? vars.t_ring : vars.t_off_border}}"
+            rect { position = absolute; x = 4.5px; y = 3.5px; width = "{{= max(0,boxWidth-9)}}"; height = 21px; radius = "{{= vars.r_sm}}"; fill = #E7ECF4; stroke = #0F172A24; strokeWidth = .5px }
+            rect { position = absolute; x = 7px; y = 5.5px; width = "{{= max(0,boxWidth-14)}}"; height = 3px; radius = 1.5px; fill = #FFFFFF }
+            rect { position = absolute; x = 7px; y = 10px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #FFFFFF; stroke = #0F172A1C; strokeWidth = .4px }
+            rect { position = absolute; x = "{{= 10 + max(0,(boxWidth-20)/3)}}"; y = 10px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #D8E0EC }
+            rect { position = absolute; x = "{{= 13 + max(0,(boxWidth-20)*2/3)}}"; y = 10px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #FFFFFF; stroke = #0F172A1C; strokeWidth = .4px }
+            rect { position = absolute; x = 7px; y = 16.5px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #D8E0EC }
+            rect { position = absolute; x = "{{= 10 + max(0,(boxWidth-20)/3)}}"; y = 16.5px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #FFFFFF; stroke = #0F172A1C; strokeWidth = .4px }
+            rect { position = absolute; x = "{{= 13 + max(0,(boxWidth-20)*2/3)}}"; y = 16.5px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = #D8E0EC }
             text "{{i18n.theme.light}}" {
-              position = absolute; x = 6px; bottom = 3.5px; width = "{{= max(0,boxWidth-22)}}"; height = 11px
-              fontFamily = studio-sans-medium; fontSize = 6.6px
-              color = "{{= theme.mode=='light' ? vars.d_text : vars.d_muted}}"
+              position = absolute; x = 6.5px; bottom = 3px; width = "{{= max(0,boxWidth-22)}}"; height = 10.5px
+              fontFamily = studio-sans-medium; fontSize = 6.8px
+              color = "{{= vars.isLightCard ? vars.d_text : vars.d_muted}}"
             }
-            circle (if = "theme.mode=light") { position = absolute; right = 5px; bottom = 4.5px; width = 9px; height = 9px; fill = "{{= vars.d_accent}}" }
-            icon (src = "check", if = "theme.mode=light") { position = absolute; right = 6.75px; bottom = 6.25px; width = 5.5px; height = 5.5px; strokeWidth = 2.1px; color = "{{= vars.d_on_accent}}" }
+            circle (if = "{{= vars.isLightCard}}") { position = absolute; right = 5.5px; bottom = 4px; width = 8.5px; height = 8.5px; fill = "{{= vars.d_accent}}" }
+            icon (src = "check", if = "{{= vars.isLightCard}}") { position = absolute; right = 7px; bottom = 5.5px; width = 5.5px; height = 5.5px; strokeWidth = 2.1px; color = "{{= vars.d_on_accent}}" }
           }
-          button (id = "option.theme-mode.custom", action = "set:theme.mode:custom", style = "nc-theme-card", tooltip = "{{i18n.theme.custom}}") {
-            height = "{{= boxWidth<250 ? 38 : 44}}"
-            borderWidth = "{{= theme.mode=='custom' ? 1 : .55}}"
-            borderColor = "{{= theme.mode=='custom' ? vars.d_accent : vars.d_border}}"
-            rect { position = absolute; x = 4px; y = 4px; width = "{{= max(0,boxWidth-8)}}"; height = "{{= boxHeight<42 ? 17 : 22}}"; radius = "{{= vars.r_sm}}"; fill = "{{= theme.customBackground}}"; stroke = "{{= alphaColor(theme.customText,.22)}}"; strokeWidth = .5px }
-            rect { position = absolute; x = 6px; y = 6px; width = "{{= max(0,(boxWidth-12)*.24)}}"; height = "{{= boxHeight<42 ? 13 : 18}}"; radius = 1.8px; fill = "{{= lerpColor(theme.customBackground,theme.customSurface,.5)}}" }
-            rect { position = absolute; x = "{{= 8 + max(0,(boxWidth-12)*.24)}}"; y = 6px; width = "{{= max(0,(boxWidth-12)*.72 - 2)}}"; height = "{{= boxHeight<42 ? 13 : 18}}"; radius = 1.8px; fill = "{{= theme.customSurface}}" }
-            rect { position = absolute; x = "{{= 11 + max(0,(boxWidth-12)*.24)}}"; y = 8.5px; width = "{{= max(0,(boxWidth-12)*.42)}}"; height = 3px; radius = 1.5px; fill = "{{= theme.customAccent}}" }
-            rect (if = "{{= boxHeight>=42}}") { position = absolute; x = "{{= 11 + max(0,(boxWidth-12)*.24)}}"; y = 14px; width = "{{= max(0,(boxWidth-12)*.56)}}"; height = 6px; radius = 1.8px; fill = "{{= theme.customRaised}}" }
+          button (id = "option.theme-mode.custom", action = "theme-base:custom", style = "nc-theme-card", tooltip = "{{i18n.theme.custom}}") {
+            let isCustomCard = "vars.is_user_custom"
+            height = 42px
+            background = "{{= vars.isCustomCard ? vars.t_on_solid : vars.t_off}}"
+            borderWidth = "{{= vars.isCustomCard ? .75 : .55}}"
+            borderColor = "{{= vars.isCustomCard ? vars.t_ring : vars.t_off_border}}"
+            rect { position = absolute; x = 4.5px; y = 3.5px; width = "{{= max(0,boxWidth-9)}}"; height = 21px; radius = "{{= vars.r_sm}}"; fill = "{{= theme.customBackground}}"; stroke = "{{= alphaColor(theme.customText,.22)}}"; strokeWidth = .5px }
+            rect { position = absolute; x = 7px; y = 5.5px; width = "{{= max(0,boxWidth-14)}}"; height = 3px; radius = 1.5px; fill = "{{= theme.customSurface}}" }
+            rect { position = absolute; x = 7px; y = 10px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = "{{= theme.customAccent}}" }
+            rect { position = absolute; x = "{{= 10 + max(0,(boxWidth-20)/3)}}"; y = 10px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = "{{= theme.customRaised}}" }
+            rect { position = absolute; x = "{{= 13 + max(0,(boxWidth-20)*2/3)}}"; y = 10px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = "{{= theme.customSurface}}" }
+            rect { position = absolute; x = 7px; y = 16.5px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = "{{= theme.customRaised}}" }
+            rect { position = absolute; x = "{{= 10 + max(0,(boxWidth-20)/3)}}"; y = 16.5px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = "{{= theme.customAccent}}" }
+            rect { position = absolute; x = "{{= 13 + max(0,(boxWidth-20)*2/3)}}"; y = 16.5px; width = "{{= max(0,(boxWidth-20)/3)}}"; height = 5.2px; radius = 1.4px; fill = "{{= theme.customRaised}}" }
             text "{{i18n.theme.custom}}" {
-              position = absolute; x = 6px; bottom = 3.5px; width = "{{= max(0,boxWidth-22)}}"; height = 11px
-              fontFamily = studio-sans-medium; fontSize = 6.6px
-              color = "{{= theme.mode=='custom' ? vars.d_text : vars.d_muted}}"
+              position = absolute; x = 6.5px; bottom = 3px; width = "{{= max(0,boxWidth-22)}}"; height = 10.5px
+              fontFamily = studio-sans-medium; fontSize = 6.8px
+              color = "{{= vars.isCustomCard ? vars.d_text : vars.d_muted}}"
             }
-            circle (if = "theme.mode=custom") { position = absolute; right = 5px; bottom = 4.5px; width = 9px; height = 9px; fill = "{{= vars.d_accent}}" }
-            icon (src = "check", if = "theme.mode=custom") { position = absolute; right = 6.75px; bottom = 6.25px; width = 5.5px; height = 5.5px; strokeWidth = 2.1px; color = "{{= vars.d_on_accent}}" }
+            circle (if = "{{= vars.isCustomCard}}") { position = absolute; right = 5.5px; bottom = 4px; width = 8.5px; height = 8.5px; fill = "{{= vars.d_accent}}" }
+            icon (src = "check", if = "{{= vars.isCustomCard}}") { position = absolute; right = 7px; bottom = 5.5px; width = 5.5px; height = 5.5px; strokeWidth = 2.1px; color = "{{= vars.d_on_accent}}" }
           }
         }
-        row { width = 100%; height = 20px; gap = 4px; align = center
+        row { width = 100%; height = 21px; gap = 4px; align = center
           button (id = "palette-classic", action = "theme-palette:classic", style = "nc-palette-chip", tooltip = "{{i18n.ui.palette_classic}}") {
-            height = 20px
-            borderColor = "{{= themeAccentPreset=='classic' ? vars.d_accent : vars.d_border}}"
-            background = "{{= themeAccentPreset=='classic' ? alphaColor(vars.d_accent,.14) : vars.d_well}}"
-            circle { width = 7px; height = 7px; fill = "{{= theme.mode=='light' ? '#18181B' : '#E4E4E7'}}" }
-            text "{{i18n.ui.palette_classic}}" (if = "{{= vars.m_sheet_w>=420}}") { fontSize = 6.1px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='classic' ? vars.d_text : vars.d_muted}}" }
+            height = 21px
+            borderColor = "{{= themeAccentPreset=='classic' ? vars.t_ring : vars.t_off_border}}"
+            background = "{{= themeAccentPreset=='classic' ? vars.t_on_solid : vars.t_off}}"
+            circle { width = 7px; height = 7px; fill = "{{= vars.is_light ? '#111318' : '#E4E7F0'}}" }
+            text "{{i18n.ui.palette_classic}}" (if = "{{= vars.m_w>=460}}") { fontSize = 6.2px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='classic' ? vars.d_text : vars.d_muted}}" }
           }
           button (id = "palette-blue", action = "theme-palette:blue", style = "nc-palette-chip", tooltip = "{{i18n.ui.palette_blue}}") {
-            height = 20px
-            borderColor = "{{= themeAccentPreset=='blue' ? '#3B82F6' : vars.d_border}}"
-            background = "{{= themeAccentPreset=='blue' ? '#3B82F626' : vars.d_well}}"
+            height = 21px
+            borderColor = "{{= themeAccentPreset=='blue' ? '#3B82F688' : vars.t_off_border}}"
+            background = "{{= themeAccentPreset=='blue' ? '#3B82F622' : vars.t_off}}"
             circle { width = 7px; height = 7px; fill = #3B82F6 }
-            text "{{i18n.ui.palette_blue}}" (if = "{{= vars.m_sheet_w>=420}}") { fontSize = 6.1px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='blue' ? vars.d_text : vars.d_muted}}" }
+            text "{{i18n.ui.palette_blue}}" (if = "{{= vars.m_w>=460}}") { fontSize = 6.2px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='blue' ? vars.d_text : vars.d_muted}}" }
           }
           button (id = "palette-violet", action = "theme-palette:violet", style = "nc-palette-chip", tooltip = "{{i18n.ui.palette_violet}}") {
-            height = 20px
-            borderColor = "{{= themeAccentPreset=='violet' ? '#8B5CF6' : vars.d_border}}"
-            background = "{{= themeAccentPreset=='violet' ? '#8B5CF626' : vars.d_well}}"
+            height = 21px
+            borderColor = "{{= themeAccentPreset=='violet' ? '#8B5CF688' : vars.t_off_border}}"
+            background = "{{= themeAccentPreset=='violet' ? '#8B5CF622' : vars.t_off}}"
             circle { width = 7px; height = 7px; fill = #8B5CF6 }
-            text "{{i18n.ui.palette_violet}}" (if = "{{= vars.m_sheet_w>=420}}") { fontSize = 6.1px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='violet' ? vars.d_text : vars.d_muted}}" }
+            text "{{i18n.ui.palette_violet}}" (if = "{{= vars.m_w>=460}}") { fontSize = 6.2px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='violet' ? vars.d_text : vars.d_muted}}" }
           }
           button (id = "palette-green", action = "theme-palette:green", style = "nc-palette-chip", tooltip = "{{i18n.ui.palette_green}}") {
-            height = 20px
-            borderColor = "{{= themeAccentPreset=='green' ? '#10B981' : vars.d_border}}"
-            background = "{{= themeAccentPreset=='green' ? '#10B98126' : vars.d_well}}"
+            height = 21px
+            borderColor = "{{= themeAccentPreset=='green' ? '#10B98188' : vars.t_off_border}}"
+            background = "{{= themeAccentPreset=='green' ? '#10B98122' : vars.t_off}}"
             circle { width = 7px; height = 7px; fill = #10B981 }
-            text "{{i18n.ui.palette_green}}" (if = "{{= vars.m_sheet_w>=420}}") { fontSize = 6.1px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='green' ? vars.d_text : vars.d_muted}}" }
+            text "{{i18n.ui.palette_green}}" (if = "{{= vars.m_w>=460}}") { fontSize = 6.2px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='green' ? vars.d_text : vars.d_muted}}" }
           }
           button (id = "palette-red", action = "theme-palette:red", style = "nc-palette-chip", tooltip = "{{i18n.ui.palette_red}}") {
-            height = 20px
-            borderColor = "{{= themeAccentPreset=='red' ? '#EF4444' : vars.d_border}}"
-            background = "{{= themeAccentPreset=='red' ? '#EF444426' : vars.d_well}}"
+            height = 21px
+            borderColor = "{{= themeAccentPreset=='red' ? '#EF444488' : vars.t_off_border}}"
+            background = "{{= themeAccentPreset=='red' ? '#EF444422' : vars.t_off}}"
             circle { width = 7px; height = 7px; fill = #EF4444 }
-            text "{{i18n.ui.palette_red}}" (if = "{{= vars.m_sheet_w>=420}}") { fontSize = 6.1px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='red' ? vars.d_text : vars.d_muted}}" }
+            text "{{i18n.ui.palette_red}}" (if = "{{= vars.m_w>=460}}") { fontSize = 6.2px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='red' ? vars.d_text : vars.d_muted}}" }
           }
           button (id = "palette-amber", action = "theme-palette:amber", style = "nc-palette-chip", tooltip = "{{i18n.ui.palette_amber}}") {
-            height = 20px
-            borderColor = "{{= themeAccentPreset=='amber' ? '#D97706' : vars.d_border}}"
-            background = "{{= themeAccentPreset=='amber' ? '#D9770626' : vars.d_well}}"
+            height = 21px
+            borderColor = "{{= themeAccentPreset=='amber' ? '#D9770688' : vars.t_off_border}}"
+            background = "{{= themeAccentPreset=='amber' ? '#D9770622' : vars.t_off}}"
             circle { width = 7px; height = 7px; fill = #D97706 }
-            text "{{i18n.ui.palette_amber}}" (if = "{{= vars.m_sheet_w>=420}}") { fontSize = 6.1px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='amber' ? vars.d_text : vars.d_muted}}" }
+            text "{{i18n.ui.palette_amber}}" (if = "{{= vars.m_w>=460}}") { fontSize = 6.2px; fontFamily = studio-sans-medium; color = "{{= themeAccentPreset=='amber' ? vars.d_text : vars.d_muted}}" }
           }
         }
-        column (if = "theme.mode=custom") { width = 100%; gap = 5px; padding = "2px 0px 0px 0px"
+        column (if = "{{= vars.is_user_custom}}") { width = 100%; gap = 5px; padding = "2px 0px 0px 0px"
           rect (style = "nc-divider")
           text "{{i18n.ui.appearance_colors}}" (style = "nc-section") { height = 12px }
           panel { width = 100%; layout = grid; columns = 2; minCellWidth = 148px; gap = 5px; padding = 0px
-            panel (style = "nc-color-tile") { height = 24px; color "{{i18n.field.customBackground}}" (id = "custom-background", bind = "theme.customBackground") { width = 100% } }
-            panel (style = "nc-color-tile") { height = 24px; color "{{i18n.field.customSurface}}" (id = "custom-surface", bind = "theme.customSurface") { width = 100% } }
-            panel (style = "nc-color-tile") { height = 24px; color "{{i18n.field.customRaised}}" (id = "custom-raised", bind = "theme.customRaised") { width = 100% } }
-            panel (style = "nc-color-tile") { height = 24px; color "{{i18n.field.customText}}" (id = "custom-text", bind = "theme.customText") { width = 100% } }
-            panel (style = "nc-color-tile") { height = 24px; color "{{i18n.field.accent}}" (id = "custom-accent", bind = "theme.customAccent") { width = 100% } }
+            color "{{i18n.field.customBackground}}" (id = "custom-background", bind = "theme.customBackground") { width = 100%; height = 24px }
+            color "{{i18n.field.customSurface}}" (id = "custom-surface", bind = "theme.customSurface") { width = 100%; height = 24px }
+            color "{{i18n.field.customRaised}}" (id = "custom-raised", bind = "theme.customRaised") { width = 100%; height = 24px }
+            color "{{i18n.field.customText}}" (id = "custom-text", bind = "theme.customText") { width = 100%; height = 24px }
+            color "{{i18n.field.accent}}" (id = "custom-accent", bind = "theme.customAccent") { width = 100%; height = 24px }
           }
         }
       }
 
-      panel { width = 100%; layout = grid; columns = 2; minCellWidth = 185px; gap = 7px; padding = 0px
-        panel (style = "nc-card") { padding = "8px 10px"; gap = 5px
+      panel { width = 100%; layout = masonry; columns = 2; minCellWidth = 185px; gap = 7px; padding = 0px
+        panel (style = "nc-card") { padding = "7px 10px"; gap = 4.5px
           row (style = "nc-card-head") { height = 14px
             icon (src = "blur") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
             text "{{i18n.ui.appearance_glass}}" (style = "nc-card-title")
@@ -1391,7 +1597,7 @@ menu (id = "menu") {
           slider "{{i18n.field.blurRadius}}" (id = "glass-radius", if = "theme.effects.backgroundBlur", bind = "theme.blurRadius", min = "0", max = "32", step = "1", unit = " px")
           slider "{{i18n.field.blurQuality}}" (id = "glass-quality", if = "theme.effects.backgroundBlur", bind = "theme.blurQuality", min = "1", max = "6", step = "1")
         }
-        panel (style = "nc-card") { padding = "8px 10px"; gap = 5px
+        panel (style = "nc-card") { padding = "7px 10px"; gap = 4.5px
           row (style = "nc-card-head") { height = 14px
             icon (src = "motion") { width = 9px; height = 9px; color = "{{= vars.d_muted}}" }
             text "{{i18n.ui.appearance_motion}}" (style = "nc-card-title")
@@ -1409,31 +1615,31 @@ menu (id = "menu") {
           }
           slider "{{i18n.field.fontTracking}}" (id = "style-font-tracking", bind = "theme.fontTracking", min = "-.6", max = "2", step = ".05")
         }
-      }
-
-      panel (id = "appearance-holiday-card", if = "holidayDecorAllowed", style = "nc-card") { padding = "8px 10px"; gap = 6px
-        row (style = "nc-card-head") { height = 14px
-          icon (src = "enchant-glint") { width = 9px; height = 9px; color = "{{= holidayDecor.enabled ? vars.d_accent : vars.d_muted}}" }
-          text "{{i18n.module.holidayDecor.label}}" (style = "nc-card-title")
-          text "{{= holidayDecor.enabled ? i18n.holiday.status.on : i18n.holiday.status.off}}" (style = "nc-badge") {
-            background = "{{= holidayDecor.enabled ? alphaColor(vars.d_accent,.16) : vars.d_well}}"
-            color = "{{= holidayDecor.enabled ? vars.d_text : vars.d_muted}}"
+        panel (id = "appearance-holiday-card", if = "holidayDecorAllowed", style = "nc-card") { padding = "8px 10px"; gap = 6px
+          row (style = "nc-card-head") { height = 14px
+            icon (src = "enchant-glint") { width = 9px; height = 9px; color = "{{= holidayDecor.enabled ? vars.d_accent : vars.d_muted}}" }
+            text "{{i18n.module.holidayDecor.label}}" (style = "nc-card-title")
+            text "{{= holidayDecor.enabled ? i18n.holiday.status.on : i18n.holiday.status.off}}" (style = "nc-badge") {
+              background = "{{= holidayDecor.enabled ? vars.t_on_solid : vars.t_off}}"
+              borderWidth = .5px; borderColor = "{{= holidayDecor.enabled ? vars.t_on_border : vars.d_well_border}}"
+              color = "{{= holidayDecor.enabled ? vars.d_text : vars.d_muted}}"
+            }
           }
-        }
-        toggle "{{i18n.field.holidayDecor.enabled}}" (id = "appearance-holiday-enabled", bind = "holidayDecor.enabled", visual = "compact")
-        column (if = "holidayDecor.enabled") { width = 100%; gap = 6px; padding = 0px
-          column { width = 100%; gap = 3px
-            text "{{i18n.field.holidayDecor.scope}}" { height = 10px; fontSize = 6.9px; color = "{{= vars.d_muted}}" }
-            choice "" (id = "appearance-holiday-scope", bind = "holidayDecor.scope", options = "clickgui|hud|both", option-labels = "{{i18n.choice.holidayDecor.scope.clickgui}}|{{i18n.choice.holidayDecor.scope.hud}}|{{i18n.choice.holidayDecor.scope.both}}", visual = "segmented") { height = 21px }
+          toggle "{{i18n.field.holidayDecor.enabled}}" (id = "appearance-holiday-enabled", bind = "holidayDecor.enabled", visual = "compact")
+          column (if = "holidayDecor.enabled") { width = 100%; gap = 6px; padding = 0px
+            column { width = 100%; gap = 3px
+              text "{{i18n.field.holidayDecor.scope}}" { height = 10px; fontSize = 6.9px; color = "{{= vars.d_muted}}" }
+              choice "" (id = "appearance-holiday-scope", bind = "holidayDecor.scope", options = "clickgui|hud|both", option-labels = "{{i18n.choice.holidayDecor.scope.clickgui}}|{{i18n.choice.holidayDecor.scope.hud}}|{{i18n.choice.holidayDecor.scope.both}}", visual = "segmented") { height = 21px }
+            }
+            column { width = 100%; gap = 3px
+              text "{{i18n.field.holidayDecor.mode}}" { height = 10px; fontSize = 6.9px; color = "{{= vars.d_muted}}" }
+              choice "" (id = "appearance-holiday-mode", bind = "holidayDecor.mode", options = "auto|always", option-labels = "{{i18n.choice.holidayDecor.mode.auto}}|{{i18n.choice.holidayDecor.mode.always}}", visual = "segmented") { height = 21px }
+            }
+            toggle "{{i18n.field.holidayDecor.snowfall}}" (id = "appearance-holiday-snowfall", if = "{{= holidayDecor.scope!='hud'}}", bind = "holidayDecor.snowfall", visual = "compact")
+            toggle "{{i18n.field.holidayDecor.garland}}" (id = "appearance-holiday-garland", if = "{{= holidayDecor.scope!='hud'}}", bind = "holidayDecor.garland", visual = "compact")
+            toggle "{{i18n.field.holidayDecor.frost}}" (id = "appearance-holiday-frost", bind = "holidayDecor.frost", visual = "compact")
+            toggle "{{i18n.field.holidayDecor.snowCaps}}" (id = "appearance-holiday-snowcaps", bind = "holidayDecor.snowCaps", visual = "compact")
           }
-          column { width = 100%; gap = 3px
-            text "{{i18n.field.holidayDecor.mode}}" { height = 10px; fontSize = 6.9px; color = "{{= vars.d_muted}}" }
-            choice "" (id = "appearance-holiday-mode", bind = "holidayDecor.mode", options = "auto|always", option-labels = "{{i18n.choice.holidayDecor.mode.auto}}|{{i18n.choice.holidayDecor.mode.always}}", visual = "segmented") { height = 21px }
-          }
-          toggle "{{i18n.field.holidayDecor.snowfall}}" (id = "appearance-holiday-snowfall", if = "{{= holidayDecor.scope!='hud'}}", bind = "holidayDecor.snowfall", visual = "compact")
-          toggle "{{i18n.field.holidayDecor.garland}}" (id = "appearance-holiday-garland", if = "{{= holidayDecor.scope!='hud'}}", bind = "holidayDecor.garland", visual = "compact")
-          toggle "{{i18n.field.holidayDecor.frost}}" (id = "appearance-holiday-frost", bind = "holidayDecor.frost", visual = "compact")
-          toggle "{{i18n.field.holidayDecor.snowCaps}}" (id = "appearance-holiday-snowcaps", bind = "holidayDecor.snowCaps", visual = "compact")
         }
       }
 
@@ -1460,8 +1666,8 @@ menu (id = "menu") {
         }
         rect (style = "nc-divider")
         button (id = "binding-menu", action = "bind-key:menu", style = "nc-binding") {
-          height = 34px; padding = "0px 8px"; background = "{{= vars.d_well}}"
-          panel (style = "nc-setting-icon") { background = "{{= vars.d_raised}}"; icon (src = "studio-bind") { width = 10px; height = 10px; color = "{{= bindingCapture=='menu' ? vars.d_accent : vars.d_muted}}" } }
+          height = 34px; padding = "0px 8px"; background = "{{= vars.t_off}}"; borderColor = "{{= vars.d_well_border}}"
+          panel (style = "nc-setting-icon") { background = "{{= vars.d_well}}"; icon (src = "studio-bind") { width = 10px; height = 10px; color = "{{= bindingCapture=='menu' ? vars.d_accent : vars.d_muted}}" } }
           column { grow = 1; height = 100%; justify = center; gap = 1.5px; overflow = hidden
             text "{{i18n.binding.menu}}" { height = 10px; fontSize = 7.4px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
             text "{{i18n.ui.menu_key_desc}}" (style = "nc-caption")
@@ -1472,7 +1678,7 @@ menu (id = "menu") {
         }
         text "{{i18n.ui.escape_cancels_delete_unbinds}}" (if = "bindingCapture", style = "nc-caption")
         button (id = "interface-open-keybinds", action = "ui-set:settingsSection:keybinds", style = "nc-bind-row") {
-          height = 26px; padding = "0px 8px"; background = #00000000; borderColor = "{{= vars.d_border}}"
+          height = 26px; padding = "0px 8px"; background = "{{= vars.t_off}}"; borderColor = "{{= vars.d_well_border}}"
           icon (src = "keystrokes") { width = 9.5px; height = 9.5px; color = "{{= vars.d_muted}}" }
           text "{{i18n.ui.open_all_keybinds}}" { grow = 1; height = 100%; fontSize = 7px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
           text "{{keybindsTotalBound}}" (style = "nc-badge") { background = "{{= vars.d_well}}"; color = "{{= vars.d_muted}}" }
@@ -1554,7 +1760,7 @@ menu (id = "menu") {
 
       panel (style = "nc-card") { gap = 7px
         button (id = "theme-file-settings", action = "ui-toggle:scriptsOpen", style = "nc-bind-row") {
-          height = 28px; padding = "0px 8px"; background = "{{= vars.d_well}}"
+          height = 28px; padding = "0px 8px"; background = "{{= vars.t_off}}"; borderColor = "{{= vars.d_well_border}}"
           icon (src = "layers") { width = 9.5px; height = 9.5px; color = "{{= vars.d_muted}}" }
           text "{{i18n.ui.interface_scripts}}" { grow = 1; height = 100%; fontSize = 7.2px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
           text "{{= skin.enabled ? skin.file : i18n.ui.builtin_skin}}" (style = "nc-badge") {
@@ -1594,16 +1800,19 @@ menu (id = "menu") {
       }
       row { width = 100%; height = 22px; padding = 2px; gap = 2px; background = "{{= vars.d_well}}"; borderRadius = "{{= vars.r_ctrl}}"; borderWidth = .55px; borderColor = "{{= vars.d_border}}"
         button "{{i18n.ui.keybinds_filter_all}}" (id = "kb-filter-all", action = "ui-set:keybindFilter:all", style = "nc-seg-tab") {
-          background = "{{= ui.keybindFilter!='bound' && ui.keybindFilter!='conflicts' ? vars.d_accent : '#00000000'}}"
-          color = "{{= ui.keybindFilter!='bound' && ui.keybindFilter!='conflicts' ? vars.d_on_accent : vars.d_muted}}"
+          borderWidth = "{{= ui.keybindFilter!='bound' && ui.keybindFilter!='conflicts' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"
+          background = "{{= ui.keybindFilter!='bound' && ui.keybindFilter!='conflicts' ? vars.t_on_solid : '#00000000'}}"
+          color = "{{= ui.keybindFilter!='bound' && ui.keybindFilter!='conflicts' ? vars.d_text : vars.d_muted}}"
         }
         button "{{i18n.ui.keybinds_filter_bound}} ({{keybindsTotalBound}})" (id = "kb-filter-bound", action = "ui-set:keybindFilter:bound", style = "nc-seg-tab") {
-          background = "{{= ui.keybindFilter=='bound' ? vars.d_accent : '#00000000'}}"
-          color = "{{= ui.keybindFilter=='bound' ? vars.d_on_accent : vars.d_muted}}"
+          borderWidth = "{{= ui.keybindFilter=='bound' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"
+          background = "{{= ui.keybindFilter=='bound' ? vars.t_on_solid : '#00000000'}}"
+          color = "{{= ui.keybindFilter=='bound' ? vars.d_text : vars.d_muted}}"
         }
         button "{{i18n.ui.keybinds_filter_conflicts}} ({{keybindsConflictCount}})" (id = "kb-filter-conflicts", action = "ui-set:keybindFilter:conflicts", style = "nc-seg-tab") {
-          background = "{{= ui.keybindFilter=='conflicts' ? (keybindsConflictCount>0 ? '#D97706' : vars.d_accent) : '#00000000'}}"
-          color = "{{= ui.keybindFilter=='conflicts' ? '#FFFFFF' : keybindsConflictCount>0 ? '#F59E0B' : vars.d_muted}}"
+          borderWidth = "{{= ui.keybindFilter=='conflicts' ? .55 : 0}}"; borderColor = "{{= keybindsConflictCount>0 ? alphaColor(vars.d_warn,.55) : vars.t_on_border}}"
+          background = "{{= ui.keybindFilter=='conflicts' ? (keybindsConflictCount>0 ? alphaColor(vars.d_warn,.18) : vars.t_on_solid) : '#00000000'}}"
+          color = "{{= keybindsConflictCount>0 ? vars.d_warn : ui.keybindFilter=='conflicts' ? vars.d_text : vars.d_muted}}"
         }
       }
       row (if = "{{= len(bindingCapture)>0}}") {
@@ -1620,7 +1829,7 @@ menu (id = "menu") {
       repeat (if = "!systemKeybindsEmpty", source = "systemKeybinds", as = "kb", key = "{{kb.id}}") {
         width = 100%; layout = grid; columns = 2; minCellWidth = 175px; gap = 6px; padding = 0px
         panel (style = "nc-kb-card") {
-          borderColor = "{{= kb.capturing ? vars.d_accent : kb.conflict ? '#F59E0B' : vars.d_border}}"
+          borderColor = "{{= kb.capturing ? vars.d_accent : kb.conflict ? vars.d_warn : vars.d_border}}"
           background = "{{= kb.capturing ? alphaColor(vars.d_accent,.1) : vars.d_raised}}"
           button (id = "kb-{{kb.id}}", action = "bind-key:{{kb.id}}") {
             grow = 1; height = 100%; layout = row; align = center; gap = 6px; padding = 0px; background = #00000000; borderWidth = 0px; pressScale = .99
@@ -1631,8 +1840,8 @@ menu (id = "menu") {
               text "{{kb.category}}" { height = 7.5px; fontSize = 5.7px; color = "{{= vars.d_muted}}" }
             }
             text "{{kb.keyLabel}}" (style = "nc-keycap") {
-              color = "{{= kb.capturing ? vars.d_text : kb.conflict ? '#F59E0B' : kb.bound ? vars.d_text : vars.d_muted}}"
-              borderColor = "{{= kb.capturing ? vars.d_accent : kb.conflict ? '#F59E0B' : kb.bound ? alphaColor(vars.d_text,.2) : vars.d_border}}"
+              color = "{{= kb.capturing ? vars.d_text : kb.conflict ? vars.d_warn : kb.bound ? vars.d_text : vars.d_muted}}"
+              borderColor = "{{= kb.capturing ? vars.d_accent : kb.conflict ? vars.d_warn : kb.bound ? alphaColor(vars.d_text,.2) : vars.d_border}}"
             }
           }
           button (if = "kb.bound", id = "kb-unbind-{{kb.id}}", action = "unbind-key:{{kb.id}}", style = "nc-mini-icon", tooltip = "{{i18n.ui.unbind}}") {
@@ -1645,7 +1854,7 @@ menu (id = "menu") {
       repeat (if = "!moduleKeybindsEmpty", source = "moduleKeybinds", as = "kb", key = "{{kb.id}}") {
         width = 100%; layout = grid; columns = 2; minCellWidth = 175px; gap = 6px; padding = "0px 0px 8px 0px"
         panel (style = "nc-kb-card") {
-          borderColor = "{{= kb.capturing ? vars.d_accent : kb.conflict ? '#F59E0B' : vars.d_border}}"
+          borderColor = "{{= kb.capturing ? vars.d_accent : kb.conflict ? vars.d_warn : vars.d_border}}"
           background = "{{= kb.capturing ? alphaColor(vars.d_accent,.1) : vars.d_raised}}"
           button (id = "kb-mod-{{kb.id}}", action = "bind-module:{{kb.id}}") {
             grow = 1; height = 100%; layout = row; align = center; gap = 6px; padding = 0px; background = #00000000; borderWidth = 0px; pressScale = .99
@@ -1656,8 +1865,8 @@ menu (id = "menu") {
               text "{{kb.category}}" { height = 7.5px; fontSize = 5.7px; color = "{{= vars.d_muted}}" }
             }
             text "{{kb.keyLabel}}" (style = "nc-keycap") {
-              color = "{{= kb.capturing ? vars.d_text : kb.conflict ? '#F59E0B' : kb.bound ? vars.d_text : vars.d_muted}}"
-              borderColor = "{{= kb.capturing ? vars.d_accent : kb.conflict ? '#F59E0B' : kb.bound ? alphaColor(vars.d_text,.2) : vars.d_border}}"
+              color = "{{= kb.capturing ? vars.d_text : kb.conflict ? vars.d_warn : kb.bound ? vars.d_text : vars.d_muted}}"
+              borderColor = "{{= kb.capturing ? vars.d_accent : kb.conflict ? vars.d_warn : kb.bound ? alphaColor(vars.d_text,.2) : vars.d_border}}"
             }
           }
           button (if = "kb.bound", id = "kb-unbind-mod-{{kb.id}}", action = "unbind-key:module:{{kb.id}}", style = "nc-mini-icon", tooltip = "{{i18n.ui.unbind}}") {
@@ -1704,7 +1913,7 @@ menu (id = "menu") {
         width = 100%; layout = grid; columns = 2; minCellWidth = 175px; gap = 7px; padding = "0px 0px 8px 0px"
         panel (style = "nc-profile-card") {
           background = "{{= profile.active ? lerpColor(vars.d_raised,vars.d_text,.045) : vars.d_raised}}"
-          borderColor = "{{= profile.deleting ? (theme.mode=='light' ? '#DC2626' : '#E55656') : profile.active ? vars.d_accent : vars.d_border}}"
+          borderColor = "{{= profile.deleting ? vars.d_danger : profile.active ? vars.d_accent : vars.d_border}}"
           row { width = 100%; height = 18px; align = center; gap = 5px
             panel (style = "nc-setting-icon") { width = 18px; height = 18px; icon (src = "layers") { width = 9px; height = 9px; color = "{{= profile.active ? vars.d_text : vars.d_muted}}" } }
             text "{{profile.name}}" { grow = 1; height = 12px; fontSize = 7.7px; fontFamily = studio-sans-medium; color = "{{= vars.d_text}}" }
@@ -1719,7 +1928,7 @@ menu (id = "menu") {
           row (if = "!profile.deleting") { width = 100%; height = 22px; gap = 4px; align = center
             button "{{i18n.ui.load}}" (id = "load-profile.{{profile.name}}", action = "profile-load:{{profile.name}}", style = "nc-btn") {
               grow = 1; height = 22px; fontSize = 6.7px
-              background = "{{= profile.active ? vars.d_well : lerpColor(vars.d_raised,vars.d_text,.075)}}"
+              background = "{{= profile.active ? vars.d_well : vars.d_pill_bg}}"
             }
             button (if = "profile.active", id = "update-profile.{{profile.name}}", action = "profile-update:{{profile.name}}", style = "nc-icon-btn", tooltip = "{{i18n.ui.profile_update}}") {
               width = 22px; height = 22px; icon (src = "save") { width = 8.5px; height = 8.5px; color = "{{= vars.d_text}}" }
@@ -1728,12 +1937,12 @@ menu (id = "menu") {
               width = 22px; height = 22px; icon (src = "edit") { width = 8.5px; height = 8.5px; color = "{{= vars.d_muted}}" }
             }
             button (action = "profile-delete:{{profile.name}}", style = "nc-icon-btn", tooltip = "{{i18n.ui.delete}}") {
-              width = 22px; height = 22px; icon (src = "trash") { width = 8.5px; height = 8.5px; color = "{{= (theme.mode=='light' ? '#DC2626' : '#E55656')}}" }
+              width = 22px; height = 22px; icon (src = "trash") { width = 8.5px; height = 8.5px; color = "{{= vars.d_danger}}" }
             }
           }
           row (if = "profile.deleting") { width = 100%; height = 22px; gap = 4px; align = center
             button "{{i18n.ui.delete}}" (action = "profile-delete-confirm", style = "nc-btn") {
-              grow = 1; height = 22px; fontSize = 6.6px; background = "#E5565624"; borderColor = "#E5565666"; color = "{{= (theme.mode=='light' ? '#DC2626' : '#E55656')}}"
+              grow = 1; height = 22px; fontSize = 6.6px; background = "#E5565624"; borderColor = "#E5565666"; color = "{{= vars.d_danger}}"
             }
             button "{{i18n.ui.cancel}}" (action = "profile-delete-cancel", style = "nc-btn") {
               grow = 1; height = 22px; fontSize = 6.6px
@@ -1741,12 +1950,6 @@ menu (id = "menu") {
           }
         }
       }
-    }
-
-    rect (if = "page=settings") {
-      position = absolute; x = 1px; bottom = 1px; width = "{{= max(0,boxWidth-2)}}"; height = 10px
-      fillTopLeft = #00000000; fillTopRight = #00000000
-      fillBottomLeft = "{{= vars.d_surface}}"; fillBottomRight = "{{= vars.d_surface}}"
     }
   }
 
@@ -1801,7 +2004,7 @@ menu (id = "menu") {
             button (if = "marker.otherWorld", id = "waypoint-manager-bind-{{marker.id}}", style = "nc-wp-icon", action = "waypoint-bind-world:{{marker.id}}", tooltip = "{{i18n.waypoint.bind_current_world}}") { icon (src = "link") { width = 6px; height = 6px; color = "{{= vars.d_accent}}" } }
             button (style = "nc-wp-icon", action = "waypoint-visibility:{{marker.id}}", tooltip = "{{i18n.ui.visibility}}") { icon (src = "{{= marker.visible ? 'eye' : 'minus'}}") { width = 6px; height = 6px; color = "{{= marker.visible ? vars.d_text : vars.d_muted}}" } }
             button (id = "waypoint-manager-edit-{{marker.id}}", style = "nc-wp-icon", action = "waypoint-edit:{{marker.id}}", tooltip = "{{i18n.ui.rename}}") { icon (src = "edit") { width = 6px; height = 6px; color = "{{= vars.d_muted}}" } }
-            button (style = "nc-wp-icon", action = "waypoint-remove:{{marker.id}}", tooltip = "{{i18n.ui.delete}}") { icon (src = "trash") { width = 6px; height = 6px; color = "{{= (theme.mode=='light' ? '#DC2626' : '#E55656')}}" } }
+            button (style = "nc-wp-icon", action = "waypoint-remove:{{marker.id}}", tooltip = "{{i18n.ui.delete}}") { icon (src = "trash") { width = 6px; height = 6px; color = "{{= vars.d_danger}}" } }
           }
         }
       }
@@ -1811,9 +2014,9 @@ menu (id = "menu") {
           input (id = "waypoint-draft-name", bind = "ui.waypointDraftName", maxlength = "32", placeholder = "{{i18n.ui.waypoint_name_hint}}") { height = 22px }
         }
         row { height = 34px; width = 100%; gap = 4px
-          column (style = "nc-wp-field") { grow = 1; text "X" (style = "nc-wp-label"); input (id = "waypoint-draft-x", bind = "ui.waypointDraftX", maxlength = "20") { height = 22px } }
-          column (style = "nc-wp-field") { grow = 1; text "Y" (style = "nc-wp-label"); input (id = "waypoint-draft-y", bind = "ui.waypointDraftY", maxlength = "20") { height = 22px } }
-          column (style = "nc-wp-field") { grow = 1; text "Z" (style = "nc-wp-label"); input (id = "waypoint-draft-z", bind = "ui.waypointDraftZ", maxlength = "20") { height = 22px } }
+          column (style = "nc-wp-field") { grow = 1; text "X" (style = "nc-wp-label"); input (id = "waypoint-draft-x", bind = "ui.waypointDraftX", maxlength = "20") { height = 22px; fontFamily = geist-mono } }
+          column (style = "nc-wp-field") { grow = 1; text "Y" (style = "nc-wp-label"); input (id = "waypoint-draft-y", bind = "ui.waypointDraftY", maxlength = "20") { height = 22px; fontFamily = geist-mono } }
+          column (style = "nc-wp-field") { grow = 1; text "Z" (style = "nc-wp-label"); input (id = "waypoint-draft-z", bind = "ui.waypointDraftZ", maxlength = "20") { height = 22px; fontFamily = geist-mono } }
         }
         column (style = "nc-wp-field", if = "ui.waypointManager=='edit'") {
           text "{{i18n.waypoint.dimension}}" (style = "nc-wp-label")
@@ -1821,13 +2024,13 @@ menu (id = "menu") {
         }
         row (style = "nc-wp-color-row") {
           text "{{i18n.waypoint.color}}" (style = "nc-wp-label") { grow = 1; height = 100% }
-          rect (style = "nc-wp-color") { fill = "{{= ui.waypointDraftColor}}" }
+          rect (style = "nc-wp-color") { fill = "{{= ui.waypointDraftColor}}"; stroke = "{{= vars.d_border_hi}}"; strokeWidth = .55px }
           button "{{i18n.waypoint.random_color}}" (id = "waypoint-shuffle", style = "nc-btn", action = "waypoint-shuffle-color") { grow = 0; width = 96px; height = 22px }
         }
       }
       row (style = "nc-wp-footer") {
         button "{{i18n.waypoint.create}}" (if = "ui.waypointManager=='list'", id = "waypoint-create", style = "nc-btn nc-btn-primary", action = "waypoint-create-open")
-        button "{{= ui.waypointDeleteConfirm ? i18n.waypoint.delete_all_confirm : i18n.waypoint.delete_all}}" (if = "ui.waypointManager=='list'", id = "waypoint-delete-all", style = "nc-btn", action = "waypoint-delete-all") { color = "{{= (theme.mode=='light' ? '#DC2626' : '#E55656')}}" }
+        button "{{= ui.waypointDeleteConfirm ? i18n.waypoint.delete_all_confirm : i18n.waypoint.delete_all}}" (if = "ui.waypointManager=='list'", id = "waypoint-delete-all", style = "nc-btn", action = "waypoint-delete-all") { color = "{{= vars.d_danger}}" }
         button "{{i18n.ui.cancel}}" (if = "{{= ui.waypointManager=='create' || ui.waypointManager=='edit'}}", id = "waypoint-cancel", style = "nc-btn", action = "waypoint-cancel")
         button "{{i18n.ui.apply}}" (if = "{{= ui.waypointManager=='create' || ui.waypointManager=='edit'}}", id = "waypoint-apply", style = "nc-btn nc-btn-primary", action = "waypoint-apply")
       }
@@ -1844,22 +2047,22 @@ menu (id = "menu") {
         icon (src = "user") { width = 9px; height = 9px; color = "{{= vars.d_accent}}" }
         text "{{= ui.accountManager=='create' ? i18n.accounts.create_title : ui.accountManager=='edit' ? i18n.accounts.edit_title : i18n.accounts.title}}" (style = "nc-modal-title")
         row (if = "ui.accountManager=='list'", style = "nc-acc-mode-tabs") {
-          button "{{i18n.accounts.mode_modern}}" (id = "account-mode-modern", style = "nc-acc-mode-tab", action = "account-layout-modern", tooltip = "{{i18n.accounts.mode_tooltip}}") { background = "{{= accountSwitcher.layout!='classic' ? vars.d_accent : '#00000000'}}"; color = "{{= accountSwitcher.layout!='classic' ? vars.d_on_accent : vars.d_muted}}" }
-          button "{{i18n.accounts.mode_classic}}" (id = "account-mode-classic", style = "nc-acc-mode-tab", action = "account-layout-classic", tooltip = "{{i18n.accounts.mode_tooltip}}") { background = "{{= accountSwitcher.layout=='classic' ? vars.d_accent : '#00000000'}}"; color = "{{= accountSwitcher.layout=='classic' ? vars.d_on_accent : vars.d_muted}}" }
+          button "{{i18n.accounts.mode_modern}}" (id = "account-mode-modern", style = "nc-acc-mode-tab", action = "account-layout-modern", tooltip = "{{i18n.accounts.mode_tooltip}}") { borderWidth = "{{= accountSwitcher.layout!='classic' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= accountSwitcher.layout!='classic' ? vars.t_on_solid : '#00000000'}}"; color = "{{= accountSwitcher.layout!='classic' ? vars.d_text : vars.d_muted}}" }
+          button "{{i18n.accounts.mode_classic}}" (id = "account-mode-classic", style = "nc-acc-mode-tab", action = "account-layout-classic", tooltip = "{{i18n.accounts.mode_tooltip}}") { borderWidth = "{{= accountSwitcher.layout=='classic' ? .55 : 0}}"; borderColor = "{{= vars.t_on_border}}"; background = "{{= accountSwitcher.layout=='classic' ? vars.t_on_solid : '#00000000'}}"; color = "{{= accountSwitcher.layout=='classic' ? vars.d_text : vars.d_muted}}" }
         }
         button (id = "account-manager-close", style = "nc-wp-close", action = "account-manager-close", tooltip = "{{i18n.ui.close}}") { icon (src = "close") { width = 6.5px; height = 6.5px; color = "{{= vars.d_muted}}" } }
       }
-      row (if = "{{= accountError!=''}}") { width = 100%; height = 17px; padding = "0px 8px"; background = "#E5565624"; borderRadius = "{{= vars.r_sm}}"; align = center; text "{{accountError}}" { width = 100%; height = 10px; fontSize = 6.3px; color = "{{= (theme.mode=='light' ? '#DC2626' : '#E55656')}}" } }
+      row (if = "{{= accountError!=''}}") { width = 100%; height = 17px; padding = "0px 8px"; background = "#E5565624"; borderRadius = "{{= vars.r_sm}}"; align = center; text "{{accountError}}" { width = 100%; height = 10px; fontSize = 6.3px; color = "{{= vars.d_danger}}" } }
       row (id = "account-modern-body", if = "{{= ui.accountManager=='list' && accountSwitcher.layout!='classic'}}") { width = 100%; height = 0px; grow = 1; gap = 9px
         column (id = "account-modern-stage", style = "nc-acc-stage") {
           row { width = 100%; height = 15px; align = center; gap = 5px
-            circle { width = 6px; height = 6px; fill = "{{= accountSelectedIsLauncher ? (theme.mode=='light' ? '#16A34A' : '#4CC38A') : (theme.mode=='light' ? '#D97706' : '#E5B63C')}}" }
-            text "{{= accountSelectedIsLauncher ? i18n.accounts.launcher_badge : i18n.accounts.offline_badge}}" { grow = 1; height = 10px; fontSize = 6.3px; fontFamily = studio-sans-medium; color = "{{= accountSelectedIsLauncher ? (theme.mode=='light' ? '#16A34A' : '#4CC38A') : (theme.mode=='light' ? '#D97706' : '#E5B63C')}}" }
+            circle { width = 6px; height = 6px; fill = "{{= accountSelectedIsLauncher ? vars.d_pos : vars.d_warn}}" }
+            text "{{= accountSelectedIsLauncher ? i18n.accounts.launcher_badge : i18n.accounts.offline_badge}}" { grow = 1; height = 10px; fontSize = 6.3px; fontFamily = studio-sans-medium; color = "{{= accountSelectedIsLauncher ? vars.d_pos : vars.d_warn}}" }
             text "{{i18n.accounts.active_badge}}" (if = "accountSelectedActive", style = "nc-acc-pill") { background = "{{= alphaColor(vars.d_accent,.14)}}"; color = "{{= vars.d_text}}" }
           }
           player-preview (id = "account-3d-preview", source = "{{accountSelectedSkin}}") { width = 100%; height = 0px; grow = 1 }
           text "{{accountSelectedName}}" (id = "account-stage-name") { width = 100%; height = 12px; fontSize = 8.4px; fontFamily = studio-sans-medium; textAlign = center }
-          text "{{accountSelectedMeta}}" { width = 100%; height = 10px; fontSize = 5.9px; color = "{{= vars.d_muted}}"; textAlign = center }
+          text "{{accountSelectedMeta}}" { width = 100%; height = 10px; fontFamily = geist-mono; fontSize = 5.6px; color = "{{= vars.d_muted}}"; textAlign = center }
           button "{{= accountSelectedIsLauncher ? i18n.accounts.restore_btn : i18n.accounts.switch_btn}}" (id = "account-modern-switch", style = "nc-btn nc-btn-primary", action = "account-switch-selected") { width = 100%; height = 22px; grow = 0; fontSize = 6.8px }
           button "{{i18n.accounts.reconnect_btn}}" (if = "accountCanReconnect", id = "account-modern-reconnect", style = "nc-btn", action = "account-reconnect", tooltip = "{{accountServerLabel}}") { width = 100%; height = 20px; grow = 0; fontSize = 6.5px }
         }
@@ -1871,12 +2074,12 @@ menu (id = "menu") {
             button (id = "account-add-btn", style = "nc-icon-btn", action = "account-create-open", tooltip = "{{i18n.accounts.add_btn}}") { background = "{{= alphaColor(vars.d_accent,.12)}}"; borderColor = "{{= vars.d_border_hi}}"; icon (src = "plus") { width = 9px; height = 9px; color = "{{= vars.d_text}}" } }
           }
           button (id = "account-launcher-card", style = "nc-acc-row", action = "account-launcher-select", secondary-action = "account-launcher-restore") {
-            borderColor = "{{= accountSelectedIsLauncher ? vars.d_accent : accountIsLauncher ? (theme.mode=='light' ? '#16A34A' : '#4CC38A') : vars.d_border}}"
+            borderColor = "{{= accountSelectedIsLauncher ? vars.d_accent : accountIsLauncher ? vars.d_pos : vars.d_border}}"
             background = "{{= accountSelectedIsLauncher ? vars.d_raised_hi : vars.d_raised}}"
             panel (style = "nc-acc-face-frame") { account-face (source = "{{accountLauncherSkin}}", style = "nc-acc-face") }
             column (style = "nc-wp-copy") { text "{{accountLauncherName}}" (style = "nc-wp-name"); text "{{i18n.accounts.launcher_title}}" (style = "nc-wp-meta") }
-            text "{{= accountIsLauncher ? i18n.accounts.active_badge : i18n.accounts.launcher_badge}}" (style = "nc-acc-pill") { background = "{{= alphaColor((theme.mode=='light' ? '#16A34A' : '#4CC38A'),.16)}}"; color = "{{= (theme.mode=='light' ? '#16A34A' : '#4CC38A')}}" }
-            button (if = "!accountIsLauncher", id = "account-launcher-restore-btn", style = "nc-acc-icon", action = "account-launcher-restore", tooltip = "{{i18n.accounts.restore_btn}}") { icon (src = "check") { width = 7px; height = 7px; color = "{{= (theme.mode=='light' ? '#16A34A' : '#4CC38A')}}" } }
+            text "{{= accountIsLauncher ? i18n.accounts.active_badge : i18n.accounts.launcher_badge}}" (style = "nc-acc-pill") { background = "{{= alphaColor(vars.d_pos,.16)}}"; color = "{{= vars.d_pos}}" }
+            button (if = "!accountIsLauncher", id = "account-launcher-restore-btn", style = "nc-acc-icon", action = "account-launcher-restore", tooltip = "{{i18n.accounts.restore_btn}}") { icon (src = "check") { width = 7px; height = 7px; color = "{{= vars.d_pos}}" } }
           }
           column (id = "account-scroll-modern", style = "nc-wp-scroll") {
             text "{{i18n.accounts.empty}}" (if = "accountsEmpty", style = "nc-caption") { width = 100%; height = 26px; textAlign = center }
@@ -1891,7 +2094,7 @@ menu (id = "menu") {
                 button (if = "!account.active", id = "account-use-{{account.id}}", style = "nc-acc-icon", action = "account-switch:{{account.id}}", tooltip = "{{i18n.accounts.switch_btn}}") { icon (src = "check") { width = 7px; height = 7px; color = "{{= vars.d_text}}" } }
                 button (id = "account-pin-{{account.id}}", style = "nc-acc-icon", action = "account-pin:{{account.id}}", tooltip = "{{= account.pinned ? i18n.accounts.unpin_btn : i18n.accounts.pin_btn}}") { icon (src = "anchor") { width = 7px; height = 7px; color = "{{= account.pinned ? vars.d_text : vars.d_muted}}" } }
                 button (id = "account-edit-{{account.id}}", style = "nc-acc-icon", action = "account-edit:{{account.id}}", tooltip = "{{i18n.accounts.edit_btn}}") { icon (src = "edit") { width = 7px; height = 7px; color = "{{= vars.d_muted}}" } }
-                button (id = "account-del-{{account.id}}", style = "nc-acc-icon", action = "account-remove:{{account.id}}", tooltip = "{{i18n.accounts.delete_btn}}") { icon (src = "trash") { width = 7px; height = 7px; color = "{{= (theme.mode=='light' ? '#DC2626' : '#E55656')}}" } }
+                button (id = "account-del-{{account.id}}", style = "nc-acc-icon", action = "account-remove:{{account.id}}", tooltip = "{{i18n.accounts.delete_btn}}") { icon (src = "trash") { width = 7px; height = 7px; color = "{{= vars.d_danger}}" } }
               }
             }
           }
@@ -1908,7 +2111,7 @@ menu (id = "menu") {
             background = "{{= accountSelectedIsLauncher ? vars.d_raised_hi : vars.d_raised}}"
             panel (style = "nc-acc-face-frame") { account-face (source = "{{accountLauncherSkin}}", style = "nc-acc-face") }
             column (style = "nc-wp-copy") { text "{{accountLauncherName}}" (style = "nc-wp-name"); text "{{i18n.accounts.launcher_title}}" (style = "nc-wp-meta") }
-            text "{{= accountIsLauncher ? i18n.accounts.active_badge : i18n.accounts.launcher_badge}}" (style = "nc-acc-pill") { background = "{{= alphaColor((theme.mode=='light' ? '#16A34A' : '#4CC38A'),.16)}}"; color = "{{= (theme.mode=='light' ? '#16A34A' : '#4CC38A')}}" }
+            text "{{= accountIsLauncher ? i18n.accounts.active_badge : i18n.accounts.launcher_badge}}" (style = "nc-acc-pill") { background = "{{= alphaColor(vars.d_pos,.16)}}"; color = "{{= vars.d_pos}}" }
           }
           repeat (source = "savedAccounts", as = "account", key = "{{account.id}}") {
             button (id = "account-classic-row-{{account.id}}", style = "nc-acc-row", action = "account-select:{{account.id}}", secondary-action = "account-switch:{{account.id}}") {
@@ -1924,7 +2127,7 @@ menu (id = "menu") {
           button "{{= accountSelectedIsLauncher ? i18n.accounts.restore_btn : i18n.accounts.switch_btn}}" (id = "account-classic-switch", style = "nc-btn nc-btn-primary", action = "account-switch-selected") { height = 23px; fontSize = 6.7px }
           button "{{i18n.accounts.add_btn}}" (id = "account-classic-add", style = "nc-btn", action = "account-create-open") { height = 23px; fontSize = 6.7px }
           button "{{i18n.accounts.edit_btn}}" (if = "!accountSelectedIsLauncher", id = "account-classic-edit", style = "nc-btn", action = "account-edit-selected") { height = 23px; fontSize = 6.7px }
-          button "{{i18n.accounts.delete_btn}}" (if = "!accountSelectedIsLauncher", id = "account-classic-delete", style = "nc-btn", action = "account-delete-selected") { height = 23px; fontSize = 6.7px; color = "{{= (theme.mode=='light' ? '#DC2626' : '#E55656')}}" }
+          button "{{i18n.accounts.delete_btn}}" (if = "!accountSelectedIsLauncher", id = "account-classic-delete", style = "nc-btn", action = "account-delete-selected") { height = 23px; fontSize = 6.7px; color = "{{= vars.d_danger}}" }
         }
       }
       column (id = "account-form-body", if = "{{= ui.accountManager=='create' || ui.accountManager=='edit'}}", style = "nc-wp-form") {

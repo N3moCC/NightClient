@@ -432,6 +432,28 @@ public abstract class GeometryCanvas implements Canvas {
     return true;
   }
 
+  @Override
+  public boolean glassSpecularRim(
+      float x, float y, float w, float h, float cornerRadius, float intensity) {
+    if (!usesGpuRounded() || w < 4f || h < 4f || intensity <= 0.001f) return false;
+    if (!clipVisible()) return true;
+    reserveRounded(RoundedQuadMesh.QUAD_FLOATS);
+    roundedUsed = RoundedQuadMesh.appendGlassSpecularRim(
+        roundedVertices, roundedUsed, x, y, w, h, cornerRadius, intensity);
+    return true;
+  }
+
+  @Override
+  public boolean softDropShadow(float x, float y, float w, float h, float cornerRadius,
+      float spread, float offsetY, float intensity) {
+    if (!usesGpuRounded() || w < 8f || h < 8f || spread <= 0.5f || intensity <= 0.001f) return false;
+    if (!clipVisible()) return true;
+    reserveRounded(RoundedQuadMesh.QUAD_FLOATS);
+    roundedUsed = RoundedQuadMesh.appendSoftDropShadow(
+        roundedVertices, roundedUsed, x, y, w, h, cornerRadius, spread, offsetY, intensity);
+    return true;
+  }
+
   private boolean gpuRounded(float x, float y, float w, float h, float radius, float stroke, int tl,
       int tr, int bl, int br) {
     if (!usesGpuRounded() || radius < .25f || stroke >= radius) return false;
@@ -703,7 +725,7 @@ public abstract class GeometryCanvas implements Canvas {
       return;
     }
     if (gpuRounded(x, y, w, h, r, 0, color, color, color, color)) return;
-    int steps = Math.max(4, Math.min(12, (int) Math.ceil(r * 0.7f)));
+    int steps = Math.max(8, Math.min(16, (int) Math.ceil(r * 1.4f)));
     float[][] scratch = contourScratch();
     float[] boundary = scratch[0], fringe = scratch[1];
     int len = fillContour(boundary, x, y, w, h, r, steps);
@@ -727,7 +749,7 @@ public abstract class GeometryCanvas implements Canvas {
     }
     float r = Math.max(0, Math.min(radius, Math.min(w, h) / 2));
     if (gpuRounded(x, y, w, h, r, thickness, color, color, color, color)) return;
-    int steps = Math.max(4, Math.min(12, (int) Math.ceil(radius * 0.7f)));
+    int steps = Math.max(8, Math.min(16, (int) Math.ceil(radius * 1.4f)));
     float[][] scratch = contourScratch();
     float[] outer = scratch[0], inner = scratch[1], fringe = scratch[2];
     int len = fillContour(outer, x, y, w, h, radius, steps);
@@ -746,7 +768,7 @@ public abstract class GeometryCanvas implements Canvas {
   @Override
   public void circle(float x, float y, float radius, int color) {
     float left = x - radius, top = y - radius, size = radius * 2;
-    if (analyticBatchDepth == 0) {
+    if (!usesGpuRounded() || (analyticBatchDepth == 0 && radius < .25f)) {
       roundedRect(left, top, size, size, radius, color);
       return;
     }
@@ -995,7 +1017,9 @@ public abstract class GeometryCanvas implements Canvas {
         i = firstEnd;
         continue;
       }
-      boolean useAtlas = clusterSupportedByAtlas(atlas, value, i, firstEnd, bold);
+      FontAtlas defaultAtlas = FontAtlas.get();
+      int runMode = clusterSupportedByAtlas(atlas, value, i, firstEnd, bold) ? 0
+          : (atlas != defaultAtlas && clusterSupportedByAtlas(defaultAtlas, value, i, firstEnd, bold) ? 1 : 2);
       int runStart = i;
       int runEnd = firstEnd;
       while (runEnd < len) {
@@ -1006,21 +1030,24 @@ public abstract class GeometryCanvas implements Canvas {
         if (clusterEnd == runEnd + Character.charCount(cp) && FontAtlas.isIgnorableFormatChar(cp)) {
           break;
         }
-        if (clusterSupportedByAtlas(atlas, value, runEnd, clusterEnd, bold) != useAtlas) break;
+        int nextMode = clusterSupportedByAtlas(atlas, value, runEnd, clusterEnd, bold) ? 0
+            : (atlas != defaultAtlas && clusterSupportedByAtlas(defaultAtlas, value, runEnd, clusterEnd, bold) ? 1 : 2);
+        if (nextMode != runMode) break;
         runEnd = clusterEnd;
       }
       String run = value.substring(runStart, runEnd);
       if (hasPrev) penX += tracking;
-      if (useAtlas) {
+      if (runMode <= 1) {
+        FontAtlas activeAtlas = runMode == 0 ? atlas : defaultAtlas;
         flushGeometry();
-        beginText(atlas);
+        beginText(activeAtlas);
         try {
-          atlas.visitGlyphs(run, penX, penY, size, bold, tracking, rasterDensity(),
+          activeAtlas.visitGlyphs(run, penX, penY, size, bold, tracking, rasterDensity(),
               (gx, gy, gw, gh, px, py, pw, ph) -> glyph(gx, gy, gw, gh, px, py, pw, ph, color));
         } finally {
           endText();
         }
-        penX += atlas.width(run, size, bold, tracking);
+        penX += activeAtlas.width(run, size, bold, tracking);
       } else {
         if ((color >>> 24) >= 4) {
           gameText(run, penX, penY + yOff, gameScale, color, false);
@@ -1054,7 +1081,9 @@ public abstract class GeometryCanvas implements Canvas {
         i = firstEnd;
         continue;
       }
-      boolean useAtlas = clusterSupportedByAtlas(atlas, value, i, firstEnd, bold);
+      FontAtlas defaultAtlas = FontAtlas.get();
+      int runMode = clusterSupportedByAtlas(atlas, value, i, firstEnd, bold) ? 0
+          : (atlas != defaultAtlas && clusterSupportedByAtlas(defaultAtlas, value, i, firstEnd, bold) ? 1 : 2);
       int runStart = i;
       int runEnd = firstEnd;
       while (runEnd < len) {
@@ -1065,14 +1094,16 @@ public abstract class GeometryCanvas implements Canvas {
         if (clusterEnd == runEnd + Character.charCount(cp) && FontAtlas.isIgnorableFormatChar(cp)) {
           break;
         }
-        if (clusterSupportedByAtlas(atlas, value, runEnd, clusterEnd, bold) != useAtlas) break;
+        int nextMode = clusterSupportedByAtlas(atlas, value, runEnd, clusterEnd, bold) ? 0
+            : (atlas != defaultAtlas && clusterSupportedByAtlas(defaultAtlas, value, runEnd, clusterEnd, bold) ? 1 : 2);
+        if (nextMode != runMode) break;
         runEnd = clusterEnd;
       }
       String run = value.substring(runStart, runEnd);
       if (hasPrev) current += tracking;
-      current += useAtlas
+      current += runMode == 0
           ? atlas.width(run, size, bold, tracking)
-          : gameTextWidth(run, gameScale);
+          : (runMode == 1 ? defaultAtlas.width(run, size, bold, tracking) : gameTextWidth(run, gameScale));
       hasPrev = true;
       i = runEnd;
     }

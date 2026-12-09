@@ -56,6 +56,7 @@ type WorkerInitSync = Arc<(Mutex<Option<Result<String, String>>>, Condvar)>;
 struct FrameMailbox {
     frames: VecDeque<CapturedFrame>,
     free_pool: Vec<(Vec<u8>, Vec<u8>)>,
+    rgba_pool: Vec<Vec<u8>>,
 }
 
 struct RingState {
@@ -109,6 +110,7 @@ impl ReplayEngine {
         let mailbox = Arc::new(Mutex::new(FrameMailbox {
             frames: VecDeque::with_capacity(8),
             free_pool: Vec::with_capacity(4),
+            rgba_pool: Vec::with_capacity(4),
         }));
         let frame_notify = Arc::new(Condvar::new());
         let last_error = Arc::new(Mutex::new(String::new()));
@@ -245,7 +247,6 @@ impl ReplayEngine {
         scheduled
     }
 
-    /// Non-OpenGL submission path (for RenderPearl / Vulkan / tests).
     pub fn submit_rgba_frame(
         &mut self,
         rgba: &[u8],
@@ -270,14 +271,19 @@ impl ReplayEngine {
                 (now_ns / 1000) as i64
             }
         };
-        let (y, uv) = rgba_to_nv12_bt709(rgba, src_w, src_h, self.cfg.width, self.cfg.height, flip_y);
-        self.enqueue_captured_frame(CapturedFrame::Owned(Nv12Frame {
-            width: self.cfg.width,
-            height: self.cfg.height,
+        let mut buf = {
+            let mut mb = self.mailbox.lock();
+            mb.rgba_pool.pop().unwrap_or_else(|| Vec::with_capacity(rgba.len()))
+        };
+        buf.clear();
+        buf.extend_from_slice(rgba);
+        self.enqueue_captured_frame(CapturedFrame::Rgba {
+            rgba: buf,
+            src_w,
+            src_h,
+            flip_y,
             pts_us,
-            y,
-            uv,
-        }));
+        });
         true
     }
 
@@ -296,10 +302,14 @@ impl ReplayEngine {
         let mut mb = self.mailbox.lock();
         for f in self.scratch_ready.drain(..) {
             if mb.frames.len() >= 6 {
-                if let Some(CapturedFrame::Owned(old)) = mb.frames.pop_front() {
-                    if mb.free_pool.len() < 4 {
+                match mb.frames.pop_front() {
+                    Some(CapturedFrame::Owned(old)) if mb.free_pool.len() < 4 => {
                         mb.free_pool.push((old.y, old.uv));
                     }
+                    Some(CapturedFrame::Rgba { rgba, .. }) if mb.rgba_pool.len() < 4 => {
+                        mb.rgba_pool.push(rgba);
+                    }
+                    _ => {}
                 }
                 self.dropped_frames.fetch_add(1, Ordering::Relaxed);
             }
@@ -318,10 +328,14 @@ impl ReplayEngine {
     fn enqueue_captured_frame(&self, frame: CapturedFrame) {
         let mut mb = self.mailbox.lock();
         if mb.frames.len() >= 6 {
-            if let Some(CapturedFrame::Owned(old)) = mb.frames.pop_front() {
-                if mb.free_pool.len() < 4 {
+            match mb.frames.pop_front() {
+                Some(CapturedFrame::Owned(old)) if mb.free_pool.len() < 4 => {
                     mb.free_pool.push((old.y, old.uv));
                 }
+                Some(CapturedFrame::Rgba { rgba, .. }) if mb.rgba_pool.len() < 4 => {
+                    mb.rgba_pool.push(rgba);
+                }
+                _ => {}
             }
             self.dropped_frames.fetch_add(1, Ordering::Relaxed);
         }
@@ -612,12 +626,33 @@ fn spawn_encoder_worker(
                             let (y, uv) = unsafe { pbo_ref.planes() };
                             video_enc.encode_nv12(y, uv, pbo_ref.pts_us, &mut v_out)
                         }
-                    };
-                    if let CapturedFrame::Owned(owned) = frame {
-                        let mut mb = mailbox.lock();
-                        if mb.free_pool.len() < 4 {
-                            mb.free_pool.push((owned.y, owned.uv));
+                        CapturedFrame::Rgba {
+                            rgba,
+                            src_w,
+                            src_h,
+                            flip_y,
+                            pts_us,
+                        } => {
+                            let (y, uv) = rgba_to_nv12_bt709(
+                                rgba, *src_w, *src_h, cfg.width, cfg.height, *flip_y,
+                            );
+                            video_enc.encode_nv12(&y, &uv, *pts_us, &mut v_out)
                         }
+                    };
+                    match frame {
+                        CapturedFrame::Owned(owned) => {
+                            let mut mb = mailbox.lock();
+                            if mb.free_pool.len() < 4 {
+                                mb.free_pool.push((owned.y, owned.uv));
+                            }
+                        }
+                        CapturedFrame::Rgba { rgba, .. } => {
+                            let mut mb = mailbox.lock();
+                            if mb.rgba_pool.len() < 4 {
+                                mb.rgba_pool.push(rgba);
+                            }
+                        }
+                        CapturedFrame::Pbo(_) => {}
                     }
                     match encode_res {
                         Ok(()) => {

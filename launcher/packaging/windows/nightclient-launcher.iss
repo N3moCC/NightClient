@@ -1,5 +1,5 @@
 #define MyAppName "NightClient Launcher"
-#define MyAppVersion "1.6.5"
+#define MyAppVersion "1.7.0"
 #define MyAppPublisher "NemoCC"
 #define MyAppExeName "nightclient-launcher.exe"
 

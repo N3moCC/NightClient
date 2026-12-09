@@ -58,11 +58,19 @@ public final class WorldMapRenderer {
     Settings.WorldMap wm = settings.worldMap != null ? settings.worldMap : new Settings.WorldMap();
     Settings.Minimap mm = settings.minimap != null ? settings.minimap : new Settings.Minimap();
     String lang = I18n.language(settings.language);
-    int accent = theme.accent | 0xFF000000;
-    int surface = Colors.mix(0xFF0C1018, theme.surface | 0xFF000000, 0.42f);
-    int border = Colors.mix(theme.border | 0xFF000000, 0xFFFFFFFF, 0.12f);
+    boolean light = theme.isLightPalette();
+    int rawAccent = theme.accent | 0xFF000000;
+    int accent = light
+        ? (Colors.luminance(rawAccent) > 0.78f ? 0xFF141720 : rawAccent)
+        : (Colors.luminance(rawAccent) < 0.18f ? 0xFFF4F5F8 : rawAccent);
+    int surface = "custom".equals(theme.mode) && theme.userCustom
+        ? (theme.surface | 0xFF000000)
+        : (light ? 0xFFF7FAFF : 0xFF10131C);
+    int border = light
+        ? 0xFFCBD5E1
+        : Colors.mix(theme.border | 0xFF000000, 0xFFFFFFFF, 0.16f);
 
-    canvas.rect(0, 0, width, height, 0xFF090C12);
+    canvas.rect(0, 0, width, height, 0xFF090B10);
     float halfW = width * 0.5f;
     float halfH = height * 0.5f;
     float zoom = Math.max(0.08f, Math.min(8.0f, state.zoom));
@@ -280,21 +288,31 @@ public final class WorldMapRenderer {
       }
     }
 
+    float themeRad = settings.theme != null
+        ? Math.max(0f, Math.min(16f, settings.theme.radius))
+        : 10f;
+    float themeOp = settings.theme != null
+        ? Math.max(0.25f, Math.min(1f, settings.theme.backgroundOpacity))
+        : 1f;
+
     drawTopToolbar(
-        canvas, wm, cache, radar, state, width, mouseX, mouseY, lang, surface, border, accent);
+        canvas, wm, cache, radar, state, width, mouseX, mouseY, lang, surface, border, accent,
+        themeRad, themeOp);
 
     if (wm.showCoordinatesBar) {
       drawBottomBar(canvas, cache, radar, state, width, height, mouseX, mouseY, zoom, lang, surface,
-          border);
+          border, themeRad, themeOp);
     }
 
     if (state.subWorldMenuOpen && cache != null) {
-      drawSubWorldMenu(canvas, cache, state, mouseX, mouseY, lang, surface, border, accent);
+      drawSubWorldMenu(canvas, cache, state, mouseX, mouseY, lang, surface, border, accent,
+          themeRad, themeOp);
     }
 
     if (state.contextMenuOpen) {
       drawContextMenu(
-          canvas, settings, state, width, height, mouseX, mouseY, lang, surface, border, accent);
+          canvas, settings, state, width, height, mouseX, mouseY, lang, surface, border, accent,
+          themeRad, themeOp);
     }
   }
 
@@ -393,7 +411,7 @@ public final class WorldMapRenderer {
 
   private static void drawTopToolbar(Canvas canvas, Settings.WorldMap wm, RegionCacheManager cache,
       MapRadarModels.RadarSnapshot radar, ViewState state, int width, float mouseX, float mouseY,
-      String lang, int surface, int border, int accent) {
+      String lang, int surface, int border, int accent, float themeRad, float themeOp) {
     float barH = 26f;
     float barY = 10f;
     float pad = 8f;
@@ -410,16 +428,22 @@ public final class WorldMapRenderer {
     float tw = canvas.textWidthFamily("studio-sans-medium", title, tfs, true, 0f);
     float worldPillW = Math.min(width * 0.42f, tw + 28f);
     float worldPillX = 12f;
+    boolean light = Colors.luminance(surface) > 0.55f;
     boolean worldHover = mouseX >= worldPillX && mouseX <= worldPillX + worldPillW
         && mouseY >= barY && mouseY <= barY + barH;
-    canvas.roundedRect(worldPillX, barY, worldPillW, barH, 8f,
-        Colors.alpha(surface, worldHover ? 0.96f : 0.88f));
-    canvas.strokeRoundedRect(worldPillX, barY, worldPillW, barH, 8f, 0.75f,
+    float barR = Math.min(barH * 0.5f, themeRad);
+    if (themeOp < 0.999f) {
+      canvas.softDropShadow(worldPillX, barY, worldPillW, barH, barR, 12f, 2f,
+          (light ? 0.18f : 0.30f) * themeOp);
+    }
+    canvas.roundedRect(worldPillX, barY, worldPillW, barH, barR,
+        Colors.alpha(surface, worldHover ? Math.min(1f, themeOp + 0.06f) : themeOp));
+    canvas.strokeRoundedRect(worldPillX, barY, worldPillW, barH, barR, 0.75f,
         Colors.alpha(state.subWorldMenuOpen ? accent : border, 0.85f));
     canvas.pushClip(worldPillX + 6f, barY, Math.max(0f, worldPillW - 22f), barH);
     try {
       canvas.textFamily("studio-sans-medium", title, worldPillX + 10f, barY + (barH - tfs) * 0.5f,
-          tfs, 0xFFF8FAFC, true, 0f);
+          tfs, light ? 0xFF11141D : 0xFFF8FAFC, true, 0f);
     } finally {
       canvas.popClip();
     }
@@ -430,7 +454,7 @@ public final class WorldMapRenderer {
         chevX - 2.8f, chevY - chevDir * 1.4f,
         chevX + 2.8f, chevY - chevDir * 1.4f,
         chevX, chevY + chevDir * 1.8f
-    }, 0xFF94A3B8);
+    }, light ? 0xFF505B73 : 0xFF94A3B8);
     state.hits.add(new HitBox("toggle-subworlds", worldPillX, barY, worldPillW, barH));
 
     String clearLabel = state.confirmClearCache
@@ -479,14 +503,19 @@ public final class WorldMapRenderer {
       boolean danger = "2".equals(buttons[i][2]);
       boolean hov = mouseX >= bx && mouseX <= bx + bw && mouseY >= barY
           && mouseY <= barY + barH;
-      int bg = danger ? 0xFF7F1D1D
-          : (active ? Colors.mix(surface, accent, 0.28f)
-                    : (hov ? Colors.mix(surface, 0xFFFFFFFF, 0.08f) : surface));
+      int bg = danger ? (light ? 0xFFFEE2E2 : 0xFF7F1D1D)
+          : (active ? Colors.mix(surface, accent, light ? 0.16f : 0.28f)
+                    : (hov ? Colors.mix(surface, light ? 0xFFFFFFFF : 0xFFFFFFFF, light ? 0.55f : 0.08f) : surface));
       int rim = danger ? 0xFFEF4444 : (active ? accent : border);
-      canvas.roundedRect(bx, barY, bw, barH, 7.5f, Colors.alpha(bg, 0.92f));
-      canvas.strokeRoundedRect(bx, barY, bw, barH, 7.5f, 0.7f,
+      if (themeOp < 0.999f) {
+        canvas.softDropShadow(bx, barY, bw, barH, barR, 10f, 1.5f,
+            (light ? 0.15f : 0.24f) * themeOp);
+      }
+      canvas.roundedRect(bx, barY, bw, barH, barR, Colors.alpha(bg, themeOp));
+      canvas.strokeRoundedRect(bx, barY, bw, barH, barR, 0.7f,
           Colors.alpha(rim, (active || danger) ? 0.96f : 0.72f));
-      int fg = danger ? 0xFFFECACA : (active ? 0xFFFFFFFF : 0xFFCBD5E1);
+      int fg = danger ? (light ? 0xFFB91C1C : 0xFFFECACA)
+          : (active ? (light ? 0xFF11141D : 0xFFFFFFFF) : (light ? 0xFF374054 : 0xFFCBD5E1));
       if ("open-waypoints".equals(buttons[i][0])) {
         MinimapRenderer.drawStarGlyph(canvas, bx + bw * 0.5f, barY + barH * 0.5f, 4.4f, fg);
       } else if ("open-settings".equals(buttons[i][0])) {
@@ -506,7 +535,8 @@ public final class WorldMapRenderer {
 
   private static void drawBottomBar(Canvas canvas, RegionCacheManager cache,
       MapRadarModels.RadarSnapshot radar, ViewState state, int width, int height, float mouseX,
-      float mouseY, float zoom, String lang, int surface, int border) {
+      float mouseY, float zoom, String lang, int surface, int border, float themeRad,
+      float themeOp) {
     float halfW = width * 0.5f;
     float halfH = height * 0.5f;
     int cursorBx = (int) Math.floor(state.centerX + (mouseX - halfW) / zoom);
@@ -523,38 +553,47 @@ public final class WorldMapRenderer {
         + "  ·  " + (cursorBx >> 4) + ", " + (cursorBz >> 4)
         + distPart + "  ·  " + zoomText + "  ·  " + I18n.text(lang, "worldMap.hint");
 
-    float fs = 7.0f;
-    float tw = canvas.textWidthFamily("studio-sans-medium", info, fs, false, 0f);
+    float fs = 6.5f;
+    float tw = canvas.textWidthFamily("geist-mono", info, fs, false, 0f);
     float barW = Math.min(width - 24f, tw + 22f);
     float barH = 22f;
     float barX = (width - barW) * 0.5f;
     float barY = height - barH - 10f;
-    canvas.roundedRect(barX, barY, barW, barH, 8f, Colors.alpha(surface, 0.88f));
-    canvas.strokeRoundedRect(barX, barY, barW, barH, 8f, 0.7f, Colors.alpha(border, 0.78f));
+    boolean light = Colors.luminance(surface) > 0.55f;
+    float barR = Math.min(barH * 0.5f, themeRad);
+    if (themeOp < 0.999f) {
+      canvas.softDropShadow(barX, barY, barW, barH, barR, 12f, 2f,
+          (light ? 0.18f : 0.30f) * themeOp);
+    }
+    canvas.roundedRect(barX, barY, barW, barH, barR, Colors.alpha(surface, themeOp));
+    canvas.strokeRoundedRect(barX, barY, barW, barH, barR, 0.7f, Colors.alpha(border, 0.80f));
     canvas.pushClip(barX + 6f, barY, Math.max(0f, barW - 12f), barH);
     try {
       float tx = tw + 12f <= barW ? (barX + (barW - tw) * 0.5f) : (barX + 8f);
-      canvas.textFamily("studio-sans-medium", info, tx,
-          barY + (barH - fs) * 0.5f, fs, 0xFFE2E8F0, false, 0f);
+      canvas.textFamily("geist-mono", info, tx,
+          barY + (barH - fs) * 0.5f, fs, light ? 0xFF1F2533 : 0xFFF4F6FA, false, 0f);
     } finally {
       canvas.popClip();
     }
   }
 
   private static void drawSubWorldMenu(Canvas canvas, RegionCacheManager cache, ViewState state,
-      float mouseX, float mouseY, String lang, int surface, int border, int accent) {
+      float mouseX, float mouseY, String lang, int surface, int border, int accent, float themeRad,
+      float themeOp) {
     List<DiskRegionStore.SubWorldRecord> worlds = cache.identity().knownSubWorlds();
     String activeId = cache.identity().worldId();
     float x = 12f, y = 40f, w = 230f, rowH = 22f;
     int shown = Math.min(10, worlds.size());
     float h = Math.max(32f, 10f + Math.max(1, shown) * rowH);
-    canvas.roundedRect(x, y, w, h, 8f, Colors.alpha(surface, 0.96f));
-    canvas.strokeRoundedRect(x, y, w, h, 8f, 0.8f, Colors.alpha(border, 0.88f));
+    boolean light = Colors.luminance(surface) > 0.55f;
+    float rowR = themeRad > 0f ? Math.max(2f, themeRad - 2f) : 0f;
+    canvas.roundedRect(x, y, w, h, themeRad, Colors.alpha(surface, Math.max(0.92f, themeOp)));
+    canvas.strokeRoundedRect(x, y, w, h, themeRad, 0.8f, Colors.alpha(border, 0.88f));
     state.hits.add(new HitBox("noop", x, y, w, h));
 
     if (shown == 0) {
       canvas.textFamily("studio-sans-medium", I18n.text(lang, "worldMap.no_subworlds"), x + 10f,
-          y + 11f, 7f, 0xFF94A3B8, false, 0f);
+          y + 11f, 7f, light ? 0xFF505B73 : 0xFF94A3B8, false, 0f);
       return;
     }
     for (int i = 0; i < shown; i++) {
@@ -564,19 +603,21 @@ public final class WorldMapRenderer {
       boolean hov = mouseX >= x + 4f && mouseX <= x + w - 4f && mouseY >= ry
           && mouseY <= ry + rowH - 2f;
       if (current || hov) {
-        canvas.roundedRect(x + 4f, ry, w - 8f, rowH - 2f, 5.5f,
-            Colors.alpha(current ? accent : 0xFFFFFFFF, current ? 0.25f : 0.08f));
+        canvas.roundedRect(x + 4f, ry, w - 8f, rowH - 2f, Math.min((rowH - 2f) * 0.5f, rowR),
+            Colors.alpha(current ? accent : (light ? 0xFF0F172A : 0xFFFFFFFF),
+                current ? (light ? 0.14f : 0.25f) : (light ? 0.06f : 0.08f)));
       }
       String label = (rec.label == null || rec.label.isEmpty()) ? rec.worldId : rec.label;
       if (label.length() > 32) label = label.substring(0, 31) + "…";
       canvas.textFamily("studio-sans-medium", label, x + 11f, ry + 5.5f, 7.0f,
-          current ? 0xFFFFFFFF : 0xFFCBD5E1, current, 0f);
+          current ? (light ? 0xFF11141D : 0xFFFFFFFF) : (light ? 0xFF374054 : 0xFFCBD5E1), current, 0f);
       state.hits.add(new HitBox("select-world:" + rec.worldId, x + 4f, ry, w - 8f, rowH - 2f));
     }
   }
 
   private static void drawContextMenu(Canvas canvas, Settings settings, ViewState state, int width,
-      int height, float mouseX, float mouseY, String lang, int surface, int border, int accent) {
+      int height, float mouseX, float mouseY, String lang, int surface, int border, int accent,
+      float themeRad, float themeOp) {
     List<String[]> items = new ArrayList<String[]>();
     if (!FeaturePolicy.isBlocked("waypoints")) {
       boolean onWaypoint = state.contextWaypointId != null && !state.contextWaypointId.isEmpty();
@@ -602,13 +643,18 @@ public final class WorldMapRenderer {
     float mx = Math.max(8f, Math.min(width - menuW - 8f, state.contextScreenX));
     float my = Math.max(8f, Math.min(height - menuH - 8f, state.contextScreenY));
 
-    canvas.roundedRect(mx, my, menuW, menuH, 8.5f, Colors.alpha(surface, 0.97f));
-    canvas.strokeRoundedRect(mx, my, menuW, menuH, 8.5f, 0.85f, Colors.alpha(border, 0.92f));
+    boolean light = Colors.luminance(surface) > 0.55f;
+    float rowR = themeRad > 0f ? Math.max(2f, themeRad - 2f) : 0f;
+    canvas.softDropShadow(mx, my, menuW, menuH, themeRad, 14f, 2.5f, light ? 0.20f : 0.36f);
+    canvas.roundedRect(mx, my, menuW, menuH, themeRad, Colors.alpha(surface, Math.max(0.92f, themeOp)));
+    canvas.strokeRoundedRect(mx, my, menuW, menuH, themeRad, 0.85f, Colors.alpha(border, 0.92f));
     state.hits.add(new HitBox("noop", mx, my, menuW, menuH));
 
     String coords = state.contextBlockX + ", " + state.contextBlockY + ", " + state.contextBlockZ;
-    canvas.textFamily("studio-sans-medium", coords, mx + 10f, my + 6f, 6.5f, 0xFF94A3B8, false, 0f);
-    canvas.line(mx + 8f, my + headerH, mx + menuW - 8f, my + headerH, 0.6f, 0x26FFFFFF);
+    canvas.textFamily("geist-mono", coords, mx + 10f, my + 6f, 6.2f,
+        light ? 0xFF505B73 : 0xFF94A3B8, false, 0f);
+    canvas.line(mx + 8f, my + headerH, mx + menuW - 8f, my + headerH, 0.6f,
+        light ? 0x220F172A : 0x26FFFFFF);
 
     for (int i = 0; i < items.size(); i++) {
       float ry = my + headerH + 4f + i * rowH;
@@ -616,11 +662,14 @@ public final class WorldMapRenderer {
           && mouseY <= ry + rowH - 2f;
       if (hov) {
         canvas.roundedRect(
-            mx + 4f, ry, menuW - 8f, rowH - 2f, 5.5f, Colors.alpha(accent, 0.28f));
+            mx + 4f, ry, menuW - 8f, rowH - 2f, Math.min((rowH - 2f) * 0.5f, rowR),
+            Colors.alpha(accent, light ? 0.14f : 0.28f));
       }
       boolean danger = items.get(i)[0].startsWith("ctx-wp-delete");
       canvas.textFamily("studio-sans-medium", items.get(i)[1], mx + 10f, ry + 5.5f, 7.0f,
-          danger ? 0xFFFCA5A5 : (hov ? 0xFFFFFFFF : 0xFFE2E8F0), hov, 0f);
+          danger ? (light ? 0xFFC82828 : 0xFFFCA5A5)
+                 : (hov ? (light ? 0xFF11141D : 0xFFFFFFFF) : (light ? 0xFF1F2533 : 0xFFE2E8F0)),
+          hov, 0f);
       state.hits.add(new HitBox(items.get(i)[0], mx + 4f, ry, menuW - 8f, rowH - 2f));
     }
   }

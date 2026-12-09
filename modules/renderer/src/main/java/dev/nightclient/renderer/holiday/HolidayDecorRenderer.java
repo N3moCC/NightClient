@@ -110,6 +110,22 @@ public final class HolidayDecorRenderer {
       float[] logoBox,
       double time,
       float fade) {
+    renderMenuForeground(
+        canvas, settings, viewW, viewH, mouseX, mouseY, menuBox, logoBox, time, fade, false);
+  }
+
+  public void renderMenuForeground(
+      Canvas canvas,
+      Settings settings,
+      float viewW,
+      float viewH,
+      float mouseX,
+      float mouseY,
+      float[] menuBox,
+      float[] logoBox,
+      double time,
+      float fade,
+      boolean centerTopOccupied) {
     if (canvas == null || fade <= 0.01f || !enabledForClickGui(settings)) return;
     Settings.HolidayDecor cfg = settings.holidayDecor;
 
@@ -121,7 +137,7 @@ public final class HolidayDecorRenderer {
     float my = hasBox ? menuBox[1] : 0f;
     float mw = hasBox ? menuBox[2] : 0f;
     float mh = hasBox ? menuBox[3] : 0f;
-    float menuRadius = settings.theme != null ? clamp(settings.theme.radius + 2f, 4f, 18f) : 10f;
+    float menuRadius = settings.theme != null ? clamp(settings.theme.radius, 0f, 16f) : 10f;
 
     canvas.beginAnalyticBatch();
     try {
@@ -144,7 +160,8 @@ public final class HolidayDecorRenderer {
     }
 
     if (hasBox && cfg.countdown && my >= 18f) {
-      renderCountdownBadge(canvas, settings, mx, my, mw, time, clamp(fade, 0f, 1f), intensity);
+      renderCountdownBadge(
+          canvas, settings, mx, my, mw, time, clamp(fade, 0f, 1f), intensity, centerTopOccupied);
     }
 
     if (dt > 0f) {
@@ -296,7 +313,8 @@ public final class HolidayDecorRenderer {
       float mw,
       double time,
       float fade,
-      float intensity) {
+      float intensity,
+      boolean centerTopOccupied) {
     String label = countdownText(settings.language);
     if (label.isEmpty()) return;
 
@@ -307,17 +325,24 @@ public final class HolidayDecorRenderer {
     float gap = 4.2f;
     float pillW = Math.min(mw - 24f, padX * 2f + iconSz + gap + tw);
     float pillH = 14.5f;
-    float px = mx + (mw - pillW) * 0.5f;
-    float py = Math.max(4f, my - pillH - 6.5f);
-    float rad = pillH * 0.5f;
+    float px = centerTopOccupied && mw >= pillW + 240f
+        ? mx + mw - pillW - 4f
+        : mx + (mw - pillW) * 0.5f;
+    float py = centerTopOccupied && mw < pillW + 240f
+        ? Math.max(2f, my - pillH - 30f)
+        : Math.max(4f, my - pillH - 9.5f);
+    float rad = settings.theme != null
+        ? Math.min(pillH * 0.5f, clamp(settings.theme.radius, 0f, 16f))
+        : pillH * 0.5f;
 
-    boolean light = settings.theme != null && "light".equals(settings.theme.mode);
+    boolean light = settings.theme != null && settings.theme.isLightPalette();
+    float bgOp = settings.theme != null ? clamp(settings.theme.backgroundOpacity, 0f, 1f) : 1f;
     int bg = light
-        ? Colors.alpha(0xFFF6F8FC, 0.86f * fade)
-        : Colors.alpha(0xFF0B1019, 0.82f * fade);
-    int border = Colors.alpha(0xFFF6D365,
+        ? Colors.alpha(0xFFF8FAFF, bgOp * fade)
+        : Colors.alpha(0xFF0B1019, bgOp * fade);
+    int border = Colors.alpha(light ? 0xFFD97706 : 0xFFF6D365,
         (0.36f + 0.14f * (float) Math.sin(time * 2.2)) * fade * intensity);
-    int textCol = Colors.alpha(light ? 0xFF1E293B : 0xFFF8FAFC, 0.94f * fade);
+    int textCol = Colors.alpha(light ? 0xFF11141D : 0xFFF8FAFC, 0.95f * fade);
 
     canvas.roundedRect(px, py, pillW, pillH, rad, bg);
     canvas.strokeRoundedRect(px, py, pillW, pillH, rad, 0.7f, border);
@@ -327,8 +352,8 @@ public final class HolidayDecorRenderer {
     float cy = py + pillH * 0.5f;
     float armR = iconSz * 0.44f;
     float rot = (float) (time * 0.55);
-    int goldCol = Colors.alpha(0xFFF8D568, 0.95f * fade);
-    int branchCol = Colors.alpha(0xFFFDE68A, 0.82f * fade);
+    int goldCol = Colors.alpha(light ? 0xFFD97706 : 0xFFF8D568, 0.95f * fade);
+    int branchCol = Colors.alpha(light ? 0xFFF59E0B : 0xFFFDE68A, 0.85f * fade);
     for (int k = 0; k < 3; k++) {
       float a = rot + k * (float) (Math.PI / 3.0);
       float dx = (float) Math.cos(a) * armR;

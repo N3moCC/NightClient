@@ -2,6 +2,7 @@ package dev.nightclient.renderer.atmosphere;
 
 import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.Settings;
+import dev.nightclient.renderer.killeffects.KillPostState;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -249,10 +250,11 @@ public final class AtmosphereEngine {
     if (atmoOn) ensureSubObjects(cfg);
     boolean skyOn = isCustomSkyActive(settings, world.isOverworld());
     boolean mbOn = isMotionBlurActive(settings);
+    boolean killPostOn = KillPostState.hasActivePostFx();
     if (!mbOn) {
       motionBlur.reset();
     }
-    if (!atmoOn && !skyOn && !mbOn) {
+    if (!atmoOn && !skyOn && !mbOn && !killPostOn) {
       return plan;
     }
     Object worldId = world.worldIdentity();
@@ -291,6 +293,16 @@ public final class AtmosphereEngine {
               reversedDepth,
               now,
               plan.motionBlurUbo);
+    }
+    if (killPostOn) {
+      packKillPostIntoMotionBlurUbo(
+          plan,
+          width,
+          height,
+          camX,
+          camY,
+          camZ,
+          reversedDepth);
     }
 
     if (!anchorInit
@@ -978,6 +990,138 @@ public final class AtmosphereEngine {
   private static double floorModDouble(double x, double m) {
     double r = x - Math.floor(x / m) * m;
     return r < 0.0 ? r + m : r;
+  }
+
+  private void packKillPostIntoMotionBlurUbo(
+      FramePlan plan,
+      int width,
+      int height,
+      double camX,
+      double camY,
+      double camZ,
+      int reversedDepth) {
+    KillPostState kp = KillPostState.shared();
+    if (!kp.postActive) return;
+
+    ByteBuffer ubo = plan.motionBlurUbo;
+    float aspect = Math.max(0.1f, (float) width / (float) Math.max(1, height));
+    if (!plan.drawMotionBlur) {
+      ubo.clear();
+      // Identity ReprojMat (64 bytes)
+      for (int i = 0; i < 16; i++) {
+        ubo.putFloat((i % 5 == 0) ? 1.0f : 0.0f);
+      }
+      // BlurParams: BlurScale = 0 -> skips motion blur taps
+      ubo.putFloat(0.0f);
+      ubo.putFloat(8.0f);
+      ubo.putFloat((float) reversedDepth);
+      ubo.putFloat(0.0f);
+      // BlurExtra
+      ubo.putFloat(0.0f);
+      ubo.putFloat(0.0f);
+      ubo.putFloat(aspect);
+      ubo.putFloat(0.0f);
+      plan.drawMotionBlur = true;
+    } else {
+      ubo.limit(MotionBlurEngine.UBO_BYTES);
+      ubo.position(96);
+    }
+
+    // Offset 96..159: InvViewProj (64 bytes)
+    for (int i = 0; i < 16; i++) {
+      ubo.putFloat(invViewProj[i]);
+    }
+    // Offset 160..175: KillCam (camX, camY, camZ, aspect)
+    ubo.putFloat((float) camX);
+    ubo.putFloat((float) camY);
+    ubo.putFloat((float) camZ);
+    ubo.putFloat(aspect);
+
+    // Prepare up to 4 active distortions (projected to screen) and 4 active 3D craters/scans
+    int dOut = 0;
+    float[] d0 = new float[KillPostState.MAX_SLOTS * 4];
+    float[] d1 = new float[KillPostState.MAX_SLOTS * 4];
+    int dCount = Math.min(kp.distortCount, KillPostState.MAX_SLOTS);
+    for (int i = 0; i < dCount; i++) {
+      KillPostState.DistortSlot ds = kp.distorts[i];
+      if (ds == null || !ds.active || ds.strength <= 0.0002f) continue;
+      float rx = (float) (ds.worldX - camX);
+      float ry = (float) (ds.worldY - camY);
+      float rz = (float) (ds.worldZ - camZ);
+      float cx = viewProj[0] * rx + viewProj[4] * ry + viewProj[8] * rz + viewProj[12];
+      float cy = viewProj[1] * rx + viewProj[5] * ry + viewProj[9] * rz + viewProj[13];
+      float cw = viewProj[3] * rx + viewProj[7] * ry + viewProj[11] * rz + viewProj[15];
+      if (cw <= 0.05f) continue;
+      float u = (cx / cw) * 0.5f + 0.5f;
+      float v = (cy / cw) * 0.5f + 0.5f;
+      if (u < -0.65f || u > 1.65f || v < -0.65f || v > 1.65f) continue;
+      float originLen = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+      int b = dOut * 4;
+      d0[b] = u;
+      d0[b + 1] = v;
+      d0[b + 2] = originLen;
+      d0[b + 3] = ds.strength;
+      d1[b] = ds.radius;
+      d1[b + 1] = ds.halfWidth;
+      d1[b + 2] = ds.timeSec;
+      d1[b + 3] = ds.chromatic;
+      dOut++;
+    }
+
+    int sOut = 0;
+    float[] s0 = new float[KillPostState.MAX_SLOTS * 4];
+    float[] s1 = new float[KillPostState.MAX_SLOTS * 4];
+    float[] sCol = new float[KillPostState.MAX_SLOTS * 4];
+    float[] sFrac = new float[KillPostState.MAX_SLOTS * 4];
+    int sCount = Math.min(kp.scanCount, KillPostState.MAX_SLOTS);
+    for (int i = 0; i < sCount; i++) {
+      KillPostState.ScanSlot ss = kp.scans[i];
+      if (ss == null || !ss.active || ss.alpha <= 0.001f) continue;
+      int b = sOut * 4;
+      // Double-precision subtraction BEFORE float cast -> zero jitter at arbitrary world coordinates!
+      s0[b] = (float) (ss.worldX - camX);
+      s0[b + 1] = (float) (ss.worldY - camY);
+      s0[b + 2] = (float) (ss.worldZ - camZ);
+      s0[b + 3] = ss.radius;
+      s1[b] = ss.width;
+      s1[b + 1] = ss.alpha;
+      s1[b + 2] = ss.seed;
+      s1[b + 3] = 0.0f;
+      int rgb = ss.colorRgb;
+      sCol[b] = ((rgb >>> 16) & 0xFF) / 255.0f;
+      sCol[b + 1] = ((rgb >>> 8) & 0xFF) / 255.0f;
+      sCol[b + 2] = (rgb & 0xFF) / 255.0f;
+      sCol[b + 3] = (float) ss.style;
+      // Exact fractional block position of the blast origin in double precision ->
+      // guarantees 1:1 16x16 Minecraft block texel lock with ZERO camera/coordinate flicker!
+      sFrac[b] = (float) (ss.worldX - Math.floor(ss.worldX));
+      sFrac[b + 1] = (float) (ss.worldY - Math.floor(ss.worldY));
+      sFrac[b + 2] = (float) (ss.worldZ - Math.floor(ss.worldZ));
+      sFrac[b + 3] = ss.extra;
+      sOut++;
+    }
+
+    // Offset 176..191: KillCounts (distortCount, scanCount, impactFlash, timeSec)
+    ubo.putFloat((float) dOut);
+    ubo.putFloat((float) sOut);
+    ubo.putFloat(kp.impactFlash);
+    ubo.putFloat(kp.timeSec);
+
+    // Offset 192..255: KillDistort0[4]
+    for (int i = 0; i < d0.length; i++) ubo.putFloat(d0[i]);
+    // Offset 256..319: KillDistort1[4]
+    for (int i = 0; i < d1.length; i++) ubo.putFloat(d1[i]);
+    // Offset 320..383: KillScan0[4]
+    for (int i = 0; i < s0.length; i++) ubo.putFloat(s0[i]);
+    // Offset 384..447: KillScan1[4]
+    for (int i = 0; i < s1.length; i++) ubo.putFloat(s1[i]);
+    // Offset 448..511: KillScanColor[4]
+    for (int i = 0; i < sCol.length; i++) ubo.putFloat(sCol[i]);
+    // Offset 512..575: KillScanFrac[4]
+    for (int i = 0; i < sFrac.length; i++) ubo.putFloat(sFrac[i]);
+
+    ubo.position(0);
+    ubo.limit(MotionBlurEngine.UBO_BYTES);
   }
 
   public static void multiplyMat4(float[] a, float[] b, float[] out) {

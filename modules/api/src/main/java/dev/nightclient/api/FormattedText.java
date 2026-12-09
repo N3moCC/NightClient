@@ -9,6 +9,9 @@ public final class FormattedText {
   private static final int[] RGB = {0x000000, 0x0000aa, 0x00aa00, 0x00aaaa, 0xaa0000, 0xaa00aa,
       0xffaa00, 0xaaaaaa, 0x555555, 0x5555ff, 0x55ff55, 0x55ffff, 0xff5555, 0xff55ff, 0xffff55,
       0xffffff};
+  private static final int[] RGB_LIGHT = {0x11141d, 0x1d4ed8, 0x0f8a50, 0x0e7490, 0xb91c1c,
+      0x86198f, 0xb45309, 0x505b73, 0x374054, 0x2563eb, 0x0d8049, 0x0284c7, 0xdc2626, 0xa21caf,
+      0xb45309, 0x11141d};
   private FormattedText() {}
 
   public static final class Run {
@@ -45,7 +48,12 @@ public final class FormattedText {
   }
 
   public static List<Run> runs(String value, int baseColor) {
+    return runs(value, baseColor, false);
+  }
+
+  public static List<Run> runs(String value, int baseColor, boolean onLightSurface) {
     if (value == null || value.isEmpty()) return Collections.emptyList();
+    int[] table = onLightSurface ? RGB_LIGHT : RGB;
     List<Run> result = new ArrayList<Run>();
     StringBuilder text = new StringBuilder();
     int color = baseColor, style = 0;
@@ -55,7 +63,7 @@ public final class FormattedText {
         char code = Character.toLowerCase(value.charAt(i + 1));
         int nextColor = color, nextStyle = style, consumed = 0, legacy = COLORS.indexOf(code);
         if (legacy >= 0) {
-          nextColor = (baseColor & 0xff000000) | RGB[legacy];
+          nextColor = (baseColor & 0xff000000) | table[legacy];
           nextStyle = 0;
           consumed = 2;
         } else if (code == 'x' && i + 14 <= value.length()) {
@@ -70,6 +78,9 @@ public final class FormattedText {
             rgb = (rgb << 4) | digit;
           }
           if (valid) {
+            if (onLightSurface && Colors.luminance(0xff000000 | rgb) > 0.58f) {
+              rgb = Colors.mix(0xff000000 | rgb, 0xff11141d, 0.68f) & 0x00ffffff;
+            }
             nextColor = (baseColor & 0xff000000) | rgb;
             nextStyle = 0;
             consumed = 14;
@@ -86,6 +97,9 @@ public final class FormattedText {
             rgb = (rgb << 4) | digit;
           }
           if (valid) {
+            if (onLightSurface && Colors.luminance(0xff000000 | rgb) > 0.58f) {
+              rgb = Colors.mix(0xff000000 | rgb, 0xff11141d, 0.68f) & 0x00ffffff;
+            }
             nextColor = (baseColor & 0xff000000) | rgb;
             nextStyle = 0;
             consumed = 8;
@@ -291,8 +305,13 @@ public final class FormattedText {
 
   public static void drawGame(
       Canvas canvas, String value, float x, float y, float scale, int color, boolean shadow) {
+    drawGame(canvas, value, x, y, scale, color, shadow, false);
+  }
+
+  public static void drawGame(Canvas canvas, String value, float x, float y, float scale, int color,
+      boolean shadow, boolean onLightSurface) {
     float pen = x;
-    for (Run run : runs(value, color)) {
+    for (Run run : runs(value, color, onLightSurface)) {
       String text = run.nativeText();
       canvas.gameText(text, pen, y, scale, run.color, shadow);
       pen += canvas.gameTextWidth(text, scale);

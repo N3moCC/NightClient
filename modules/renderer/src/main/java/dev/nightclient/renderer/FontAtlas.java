@@ -18,6 +18,7 @@ public final class FontAtlas {
       new ConcurrentHashMap<String, FontAtlas>();
   private static final FontAtlas STUDIO_SANS = loadBundledFamily("studio-sans");
   private static final FontAtlas STUDIO_SANS_MEDIUM = loadBundledFamily("studio-sans-medium");
+  private static final FontAtlas GEIST_MONO = loadBundledFamily("geist-mono");
   private final Glyph[][] glyphs = new Glyph[2][65536];
   private final Glyph[][] smallGlyphs = new Glyph[2][65536];
   private final int width;
@@ -87,6 +88,7 @@ public final class FontAtlas {
       return INSTANCE;
     if ("studio-sans".equals(family)) return STUDIO_SANS;
     if ("studio-sans-medium".equals(family)) return STUDIO_SANS_MEDIUM;
+    if ("geist-mono".equals(family) || "mono".equals(family)) return GEIST_MONO;
     FontAtlas existing = FAMILIES.get(family);
     if (existing != null) return existing;
     if (!family.matches("[a-z][a-z0-9-]{0,63}")) return INSTANCE;
@@ -237,9 +239,12 @@ public final class FontAtlas {
   public void visitGlyphs(String text, float x, float y, float size, boolean bold, float tracking,
       float density, GlyphConsumer consumer) {
     if (text == null || text.isEmpty() || size <= 0) return;
-    boolean small = size * Math.max(1, density) <= 28;
+    float safeDensity = Math.max(1f, density);
+    float smallCutoff = Math.max(28f, emSize * 0.5f);
+    boolean small = size * safeDensity <= smallCutoff;
     float scale = size / emSize, rasterScale = size / (small ? smallEmSize : emSize);
-    float penX = x, penY = y + ascent * scale;
+    float penY = y + ascent * scale;
+    float penX = x;
     boolean previous = false;
     int len = text.length();
     for (int i = 0; i < len;) {

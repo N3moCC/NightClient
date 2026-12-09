@@ -16,7 +16,7 @@ public final class NativeCanvas extends GeometryCanvas {
     private int iconTexId;
     public NativeCanvas(@@CONTEXT@@ graphics,int width,int height){super(width,height);this.graphics=graphics;density=(float)Math.max(1,Minecraft.getInstance().getWindow().getGuiScale());BackdropBackend.beforeCanvas();invalidateNativeBuffers();syncNativeTextures();syncNativeBlend();@@LEGACY_BEGIN@@}
     public static void prewarm(){
-        preloadFont(FontAtlas.get());preloadFont(FontAtlas.get("studio-sans"));preloadFont(FontAtlas.get("studio-sans-medium"));
+        preloadFont(FontAtlas.get());preloadFont(FontAtlas.get("studio-sans"));preloadFont(FontAtlas.get("studio-sans-medium"));preloadFont(FontAtlas.get("geist-mono"));
         try{LegacyUiRenderer.prewarm();}catch(Throwable ignored){}
         try{BackdropBackend.prewarm();}catch(Throwable ignored){}
         try{ViewmodelOutlineBackend.prewarm();}catch(Throwable ignored){}
@@ -218,7 +218,7 @@ public final class NativeCanvas extends GeometryCanvas {
         try{@@GAME_TEXT@@}finally{resumeNative();}
     }
     @Override protected float rasterDensity(){return density;}
-    @Override protected void beginText(FontAtlas atlas){if(glyphCount()>0 && glyphAtlas!=atlas)flushText();if(glyphCount()==0){glyphAtlas=atlas;beginGlyphs();}}
+    @Override protected void beginText(FontAtlas atlas){if(glyphCount()>0 && (!glyphAtlas.textureResourceId().equals(atlas.textureResourceId()) || glyphAtlas.atlasWidth()!=atlas.atlasWidth() || glyphAtlas.atlasHeight()!=atlas.atlasHeight()))flushText();if(glyphCount()==0)beginGlyphs();glyphAtlas=atlas;}
     @Override protected void endText(){}
     @Override protected void flushText(){if(glyphCount()>0){LegacyUiRenderer.drawText(glyphData(),glyphCount(),clip(),glyphAtlas.textureResourceId());beginGlyphs();}}
     @Override protected void glyph(float x,float y,float w,float h,int px,int py,int pw,int ph,int color){

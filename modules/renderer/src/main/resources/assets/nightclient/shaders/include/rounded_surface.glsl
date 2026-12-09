@@ -1,15 +1,19 @@
 float nightRoundedCoverage(vec2 encoded) {
     float header = floor((encoded.x + 8.0) / 16.0);
     vec2 local = vec2(encoded.x - header * 16.0, encoded.y);
-    float distance = length(local) - 1.0;
-    float grad = max(length(vec2(dFdx(distance), dFdy(distance))), 0.00001);
-    float aa = grad * 0.5;
+    float len = length(local);
+    float distance = len - 1.0;
+    vec2 dx = dFdx(local);
+    vec2 dy = dFdy(local);
+    vec2 dir = len > 0.0001 ? (local / len) : vec2(1.0, 0.0);
+    float grad = max(length(vec2(dot(dir, dx), dot(dir, dy))), 0.00001);
+    float aa = grad * 0.65;
     float coverage = 1.0 - smoothstep(-aa, aa, distance);
     if (header > 0.0) {
         if (grad <= 0.000011 && distance <= -0.999999) return 0.0;
         float stroke = (header - 1.0) / 2048.0;
         if (stroke < 1.0) {
-            coverage = clamp((0.5 * stroke - abs(distance + 0.5 * stroke)) / grad + 0.5, 0.0, 1.0);
+            coverage = clamp((0.5 * stroke - abs(distance + 0.5 * stroke)) / (grad * 1.08) + 0.5, 0.0, 1.0);
         }
     }
     return coverage;
@@ -504,6 +508,81 @@ vec4 nightFrostRim(vec2 encoded, vec4 color, float dvDy) {
     return vec4(clamp(outC.rgb / outC.a, 0.0, 1.0), clamp(outC.a, 0.0, 1.0));
 }
 
+float nightSdRoundBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Band [52, 53): 1-quad GPU Liquid Glass top specular catchlight (0.5px exact 12-bit dimensions, zero interior haze)
+vec4 nightGlassSpecularRim(vec2 encoded, vec4 color, float dvDy) {
+    float rIdx = floor(encoded.x * 0.25);
+    float u = clamp(encoded.x - rIdx * 4.0 - 1.0, 0.0, 1.0);
+    float vy = clamp(encoded.y - 52.0, 0.0, 1.0);
+    ivec3 bytes = ivec3(floor(color.rgb * 255.0 + 0.5));
+    float boxW = max(4.0, float((bytes.r << 4) | ((bytes.g >> 4) & 15)) * 0.5);
+    float boxH = max(4.0, float(((bytes.g & 15) << 8) | bytes.b) * 0.5);
+    float cornerR = (rIdx >= 254.5) ? min(boxW, boxH) * 0.5 : min(rIdx * 0.25, min(boxW, boxH) * 0.5);
+    float intensity = color.a;
+    if (intensity <= 0.001) return vec4(0.0);
+
+    vec2 halfSize = vec2(boxW, boxH) * 0.5;
+    vec2 p = vec2(u * boxW, vy * boxH) - halfSize;
+    float d = nightSdRoundBox(p, halfSize, cornerR);
+    float px = clamp(dvDy * boxH, 0.25, 1.5);
+    float inside = 1.0 - smoothstep(-px * 0.5, px * 0.5, d);
+    if (inside <= 0.001) return vec4(0.0);
+
+    float distIn = max(0.0, -d);
+    float py = vy * boxH;
+    // Crisp 1px top inner specular hairline wrapping smoothly around rounded top corners (no milky interior fog)
+    float topBand = pow(clamp(1.0 - py / max(cornerR + 3.0, 7.0), 0.0, 1.0), 1.85);
+    float rimLine = exp(-distIn / max(0.55, px * 0.78));
+    float a = clamp(rimLine * topBand * inside * intensity, 0.0, 0.65);
+    if (a <= 0.001) return vec4(0.0);
+    return vec4(1.0, 1.0, 1.0, a);
+}
+
+// Band [54, 55): 1-quad analytical Gaussian rounded-box outer drop shadow with unshifted panel knockout
+vec4 nightSoftShadow(vec2 encoded, vec4 color, float dvDy) {
+    float hdr = floor(encoded.x * 0.5);
+    int hdrInt = int(hdr + 0.5);
+    float u = clamp(encoded.x - hdr * 2.0 - 0.5, 0.0, 1.0);
+    float vScaled = (encoded.y - 54.0) * 16.0;
+    float offHdr = clamp(floor(vScaled), 0.0, 15.0);
+    float vy = clamp((vScaled - offHdr - 0.25) * 2.0, 0.0, 1.0);
+    ivec3 bytes = ivec3(floor(color.rgb * 255.0 + 0.5));
+    float boxW = max(8.0, float((bytes.r << 4) | ((bytes.g >> 4) & 15)) * 0.5);
+    float boxH = max(8.0, float(((bytes.g & 15) << 8) | bytes.b) * 0.5);
+    int rBits = (hdrInt >> 5) & 127;
+    float spread = max(1.0, float(hdrInt & 31));
+    float offY = offHdr * 0.5;
+    float intensity = color.a;
+    if (intensity <= 0.001) return vec4(0.0);
+
+    float fullW = boxW + spread * 2.0;
+    float fullH = boxH + offY + spread * 2.0;
+    vec2 halfSize = vec2(boxW, boxH) * 0.5;
+    float rClamped = (rBits == 127)
+        ? min(halfSize.x, halfSize.y)
+        : min(float(rBits) * 0.5, min(halfSize.x, halfSize.y));
+    vec2 pPanel = vec2(u * fullW - spread - halfSize.x, vy * fullH - spread - halfSize.y);
+    float dPanel = nightSdRoundBox(pPanel, halfSize, rClamped);
+    float aa = clamp(dvDy * 32.0 * fullH * 0.5, 0.12, 0.45);
+    if (dPanel <= -aa) return vec4(0.0);
+
+    vec2 pShadow = vec2(pPanel.x, pPanel.y - offY);
+    float dShadow = nightSdRoundBox(pShadow, halfSize, rClamped);
+    if (dShadow >= spread) return vec4(0.0);
+
+    float knockout = smoothstep(-aa, aa, dPanel);
+    float t = max(0.0, dShadow) / spread;
+    float sigma = 0.42;
+    float falloff = exp(-(t * t) / (2.0 * sigma * sigma)) * smoothstep(1.0, 0.58, t);
+    float a = clamp(falloff * knockout * intensity, 0.0, 0.85);
+    if (a <= 0.001) return vec4(0.0);
+    return vec4(0.015, 0.02, 0.035, a);
+}
+
 vec4 nightRoundedSurface(vec2 encoded, vec4 color) {
     // Evaluate screen-space derivatives in uniform control flow (zero 2x2 lane divergence!)
     vec2 dEncX = dFdx(encoded);
@@ -513,7 +592,9 @@ vec4 nightRoundedSurface(vec2 encoded, vec4 color) {
         if (encoded.y < 36.5) return nightHolidaySnow(encoded, color);
         if (encoded.y < 39.5) return nightGarlandWire(encoded, color, abs(dEncX.x), abs(dEncY.y));
         if (encoded.y < 43.25) return nightFairyBulb(encoded, color, length(vec2(dEncX.x, dEncY.x)));
-        return nightFrostRim(encoded, color, abs(dEncY.y));
+        if (encoded.y < 51.0) return nightFrostRim(encoded, color, abs(dEncY.y));
+        if (encoded.y < 53.5) return nightGlassSpecularRim(encoded, color, abs(dEncY.y));
+        return nightSoftShadow(encoded, color, abs(dEncY.y));
     }
     return vec4(color.rgb, color.a * nightRoundedCoverage(encoded));
 }

@@ -60,4 +60,18 @@ class RoundedMeshParityTest {
       assertArrayEquals(hat, Arrays.copyOfRange(combined, face.length, combined.length));
     }
   }
+
+  @Test
+  void glassSpecularRimAndSoftDropShadowEmitSingleAnalyticQuads() {
+    float[] buf = new float[RoundedQuadMesh.QUAD_FLOATS];
+    int specCount = RoundedQuadMesh.appendGlassSpecularRim(buf, 0, 10, 20, 180, 90, 12, 0.75f);
+    assertEquals(RoundedQuadMesh.QUAD_FLOATS, specCount);
+    assertTrue(buf[3] >= 52f && buf[3] < 53f, "Specular rim must occupy band [52, 53)");
+    for (int i = 0; i < specCount; i++) assertTrue(Float.isFinite(buf[i]));
+
+    int shadowCount = RoundedQuadMesh.appendSoftDropShadow(buf, 0, 10, 20, 180, 90, 12, 10, 4, 0.3f);
+    assertEquals(RoundedQuadMesh.QUAD_FLOATS, shadowCount);
+    assertTrue(buf[3] >= 54f && buf[3] < 55f, "Soft drop shadow must occupy band [54, 55)");
+    for (int i = 0; i < shadowCount; i++) assertTrue(Float.isFinite(buf[i]));
+  }
 }

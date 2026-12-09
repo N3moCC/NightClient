@@ -215,7 +215,7 @@ class MenuAndHudUpgradeTest {
     view.renderMenu(sink, 1100, 760, 0, 0, 1.0);
     view.renderMenu(sink, 1100, 760, 0, 0, 2.0);
 
-    float[] lowerBefore = view.elementBounds("card.noRender");
+    float[] lowerBefore = view.elementBounds("card.fullBright");
     assertNotNull(lowerBefore);
 
     float[] expand = view.elementBounds("expand.saturation");
@@ -224,12 +224,12 @@ class MenuAndHudUpgradeTest {
     view.mouseReleased(expand[0] + 4, expand[1] + 4, 1);
 
     view.renderMenu(sink, 1100, 760, 0, 0, 2.016);
-    float[] lowerStart = view.elementBounds("card.noRender");
+    float[] lowerStart = view.elementBounds("card.fullBright");
     view.renderMenu(sink, 1100, 760, 0, 0, 2.066);
-    float[] lowerMid = view.elementBounds("card.noRender");
+    float[] lowerMid = view.elementBounds("card.fullBright");
     view.renderMenu(sink, 1100, 760, 0, 0, 2.6);
     view.renderMenu(sink, 1100, 760, 0, 0, 3.0);
-    float[] lowerEnd = view.elementBounds("card.noRender");
+    float[] lowerEnd = view.elementBounds("card.fullBright");
 
     assertTrue(lowerEnd[1] > lowerBefore[1] + 40f, "Expanded row pushes lower row downward");
     assertEquals(lowerBefore[1], lowerStart[1], 1f, "Does not snap on initial click frame");

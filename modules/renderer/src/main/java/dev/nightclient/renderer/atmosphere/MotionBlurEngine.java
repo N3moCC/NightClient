@@ -6,7 +6,7 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 public final class MotionBlurEngine {
-  public static final int UBO_BYTES = 96;
+  public static final int UBO_BYTES = 576;
 
   private static final double TELEPORT_DIST_SQ = 256.0;
   private static final double MAX_VALID_DT_SEC = 0.25;
@@ -119,6 +119,11 @@ public final class MotionBlurEngine {
     uboOut.putFloat(maxUvSpan);
     uboOut.putFloat(0.0f);
     uboOut.putFloat(0.0f);
+    // Tail bytes 96..511 reserved for KillEffects multi-slot post-process (4 distorts + 4 craters/scans)
+    int tailFloats = (UBO_BYTES - 96) / 4;
+    for (int i = 0; i < tailFloats; i++) {
+      uboOut.putFloat(0.0f);
+    }
     uboOut.flip();
 
     commitHistory(worldId, camX, camY, camZ, nowNanos);

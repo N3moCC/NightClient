@@ -123,6 +123,7 @@ class PlayerHealthAndTweaksyTest {
       s.coordinates.enabled = false;
       s.ping.enabled = false;
       s.fps.enabled = false;
+      s.watermark.enabled = false;
       s.minimap.enabled = false;
       s.nametags.enabled = true;
       s.nametags.showHealth = true;
@@ -180,6 +181,7 @@ class PlayerHealthAndTweaksyTest {
       s.coordinates.enabled = false;
       s.ping.enabled = false;
       s.fps.enabled = false;
+      s.watermark.enabled = false;
       s.minimap.enabled = false;
       s.safeCtLeave.enabled = false;
       s.nametags.enabled = true;
@@ -368,6 +370,7 @@ class PlayerHealthAndTweaksyTest {
       s.coordinates.enabled = false;
       s.ping.enabled = false;
       s.fps.enabled = false;
+      s.watermark.enabled = false;
       s.minimap.enabled = false;
       s.safeCtLeave.enabled = false;
       s.nametags.enabled = true;
@@ -428,6 +431,7 @@ class PlayerHealthAndTweaksyTest {
       s.coordinates.enabled = false;
       s.ping.enabled = false;
       s.fps.enabled = false;
+      s.watermark.enabled = false;
       s.minimap.enabled = false;
       s.safeCtLeave.enabled = false;
       s.nametags.enabled = true;

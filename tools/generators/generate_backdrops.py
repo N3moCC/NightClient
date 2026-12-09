@@ -111,20 +111,21 @@ public final class BackdropBackend {{
         RenderTarget target={target};GpuTexture source=target.getColorTexture();
         if(source==null||target.width<=0||target.height<=0)return null;
         float rawRadius=Math.max(0,logicalRadius*(float)mc.getWindow().getGuiScale());
-        float radius=rawRadius<=0f?0f:Math.max(1f,(float)Math.round(rawRadius));
+        float radius=rawRadius<=0f?0f:Math.max(2f,(float)(Math.round(rawRadius*0.5f)*2));
         boolean fast=OptimizationBridge.snapshotActive&&{no_screen};
+        boolean light=GameBridge.backdropLightPalette();
         quality=fast?Math.min(2,BlurPlan.quality(quality)):BlurPlan.quality(quality);
         int count=fast?BlurPlan.fastLevels(radius,quality):BlurPlan.levels(radius,quality);if(count==0)return null;
         Layer selected=null;
-        for(Layer layer:layers)if(layer.fast==fast&&layer.quality==quality&&Float.compare(layer.radius,radius)==0){{selected=layer;break;}}
-        if(selected==null&&fast){{for(Layer layer:layers)if(layer.fast&&layer.requested==frame&&radius>=layer.radius*0.65f&&radius<=layer.radius*1.55f){{selected=layer;break;}}}}
+        for(Layer layer:layers)if(layer.requested==frame&&layer.fast==fast&&layer.light==light&&radius>=layer.radius*0.40f&&radius<=layer.radius*2.50f){{selected=layer;break;}}
+        if(selected==null){{for(Layer layer:layers)if(layer.fast==fast&&layer.light==light&&layer.quality==quality&&Float.compare(layer.radius,radius)==0){{selected=layer;break;}}}}
         if(selected==null){{
             for(Layer layer:layers)if(layer.requested!=frame&&layer.fast==fast&&BlurPlan.fullResolution(layer.quality)==BlurPlan.fullResolution(quality)){{selected=layer;break;}}
             if(selected==null&&layers.size()<2){{selected=new Layer();layers.add(selected);}}
             if(selected==null){{for(Layer layer:layers)if(layer.requested!=frame){{selected=layer;break;}}}}
             if(selected==null){{selected=new Layer();layers.add(selected);}}
             if(selected.fast!=fast||BlurPlan.fullResolution(selected.quality)!=BlurPlan.fullResolution(quality))selected.close();
-            selected.fast=fast;selected.radius=radius;selected.quality=quality;
+            selected.fast=fast;selected.light=light;selected.radius=radius;selected.quality=quality;
         }}
         selected.requested=frame;
         if(selected.width!=target.width||selected.height!=target.height||selected.format!=source.getFormat()){{selected.close();selected.width=target.width;selected.height=target.height;selected.format=source.getFormat();}}
@@ -148,20 +149,20 @@ public final class BackdropBackend {{
             float offset=layer.fast?BlurPlan.fastOffset(layer.radius,count):BlurPlan.offset(layer.radius,count,layer.quality);
             GpuTextureView inputView=sourceView;int inputWidth=target.width,inputHeight=target.height;
             int firstDown=layer.fast?0:BlurPlan.firstDownLevel(layer.quality);
-            for(int i=firstDown;i<count;i++){{Image output=layer.images.get(i);float stepOffset=(layer.fast&&i==0)?Math.max(1.0f,offset):offset;pass(encoder,inputView,inputWidth,inputHeight,output,stepOffset/inputWidth,stepOffset/inputHeight,false,samples,layer.passes.get(parameter++));inputView=output.view;inputWidth=output.width;inputHeight=output.height;}}
-            for(int i=count-2;i>=0;i--){{Image output=layer.images.get(i);pass(encoder,inputView,inputWidth,inputHeight,output,offset/inputWidth,offset/inputHeight,true,samples,layer.passes.get(parameter++));inputView=output.view;inputWidth=output.width;inputHeight=output.height;}}
+            for(int i=firstDown;i<count;i++){{Image output=layer.images.get(i);float stepOffset=(layer.fast&&i==0)?Math.max(1.0f,offset):offset;float upMode=(count==1&&i==0)?(layer.light?-2.0f:-1.0f):0.0f;pass(encoder,inputView,inputWidth,inputHeight,output,stepOffset/inputWidth,stepOffset/inputHeight,upMode,samples,layer.passes.get(parameter++));inputView=output.view;inputWidth=output.width;inputHeight=output.height;}}
+            for(int i=count-2;i>=0;i--){{Image output=layer.images.get(i);float upMode=(i==0)?(layer.light?3.0f:2.0f):1.0f;pass(encoder,inputView,inputWidth,inputHeight,output,offset/inputWidth,offset/inputHeight,upMode,samples,layer.passes.get(parameter++));inputView=output.view;inputWidth=output.width;inputHeight=output.height;}}
         }}{source_filter_end}
         captured=frame;
     }}
     private static Image image(String label,int w,int h,GpuTexture source,int usage){{GpuTexture texture=RenderSystem.getDevice().createTexture(label,usage,source.getFormat(),w,h,1,1);{texture_settings}return new Image(texture,RenderSystem.getDevice().createTextureView(texture),w,h);}}
-    private static void pass(CommandEncoder encoder,GpuTextureView source,int sourceWidth,int sourceHeight,Image target,float dx,float dy,boolean up,int samples,Parameters parameters){{
+    private static void pass(CommandEncoder encoder,GpuTextureView source,int sourceWidth,int sourceHeight,Image target,float dx,float dy,float up,int samples,Parameters parameters){{
         if(parameters.buffer==null)parameters.buffer=RenderSystem.getDevice().createBuffer(() -> "NightClient blur parameters",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST,16);
-        if(parameters.dx!=dx||parameters.dy!=dy||parameters.up!=up||parameters.samples!=samples){{uniformData.clear();uniformData.putFloat(dx).putFloat(dy).putFloat(up?1:0).putFloat(samples).flip();encoder.writeToBuffer(parameters.buffer.slice(),uniformData);parameters.dx=dx;parameters.dy=dy;parameters.up=up;parameters.samples=samples;}}
+        if(parameters.dx!=dx||parameters.dy!=dy||parameters.up!=up||parameters.samples!=samples){{uniformData.clear();uniformData.putFloat(dx).putFloat(dy).putFloat(up).putFloat(samples).flip();encoder.writeToBuffer(parameters.buffer.slice(),uniformData);parameters.dx=dx;parameters.dy=dy;parameters.up=up;parameters.samples=samples;}}
         try(RenderPass pass={pass_create}){{{pipeline_set}{sampler}pass.setUniform("NightBlurConfig",parameters.buffer);{vertex_bind}{draw}}}
     }}
-    private static final class Parameters{{GpuBuffer buffer;float dx=Float.NaN,dy=Float.NaN;boolean up;int samples;void close(){{if(buffer!=null)buffer.close();buffer=null;dx=dy=Float.NaN;samples=0;}}}}
+    private static final class Parameters{{GpuBuffer buffer;float dx=Float.NaN,dy=Float.NaN,up=Float.NaN;int samples;void close(){{if(buffer!=null)buffer.close();buffer=null;dx=dy=up=Float.NaN;samples=0;}}}}
     private static final class Image{{final GpuTexture texture;final GpuTextureView view;final int width,height;Image(GpuTexture t,GpuTextureView v,int w,int h){{texture=t;view=v;width=w;height=h;}}void close(){{view.close();texture.close();}}}}
-    private static final class Layer{{float radius;int quality,width,height;boolean fast;Object format;long requested=-1;final List<Image> images=new ArrayList<Image>();final List<Parameters> passes=new ArrayList<Parameters>();void close(){{for(Image image:images)image.close();images.clear();for(Parameters parameters:passes)parameters.close();passes.clear();width=height=0;format=null;}}}}
+    private static final class Layer{{float radius;int quality,width,height;boolean fast,light;Object format;long requested=-1;final List<Image> images=new ArrayList<Image>();final List<Parameters> passes=new ArrayList<Parameters>();void close(){{for(Image image:images)image.close();images.clear();for(Parameters parameters:passes)parameters.close();passes.clear();width=height=0;format=null;}}}}
     public static void close(){{for(Layer layer:layers)layer.close();layers.clear();{vertex_close}pipeline=null;captured=-1;}}
 }}
 '''

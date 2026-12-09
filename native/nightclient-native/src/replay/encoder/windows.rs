@@ -7,6 +7,7 @@ use crate::replay::types::{
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;
+use std::time::{Duration, Instant};
 
 // ==================== WINDOWS MEDIA FOUNDATION COM / MFT FFI ====================
 // Uses only built-in Windows system DLLs (mfplat.dll, ole32.dll) loaded dynamically at runtime.
@@ -455,6 +456,7 @@ pub struct MfVideoEncoder {
     codec_cfg: VideoCodecConfig,
     fps: u32,
     pending_inputs: VecDeque<*mut c_void>,
+    need_input_credits: u32,
 }
 
 unsafe impl Send for MfVideoEncoder {}
@@ -579,6 +581,7 @@ impl MfVideoEncoder {
             },
             fps: cfg.fps,
             pending_inputs: VecDeque::with_capacity(8),
+            need_input_credits: 0,
         })
     }
 
@@ -640,12 +643,22 @@ impl MfVideoEncoder {
         MF_E_TRANSFORM_NEED_MORE_INPUT
     }
 
-    unsafe fn pump_async_events(&mut self, out_samples: &mut Vec<VideoSample>, max_spins: usize) {
+    unsafe fn feed_pending_inputs(&mut self) {
+        while self.need_input_credits > 0 {
+            let Some(sample) = self.pending_inputs.pop_front() else {
+                break;
+            };
+            self.need_input_credits -= 1;
+            let _ = mft_process_input(self.mft, sample);
+            com_release(sample);
+        }
+    }
+
+    unsafe fn pump_async_events(&mut self, out_samples: &mut Vec<VideoSample>, max_spins: usize) -> bool {
         if self.event_gen.is_null() {
-            return;
+            return true;
         }
         let eg_vtbl = *(self.event_gen as *const *const *const c_void);
-        // IMFMediaEventGenerator::GetEvent is vtable slot 3
         let get_event: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 =
             std::mem::transmute(*eg_vtbl.add(3));
 
@@ -655,7 +668,6 @@ impl MfVideoEncoder {
             if hr == MF_E_NO_EVENTS_AVAILABLE || hr < 0 || ev.is_null() {
                 break;
             }
-            // IMFMediaEvent::GetType is vtable slot 33 (IMFAttributes has 33 methods 0..32)
             let ev_vtbl = *(ev as *const *const *const c_void);
             let get_type: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32 =
                 std::mem::transmute(*ev_vtbl.add(33));
@@ -664,16 +676,15 @@ impl MfVideoEncoder {
             com_release(ev);
 
             if ev_type == ME_TRANSFORM_NEED_INPUT {
-                if let Some(sample) = self.pending_inputs.pop_front() {
-                    let _ = mft_process_input(self.mft, sample);
-                    com_release(sample);
-                }
+                self.need_input_credits = self.need_input_credits.saturating_add(1);
+                self.feed_pending_inputs();
             } else if ev_type == ME_TRANSFORM_HAVE_OUTPUT {
                 let _ = self.pull_one_output(out_samples);
             } else if ev_type == ME_TRANSFORM_DRAIN_COMPLETE {
-                break;
+                return true;
             }
         }
+        false
     }
 }
 
@@ -685,7 +696,6 @@ unsafe fn configure_video_mft(
 ) -> Result<(), String> {
     let subtype = if codec == VideoCodec::Hevc { MF_VIDEO_FORMAT_HEVC } else { MF_VIDEO_FORMAT_H264 };
 
-    // Configure output type first (required by Media Foundation video encoders)
     let mut out_mt: *mut c_void = ptr::null_mut();
     if (lib.mf_create_media_type)(&mut out_mt) < 0 || out_mt.is_null() {
         return Err("MFCreateMediaType(out) failed".to_string());
@@ -693,18 +703,32 @@ unsafe fn configure_video_mft(
     let _ = attr_set_guid(out_mt, &MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_VIDEO);
     let _ = attr_set_guid(out_mt, &MF_MT_SUBTYPE, &subtype);
     let _ = attr_set_u32(out_mt, &MF_MT_AVG_BITRATE, cfg.bitrate_kbps * 1000);
-    let _ = attr_set_u32(out_mt, &MF_MT_INTERLACE_MODE, 2); // MFVideoInterlace_Progressive
+    let _ = attr_set_u32(out_mt, &MF_MT_INTERLACE_MODE, 2);
     let _ = attr_set_u64(out_mt, &MF_MT_FRAME_SIZE, cfg.width, cfg.height);
     let _ = attr_set_u64(out_mt, &MF_MT_FRAME_RATE, cfg.fps, 1);
     let _ = attr_set_u64(out_mt, &MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    let _ = attr_set_u32(out_mt, &MF_MT_YUV_MATRIX, 1); // BT.709
-    let _ = attr_set_u32(out_mt, &MF_MT_VIDEO_PRIMARIES, 2); // BT.709
-    let _ = attr_set_u32(out_mt, &MF_MT_VIDEO_NOMINAL_RANGE, 2); // 16-235
+    let _ = attr_set_u32(out_mt, &MF_MT_YUV_MATRIX, 1);
+    let _ = attr_set_u32(out_mt, &MF_MT_VIDEO_PRIMARIES, 2);
+    let _ = attr_set_u32(out_mt, &MF_MT_VIDEO_NOMINAL_RANGE, 2);
     if codec == VideoCodec::H264 {
-        let _ = attr_set_u32(out_mt, &MF_MT_MPEG2_PROFILE, 100); // H.264 High Profile
+        let _ = attr_set_u32(out_mt, &MF_MT_MPEG2_PROFILE, 100);
     }
-    let hr_out = mft_set_output_type(mft, out_mt);
+    let mut hr_out = mft_set_output_type(mft, out_mt);
     com_release(out_mt);
+    if hr_out < 0 {
+        let mut min_out: *mut c_void = ptr::null_mut();
+        if (lib.mf_create_media_type)(&mut min_out) >= 0 && !min_out.is_null() {
+            let _ = attr_set_guid(min_out, &MF_MT_MAJOR_TYPE, &MF_MEDIA_TYPE_VIDEO);
+            let _ = attr_set_guid(min_out, &MF_MT_SUBTYPE, &subtype);
+            let _ = attr_set_u32(min_out, &MF_MT_AVG_BITRATE, cfg.bitrate_kbps * 1000);
+            let _ = attr_set_u32(min_out, &MF_MT_INTERLACE_MODE, 2);
+            let _ = attr_set_u64(min_out, &MF_MT_FRAME_SIZE, cfg.width, cfg.height);
+            let _ = attr_set_u64(min_out, &MF_MT_FRAME_RATE, cfg.fps, 1);
+            let _ = attr_set_u64(min_out, &MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+            hr_out = mft_set_output_type(mft, min_out);
+            com_release(min_out);
+        }
+    }
     if hr_out < 0 {
         return Err(format!("SetOutputType failed: 0x{:08X}", hr_out as u32));
     }
@@ -762,13 +786,21 @@ impl VideoEncoder for MfVideoEncoder {
             let dur_100ns = (10_000_000i64) / (self.fps.max(1) as i64);
             let sample = make_sample_with_bytes(&self.lib, &[y, uv], pts_us * 10, dur_100ns)?;
             if !self.event_gen.is_null() {
-                while self.pending_inputs.len() >= 4 {
-                    if let Some(old) = self.pending_inputs.pop_front() {
-                        com_release(old);
+                let _ = self.pump_async_events(out_samples, 16);
+                if self.need_input_credits > 0 && self.pending_inputs.is_empty() {
+                    self.need_input_credits -= 1;
+                    let _ = mft_process_input(self.mft, sample);
+                    com_release(sample);
+                } else {
+                    while self.pending_inputs.len() >= 4 {
+                        if let Some(old) = self.pending_inputs.pop_front() {
+                            com_release(old);
+                        }
                     }
+                    self.pending_inputs.push_back(sample);
+                    self.feed_pending_inputs();
                 }
-                self.pending_inputs.push_back(sample);
-                self.pump_async_events(out_samples, 16);
+                let _ = self.pump_async_events(out_samples, 16);
             } else {
                 let hr = mft_process_input(self.mft, sample);
                 com_release(sample);
@@ -788,10 +820,26 @@ impl VideoEncoder for MfVideoEncoder {
 
     fn flush(&mut self, out_samples: &mut Vec<VideoSample>) {
         unsafe {
+            if !self.event_gen.is_null() {
+                self.feed_pending_inputs();
+                while let Some(s) = self.pending_inputs.pop_front() {
+                    com_release(s);
+                }
+                self.need_input_credits = 0;
+            }
             let _ = mft_process_message(self.mft, MFT_MESSAGE_NOTIFY_END_OF_STREAM);
             let _ = mft_process_message(self.mft, MFT_MESSAGE_COMMAND_DRAIN);
             if !self.event_gen.is_null() {
-                self.pump_async_events(out_samples, 64);
+                let deadline = Instant::now() + Duration::from_millis(400);
+                while Instant::now() < deadline {
+                    let before = out_samples.len();
+                    if self.pump_async_events(out_samples, 32) {
+                        break;
+                    }
+                    if out_samples.len() == before {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                }
             } else {
                 for _ in 0..32 {
                     let hr = self.pull_one_output(out_samples);
@@ -1052,4 +1100,27 @@ impl Drop for MfAacEncoder {
 
 pub fn create_audio_encoder() -> Option<Box<dyn AudioEncoder>> {
     unsafe { MfAacEncoder::try_open().map(|e| Box::new(e) as Box<dyn AudioEncoder>) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mf_aac_encoder_encodes_stereo_pcm() {
+        let Some(mut enc) = create_audio_encoder() else {
+            return;
+        };
+        let mut pcm = Vec::with_capacity(1024 * 2 * 6);
+        for i in 0..(1024 * 6) {
+            let s = (((i as f32) * 0.08).sin() * 12000.0) as i16;
+            pcm.push(s);
+            pcm.push(s);
+        }
+        let mut out = Vec::new();
+        enc.encode_pcm_i16(&pcm, 0, &mut out).unwrap();
+        enc.flush(&mut out);
+        assert!(!out.is_empty());
+        assert!(out.iter().all(|s| !s.data.is_empty()));
+    }
 }

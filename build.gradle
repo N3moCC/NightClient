@@ -94,6 +94,10 @@ public final class BuildCapabilities {
             include '*.nc'
             into 'assets/nightclient/skins'
         }
+        from(rootProject.file('themes/classic')) {
+            include '*.nc'
+            into 'assets/nightclient/skins/presets/classic'
+        }
     }
     tasks.named('compileJava') {
         dependsOn generateCapabilities

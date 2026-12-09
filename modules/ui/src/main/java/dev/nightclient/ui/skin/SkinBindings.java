@@ -913,7 +913,9 @@ final class SkinBindings {
       Object values = get(source, context);
       rows = values instanceof List ? (List<?>) values : java.util.Collections.emptyList();
     }
-    PresentationKey cache = new PresentationKey(name, args, rows);
+    int themeFontKey = (settings.theme != null ? Float.floatToIntBits(settings.theme.fontTracking) : 0) * 31
+        + ((settings.theme != null && "bold".equals(settings.theme.fontWeight)) ? 1 : 0);
+    PresentationKey cache = new PresentationKey(name, args, rows, themeFontKey);
     if (presentationCalls.containsKey(cache)) return presentationCalls.get(cache);
     if ("retainedCount".equals(name)) {
       int count = retainedCounts == null ? rows.size() : retainedCounts.apply(source, rows);
@@ -944,11 +946,14 @@ final class SkinBindings {
     }
     int at = rowWidth ? 3 : maxWidth ? 2 : 1;
     float size = number(args.get(at), 12, .1f, 512),
-          tracking = args.size() > at + 3 ? number(args.get(at + 3), 0, -16, 32) : 0;
+          tracking = args.size() > at + 3
+              ? number(args.get(at + 3), 0, -16, 32)
+              : (settings.theme != null ? settings.theme.fontTracking : 0f);
     Object familyArg = args.size() > at + 1 ? args.get(at + 1) : null;
     String family = familyArg == null ? settings.theme.fontFamily : String.valueOf(familyArg);
     boolean bold =
-        args.size() > at + 2 && dev.nightclient.skin.NcExpression.truth(args.get(at + 2));
+        (args.size() > at + 2 && dev.nightclient.skin.NcExpression.truth(args.get(at + 2)))
+        || (settings.theme != null && "bold".equals(settings.theme.fontWeight));
     float width = 0;
     if ("textWidth".equals(name)) {
       Object text = args.get(0);
@@ -1000,13 +1005,16 @@ final class SkinBindings {
     final String name;
     final List<Object> arguments;
     final Object rows;
+    final int themeFontKey;
     final int hash;
 
-    PresentationKey(String name, List<Object> arguments, Object rows) {
+    PresentationKey(String name, List<Object> arguments, Object rows, int themeFontKey) {
       this.name = name;
       this.arguments = arguments;
       this.rows = rows;
-      hash = (name.hashCode() * 31 + arguments.hashCode()) * 31 + System.identityHashCode(rows);
+      this.themeFontKey = themeFontKey;
+      hash = ((name.hashCode() * 31 + arguments.hashCode()) * 31 + System.identityHashCode(rows))
+          * 31 + themeFontKey;
     }
 
     @Override
@@ -1018,7 +1026,8 @@ final class SkinBindings {
     public boolean equals(Object value) {
       if (!(value instanceof PresentationKey)) return false;
       PresentationKey other = (PresentationKey) value;
-      return rows == other.rows && name.equals(other.name) && arguments.equals(other.arguments);
+      return themeFontKey == other.themeFontKey && rows == other.rows && name.equals(other.name)
+          && arguments.equals(other.arguments);
     }
   }
 
@@ -1070,9 +1079,23 @@ final class SkinBindings {
       if ("cooldown-duration".equals(format))
         return dev.nightclient.ui.HudRenderer.cooldownDuration(
             ((Number) value).floatValue(), settings.language);
+      if ("cooldown-precise".equals(format)) {
+        float secs = Math.max(0f, ((Number) value).floatValue());
+        if (secs < 60f) {
+          boolean ru = "ru".equals(dev.nightclient.i18n.I18n.language(settings.language));
+          return String.format(Locale.ROOT, "%.1f", secs) + (ru ? "\u0441" : "s");
+        }
+        return dev.nightclient.ui.HudRenderer.cooldownDuration(secs, settings.language);
+      }
       if ("effect-duration".equals(format))
         return dev.nightclient.ui.HudRenderer.effectDuration(
             ((Number) value).floatValue(), settings.language);
+      if ("effect-clock".equals(format)) {
+        int total = Math.max(0, (int) Math.floor(((Number) value).doubleValue()));
+        int mins = total / 60;
+        int rem = total % 60;
+        return mins + ":" + (rem < 10 ? "0" : "") + rem;
+      }
       if ("duration".equals(format) || "clock".equals(format))
         return dev.nightclient.ui.HudRenderer.duration(
             ((Number) value).floatValue(), settings.language, "clock".equals(format));
@@ -1147,6 +1170,20 @@ final class SkinBindings {
         settings.theme.customAccentEnabled = true;
       } else if ("theme.customAccent".equals(normalized) && parsed instanceof Integer) {
         settings.theme.customAccentEnabled = true;
+        settings.theme.userCustom = true;
+      } else if (("theme.customBackground".equals(normalized)
+                     || "theme.customSurface".equals(normalized)
+                     || "theme.customRaised".equals(normalized)
+                     || "theme.customText".equals(normalized))
+          && parsed instanceof Integer) {
+        settings.theme.userCustom = true;
+      } else if ("theme.mode".equals(normalized) && parsed instanceof String
+          && settings.theme != null) {
+        settings.theme.selectMode((String) parsed);
+      } else if ("theme.effects.backgroundBlur".equals(normalized)
+          && Boolean.TRUE.equals(parsed) && settings.theme != null
+          && settings.theme.backgroundOpacity >= 0.98f) {
+        settings.theme.backgroundOpacity = 0.72f;
       }
       binding.write(settings, parsed);
       settings.validate();

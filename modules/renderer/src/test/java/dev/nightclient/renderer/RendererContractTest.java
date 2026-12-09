@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class RendererContractTest {
   @org.junit.jupiter.api.Test
   void everyBundledFontFamilyReferencesAnExistingTexture() throws Exception {
-    for (String family : new String[] {"onest", "studio-sans", "studio-sans-medium"}) {
+    for (String family : new String[] {"onest", "studio-sans", "studio-sans-medium", "geist-mono"}) {
       FontAtlas atlas = FontAtlas.get(family);
       String texture = atlas.textureResourceId().replace(":", "/");
       try (java.io.InputStream in =
@@ -16,6 +16,13 @@ class RendererContractTest {
         org.junit.jupiter.api.Assertions.assertNotNull(in, family + " texture");
         org.junit.jupiter.api.Assertions.assertTrue(in.read() >= 0);
       }
+    }
+    FontAtlas mono = FontAtlas.get("geist-mono");
+    assertTrue(mono.supportsAll("0123456789.:+-ms FPS Камера", false));
+    float w0 = mono.width("0", 10, false);
+    for (int d = 1; d <= 9; d++) {
+      assertEquals(w0, mono.width(Integer.toString(d), 10, false), 0.01f,
+          "Geist Mono digits must be strictly tabular");
     }
   }
   @Test
@@ -141,6 +148,33 @@ class RendererContractTest {
     assertEquals(starts[1] - starts[0], starts[3] - starts[2], .0001f,
         "Raster density cannot move following glyphs");
     assertTrue(font.width("Прозрачность", 14, false) > 50);
+  }
+  @Test
+  void studioSansAndGeistMonoKeepSmallAtlasAtCommonGuiScalesWithoutNyquistAliasing() {
+    for (String family : new String[] {"studio-sans", "studio-sans-medium"}) {
+      FontAtlas font = FontAtlas.get(family);
+      int[] small2x = new int[2], small3x = new int[2], large4x = new int[2];
+      font.visitGlyphs("H", 0, 0, 8.0f, false, 0, 2, (x, y, w, h, px, py, pw, ph) -> {
+        small2x[0] = pw; small2x[1] = py;
+      });
+      font.visitGlyphs("H", 0, 0, 8.0f, false, 0, 3, (x, y, w, h, px, py, pw, ph) -> {
+        small3x[0] = pw; small3x[1] = py;
+      });
+      font.visitGlyphs("H", 0, 0, 18.0f, false, 0, 2, (x, y, w, h, px, py, pw, ph) -> {
+        large4x[0] = pw; large4x[1] = py;
+      });
+      assertEquals(small2x[0], small3x[0],
+          family + " at 8px 2x and 3x must both use smallEm=24 atlas (<= 32px) to avoid unmipped 4x pixelation");
+      assertTrue(large4x[0] > small2x[0] * 2,
+          family + " at 36px physical must upgrade to high-res em=64 atlas");
+    }
+    FontAtlas mono = FontAtlas.get("geist-mono");
+    int[] mono2x = new int[1], mono3x = new int[1], monoLarge = new int[1];
+    mono.visitGlyphs("H", 0, 0, 7.0f, false, 0, 2, (x, y, w, h, px, py, pw, ph) -> mono2x[0] = pw);
+    mono.visitGlyphs("H", 0, 0, 7.0f, false, 0, 3, (x, y, w, h, px, py, pw, ph) -> mono3x[0] = pw);
+    mono.visitGlyphs("H", 0, 0, 14.0f, false, 0, 3, (x, y, w, h, px, py, pw, ph) -> monoLarge[0] = pw);
+    assertEquals(mono2x[0], mono3x[0], "geist-mono at 7px 2x/3x must stay on smallEm=24 atlas");
+    assertTrue(monoLarge[0] > mono2x[0], "geist-mono at 42px physical must use em=48 atlas");
   }
   @Test
   void bothRasterWeightsContainRussianAlphabetAndFilteredTransparentPadding() throws Exception {

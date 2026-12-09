@@ -6,6 +6,7 @@ import dev.nightclient.config.Settings;
 import dev.nightclient.renderer.atmosphere.AtmosphereColumns;
 import dev.nightclient.renderer.atmosphere.AtmosphereEngine;
 import dev.nightclient.renderer.atmosphere.AtmospherePresets;
+import dev.nightclient.renderer.killeffects.KillPostState;
 import dev.nightclient.runtime.ClientRuntime;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -199,10 +200,11 @@ public final class AtmosphereBackend {
             && settings.atmosphere != null
             && settings.atmosphere.enabled;
     boolean mbOn = AtmosphereEngine.isMotionBlurActive(settings);
+    boolean killPostOn = KillPostState.hasActivePostFx();
     if (!mbOn) {
       ENGINE.resetMotionBlur();
     }
-    if (!atmoOn && !mbOn) {
+    if (!atmoOn && !mbOn && !killPostOn) {
       return;
     }
     Minecraft mc = Minecraft.getInstance();

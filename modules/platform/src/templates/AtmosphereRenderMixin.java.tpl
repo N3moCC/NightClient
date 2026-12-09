@@ -18,6 +18,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class AtmosphereRenderMixin {
   @Shadow @Final private net.minecraft.client.renderer.LevelTargetBundle targets;
 @@ATMO_SKY_PASS_SHADOWS@@
+@@ATMO_ABYSS_ENTITY_INJECT@@
 
   @Inject(method = "@@ATMO_RENDER_DESC@@", at = @At("HEAD"))
   private void nightclient$captureWorldMatrices(@@ATMO_RENDER_ARGS@@CallbackInfo ci) {
@@ -29,6 +30,7 @@ public abstract class AtmosphereRenderMixin {
   @Inject(method = "@@ATMO_RENDER_DESC@@", at = @At("RETURN"))
   private void nightclient$renderAtmosphere(@@ATMO_RENDER_ARGS@@CallbackInfo ci) {
     CustomModelBridge.submitTargetEsp();
+    CustomModelBridge.submitKillEffects();
     CustomModelBackend.flushWorld();
     AtmosphereBackend.renderLevel();
     @@ATMO_OVERLAY_CALL@@

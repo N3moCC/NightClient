@@ -61,21 +61,31 @@ public final class TooltipOverlayRenderer {
     float by = y - padY;
     float bw = w + padX * 2f;
     float bh = h + padY * 2f;
-    float radius = Math.max(4f, Math.min(8f, theme.radius * 0.65f));
+    float radius = Math.max(0f, Math.min(16f, theme.radius));
+    float smallR = radius > 0f ? Math.min(4f, Math.max(1.5f, radius - 2f)) : 0f;
+    float bgOp = Math.max(0.25f, Math.min(1f, theme.backgroundOpacity));
 
-    int accent = (accentArgb >>> 24) != 0 ? accentArgb : theme.accent;
-    int bgTop = hwStyle ? Colors.mix(0xee0c0e16, (accent & 0x00ffffff) | 0xee000000, 0.14f)
-                        : Colors.alpha(theme.background, 0.90f);
-    int bgBot = hwStyle ? 0xf208090f : Colors.alpha(theme.surface, 0.92f);
+    int rawAccent = (accentArgb >>> 24) != 0 ? accentArgb : theme.accent;
+    int accent = Colors.luminance(rawAccent | 0xFF000000) < 0.22f ? 0xFFCBD5E1 : rawAccent;
+    // Vanilla item tooltip text is always bright (§f white / §7 gray), so backdrop stays smoked obsidian
+    int bgTop = hwStyle
+        ? Colors.alpha(Colors.mix(0xff0c0d14, (accent & 0x00ffffff) | 0xff000000, 0.14f), bgOp)
+        : Colors.alpha(0xFF10131C, bgOp);
+    int bgBot = hwStyle
+        ? Colors.alpha(0xff08090f, bgOp)
+        : Colors.alpha(0xFF0A0D14, bgOp);
 
-    canvas.roundedRect(bx - 1.5f, by + 1.5f, bw + 3f, bh + 2f, radius + 1.5f, 0x45000000);
+    if (bgOp < 0.999f && SurfacePainter.usesBackdrop(theme)) {
+      canvas.backdrop(bx, by, bw, bh, radius, theme.blurRadius, theme.blurQuality, 1f);
+    }
+    canvas.softDropShadow(bx, by, bw, bh, radius, 12f, 2f, 0.34f * bgOp);
     canvas.gradientRoundedRectCorners(
         bx, by, bw, bh, radius, radius, radius, radius, bgTop, bgTop, bgBot, bgBot);
-    int topGlow = Colors.alpha(hwStyle ? accent : theme.text, hwStyle ? 0.34f : 0.12f);
-    canvas.roundedRect(bx + radius * 0.7f, by + 0.5f, Math.max(0f, bw - radius * 1.4f), 1.0f, 0.5f,
-        topGlow);
-    int border = hwStyle ? Colors.alpha(accent, 0.72f) : Colors.alpha(theme.border, 0.85f);
-    canvas.strokeRoundedRect(bx, by, bw, bh, radius, hwStyle ? 1.0f : 0.8f, border);
+    int border = hwStyle ? Colors.alpha(accent, 0.72f) : 0x2EFFFFFF;
+    float bwStroke = theme.borderWidth > 0f ? (hwStyle ? Math.max(0.8f, theme.borderWidth) : theme.borderWidth) : 0f;
+    if (bwStroke > 0f) {
+      canvas.strokeRoundedRect(bx, by, bw, bh, radius, bwStroke, border);
+    }
 
     if (hwStyle && badgeText != null && !badgeText.isEmpty() && bw >= 70f) {
       float fontSize = 6.2f;
@@ -84,9 +94,9 @@ public final class TooltipOverlayRenderer {
       float pillH = 10.5f;
       float px = bx + bw - pillW - 5f;
       float py = Math.max(2f, by - pillH * 0.52f);
-      int pillBg = Colors.mix(0xf010121c, accent, 0.28f);
-      canvas.roundedRect(px, py, pillW, pillH, 4f, pillBg);
-      canvas.strokeRoundedRect(px, py, pillW, pillH, 4f, 0.75f, Colors.alpha(accent, 0.85f));
+      int pillBg = Colors.alpha(Colors.mix(0xff10121c, accent | 0xff000000, 0.28f), bgOp);
+      canvas.roundedRect(px, py, pillW, pillH, smallR, pillBg);
+      canvas.strokeRoundedRect(px, py, pillW, pillH, smallR, 0.75f, Colors.alpha(accent, 0.85f));
       canvas.text(badgeText, px + 4f, py + 2.1f, fontSize, Colors.mix(0xffffffff, accent, 0.22f),
           true);
     }
@@ -181,18 +191,25 @@ public final class TooltipOverlayRenderer {
       boundsOut[3] = cardH;
     }
 
-    int accent = (peek.accentColor >>> 24) != 0 ? peek.accentColor : theme.accent;
-    float radius = 7.5f;
-    int bgTop = Colors.mix(0xf00d1018, (accent & 0x00ffffff) | 0xf0000000, 0.20f);
-    int bgBot = 0xf4080a10;
+    int rawAccent = (peek.accentColor >>> 24) != 0 ? peek.accentColor : theme.accent;
+    int accent = Colors.luminance(rawAccent | 0xFF000000) < 0.22f ? 0xFFCBD5E1 : rawAccent;
+    float radius = Math.max(0f, Math.min(16f, theme.radius));
+    float smallR = radius > 0f ? Math.min(3.5f, Math.max(1.2f, radius - 2f)) : 0f;
+    float slotR = radius > 0f ? Math.min(3.2f, Math.max(1f, radius * 0.35f)) : 0f;
+    float bgOp = Math.max(0.25f, Math.min(1f, theme.backgroundOpacity));
+    int bgTop = Colors.alpha(Colors.mix(0xff0d1018, (accent & 0x00ffffff) | 0xff000000, 0.18f), bgOp);
+    int bgBot = Colors.alpha(0xff090b10, bgOp);
 
-    canvas.roundedRect(cx - 1.5f, cy + 2f, cardW + 3f, cardH + 2f, radius + 1.5f, 0x4a000000);
+    if (bgOp < 0.999f && SurfacePainter.usesBackdrop(theme)) {
+      canvas.backdrop(cx, cy, cardW, cardH, radius, theme.blurRadius, theme.blurQuality, 1f);
+    }
+    canvas.softDropShadow(cx, cy, cardW, cardH, radius, 14f, 2.5f, 0.38f * bgOp);
     canvas.gradientRoundedRectCorners(
         cx, cy, cardW, cardH, radius, radius, radius, radius, bgTop, bgTop, bgBot, bgBot);
-    canvas.roundedRect(
-        cx + radius, cy + 0.5f, Math.max(0f, cardW - radius * 2f), 1.0f, 0.5f,
-        Colors.alpha(accent, 0.45f));
-    canvas.strokeRoundedRect(cx, cy, cardW, cardH, radius, 1.0f, Colors.alpha(accent, 0.72f));
+    if (theme.borderWidth > 0f) {
+      canvas.strokeRoundedRect(cx, cy, cardW, cardH, radius, Math.max(0.75f, theme.borderWidth),
+          Colors.alpha(accent, 0.72f));
+    }
 
     float hx = cx + pad;
     float hy = cy + pad;
@@ -210,8 +227,8 @@ public final class TooltipOverlayRenderer {
       String pillText = peek.locked ? ("★ " + modeLabel) : modeLabel;
       float pw = canvas.textWidth(pillText, badgeFont, true) + 7f;
       float px = badgeRight - pw;
-      canvas.roundedRect(px, hy + 2f, pw, 11f, 3.5f, Colors.alpha(accent, 0.20f));
-      canvas.strokeRoundedRect(px, hy + 2f, pw, 11f, 3.5f, 0.65f, Colors.alpha(accent, 0.55f));
+      canvas.roundedRect(px, hy + 2f, pw, 11f, smallR, Colors.alpha(accent, 0.20f));
+      canvas.strokeRoundedRect(px, hy + 2f, pw, 11f, smallR, 0.65f, Colors.alpha(accent, 0.55f));
       canvas.text(pillText, px + 3.5f, hy + 4.3f, badgeFont, Colors.mix(0xffffffff, accent, 0.25f),
           true);
       badgeRight = px - 4f;
@@ -255,8 +272,8 @@ public final class TooltipOverlayRenderer {
         int row = i / cols;
         float sx = gridStartX + col * (slotSize + gap);
         float sy = gridStartY + row * (slotSize + gap);
-        canvas.roundedRect(sx, sy, slotSize, slotSize, 3.2f, 0x28ffffff);
-        canvas.strokeRoundedRect(sx, sy, slotSize, slotSize, 3.2f, 0.5f, 0x1effffff);
+        canvas.roundedRect(sx, sy, slotSize, slotSize, slotR, 0x28ffffff);
+        canvas.strokeRoundedRect(sx, sy, slotSize, slotSize, slotR, 0.5f, 0x1effffff);
       }
       // Pass 1: all slot hover highlights and enchanted tints (stays in the rounded batch)
       for (int i = 0; i < entryCount; i++) {
@@ -273,11 +290,11 @@ public final class TooltipOverlayRenderer {
             && mouseY >= sy && mouseY <= sy + slotSize;
         if (slotHovered) {
           hoveredCacheSlot = entry.slot.slot;
-          canvas.roundedRect(sx, sy, slotSize, slotSize, 3.2f, Colors.alpha(accent, 0.34f));
+          canvas.roundedRect(sx, sy, slotSize, slotSize, slotR, Colors.alpha(accent, 0.34f));
           canvas.strokeRoundedRect(
-              sx, sy, slotSize, slotSize, 3.2f, 0.9f, Colors.alpha(0xffffffff, 0.88f));
+              sx, sy, slotSize, slotSize, slotR, 0.9f, Colors.alpha(0xffffffff, 0.88f));
         } else if (entry.slot.enchanted) {
-          canvas.roundedRect(sx + 0.5f, sy + 0.5f, slotSize - 1f, slotSize - 1f, 2.8f,
+          canvas.roundedRect(sx + 0.5f, sy + 0.5f, slotSize - 1f, slotSize - 1f, Math.max(0f, slotR - 0.4f),
               Colors.alpha(accent, 0.14f));
         }
       }

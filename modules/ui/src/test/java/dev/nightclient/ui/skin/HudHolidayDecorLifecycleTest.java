@@ -80,6 +80,7 @@ class HudHolidayDecorLifecycleTest {
     s.ping.enabled = false;
     s.fps.enabled = false;
     s.fps.background = true;
+    s.watermark.enabled = false;
     s.crosshair.enabled = false;
     s.minimap.enabled = false;
     return s;

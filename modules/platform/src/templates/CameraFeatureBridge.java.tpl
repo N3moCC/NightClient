@@ -70,8 +70,8 @@ public final class CameraFeatureBridge {
         float decay=(float)Math.exp(-s.returnSpeed*delta);yawOffset*=decay;pitchOffset*=decay;
         if(Math.abs(yawOffset)<.001f)yawOffset=0;if(Math.abs(pitchOffset)<.001f)pitchOffset=0;
     }
-    public static float cameraYaw(Entity entity,float original){poll();return entity==Minecraft.getInstance().player?original+yawOffset:original;}
-    public static float cameraPitch(Entity entity,float original){poll();return entity==Minecraft.getInstance().player?Math.max(-90,Math.min(90,original+pitchOffset)):original;}
+    public static float cameraYaw(Entity entity,float original){poll();return entity==Minecraft.getInstance().player?original+yawOffset+dev.nightclient.renderer.killeffects.KillPostState.shared().cameraYawShakeDeg:original;}
+    public static float cameraPitch(Entity entity,float original){poll();return entity==Minecraft.getInstance().player?Math.max(-90,Math.min(90,original+pitchOffset+dev.nightclient.renderer.killeffects.KillPostState.shared().cameraPitchShakeDeg)):original;}
     public static float aspect(float original){ClientRuntime runtime=ClientRuntime.get();return !FeaturePolicy.isBlocked("aspectRatio")&&runtime!=null&&runtime.settings().aspectRatio.enabled?runtime.settings().aspectRatio.ratio:original;}
     public static int swingDuration(Entity entity,int original){ClientRuntime r=ClientRuntime.get();return !FeaturePolicy.isBlocked("swing")&&r!=null&&entity==Minecraft.getInstance().player&&r.settings().swing.enabled?Math.max(1,Math.round(original/r.settings().swing.speed)):original;}
     public static float equip(float original){ClientRuntime r=ClientRuntime.get();return !FeaturePolicy.isBlocked("swing")&&r!=null&&r.settings().swing.enabled&&!r.settings().swing.equip?0:original;}

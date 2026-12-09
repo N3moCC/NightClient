@@ -225,7 +225,7 @@ public abstract class OptBufferBuilderFastMixin implements @@FAST_BB_INTERFACES@
   private static int ncClampChannel(float v) {
     if (v <= 0.0f) return 0;
     if (v >= 1.0f) return 255;
-    return (int) (v * 255.0f);
+    return (int) (v * 255.0f + 0.5f);
   }
 
   @Unique

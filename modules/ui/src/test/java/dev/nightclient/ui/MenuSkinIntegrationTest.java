@@ -192,6 +192,7 @@ class MenuSkinIntegrationTest {
       click("settings-appearance");
     }
     void player() {
+      if (menu.elementBounds("nav-player") == null) click("ws-modules");
       click("nav-player");
     }
     void openProtect() {
@@ -469,13 +470,14 @@ class MenuSkinIntegrationTest {
     assertNotNull(freelook);
     assertNotNull(aspect);
     assertNotNull(swing);
-    assertEquals(crosshair[0], freelook[0], 0.5f, "Freelook should be in column 0");
-    assertEquals(crosshair[0], swing[0], 0.5f, "Swing Animation should be in column 0, not skipping a cell");
-    assertEquals(zoom[0], aspect[0], 0.5f, "Aspect Ratio should be in column 1");
+    assertEquals(crosshair[0], aspect[0], 0.5f, "Aspect Ratio should be in column 0");
+    assertEquals(zoom[0], swing[0], 0.5f, "Swing Animation should be in column 1");
     assertTrue(zoom[0] > crosshair[0] + crosshair[2] * 0.5f, "Column 1 must be to the right of column 0");
+    assertTrue(freelook[0] > zoom[0] + zoom[2] * 0.5f, "Column 2 must be to the right of column 1");
     assertEquals(crosshair[1], zoom[1], 0.5f, "Row 0 cards should align");
-    assertEquals(freelook[1], aspect[1], 0.5f, "Row 1 cards should align");
-    assertTrue(swing[1] > freelook[1], "Row 2 card should sit directly below Row 1 left card");
+    assertEquals(zoom[1], freelook[1], 0.5f, "Row 0 col 2 card should align");
+    assertEquals(aspect[1], swing[1], 0.5f, "Row 1 cards should align");
+    assertTrue(aspect[1] > crosshair[1], "Row 1 card should sit directly below Row 0 left card");
   }
 
   @Test
@@ -568,12 +570,13 @@ class MenuSkinIntegrationTest {
     assertNotNull(soundControl);
 
     assertTrue(hwhelper[0] > protect[0] + protect[2] * 0.5f, "HolyWorld Helper stays in column 1");
-    assertEquals(protect[0], safeCtLeave[0], 0.5f, "Safe CT Leave must sit in column 0");
-    assertEquals(protect[0], tapeMouse[0], 0.5f, "TapeMouse must sit in column 0");
-    assertEquals(hwhelper[0], itemScroller[0], 0.5f, "Item Scroller must sit in column 1");
-    assertEquals(hwhelper[0], soundControl[0], 0.5f, "Sound Control must sit in column 1");
+    assertTrue(safeCtLeave[0] > hwhelper[0] + hwhelper[2] * 0.5f, "Safe CT Leave sits in column 2");
+    assertEquals(protect[0], itemScroller[0], 0.5f, "Item Scroller must sit in column 0");
+    assertEquals(hwhelper[0], tapeMouse[0], 0.5f, "TapeMouse must sit in column 1");
+    assertEquals(safeCtLeave[0], soundControl[0], 0.5f, "Sound Control must sit in column 2");
     assertEquals(protect[1], hwhelper[1], 0.5f, "Row 0 cards must align");
-    assertEquals(safeCtLeave[1], itemScroller[1], 0.5f, "Row 1 cards must align");
-    assertEquals(tapeMouse[1], soundControl[1], 0.5f, "Row 2 cards must align");
+    assertEquals(hwhelper[1], safeCtLeave[1], 0.5f, "Row 0 col 2 card must align");
+    assertEquals(itemScroller[1], tapeMouse[1], 0.5f, "Row 1 cards must align");
+    assertEquals(tapeMouse[1], soundControl[1], 0.5f, "Row 1 col 2 card must align");
   }
 }

@@ -46,7 +46,8 @@ public final class GuiMeshState implements GuiElementRenderState {
     }
     static ScreenRectangle scissor(Matrix3x2f pose,float[] clip,int width,int height){
         if(clip==null)return null;
-        int cx=(int)Math.floor(clip[0]),cy=(int)Math.floor(clip[1]),cw=Math.max(0,(int)Math.ceil(clip[2])-cx),ch=Math.max(0,(int)Math.ceil(clip[3])-cy);
+        int cx=(int)Math.floor(clip[0]),cy=(int)Math.floor(clip[1]);
+        int cw=Math.max(0,(int)Math.ceil(clip[2])-cx),ch=Math.max(0,(int)Math.ceil(clip[3])-cy);
         if(pose.m00()==1f && pose.m01()==0f && pose.m10()==0f && pose.m11()==1f && pose.m20()==0f && pose.m21()==0f){
             int rx=Math.max(0,cx),ry=Math.max(0,cy),r1=Math.min(width,cx+cw),b1=Math.min(height,cy+ch);
             if(rx<=0 && ry<=0 && r1>=width && b1>=height)return null;

@@ -21,7 +21,7 @@ public final class MusicSidebarMiniRenderer {
     if (settings == null || settings.music == null || !settings.music.sidebarMiniPlayer) return false;
     if (compactSidebar) return false;
     MusicSnapshot snap = actions.musicSnapshot();
-    return snap.hasTrack() || settings.music.tabEnabled;
+    return snap != null && snap.hasTrack();
   }
 
   public void render(
@@ -36,7 +36,7 @@ public final class MusicSidebarMiniRenderer {
       float mouseY,
       double time) {
     clear();
-    if (canvas == null || w < 64f || h < 36f) return;
+    if (canvas == null || w < 64f || h < 20f) return;
     cardBounds = new float[] {x, y, w, h};
 
     Theme theme = settings.theme;
@@ -45,6 +45,67 @@ public final class MusicSidebarMiniRenderer {
     boolean ambient = settings.music.ambientGlow;
     int accent = MusicUiStyle.effectiveAccent(theme, snap.dominantColor, ambient);
     boolean cardHov = MusicUiStyle.contains(cardBounds, mouseX, mouseY);
+
+    if (h <= 28f) {
+      // 1:1 Compact HUD Music Pill (.hud-music-pill in styles.css:294-313)
+      boolean light = MusicUiStyle.isLight(theme);
+      String title = snap.hasTrack() ? snap.currentTrack.title : I18n.text(lang, "music.tab");
+      float art = Math.max(12f, h - 7f);
+      float eqW = 11f;
+      float rawTitleW = canvas.textWidthFamily(MusicUiStyle.FONT_MEDIUM, title, 7.0f, false, 0f);
+      float pillW = Math.max(78f, Math.min(w, 3.5f + art + 5.5f + rawTitleW + 6.5f + eqW + 6.5f));
+      float px = x + (w - pillW) * 0.5f;
+      cardBounds = new float[] {px, y, pillW, h};
+      cardHov = MusicUiStyle.contains(cardBounds, mouseX, mouseY);
+
+      float pillR = Math.min(MusicUiStyle.radiusCard(theme), h * 0.5f);
+      float menuOpacity = settings.menu != null ? settings.menu.opacity : 1.0f;
+      float glassAlpha = MusicUiStyle.surfaceOpacity(theme, menuOpacity);
+      if (glassAlpha < 0.999f) {
+        canvas.softDropShadow(px, y, pillW, h, pillR, 11f, 2f, (light ? 0.16f : 0.32f) * glassAlpha);
+      }
+      if (glassAlpha < 0.999f && dev.nightclient.renderer.SurfacePainter.usesBackdrop(theme) && theme.blurRadius > 0.25f) {
+        canvas.backdrop(px, y, pillW, h, pillR, theme.blurRadius, Math.max(2, theme.blurQuality),
+            Math.min(1f, Math.max(0f, theme.blurMix)));
+      }
+      int glassRgb = MusicUiStyle.isCustom(theme)
+          ? (theme.surface | 0xff000000)
+          : (light ? 0xfff3f6fc : 0xff0c0f17);
+      if (glassAlpha > 0.001f) {
+        canvas.roundedRect(px, y, pillW, h, pillR, Colors.alpha(glassRgb, glassAlpha));
+      }
+      float bw = theme != null ? Math.max(0f, theme.borderWidth) : 0.65f;
+      if (bw > 0.01f) {
+        canvas.strokeRoundedRect(px, y, pillW, h, pillR, bw,
+            cardHov ? Colors.alpha(accent, 0.48f) : (light ? 0x240f172a : 0x22ffffff));
+      }
+
+      float artX = px + 3.5f;
+      float artY = y + (h - art) * 0.5f;
+      playBtnBounds = new float[] {artX, artY, art, art};
+      MusicUiStyle.drawArtwork(canvas, theme, snap.currentArtwork, artX, artY, art,
+          Math.min(MusicUiStyle.radiusSm(theme), art * 0.5f), 1.0f,
+          false, snap.isPlaying() ? snap.beatEnergy : 0f);
+
+      float eqX = px + pillW - eqW - 6.5f;
+      float eqBottom = y + h * 0.5f + 4.2f;
+      int eqCol = Colors.alpha(light ? 0xff141720 : 0xfff5f6fa, snap.isPlaying() ? 0.90f : 0.38f);
+      float[] baseH = {3.8f, 7.8f, 4.8f, 8.4f};
+      float[] phase = {0.0f, 1.1f, 2.2f, 0.7f};
+      for (int b = 0; b < 4; b++) {
+        float wave = snap.isPlaying()
+            ? (0.58f + 0.42f * (float) (0.5 + 0.5 * Math.sin(time * 5.6 + phase[b])))
+            : 0.35f;
+        float bh = Math.max(1.8f, baseH[b] * wave);
+        canvas.roundedRect(eqX + b * 2.9f, eqBottom - bh, 1.6f, bh, 0.8f, eqCol);
+      }
+
+      float tx = artX + art + 5.5f;
+      float tw = Math.max(16f, eqX - tx - 5f);
+      MusicUiStyle.drawMarqueeText(canvas, MusicUiStyle.FONT_MEDIUM, title,
+          tx, y + (h - 7.0f) * 0.5f - 0.35f, tw, 7.0f, light ? 0xff11141d : 0xfff5f6fa, time);
+      return;
+    }
     float r = MusicUiStyle.radiusCtrl(theme);
 
     float menuOpacity = settings.menu != null ? settings.menu.opacity : 1.0f;
@@ -59,7 +120,8 @@ public final class MusicSidebarMiniRenderer {
             Colors.alpha(accent, (MusicUiStyle.isLight(theme) ? 0.10f : 0.14f) * effOp), 0x00000000);
       }
     }
-    MusicUiStyle.strokeCrisp(canvas, x, y, w, h, r, 0.55f,
+    MusicUiStyle.strokeCrisp(canvas, x, y, w, h, r,
+        theme != null ? Math.max(0f, theme.borderWidth * 0.85f) : 0.55f,
         cardHov ? Colors.alpha(accent, 0.42f) : MusicUiStyle.borderColor(theme));
 
     float pad = 6f;
@@ -81,10 +143,11 @@ public final class MusicSidebarMiniRenderer {
 
     float barReserve = snap.hasTrack() ? 5.5f : 2f;
     float btn = 13f;
+    float btnR = Math.min(btn * 0.5f, MusicUiStyle.radiusSm(theme));
     float ctrlY = y + h - barReserve - btn - 1f;
     playBtnBounds = new float[] {x + pad, ctrlY, btn, btn};
     boolean playHov = MusicUiStyle.contains(playBtnBounds, mouseX, mouseY);
-    canvas.roundedRect(playBtnBounds[0], playBtnBounds[1], btn, btn, btn * 0.5f,
+    canvas.roundedRect(playBtnBounds[0], playBtnBounds[1], btn, btn, btnR,
         playHov ? Colors.mix(accent, MusicUiStyle.textPrimary(theme), 0.12f) : accent);
     MusicUiStyle.drawCenteredIcon(canvas, snap.isPlaying() ? "pause" : "play",
         playBtnBounds[0], playBtnBounds[1], btn, btn, 6.5f, MusicUiStyle.onAccent(accent), 1.45f);
@@ -92,7 +155,7 @@ public final class MusicSidebarMiniRenderer {
     nextBtnBounds = new float[] {x + pad + btn + 3f, ctrlY, btn, btn};
     boolean nextHov = MusicUiStyle.contains(nextBtnBounds, mouseX, mouseY);
     if (nextHov) {
-      canvas.roundedRect(nextBtnBounds[0], nextBtnBounds[1], btn, btn, btn * 0.5f,
+      canvas.roundedRect(nextBtnBounds[0], nextBtnBounds[1], btn, btn, btnR,
           Colors.alpha(MusicUiStyle.textPrimary(theme), 0.10f));
     }
     MusicUiStyle.drawCenteredIcon(canvas, "skip-forward",
@@ -102,7 +165,7 @@ public final class MusicSidebarMiniRenderer {
     popoutBtnBounds = new float[] {x + w - pad - btn, ctrlY, btn, btn};
     boolean popHov = MusicUiStyle.contains(popoutBtnBounds, mouseX, mouseY);
     if (popHov) {
-      canvas.roundedRect(popoutBtnBounds[0], popoutBtnBounds[1], btn, btn, btn * 0.5f,
+      canvas.roundedRect(popoutBtnBounds[0], popoutBtnBounds[1], btn, btn, btnR,
           Colors.alpha(accent, 0.18f));
     }
     MusicUiStyle.drawCenteredIcon(canvas, "popout",

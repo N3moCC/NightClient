@@ -12,9 +12,9 @@ import org.junit.jupiter.api.Test;
 
 class GeometryStreamContractTest {
   private static final String EXPECTED_FALLBACK =
-      "823e33d3470126b9fee45279e74afcd7b27b3d0380c42fc197dc7c711fe8198c";
+      "596f8f507ed416e4bda9aefe59a1c77382ab9d116d0c7939cd42f2fee9d60b92";
   private static final String EXPECTED_ANALYTIC =
-      "c1b0ffa90c07645aa398a7c2434540c45d3627c32613ebfb34f3248b078a9fd4";
+      "0f8fb166f44ba3826407cc9153d3a25f95e170568d70ac39aafb9a7e09328f26";
 
   @Test
   void representativeHudPrimitiveStreamIsUnchanged() throws Exception {

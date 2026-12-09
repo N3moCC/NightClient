@@ -244,6 +244,7 @@ class MenuControllerTest {
       items.clear();
       slots.clear();
       rounded.clear();
+      roundedCorners.clear();
       backdropBounds.clear();
       trace.setLength(0);
       commands = glyphs = backdrops = 0;
@@ -399,6 +400,7 @@ class MenuControllerTest {
           : "camera".equals(module.category) ? "nav-camera"
           : "world".equals(module.category)  ? "nav-world"
                                                : "nav0";
+      if (menu.elementBounds(nav) == null) click("ws-modules");
       click(nav);
       click("module-search");
       replace(id);
@@ -408,7 +410,9 @@ class MenuControllerTest {
     }
     void page(int page) {
       if (page == 0 || page == 2) {
-        click(page == 0 ? "nav0" : "nav2");
+        String nav = page == 0 ? "nav0" : "nav2";
+        if (menu.elementBounds(nav) == null) click("ws-modules");
+        click(nav);
         return;
       }
       click("nav-settings");
@@ -927,7 +931,7 @@ class MenuControllerTest {
     h.canvas.rounded.clear();
     h.menu.render(h.canvas, 1000, 700, profile[0] + 10, profile[1] + 10, 2);
     float expectedRadius =
-        Math.max(0f, Math.min(12f, h.settings.theme.radius * 0.75f)) * h.settings.menu.scale;
+        Math.max(0f, Math.min(16f, h.settings.theme.radius)) * h.settings.menu.scale;
     boolean foundProfileHover = false;
     for (float[] r : h.canvas.rounded) {
       if (Math.abs(r[0] - profile[0]) < 1.5f && Math.abs(r[1] - profile[1]) < 1.5f
@@ -1084,7 +1088,7 @@ class MenuControllerTest {
       float[] after = h.bounds(id, 640, 400);
       float next = after[4];
       assertEquals(effective + .05f, next, .0001f);
-      assertEquals(Math.min(before[0], 640 - after[2] - 8), after[0], .0001f,
+      assertEquals(Math.min(before[0], 640 - after[2]), after[0], .0001f,
           "Growing at the right edge must keep the widget on screen");
       assertEquals(before[1], after[1], .0001f);
     }
@@ -1586,5 +1590,254 @@ class MenuControllerTest {
     h.menu.mouseReleased(slider[0] + slider[2] * 0.8f, slider[1] + slider[3] * 0.5f, 0);
     h.render();
     assertEquals("custom", h.settings.aspectRatio.preset);
+  }
+
+  @Test
+  void defaultThemeIsOpaqueWithoutBlurOrCtrlKAndExpandsSearchSmoothly() {
+    Harness h = new Harness("default");
+    assertFalse(h.settings.theme.effects.backgroundBlur,
+        "Default theme must disable background blur out of the box");
+    assertEquals(1f, h.settings.theme.backgroundOpacity, 0.001f,
+        "Default theme must be 100% opaque out of the box");
+
+    h.render();
+    assertEquals(0, h.canvas.backdrops, "Opaque no-blur default must not draw glass backdrops");
+    for (String text : h.canvas.textValues()) {
+      assertFalse(text.contains("Ctrl") && text.contains("K"),
+          "Ctrl K shortcut badge must not appear in search bar");
+    }
+
+    float scale = h.settings.menu.scale;
+    float[] wrapBefore = h.menu.elementBounds("search-wrap");
+    assertNotNull(wrapBefore);
+    assertEquals(108f * scale, wrapBefore[2], 1.5f);
+    float rightEdgeBefore = wrapBefore[0] + wrapBefore[2];
+
+    h.click("module-search");
+    h.render();
+    float[] wrapFocused = h.menu.elementBounds("search-wrap");
+    assertNotNull(wrapFocused);
+    assertEquals(148f * scale, wrapFocused[2], 1.5f,
+        "Focused search bar must smoothly expand to 148px");
+    assertEquals(rightEdgeBefore, wrapFocused[0] + wrapFocused[2], 1.5f,
+        "Search bar expansion must grow leftward while keeping right anchor stable");
+
+    // Verify real-time layout reflow animation does not squish placeholder font size via PoseCanvas
+    Harness anim = new Harness("default");
+    anim.settings.menu.animationSpeed = 1f;
+    anim.time = 2.0;
+    anim.canvas.clear();
+    anim.menu.render(anim.canvas, 1000, 700, 0, 0, anim.time);
+    float[] sb = anim.menu.elementBounds("module-search");
+    assertNotNull(sb);
+    assertTrue(anim.menu.mouseClicked(sb[0] + sb[2] * 0.5f, sb[1] + sb[3] * 0.5f, 0));
+    anim.menu.mouseReleased(sb[0] + sb[2] * 0.5f, sb[1] + sb[3] * 0.5f, 0);
+    // Frame 0 initiates the layoutWidth track at t=2.016, Frame 1 samples mid-transition at t=2.076
+    anim.canvas.clear();
+    anim.menu.render(anim.canvas, 1000, 700, 0, 0, 2.016);
+    anim.canvas.clear();
+    anim.menu.render(anim.canvas, 1000, 700, 0, 0, 2.076);
+    float[] midWrap = anim.menu.elementBounds("search-wrap");
+    assertNotNull(midWrap);
+    assertTrue(midWrap[2] > 110f * scale && midWrap[2] < 146f * scale,
+        "Search bar must animate smoothly through intermediate layout widths: " + midWrap[2]);
+    for (Text t : anim.canvas.text) {
+      if ("Поиск".equals(t.value) || "Search".equals(t.value)) {
+        assertEquals(6.9f * scale, t.size, 0.15f,
+            "Search placeholder text must keep constant 6.9px font size during expansion");
+      }
+    }
+
+    // Verify toggling Glass Blur ON in Settings -> Appearance activates visible Kawase backdrops
+    h.page(1);
+    h.render();
+    h.seek("glass-blur");
+    h.click("glass-blur");
+    h.render();
+    assertTrue(h.settings.theme.effects.backgroundBlur);
+    assertTrue(h.settings.theme.backgroundOpacity < 0.9f,
+        "Enabling Glass Blur from opaque default must lower opacity so blur is immediately visible");
+    assertTrue(h.canvas.backdrops > 0, "Enabling Glass Blur must draw Kawase backdrops");
+  }
+
+  @Test
+  void classicThemeSwitcherTogglesBetweenNewAndOldThemesAndPreservesAppearance() {
+    Harness h = new Harness("default");
+    h.page(1);
+    h.settings.theme.radius = 6f;
+    h.render();
+    assertNotNull(h.menu.elementBounds("theme-skin-default"));
+    assertNotNull(h.menu.elementBounds("theme-skin-classic"));
+
+    h.click("theme-skin-classic");
+    h.render();
+    assertEquals("classic", h.settings.skin.preset);
+    assertEquals(8f, h.settings.theme.radius, 0.01f,
+        "Classic theme must load authentic classic theme defaults");
+    assertTrue(h.settings.theme.effects.backgroundBlur,
+        "Classic theme must enable blur as in authentic pre-redesign theme");
+    assertEquals(0.94f, h.settings.theme.backgroundOpacity, 0.01f,
+        "Classic theme must restore authentic 94% backgroundOpacity");
+    assertNotNull(h.menu.elementBounds("theme-skin-default"),
+        "Classic theme appearance settings must expose switcher back to new theme");
+
+    h.page(0);
+    h.render();
+    assertNull(h.menu.elementBounds("card.watermark"),
+        "Classic theme must match authentic 53-module pre-redesign catalog without watermark");
+
+    h.page(1);
+    h.render();
+    h.click("theme-skin-default");
+    h.render();
+    assertEquals("default", h.settings.skin.preset);
+    assertEquals(6f, h.settings.theme.radius, 0.01f,
+        "Switching back to new theme must restore saved per-preset appearance");
+  }
+
+  @Test
+  void rapidModuleLmbAndRmbClicksHaveNoDrawerBackdropLeakOrTextShimmer() {
+    Harness h = new Harness("default");
+    h.settings.menu.animationSpeed = 1.0f;
+    h.settings.language = "ru";
+    h.menu.onOpen();
+    for (int f = 0; f <= 35; f++) {
+      h.time = f * 0.016;
+      h.render();
+    }
+    h.click("nav-camera");
+    double tNow = h.time;
+    for (int f = 0; f <= 20; f++) {
+      tNow += 0.016;
+      h.time = tNow;
+      h.render();
+    }
+    float[] btn = h.menu.elementBounds("zoom");
+    float[] card = h.menu.elementBounds("card.zoom");
+    assertNotNull(btn);
+    assertNotNull(card);
+    float baseCardH = card[3];
+    float baseTitleSize = Float.NaN;
+    for (Text t : h.canvas.text) {
+      if ("Zoom".equals(t.value)) {
+        baseTitleSize = t.size;
+        break;
+      }
+    }
+    assertTrue(Float.isFinite(baseTitleSize) && baseTitleSize > 0f);
+
+    // Rapid LMB spam-clicking (12 clicks at ~48ms intervals) must never jitter module title size or card height
+    tNow += 0.05;
+    float cx = btn[0] + btn[2] * 0.35f, cy = btn[1] + btn[3] * 0.5f;
+    for (int click = 0; click < 12; click++) {
+      assertTrue(h.menu.mouseClicked(cx, cy, 0));
+      h.time = tNow;
+      h.render();
+      tNow += 0.016;
+      h.menu.mouseReleased(cx, cy, 0);
+      for (int sub = 0; sub < 2; sub++) {
+        h.time = tNow;
+        h.render();
+        float[] curCard = h.menu.elementBounds("card.zoom");
+        assertNotNull(curCard);
+        assertEquals(baseCardH, curCard[3], 0.05f, "LMB toggle must not bounce card height");
+        for (Text txt : h.canvas.text) {
+          if ("Zoom".equals(txt.value)) {
+            assertEquals(baseTitleSize, txt.size, 0.001f,
+                "Rapid LMB clicks must not shimmer or scale module title text");
+          }
+        }
+        tNow += 0.016;
+      }
+    }
+
+    // Rapid RMB expand/collapse reversals must keep drawer backdrop strictly inside live card bounds
+    boolean sawBackdropWhileReversing = false;
+    for (int rev = 0; rev < 6; rev++) {
+      assertTrue(h.menu.mouseClicked(cx, cy, 1));
+      h.menu.mouseReleased(cx, cy, 1);
+      for (int sub = 0; sub < 4; sub++) {
+        h.time = tNow;
+        h.render();
+        float[] curCard = h.menu.elementBounds("card.zoom");
+        assertNotNull(curCard);
+        boolean foundBackdropThisFrame = false;
+        for (float[] rc : h.canvas.roundedCorners) {
+          // Drawer backdrop has tl==0, tr==0, bl>0, br>0
+          if (rc[4] == 0f && rc[5] == 0f && rc[6] > 0f && rc[7] > 0f
+              && rc[0] >= curCard[0] - 2f && rc[0] <= curCard[0] + curCard[2]) {
+            foundBackdropThisFrame = true;
+            sawBackdropWhileReversing = true;
+            assertTrue(rc[1] + rc[3] <= curCard[1] + curCard[3] + 0.5f,
+                "Drawer backdrop bottom (" + (rc[1] + rc[3])
+                    + ") must never exceed live card bottom (" + (curCard[1] + curCard[3]) + ")");
+          }
+        }
+        if (curCard[3] > baseCardH + 8f) {
+          assertTrue(foundBackdropThisFrame,
+              "Drawer backdrop must stay rendered throughout expand and collapse (no dark/bright flash)");
+        }
+        tNow += 0.016;
+      }
+    }
+    assertTrue(sawBackdropWhileReversing, "Must observe drawer backdrop during expand/collapse reversals");
+    // Ensure collapsed card settles cleanly at baseCardH with zero stuck drawer height
+    for (int f = 0; f < 40; f++) {
+      h.time = tNow;
+      h.render();
+      tNow += 0.016;
+    }
+    assertEquals(baseCardH, h.menu.elementBounds("card.zoom")[3], 0.05f,
+        "Card must settle back to exact collapsed height after rapid RMB reversals");
+  }
+
+  @Test
+  void pressedControlsKeepGlyphSizeStableWhileTheBoxScales() {
+    Harness h = new Harness("default");
+    h.settings.menu.animationSpeed = 1.0f;
+    h.settings.language = "ru";
+    h.menu.onOpen();
+    for (int f = 0; f <= 35; f++) {
+      h.time = f * 0.016;
+      h.render();
+    }
+    h.click("nav-camera");
+    double tNow = h.time;
+    for (int f = 0; f <= 30; f++) {
+      tNow += 0.016;
+      h.time = tNow;
+      h.render();
+    }
+    float[] nav = h.menu.elementBounds("nav-camera");
+    assertNotNull(nav);
+    java.util.Map<String, Float> baseline = new java.util.HashMap<String, Float>();
+    for (Text t : h.canvas.text) {
+      if (t.x >= nav[0] - 1 && t.x <= nav[0] + nav[2] && t.y >= nav[1] - 4
+          && t.y <= nav[1] + nav[3]) baseline.put(t.value, t.size);
+    }
+    assertFalse(baseline.isEmpty(), "nav button must draw text");
+    float cx = nav[0] + nav[2] * .5f, cy = nav[1] + nav[3] * .5f;
+    for (int click = 0; click < 6; click++) {
+      h.menu.mouseClicked(cx, cy, 0);
+      for (int sub = 0; sub < 6; sub++) {
+        tNow += 0.016;
+        h.time = tNow;
+        h.render();
+        for (Text t : h.canvas.text) {
+          Float expected = baseline.get(t.value);
+          if (expected != null && t.x >= nav[0] - 6 && t.x <= nav[0] + nav[2] + 6
+              && t.y >= nav[1] - 6 && t.y <= nav[1] + nav[3] + 6) {
+            assertEquals(expected, t.size, 0.001f,
+                "Press scale must translate, never resample, label text: " + t.value);
+          }
+        }
+      }
+      h.menu.mouseReleased(cx, cy, 0);
+      for (int sub = 0; sub < 3; sub++) {
+        tNow += 0.016;
+        h.time = tNow;
+        h.render();
+      }
+    }
   }
 }

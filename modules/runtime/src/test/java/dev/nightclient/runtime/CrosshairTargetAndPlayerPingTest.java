@@ -219,6 +219,7 @@ class CrosshairTargetAndPlayerPingTest {
     runtime.settings().armor.enabled = false;
     runtime.settings().food.enabled = false;
     runtime.settings().minimap.enabled = false;
+    runtime.settings().watermark.enabled = false;
     runtime.settings().nametags.enabled = true;
     runtime.settings().nametags.showHealth = false;
     runtime.settings().nametags.showPing = true;

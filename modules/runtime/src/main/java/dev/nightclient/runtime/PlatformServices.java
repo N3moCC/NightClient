@@ -388,6 +388,8 @@ public interface PlatformServices {
 
   default void replayOpenFolder() {}
 
+  default void previewKillEffect() {}
+
   default ReplayStatusView replayStatus() {
     return ReplayStatusView.IDLE;
   }

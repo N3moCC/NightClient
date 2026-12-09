@@ -238,10 +238,13 @@ class NcParserTest {
   }
   @Test
   void defaultIsTheOnlyBundledThemeAndSafeLoadingMigratesRetiredIds() throws Exception {
-    assertArrayEquals(new String[] {"default"}, DefaultSkin.presetIds());
-    assertEquals("default", DefaultSkin.presetOptions());
-    assertEquals("NightClient", DefaultSkin.presetLabels());
+    assertArrayEquals(new String[] {"default", "classic"}, DefaultSkin.presetIds());
+    assertEquals("default|classic", DefaultSkin.presetOptions());
+    assertEquals("NightClient|Classic", DefaultSkin.presetLabels());
     assertEquals("default", DefaultSkin.canonicalPreset("default"));
+    assertEquals("classic", DefaultSkin.canonicalPreset("classic"));
+    assertNotNull(DefaultSkin.document("classic").menu());
+    assertNotNull(DefaultSkin.document("classic").hud());
     for (String retired : new String[] {"studio", "rivet", "kinetic", "parallax"}) {
       assertThrows(IllegalArgumentException.class, () -> DefaultSkin.canonicalPreset(retired));
       assertSame(DefaultSkin.document(), DefaultSkin.documentSafe(retired));

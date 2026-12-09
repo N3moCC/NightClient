@@ -7,6 +7,7 @@ import dev.nightclient.config.FeaturePolicy;
 import dev.nightclient.config.Settings;
 import dev.nightclient.cosmetics.HwSpheres;
 import dev.nightclient.renderer.WorldRibbon;
+import dev.nightclient.renderer.killeffects.KillEffectsEngine;
 import dev.nightclient.renderer.model.CosmeticModelMesh;
 import dev.nightclient.renderer.player.PlayerPreviewRenderer;
 import dev.nightclient.renderer.targetesp.TargetEspEngine;
@@ -34,7 +35,7 @@ import net.minecraft.world.phys.Vec3;
 @@CM_BRIDGE_IMPORTS@@
 
 public final class CustomModelBridge {
-  public static final int MAX_WORLD_DRAWS = 320;
+  public static final int MAX_WORLD_DRAWS = 1024;
   public static final int MAX_HAND_DRAWS = 8;
   public static final int UBO_STRIDE = 256;
   private static final int RESERVED_WEAPON_WORLD_DRAWS = 4;
@@ -192,6 +193,7 @@ public final class CustomModelBridge {
   private static boolean worldViewValid;
   private static double worldCamX, worldCamY, worldCamZ;
   private static final TargetEspEngine TARGET_ESP = new TargetEspEngine();
+  private static final KillEffectsEngine KILL_EFFECTS = new KillEffectsEngine();
 
   private static final FloatBuffer TEMP_FB =
       ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -321,6 +323,120 @@ public final class CustomModelBridge {
 
   public static void emitTargetEspRibbons(WorldRibbon.Quads out, WorldRibbon.View view) {
     TARGET_ESP.emitRibbons(out, view);
+  }
+
+  public static void triggerKillEffect(
+      double x,
+      double y,
+      double z,
+      double groundY,
+      float bbHeight,
+      int groundBlockRgb,
+      double camX,
+      double camY,
+      double camZ,
+      float camYawDeg,
+      Settings.KillEffects cfg,
+      int themePrimary,
+      int themeSecondary,
+      int gridOriginX,
+      int gridOriginZ,
+      float[] surfaceYGrid) {
+    KILL_EFFECTS.trigger(
+        x, y, z, groundY, bbHeight, groundBlockRgb, camX, camY, camZ, camYawDeg,
+        cfg, themePrimary, themeSecondary, gridOriginX, gridOriginZ, surfaceYGrid);
+  }
+
+  public static void clearKillEffects() {
+    KILL_EFFECTS.reset();
+  }
+
+  public static boolean hasActiveKillEffectRibbons() {
+    return KILL_EFFECTS.hasActiveRibbons();
+  }
+
+  public static void emitKillEffectRibbons(WorldRibbon.Quads out, WorldRibbon.View view) {
+    KILL_EFFECTS.emitRibbons(out, view);
+  }
+
+  private static final KillEffectsEngine.MeshSink KILL_EFFECTS_SINK =
+      new KillEffectsEngine.MeshSink() {
+        @Override
+        public void submitWorldMesh(
+            CosmeticModelMesh mesh,
+            float[] worldModelMat,
+            int primaryRgb,
+            int secondaryRgb,
+            int hurtRgb,
+            float progress,
+            float opacity,
+            float intensity,
+            float paramA,
+            float paramB) {
+          if (mesh == null || worldModelMat == null || worldDrawCount >= MAX_WORLD_DRAWS) return;
+          DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
+          cmd.mesh = mesh;
+          cmd.boneId = CosmeticModelMesh.BONE_WEAPON;
+          mulMat4(WORLD_VIEW, worldModelMat, cmd.modelView);
+          computeNormalMatrix(cmd.modelView, cmd.normalMat);
+          fillTargetEspColors(
+              cmd, primaryRgb, secondaryRgb, hurtRgb, progress, opacity, intensity, paramA, paramB);
+        }
+
+        @Override
+        public void submitBillboard(
+            CosmeticModelMesh mesh,
+            double worldX,
+            double worldY,
+            double worldZ,
+            float scaleX,
+            float scaleY,
+            float rollRad,
+            int primaryRgb,
+            int secondaryRgb,
+            int hurtRgb,
+            float progress,
+            float opacity,
+            float intensity,
+            float paramA,
+            float paramB) {
+          if (mesh == null || scaleX <= 1e-4f || scaleY <= 1e-4f || worldDrawCount >= MAX_WORLD_DRAWS) {
+            return;
+          }
+          float rx = (float) (worldX - worldCamX);
+          float ry = (float) (worldY - worldCamY);
+          float rz = (float) (worldZ - worldCamZ);
+          float vx = WORLD_VIEW[0] * rx + WORLD_VIEW[4] * ry + WORLD_VIEW[8]  * rz + WORLD_VIEW[12];
+          float vy = WORLD_VIEW[1] * rx + WORLD_VIEW[5] * ry + WORLD_VIEW[9]  * rz + WORLD_VIEW[13];
+          float vz = WORLD_VIEW[2] * rx + WORLD_VIEW[6] * ry + WORLD_VIEW[10] * rz + WORLD_VIEW[14];
+          if (vz >= -0.02f) return;
+
+          DrawCmd cmd = WORLD_DRAWS[worldDrawCount++];
+          cmd.mesh = mesh;
+          cmd.boneId = CosmeticModelMesh.BONE_WEAPON;
+          float c = (float) Math.cos(rollRad);
+          float s = (float) Math.sin(rollRad);
+          float[] mv = cmd.modelView;
+          mv[0] = c * scaleX;  mv[1] = s * scaleX;  mv[2] = 0f; mv[3] = 0f;
+          mv[4] = -s * scaleY; mv[5] = c * scaleY;  mv[6] = 0f; mv[7] = 0f;
+          mv[8] = 0f;          mv[9] = 0f;          mv[10] = 1f; mv[11] = 0f;
+          mv[12] = vx;         mv[13] = vy;         mv[14] = vz; mv[15] = 1f;
+          System.arraycopy(IDENTITY_MAT, 0, cmd.normalMat, 0, 16);
+          fillTargetEspColors(
+              cmd, primaryRgb, secondaryRgb, hurtRgb, progress, opacity, intensity, paramA, paramB);
+        }
+      };
+
+  public static void submitKillEffects() {
+    if (!worldPassActive || !worldViewValid) return;
+    Minecraft mc = Minecraft.getInstance();
+    if (mc == null || mc.level == null || mc.player == null) {
+      if (KILL_EFFECTS.isActive()) KILL_EFFECTS.reset();
+      return;
+    }
+    if (!KILL_EFFECTS.isActive()) return;
+    KILL_EFFECTS.updateAndEmitMeshes(
+        worldCamX, worldCamY, worldCamZ, System.nanoTime(), KILL_EFFECTS_SINK);
   }
 
   private static final TargetEspEngine.MeshSink TARGET_ESP_SINK =

@@ -11,6 +11,7 @@ import dev.nightclient.config.NametagLayout;
 import dev.nightclient.config.Settings;
 import dev.nightclient.config.Theme;
 import dev.nightclient.config.Waypoint;
+import dev.nightclient.i18n.I18n;
 import dev.nightclient.renderer.Icons;
 import dev.nightclient.renderer.SurfacePainter;
 import dev.nightclient.skin.DefaultSkin;
@@ -95,6 +96,7 @@ public final class SkinView {
   private String searchAutoQuery = "";
   private final Set<String> searchManualCollapsed = new HashSet<String>();
   private boolean pendingSearchScroll;
+  private String pendingExpandScrollId = "";
 
   private long retentionGeneration;
   private final Map<String, MotionTrack> scrollMotion = new HashMap<String, MotionTrack>();
@@ -574,7 +576,11 @@ public final class SkinView {
     previewZoom = snapshot.previewZoom;
     previewAuto = snapshot.previewAuto;
     if (snapshot.ui != null) {
-      ui.putAll(snapshot.ui);
+      for (Map.Entry<String, Object> entry : snapshot.ui.entrySet()) {
+        if (ui.containsKey(entry.getKey())) {
+          ui.put(entry.getKey(), entry.getValue());
+        }
+      }
     }
     if (settings.interfaceState != null)
       ui.put("sidebarCollapsed", settings.interfaceState.sidebarCollapsed);
@@ -882,7 +888,7 @@ public final class SkinView {
   private static final String[] HUD_DECOR_FRAME_IDS = {
     "cooldowns-frame", "potions-frame", "tnt-frame", "target-frame",
     "inventory-frame", "armor-frame", "scoreboard-frame", "keystrokes-frame",
-    "coordinates-frame", "ping-frame", "fps-frame"
+    "coordinates-frame", "ping-frame", "fps-frame", "watermark-frame"
   };
   private static final Set<String> HUD_DECOR_FRAME_SET =
       Collections.unmodifiableSet(new HashSet<String>(Arrays.asList(HUD_DECOR_FRAME_IDS)));
@@ -1074,6 +1080,7 @@ public final class SkinView {
   private long renderGeneration;
   private final ThemeSnapshot themeSnapshot = new ThemeSnapshot();
   private long themeGeneration;
+  private long colorSnapGeneration;
   private boolean cacheHudPass;
   private Object metricsKey;
   private Frame cachedHud;
@@ -1276,7 +1283,10 @@ public final class SkinView {
     boolean cacheAllowed = canCacheMenu(time, menuMetrics);
     long signature = 0;
     if (cacheAllowed) {
-      if (!themeSnapshot.update(settings.theme)) themeGeneration++;
+      if (!themeSnapshot.update(settings.theme)) {
+        themeGeneration++;
+        colorSnapGeneration++;
+      }
       signature = computeMenuSignature(width, height, mouseX, mouseY);
       if (signature != 0
           && menuFrameCache.matches(
@@ -1307,7 +1317,7 @@ public final class SkinView {
     }
     if (cacheAllowed && signature != 0) {
       hudFrameDynamic = false;
-      HudFrameCache.Recorder recorder = menuFrameCache.begin(canvas, false);
+      HudFrameCache.Recorder recorder = menuFrameCache.begin(canvas, true);
       renderRoot(root, recorder, 0, 0, width, height, context(width, height));
       paintOverlay(recorder, width, height);
       endFrame();
@@ -1548,7 +1558,10 @@ public final class SkinView {
       pruneMotion();
       return true;
     }
-    if (!themeSnapshot.update(settings.theme)) themeGeneration++;
+    if (!themeSnapshot.update(settings.theme)) {
+      themeGeneration++;
+      colorSnapGeneration++;
+    }
     long signature = hudSignature(width, height, crosshairVisible);
     if (signature == 0) {
       hudFrameCache.clear();
@@ -1703,6 +1716,9 @@ public final class SkinView {
       if (state.opacity != null && state.opacity.inFlight(time)) return true;
       if (state.layoutWidth != null && state.layoutWidth.inFlight(time)) return true;
       if (state.slotOpening) return true;
+      if (!Double.isNaN(state.lastFrame.retiredAt)
+          && time < state.lastFrame.retiredAt + Math.max(0f, state.lastFrame.exitDuration))
+        return true;
       if (state.hover.inFlight(time) || state.press.inFlight(time) || state.value.inFlight(time)
           || state.x.inFlight(time) || state.y.inFlight(time) || state.width.inFlight(time)
           || state.height.inFlight(time) || state.layoutHeight.inFlight(time))
@@ -2116,7 +2132,10 @@ public final class SkinView {
   private void beginRenderPass() {
     themeResolver.beginFrame();
     renderGeneration++;
-    if (!themeSnapshot.update(settings.theme)) themeGeneration++;
+    if (!themeSnapshot.update(settings.theme)) {
+      themeGeneration++;
+      colorSnapGeneration++;
+    }
     if (retainedFrames.size() >= MAX_FRAMES) {
       java.util.Iterator<Frame> frames = retainedFrames.iterator();
       while (frames.hasNext()) {
@@ -2161,6 +2180,9 @@ public final class SkinView {
     if (menuScope && pendingSearchScroll && !activeSearchPlan.isEmpty()) {
       applySearchAutoScroll(root);
     }
+    if (menuScope && !pendingExpandScrollId.isEmpty()) {
+      applyExpandAutoScroll(root);
+    }
     if (node == document.hud()) placeHud(root, width, height);
     Bounds viewport = new Bounds(x, y, width, height);
     Canvas budget = new BudgetCanvas(canvas);
@@ -2179,6 +2201,7 @@ public final class SkinView {
         for (Motion state : motion.values())
           if (renderScope.equals(state.scope) && state.lastFrame != null
               && !active.contains(state.lastFrame.key)
+              && (!menuScope || !isDecorativeGhostLeaf(state.lastFrame))
               && (state.lastFrame.parent == null || active.contains(state.lastFrame.parent.key))
               && (!menuScope || outOfFlow(state.lastFrame)
                   || state.lastFrame.parent == null
@@ -2223,6 +2246,18 @@ public final class SkinView {
     } finally {
       renderRootDepth--;
     }
+  }
+
+  private static boolean isDecorativeGhostLeaf(Frame frame) {
+    if ("true".equals(frame.node.attributes.get("retain-exit"))
+        || "true".equals(frame.style.get("retain-exit"))) {
+      return false;
+    }
+    String tag = frame.node.tag;
+    if ("rect".equals(tag) || "circle".equals(tag) || "line".equals(tag) || "icon".equals(tag)) {
+      return true;
+    }
+    return insideControl(frame);
   }
 
   private static void collectOverlays(Frame frame, List<Frame> overlays) {
@@ -2333,6 +2368,7 @@ public final class SkinView {
         float nextScroll = clamp(scrollOffset(list), 0f, list.scrollMax);
         float delta = nextScroll - currentScroll;
         if (Math.abs(delta) > 0.01f) {
+          list.appliedScrollY = nextScroll;
           for (int i = 0, size = list.children.size(); i < size; i++) {
             Frame ch = list.children.get(i);
             if (!outOfFlow(ch)) moveFrame(ch, 0f, -delta);
@@ -2341,6 +2377,46 @@ public final class SkinView {
       }
     }
     if (!list.layoutTransition) pendingSearchScroll = false;
+  }
+
+  private void applyExpandAutoScroll(Frame root) {
+    Frame list = findFrameById(root, "modules-list");
+    if (list == null) {
+      pendingExpandScrollId = "";
+      return;
+    }
+    Frame target = findFrameById(list, pendingExpandScrollId);
+    if (target == null) {
+      if (!list.layoutTransition) pendingExpandScrollId = "";
+      return;
+    }
+    float[] pad = padding(list.style);
+    float viewTop = list.y + pad[0];
+    float viewBottom = list.y + list.h - pad[2];
+    float viewH = Math.max(1f, viewBottom - viewTop);
+    float currentScroll = clamp(scrollOffset(list), 0f, list.scrollMax);
+    if (list.scrollMax > 0f) {
+      float targetTop = (target.y - viewTop) + currentScroll;
+      float targetBottom = targetTop + target.h;
+      if (targetBottom > currentScroll + viewH - 6f) {
+        float desired = clamp(
+            Math.min(targetTop - 4f, targetBottom - viewH + 8f), 0f, list.scrollMax);
+        if (desired > currentScroll + 1f) {
+          scroll.put(list.key, desired);
+          recordPersistScroll(list, list.key, desired);
+          float nextScroll = clamp(scrollOffset(list), 0f, list.scrollMax);
+          float delta = nextScroll - currentScroll;
+          if (Math.abs(delta) > 0.01f) {
+            list.appliedScrollY = nextScroll;
+            for (int i = 0, size = list.children.size(); i < size; i++) {
+              Frame ch = list.children.get(i);
+              if (!outOfFlow(ch)) moveFrame(ch, 0f, -delta);
+            }
+          }
+        }
+      }
+    }
+    if (!list.layoutTransition) pendingExpandScrollId = "";
   }
 
   private static Frame findFrameById(Frame frame, String id) {
@@ -2489,10 +2565,15 @@ public final class SkinView {
     SkinBindings.frameLazy(base, "localPlayerData", contextEpoch, () -> actions.localPlayer());
     SkinBindings.frameLazy(base, "targetRows", contextEpoch,
         () -> hudData.target((dev.nightclient.api.TargetView) lazyTargetData.get()));
-    SkinBindings.frameLazy(base, "pingData", contextEpoch,
-        () -> hudData.ping(settings, actions.ping(), actions.networkInfo(), hudEditing));
-    SkinBindings.frameLazy(
+    final SkinBindings.FrameLazy lazyPingData = SkinBindings.frameLazy(base, "pingData",
+        contextEpoch, () -> hudData.ping(settings, actions.ping(), actions.networkInfo(), hudEditing));
+    final SkinBindings.FrameLazy lazyFpsData = SkinBindings.frameLazy(
         base, "fpsData", contextEpoch, () -> hudData.fps(settings, actions.fps(), hudEditing));
+    SkinBindings.frameLazy(base, "watermarkData", contextEpoch, () -> {
+      @SuppressWarnings("unchecked")
+      Map<String, Object> pingMap = (Map<String, Object>) lazyPingData.get();
+      return hudData.watermark(settings, pingMap, actions.islandToast(), hudEditing);
+    });
     SkinBindings.frameLazy(base, "keystrokesData", contextEpoch,
         () -> hudData.keystrokes(settings, actions.keystrokes(), hudEditing));
     SkinBindings.frameLazy(base, "coordinatesData", contextEpoch,
@@ -2696,6 +2777,7 @@ public final class SkinView {
     contextEpoch[0]++;
     Map<String, Object> values = SkinBindings.childContext(baseContext(), 32);
     SkinBindings.set(values, "page", page);
+    SkinBindings.set(values, "searchFocused", focused != null && "module-search".equals(focused.id));
     SkinBindings.set(values, "previewAuto", previewAuto);
     SkinBindings.set(values, "previewBackPage", previewBackPage);
     if (settings.cosmetics != null) {
@@ -3392,6 +3474,8 @@ public final class SkinView {
         prev.exitDuration = exitDur;
         prev.exitEasing = recipe.easing;
         prev.retireStartHeight = prev.h > 0f ? prev.h : prev.naturalHeight;
+        Motion prevMotion = motion.get(prev.key);
+        if (prevMotion != null) prevMotion.slotOpening = false;
       }
       if (time - prev.retiredAt >= prev.exitDuration) continue;
       prev.parent = frame;
@@ -3705,8 +3789,10 @@ public final class SkinView {
     }
     if (!row) frame.layoutTransition |= precedingHeightTransition;
     frame.scrollMax = row ? 0 : Math.max(0, content - innerH);
+    frame.appliedScrollY = 0f;
     if (!row) {
       float scrolling = clamp(scrollOffset(frame), 0, frame.scrollMax);
+      if (!absolute) frame.appliedScrollY = scrolling;
       if (scrolling != 0f) {
         for (int i = 0, size = frame.children.size(); i < size; i++) {
           Frame child = frame.children.get(i);
@@ -3749,6 +3835,7 @@ public final class SkinView {
     }
     frame.scrollMax = Math.max(0, content - innerH);
     float scrolling = clamp(scrollOffset(frame), 0, frame.scrollMax);
+    frame.appliedScrollY = scrolling;
 
     float cursor = 0;
     int index = 0;
@@ -3799,14 +3886,22 @@ public final class SkinView {
 
   private Masonry resolveStableMasonry(Frame frame, int columns) {
     Masonry stable = masonry.get(frame.key);
-    if (stable != null && stable.columns == columns && matchesFlowKeys(frame, stable.keys))
+    if (stable != null && stable.columns == columns && page.equals(stable.page)
+        && matchesFlowKeys(frame, stable.keys))
       return stable;
     Set<String> currentKeys = new HashSet<String>(frame.children.size() * 2 + 1);
     for (int i = 0, size = frame.children.size(); i < size; i++) {
       Frame child = frame.children.get(i);
       if (!outOfFlow(child)) currentKeys.add(child.key);
     }
-    stable = new Masonry(columns);
+    if (stable != null && stable.columns == columns && page.equals(stable.page)
+        && Boolean.TRUE.equals(ui.get("onlyEnabled")) && !currentKeys.isEmpty()
+        && stable.keys.containsAll(currentKeys)) {
+      stable.assigned.keySet().retainAll(currentKeys);
+      stable.keys = currentKeys;
+      return stable;
+    }
+    stable = new Masonry(columns, page);
     stable.keys = currentKeys;
     masonry.put(frame.key, stable);
     return stable;
@@ -3861,6 +3956,7 @@ public final class SkinView {
     for (float height : heights) content = Math.max(content, Math.max(0, height - gap));
     frame.scrollMax = Math.max(0, content - innerH);
     float scrolling = clamp(scrollOffset(frame), 0, frame.scrollMax);
+    frame.appliedScrollY = scrolling;
     Arrays.fill(heights, 0);
     boolean[] colTransition = new boolean[columns];
     for (Frame child : frame.children) {
@@ -3919,6 +4015,7 @@ public final class SkinView {
       child.layoutTransition = true;
       Motion cm = motion.get(child.key);
       if (cm != null) {
+        cm.slotOpening = false;
         cm.layoutHeight.to(h, time, 0f, "linear", true);
         cm.previousLayoutHeight = h;
       }
@@ -3994,10 +4091,19 @@ public final class SkinView {
         themeResolver.theme(frame.node, settings.theme, "").motion;
     Motion animation = motionFor(frame);
     if (menuScope && isAutoHeight(frame) && isVerticalFlow(frame) && hasFlowSlotDescendant(frame)) {
+      animation.hadFlowSlotDescendant = true;
       animation.layoutHeight.to(target, time, 0f, recipe.easing, true);
       animation.previousLayoutHeight = target;
       frame.heightAnimated = true;
       frame.layoutTransition = true;
+      return Math.max(0f, target);
+    }
+    if (animation.hadFlowSlotDescendant) {
+      animation.hadFlowSlotDescendant = false;
+      animation.layoutHeight.to(target, time, 0f, "linear", true);
+      animation.previousLayoutHeight = target;
+      frame.heightAnimated = recipe.layout;
+      frame.layoutTransition = false;
       return Math.max(0f, target);
     }
     if (animation.slotOpening) {
@@ -4115,9 +4221,10 @@ public final class SkinView {
       scrollMotion.put(frame.key, track);
     }
     float duration = duration(frame.style.get("scroll-duration"), 0);
+    boolean directDrag = draggingScroll && dragged != null && dragged.key.equals(frame.key);
     return track.to(target, time, duration,
         frame.style.containsKey("easing") ? frame.style.get("easing") : "cubic-out",
-        instantMotion());
+        instantMotion() || directDrag);
   }
 
   private static float duration(String value, float fallback) {
@@ -4575,7 +4682,9 @@ public final class SkinView {
     float hover = animation.hover.to(isHovered ? 1 : 0, time, duration, recipe.easing, reduced),
           pressed =
               animation.press.to(physicallyPressed ? 1 : 0, time, duration, recipe.easing, reduced);
-    boolean enterActive = animate && !paintingGhost && !reduced && recipe.enterDuration > 0;
+    boolean enterActive = animate && !paintingGhost && Double.isNaN(frame.retiredAt)
+        && !reduced && recipe.enterDuration > 0;
+    boolean enterInFlight = false;
     float enter = 1;
     if (enterActive) {
       float stagger = 0;
@@ -4583,21 +4692,23 @@ public final class SkinView {
         Object idx = frame.context.get("index");
         if (idx instanceof Number) stagger = ((Number) idx).floatValue() * recipe.stagger;
       }
-      enter = MotionTrack.ease(clamp((float) ((time - animation.created - stagger / speed)
+      float enterProgress = clamp((float) ((time - animation.created - stagger / speed)
                                    / Math.max(.001, recipe.enterDuration / speed)),
-                               0, 1),
-          recipe.easing);
+                               0, 1);
+      enterInFlight = enterProgress < 1f;
+      enter = MotionTrack.ease(enterProgress, recipe.easing);
     }
-    if (enter < 1 || frame.layoutTransition || frame.horizontalReflow || frame.flowPositionReflow)
+    if (enterInFlight || frame.layoutTransition || frame.horizontalReflow || frame.flowPositionReflow)
       hudFrameDynamic = true;
     boolean leafControl = paintPlan.leafControl;
     float scale = leafControl && !reduced
         ? 1 + hover * (recipe.hoverScale - 1) + pressed * (recipe.pressScale - 1)
         : 1;
-    if (paintPlan.menu) scale *= recipe.enterScale + (1 - recipe.enterScale) * enter;
     boolean enterGroup = "true".equals(visual.get("animate-enter"));
-    float alpha = leafControl || paintPlan.menu || paintPlan.panel || enterGroup
-        ? recipe.enterOpacity + (1 - recipe.enterOpacity) * enter
+    if (paintPlan.menu || (enterGroup && frame.node.inlineStyles.containsKey("enter-scale")))
+      scale *= recipe.enterScale + (1 - recipe.enterScale) * enter;
+    float alpha = !frame.flowSlotClip && (leafControl || paintPlan.menu || paintPlan.panel || enterGroup)
+        ? clamp(recipe.enterOpacity + (1 - recipe.enterOpacity) * enter, 0, 1)
         : 1;
     String contentOpacity = visual.get("content-opacity");
     if (contentOpacity != null || animation.opacity != null) {
@@ -4615,15 +4726,17 @@ public final class SkinView {
           dy = enterOffset ? recipe.enterOffsetY * (1 - enter) : 0;
     float relativeX = frame.x - (frame.parent == null ? 0 : frame.parent.x),
           relativeY = frame.y - (frame.parent == null ? 0 : frame.parent.y);
+    float parentScrollY = frame.parent != null && !outOfFlow(frame) ? frame.parent.appliedScrollY : 0f;
+    float unScrolledRelY = relativeY + parentScrollY;
     dx += animation.x.to(relativeX, time, duration, recipe.easing,
               instantLayout
                   || frame.parent != null && frame.parent.horizontalReflow
                   || frame.horizontalReflow
                       && (visual.containsKey("right") || number(visual, "anchor-x", 0) != 0))
         - relativeX;
-    dy += animation.y.to(relativeY, time, duration, recipe.easing,
+    dy += animation.y.to(unScrolledRelY, time, duration, recipe.easing,
               instantLayout || frame.flowPositionReflow)
-        - relativeY;
+        - unScrolledRelY;
     float sx = frame.w > 0 && !frame.widthAnimated ? scale
             * animation.width.to(frame.w, time, duration, recipe.easing,
                 instantLayout || frame.horizontalReflow)
@@ -4640,7 +4753,12 @@ public final class SkinView {
               frame.y + frame.h / 2 * (1 - scale) + dy, sx, sy, frame.x, frame.y);
     Transform transform =
         local == Transform.IDENTITY ? parentTransform : parentTransform.compose(local);
-    if (alpha != 1 || local != Transform.IDENTITY) canvas = new PoseCanvas(canvas, local, alpha);
+    if (alpha != 1 || local != Transform.IDENTITY) {
+      // Press / hover / enter micro-scale must never resample glyphs: keep the text at its
+      // authored size (stable atlas, stable advances) and only move it with the card.
+      boolean stableText = !paintPlan.input && scale != 1f && Math.abs(sx - scale) < 2e-3f && Math.abs(sy - scale) < 2e-3f && scale > .5f && scale < 1.5f;
+      canvas = new PoseCanvas(canvas, local, alpha, stableText);
+    }
     float tbx, tby, tbw, tbh;
     if (transform == Transform.IDENTITY) {
       tbx = frame.x;
@@ -4655,9 +4773,8 @@ public final class SkinView {
     }
     Bounds transformedBounds = frame.id != null ? new Bounds(tbx, tby, tbw, tbh) : null;
     if (frame.id != null) paintedBoxes.put(frame.id, transformedBounds);
-    if (menuScope && frame.parent != null && !frame.children.isEmpty() && !frame.layoutTransition
-        && !paintPlan.menu) {
-      float cullMargin = 24f;
+    if (menuScope && frame.parent != null && !frame.children.isEmpty() && !paintPlan.menu) {
+      float cullMargin = frame.layoutTransition ? 96f : 24f;
       if ((tbw <= 0 || tbh <= 0 || tbx + tbw < physicalParentClip.x - cullMargin
           || tby + tbh < physicalParentClip.y - cullMargin
           || tbx > physicalParentClip.x + physicalParentClip.w + cullMargin
@@ -4683,20 +4800,21 @@ public final class SkinView {
           || tby >= physicalParentClip.y + physicalParentClip.h)
         return;
     }
-    if (!isFocused && (hover > 0 || pressed > 0)) {
+    float hoverMix = clamp(hover, 0f, 1f), pressMix = clamp(pressed, 0f, 1f);
+    if (!isFocused && (hoverMix > 0 || pressMix > 0)) {
       Theme currentTheme = theme;
-      if (selected || pressed >= 1) {
+      if (selected || pressMix >= 1) {
         theme = resolveHoverInterpolatedTheme(
-            frame, paintPlan, 4, hover, stateIndex, currentTheme, visual);
-      } else if (pressed <= 0) {
+            frame, paintPlan, 4, hoverMix, stateIndex, currentTheme, visual);
+      } else if (pressMix <= 0) {
         theme = resolveHoverInterpolatedTheme(
-            frame, paintPlan, 0, hover, stateIndex, currentTheme, visual);
+            frame, paintPlan, 0, hoverMix, stateIndex, currentTheme, visual);
       } else {
         Theme base = resolveHoverInterpolatedTheme(
-            frame, paintPlan, 0, hover, stateIndex, currentTheme, visual);
+            frame, paintPlan, 0, hoverMix, stateIndex, currentTheme, visual);
         Theme activeTarget = resolveHoverInterpolatedTheme(
-            frame, paintPlan, 4, hover, stateIndex, currentTheme, visual);
-        theme = interpolate(base, activeTarget, pressed);
+            frame, paintPlan, 4, hoverMix, stateIndex, currentTheme, visual);
+        theme = interpolate(base, activeTarget, pressMix);
       }
     }
     String overflow = visual.get("overflow");
@@ -4707,8 +4825,9 @@ public final class SkinView {
     }
     boolean isScrollable = frame.scrollMax > 0 || scrollOffset(frame) > 0
         || "scroll".equals(overflow) || "auto".equals(overflow);
-    boolean clipsChildren = leafControl || isScrollable || frame.layoutTransition
-        || frame.flowSlotClip || !Double.isNaN(frame.retiredAt)
+    boolean unclippedControl = "slider".equals(frame.node.tag) || paintPlan.picker;
+    boolean clipsChildren = (leafControl && !unclippedControl) || isScrollable
+        || frame.layoutTransition || frame.flowSlotClip || !Double.isNaN(frame.retiredAt)
         || "hidden".equals(overflow) || "true".equals(visual.get("clip"));
     float clipX = frame.x, clipY = frame.y, clipW = frame.w, clipH = frame.h;
     if (isScrollable) {
@@ -4804,7 +4923,9 @@ public final class SkinView {
   }
 
   private boolean subtreeAnimationActive(Frame frame) {
-    if (!Double.isNaN(frame.retiredAt)) return true;
+    if (!Double.isNaN(frame.retiredAt)
+        && time < frame.retiredAt + Math.max(0f, frame.exitDuration))
+      return true;
     Motion state = frame.animation;
     if (state != null) {
       if (state.opacity != null && state.opacity.inFlight(time)) return true;
@@ -4950,8 +5071,9 @@ public final class SkinView {
     boolean surface = paintPlan.surface;
     boolean blockingSurface = interactive && surface && !paintPlan.menu && !insideControl(frame);
     boolean snapValue = reduced || !recipe.value;
-    int border = animation.color("border", theme.border, time, duration, recipe.easing, snapValue),
-        accent = animation.color("accent", theme.accent, time, duration, recipe.easing, snapValue);
+    boolean snapColor = snapValue || animation.colorThemeGen != colorSnapGeneration;
+    int border = animation.color("border", theme.border, time, duration, recipe.easing, snapColor),
+        accent = animation.color("accent", theme.accent, time, duration, recipe.easing, snapColor);
     if (border != theme.border || accent != theme.accent) {
       theme = theme.copy();
       theme.border = border;
@@ -4959,8 +5081,10 @@ public final class SkinView {
     }
     if (menuScope && !paintPlan.menu && visual.containsKey("background-opacity")) {
       theme = theme.copy();
+      float defaultBgOpacity =
+          isClassicPreset() ? 0.94f : Math.max(.01f, Theme.defaults().backgroundOpacity);
       theme.backgroundOpacity = clamp(theme.backgroundOpacity * settings.menu.opacity
-              * (settings.theme.backgroundOpacity / .94f),
+              * (settings.theme.backgroundOpacity / defaultBgOpacity),
           0, 1);
     }
     String bgVal = visual.get("background");
@@ -4968,7 +5092,7 @@ public final class SkinView {
     if (!"none".equals(attr(frame, "visual", "")) && !builtin
         && ((control && !paintPlan.picker && !paintPlan.playerPreview) || surface || bgVal != null)) {
       paintSurface(frame, canvas, visual, theme, animation, paintPlan, control, selected, hover,
-          duration, recipe, snapValue, bgVal, tbx, tby, tbw, tbh, transform);
+          duration, recipe, snapColor, bgVal, tbx, tby, tbw, tbh, transform);
     }
     boolean selfClip = paintPlan.input || frame.flowSlotClip || !Double.isNaN(frame.retiredAt);
     if (selfClip) canvas.pushClip(frame.x, frame.y, frame.w, frame.h);
@@ -4976,14 +5100,14 @@ public final class SkinView {
       int foreground = paintPlan.tinted
           ? animation.color(
                 "foreground", color(visual.get("color"), theme.text), time, duration, recipe.easing,
-                snapValue)
+                snapColor)
           : 0;
       if (paintPlan.textual) {
         paintTextualNode(frame, canvas, visual, theme, animation, paintPlan, foreground, duration,
             recipe, reduced, overflow);
       } else {
         paintContentNode(frame, canvas, visual, theme, animation, paintPlan, foreground,
-            duration, recipe, snapValue, builtin);
+            duration, recipe, snapColor, builtin);
       }
       if (interactive) {
         paintInteractiveHitAndTooltip(frame, control, surface, blockingSurface, overflow, tbx, tby,
@@ -4992,6 +5116,7 @@ public final class SkinView {
     } finally {
       if (selfClip) canvas.popClip();
     }
+    animation.colorThemeGen = colorSnapGeneration;
     return theme;
   }
 
@@ -5004,8 +5129,6 @@ public final class SkinView {
                 : theme.surface);
     background =
         animation.color("background", background, time, duration, recipe.easing, snapValue);
-    String castRaw = visual.get("cast-effects");
-    boolean casts = "true".equals(castRaw) || "on".equals(castRaw);
     String rRaw = visual.get("radius");
     float defaultCorner =
         rRaw != null ? number(rRaw, theme.radius) : number(visual, "border-radius", theme.radius);
@@ -5027,17 +5150,28 @@ public final class SkinView {
       rad = defaultCorner;
       surfaceCanvas = canvas;
     }
-    SurfacePainter.panel(surfaceCanvas, theme, frame.x, frame.y, frame.w, frame.h, background,
-        rad, casts, false, false);
+    boolean sampleBackdrop = frame.node.inlineStyles.containsKey("blur")
+        || (visual.containsKey("blur") && !"false".equals(visual.get("blur")))
+        || "overlay".equals(visual.get("position"))
+        || !hasPaintedSurfaceAncestor(frame);
+    SurfacePainter.surface(surfaceCanvas, theme, frame.x, frame.y, frame.w, frame.h, background,
+        rad, sampleBackdrop, !isClassicPreset());
     if (collectingHudDecor && frame.id != null && HUD_DECOR_FRAME_SET.contains(frame.id)) {
       recordHudDecorFrame(canvas, theme, background, rad, tbx, tby, tbw, tbh, transform);
     }
     paintTooltipArrow(canvas, frame, theme, background, rad);
-    if (menuScope && paintPlan.menu && theme.effects != null && theme.effects.grain
-        && theme.effects.grainAmount > 0) {
-      surfaceCanvas.texture("nightclient:textures/ui/grain.png", frame.x, frame.y, frame.w,
-          frame.h, rad, 128 * theme.effects.grainScale,
-          Colors.alpha(theme.text, theme.effects.grainAmount * theme.backgroundOpacity));
+    if (menuScope && theme.effects != null && theme.effects.grain
+        && theme.effects.grainAmount > 0 && (background >>> 24) > 0) {
+      boolean paintGrain = paintPlan.menu;
+      if (!paintGrain && ("topbar".equals(frame.id) || "main-sheet".equals(frame.id))
+          && frame.parent != null && frame.parent.paintPlan != null && frame.parent.paintPlan.menu) {
+        paintGrain = (color(frame.parent.style.get("background"), 0) >>> 24) == 0;
+      }
+      if (paintGrain) {
+        surfaceCanvas.texture("nightclient:textures/ui/grain.png", frame.x, frame.y, frame.w,
+            frame.h, rad, 128 * theme.effects.grainScale,
+            Colors.alpha(theme.text, theme.effects.grainAmount * theme.backgroundOpacity));
+      }
     }
   }
 
@@ -5079,10 +5213,12 @@ public final class SkinView {
         tx = frame.x + frame.w
             - dev.nightclient.api.FormattedText.gameWidth(canvas, label, gameScale) - padding;
       boolean textClip = "hidden".equals(overflow) || "clip".equals(textOverflow);
+      boolean hasShadow = number(visual, "shadow", 0) > 0;
+      boolean lightSurface = settings.theme != null && settings.theme.isLightPalette();
       if (textClip) canvas.pushClip(frame.x, frame.y, frame.w, frame.h);
       try {
         dev.nightclient.api.FormattedText.drawGame(
-            canvas, label, tx, frame.y, gameScale, foreground, number(visual, "shadow", 0) > 0);
+            canvas, label, tx, frame.y, gameScale, foreground, hasShadow, !hasShadow && lightSurface);
       } finally {
         if (textClip) canvas.popClip();
       }
@@ -5090,8 +5226,9 @@ public final class SkinView {
     }
     String tag = frame.node.tag;
     boolean formatted = "text".equals(tag) && "minecraft".equals(attr(frame, "format", ""));
+    boolean lightFmt = settings.theme != null && settings.theme.isLightPalette();
     List<dev.nightclient.api.FormattedText.Run> runs = formatted
-        ? dev.nightclient.api.FormattedText.runs(label, foreground)
+        ? dev.nightclient.api.FormattedText.runs(label, foreground, lightFmt)
         : null;
     float textWidth = formatted
         ? dev.nightclient.api.FormattedText.runsWidth(canvas, family, runs, font, bold, tracking)
@@ -5125,7 +5262,14 @@ public final class SkinView {
                 : "center".equals(align) || "button".equals(tag) && align == null
                 ? Math.max(padding, (frame.w - textWidth) / 2)
                 : padding);
-    float ty = frame.y + Math.max(0, (frame.h - font) / 2);
+    float capBias = menuScope && frame.h > font + 1.5f
+        ? ("geist-mono".equals(family)
+                ? font * 0.13f
+                : ("studio-sans".equals(family) || "studio-sans-medium".equals(family)
+                        ? font * 0.055f
+                        : 0f))
+        : 0f;
+    float ty = frame.y + Math.max(0f, (frame.h - font) * 0.5f - capBias);
     if (formatted) {
       if (clip) canvas.pushClip(frame.x, frame.y, frame.w, frame.h);
       try {
@@ -5230,15 +5374,46 @@ public final class SkinView {
           numericAttr(frame, "region-width", sourceWidth),
           numericAttr(frame, "region-height", sourceHeight), sourceWidth, sourceHeight, foreground);
     } else if (paintPlan.entityHead) {
-      Object target = bindings.get(attr(frame, "source", "targetData"), frame.context);
+      String headSource = attr(frame, "source", "targetData");
+      Object target = bindings.get(headSource, frame.context);
+      dev.nightclient.api.TargetView tv = null;
       if (target instanceof dev.nightclient.api.TargetView) {
-        float size = Math.max(1, Math.round(Math.min(frame.w, frame.h)));
-        canvas.entityHead((dev.nightclient.api.TargetView) target, frame.x, frame.y, size, 1);
+        tv = (dev.nightclient.api.TargetView) target;
+        frame.lastTargetHead = tv;
+      } else if (frame.lastTargetHead != null && isInsideRetiringSubtree(frame)) {
+        tv = frame.lastTargetHead;
+      } else {
+        frame.lastTargetHead = null;
+      }
+      float size = Math.max(1f, Math.min(frame.w, frame.h));
+      boolean drawn = false;
+      if (tv != null) {
+        float headRadius = number(visual, "radius", number(visual, "border-radius", 0f));
+        if (headRadius > 0.05f && tv.player && tv.headTexture != null && !tv.headTexture.isEmpty()) {
+          drawn = canvas.skinHead(tv.headTexture, frame.x, frame.y, size, headRadius, 1f, 0xFFFFFF);
+        }
+        if (!drawn) {
+          drawn = canvas.entityHead(tv, frame.x, frame.y, size, 1f);
+        }
+      }
+      if (!drawn && "localPlayerData".equals(headSource)) {
+        int[] face = actions.accountFace(actions.activeAccountName());
+        dev.nightclient.renderer.player.PlayerFacePainter.paint(canvas, face,
+            frame.x + (frame.w - size) * 0.5f, frame.y + (frame.h - size) * 0.5f, size, 1f);
       }
     } else if (paintPlan.circle) {
-      canvas.circle(frame.x + frame.w / 2, frame.y + frame.h / 2, Math.min(frame.w, frame.h) / 2,
+      float cx = frame.x + frame.w / 2, cy = frame.y + frame.h / 2, r = Math.min(frame.w, frame.h) / 2;
+      canvas.circle(cx, cy, r,
           animation.color("fill", color(visual.get("fill"), foreground), time, duration,
               recipe.easing, snapValue));
+      String strokeRaw = visual.get("stroke");
+      if (strokeRaw != null) {
+        int stroke = animation.color(
+            "stroke", color(strokeRaw, foreground), time, duration, recipe.easing, snapValue);
+        if ((stroke >>> 24) != 0)
+          canvas.strokeRoundedRect(frame.x, frame.y, frame.w, frame.h, r,
+              number(visual, "stroke-width", 1f), stroke);
+      }
     } else if (paintPlan.line) {
       canvas.line(frame.x + number(visual, "line-start-x", 0),
           frame.y + number(visual, "line-start-y", 0),
@@ -5300,6 +5475,13 @@ public final class SkinView {
     }
   }
 
+  private static boolean isInsideRetiringSubtree(Frame frame) {
+    for (Frame cur = frame; cur != null; cur = cur.parent) {
+      if (!Double.isNaN(cur.retiredAt)) return true;
+    }
+    return false;
+  }
+
   private void paintRectNode(Frame frame, Canvas canvas, Map<String, String> visual,
       Motion animation, int foreground, float duration,
       dev.nightclient.config.MotionSettings recipe, boolean snapValue) {
@@ -5317,21 +5499,27 @@ public final class SkinView {
     float br = customCorners ? clamp(number(brRaw, defaultCorner), 0f, limit) : defaultCorner;
     float rad = customCorners ? Math.max(Math.max(tl, tr), Math.max(bl, br)) : defaultCorner;
     Canvas shape = customCorners ? new CornerCanvas(canvas, rad, tl, tr, bl, br) : canvas;
-    int fill = animation.color(
-        "fill", color(visual.get("fill"), foreground), time, duration, recipe.easing, snapValue);
     String ftl = visual.get("fill-top-left");
     String ftr = visual.get("fill-top-right");
     String fbl = visual.get("fill-bottom-left");
     String fbr = visual.get("fill-bottom-right");
     if (ftl != null || ftr != null || fbl != null || fbr != null) {
+      int fallback = visual.containsKey("fill") ? color(visual.get("fill"), foreground) : foreground;
       canvas.gradientRoundedRectCorners(frame.x, frame.y, frame.w, frame.h, tl, tr, bl, br,
-          color(ftl, fill), color(ftr, fill), color(fbl, fill), color(fbr, fill));
-    } else
-      shape.roundedRect(frame.x, frame.y, frame.w, frame.h, rad, fill);
+          color(ftl, fallback), color(ftr, fallback), color(fbl, fallback), color(fbr, fallback));
+    } else {
+      int fill = animation.color(
+          "fill", color(visual.get("fill"), foreground), time, duration, recipe.easing, snapValue);
+      if ((fill >>> 24) != 0) shape.roundedRect(frame.x, frame.y, frame.w, frame.h, rad, fill);
+    }
     String strokeRaw = visual.get("stroke");
-    if (strokeRaw != null)
-      shape.strokeRoundedRect(frame.x, frame.y, frame.w, frame.h, rad,
-          number(visual, "stroke-width", 1), color(strokeRaw, foreground));
+    if (strokeRaw != null) {
+      int stroke = animation.color(
+          "stroke", color(strokeRaw, foreground), time, duration, recipe.easing, snapValue);
+      if ((stroke >>> 24) != 0)
+        shape.strokeRoundedRect(frame.x, frame.y, frame.w, frame.h, rad,
+            number(visual, "stroke-width", 1), stroke);
+    }
   }
 
   private void paintViewmodelGizmo(Frame frame, Canvas canvas) {
@@ -5390,9 +5578,8 @@ public final class SkinView {
     if (barWidth <= 0) return;
     float[] bar = scrollbar(frame);
     float current = clamp(scrollOffset(frame), 0, frame.scrollMax);
-    float bx = frame.x + frame.w - barWidth - 1,
+    float bx = frame.x + frame.w - barWidth - 2.5f,
           by = bar[0] + (bar[1] - bar[2]) * current / frame.scrollMax;
-    canvas.roundedRect(bx, bar[0], barWidth, bar[1], barWidth / 2, Colors.alpha(theme.text, .045f));
     canvas.roundedRect(bx, by, barWidth, bar[2], barWidth / 2,
         Colors.alpha(theme.muted,
             isHovered || draggingScroll && dragged != null && dragged.key.equals(frame.key) ? .7f
@@ -5513,15 +5700,20 @@ public final class SkinView {
     boolean active = focused != null && focused.key.equals(frame.key);
     String text = active ? inputBuffer : inputDisplayText(frame, value);
     boolean placeholder = text.isEmpty();
+    float inputBias = inner.h > font + 1.5f
+        ? ("geist-mono".equals(family) ? font * 0.13f : font * 0.055f)
+        : 0f;
     float inkInset = Math.max(1, font / 12), available = Math.max(0, inner.w - inkInset * 2),
-          caretWidth = Math.min(1, available), ty = inner.y + (inner.h - font) / 2;
+          caretWidth = Math.min(1, available),
+          ty = inner.y + Math.max(0f, (inner.h - font) * 0.5f - inputBias);
     float tx = inner.x + inkInset;
+    boolean bold = "bold".equals(theme.fontWeight);
     if (active) {
       caret = clamp(caret, 0, text.length());
       selection = clamp(selection, 0, text.length());
       float caretPosition =
-                canvas.textWidthFamily(family, text.substring(0, caret), font, false, tracking),
-            textWidth = canvas.textWidthFamily(family, text, font, false, tracking);
+                canvas.textWidthFamily(family, text.substring(0, caret), font, bold, tracking),
+            textWidth = canvas.textWidthFamily(family, text, font, bold, tracking);
       inputScroll = clamp(inputScroll, 0, Math.max(0, textWidth - available + caretWidth));
       if (caretPosition < inputScroll)
         inputScroll = caretPosition;
@@ -5534,24 +5726,24 @@ public final class SkinView {
       if (active && caret != selection) {
         float start = tx
             + canvas.textWidthFamily(
-                family, text.substring(0, Math.min(caret, selection)), font, false, tracking),
+                family, text.substring(0, Math.min(caret, selection)), font, bold, tracking),
               end = tx
             + canvas.textWidthFamily(
-                family, text.substring(0, Math.max(caret, selection)), font, false, tracking);
+                family, text.substring(0, Math.max(caret, selection)), font, bold, tracking);
         Bounds selected = new Bounds(start, ty, Math.max(0, end - start), font).intersect(inner);
         if (selected.w > 0 && selected.h > 0)
           canvas.rect(
               selected.x, selected.y, selected.w, selected.h, Colors.alpha(theme.accent, .3f));
       }
       String shown = placeholder
-          ? fit(canvas, family, attr(frame, "placeholder", label), available, font, false, tracking)
+          ? fit(canvas, family, attr(frame, "placeholder", label), available, font, bold, tracking)
           : active ? text
-                   : fit(canvas, family, text, available, font, false, tracking);
+                   : fit(canvas, family, text, available, font, bold, tracking);
       canvas.textFamily(
-          family, shown, tx, ty, font, placeholder ? theme.muted : foreground, false, tracking);
+          family, shown, tx, ty, font, placeholder ? theme.muted : foreground, bold, tracking);
       if (active && caretWidth > 0 && (Math.floor(time * 2) % 2) == 0) {
         float cx = clamp(
-            tx + canvas.textWidthFamily(family, text.substring(0, caret), font, false, tracking),
+            tx + canvas.textWidthFamily(family, text.substring(0, caret), font, bold, tracking),
             inner.x, inner.x + inner.w - caretWidth);
         Bounds cursor = new Bounds(cx, ty, caretWidth, font).intersect(inner);
         if (cursor.w > 0 && cursor.h > 0)
@@ -5625,29 +5817,38 @@ public final class SkinView {
           ColorPickerModel.rgb(model.hue, 1, 1, 1));
       canvas.gradientRoundedRectCorners(frame.x, frame.y, frame.w, frame.h, radius, radius, radius,
           radius, 0x00000000, 0x00000000, 0xff000000, 0xff000000);
-      float x = clamp(frame.x + model.saturation * frame.w, frame.x + 5,
-                frame.x + Math.max(5, frame.w - 5)),
-            y = clamp(frame.y + (1 - model.value) * frame.h, frame.y + 5,
-                frame.y + Math.max(5, frame.h - 5));
-      canvas.circle(x, y, 5, 0xcc000000);
-      canvas.circle(x, y, 4, 0xffffffff);
-      canvas.circle(x, y, 2.5f, ColorPickerModel.rgb(model.hue, model.saturation, model.value, 1));
+      float x = clamp(frame.x + model.saturation * frame.w, frame.x + 4.5f,
+                frame.x + Math.max(4.5f, frame.w - 4.5f)),
+            y = clamp(frame.y + (1 - model.value) * frame.h, frame.y + 4.5f,
+                frame.y + Math.max(4.5f, frame.h - 4.5f));
+      canvas.circle(x, y, 4.6f, 0xffffffff);
+      canvas.circle(x, y, 3.0f, ColorPickerModel.rgb(model.hue, model.saturation, model.value, 1));
     } else if ("hue-strip".equals(tag)) {
-      int columns = Math.max(12, Math.min(192, (int) Math.ceil(frame.w)));
-      float step = frame.w / columns;
-      for (int column = 0; column < columns; column++)
-        canvas.rect(frame.x + column * step, frame.y, step, frame.h,
-            ColorPickerModel.rgb((column + .5f) / columns, 1, 1, 1));
+      canvas.pushClip(frame.x, frame.y, frame.w, frame.h);
+      try {
+        int columns = Math.max(12, Math.min(192, (int) Math.ceil(frame.w)));
+        float step = frame.w / columns;
+        for (int column = 0; column < columns; column++)
+          canvas.rect(frame.x + column * step, frame.y, step + 0.35f, frame.h,
+              ColorPickerModel.rgb((column + .5f) / columns, 1, 1, 1));
+      } finally {
+        canvas.popClip();
+      }
       stripHandle(canvas, clamp(frame.x + model.hue * frame.w, frame.x + 4, frame.x + frame.w - 4),
           frame.y, frame.h, ColorPickerModel.rgb(model.hue, 1, 1, 1));
     } else if ("alpha-strip".equals(tag)) {
-      checkerboard(canvas, frame.x, frame.y, frame.w, frame.h, 6);
-      int columns = Math.max(1, Math.min(128, (int) Math.ceil(frame.w)));
-      float step = frame.w / columns;
-      for (int column = 0; column < columns; column++)
-        canvas.rect(frame.x + column * step, frame.y, step, frame.h,
-            ColorPickerModel.rgb(
-                model.hue, model.saturation, model.value, (column + .5f) / columns));
+      canvas.pushClip(frame.x, frame.y, frame.w, frame.h);
+      try {
+        checkerboard(canvas, frame.x, frame.y, frame.w, frame.h, 6);
+        int columns = Math.max(1, Math.min(128, (int) Math.ceil(frame.w)));
+        float step = frame.w / columns;
+        for (int column = 0; column < columns; column++)
+          canvas.rect(frame.x + column * step, frame.y, step + 0.35f, frame.h,
+              ColorPickerModel.rgb(
+                  model.hue, model.saturation, model.value, (column + .5f) / columns));
+      } finally {
+        canvas.popClip();
+      }
       stripHandle(canvas,
           clamp(frame.x + model.alpha * frame.w, frame.x + 4, frame.x + frame.w - 4), frame.y,
           frame.h, ColorPickerModel.rgb(model.hue, model.saturation, model.value, 1));
@@ -5678,10 +5879,9 @@ public final class SkinView {
 
   private static void stripHandle(Canvas canvas, float x, float y, float height, int fillColor) {
     float cy = y + height * .5f;
-    float r = Math.max(4f, height * .5f + 1f);
-    canvas.circle(x, cy, r + 1f, 0xcc000000);
+    float r = Math.max(4.2f, height * .5f + .8f);
     canvas.circle(x, cy, r, 0xffffffff);
-    canvas.circle(x, cy, Math.max(2f, r - 1.5f), fillColor);
+    canvas.circle(x, cy, Math.max(2.2f, r - 1.5f), fillColor);
   }
 
   private static void checkerboard(
@@ -5700,6 +5900,7 @@ public final class SkinView {
         || "crosshair".equals(tag) || "armor".equals(tag) || "potions".equals(tag)
         || "target".equals(tag) || "scoreboard".equals(tag) || "keystrokes".equals(tag)
         || "coordinates".equals(tag) || "ping".equals(tag) || "fps".equals(tag)
+        || "watermark".equals(tag)
         || "betterChat".equals(tag) || "minimap".equals(tag) || "music".equals(tag)
         || "effectAlert".equals(tag);
   }
@@ -5726,7 +5927,7 @@ public final class SkinView {
   }
 
   private void paintCrosshairTargetPreview(Frame frame, Canvas canvas, Theme theme) {
-    float r = 6f;
+    float r = Math.min(Math.min(frame.w, frame.h) * 0.5f, clamp(theme.radius, 0f, 16f));
     canvas.roundedRect(frame.x, frame.y, frame.w, frame.h, r,
         Colors.mix(theme.background, 0xff0b0d12, 0.55f));
     canvas.pushClip(frame.x + 1f, frame.y + 1f, Math.max(0f, frame.w - 2f),
@@ -5805,6 +6006,7 @@ public final class SkinView {
       if ("input".equals(tag)) {
         if (!bindings.writable(hit.bind, hit.frame.context)) return true;
         focusInput(hit);
+        ensureSearchPage(hit.frame);
         checkpointBinding(hit.bind);
         return true;
       }
@@ -5816,6 +6018,10 @@ public final class SkinView {
         pressedKey = hit.key;
         return true;
       }
+      Hit keepSearchFocus = ("search-clear".equals(hit.frame.id) && focused != null
+              && "module-search".equals(focused.frame.id))
+          ? focused
+          : null;
       focused = null;
       if (pickerControl(tag)) {
         if (!bindings.writable(hit.bind, hit.frame.context)) return true;
@@ -5862,6 +6068,12 @@ public final class SkinView {
       }
       if (hasAction(hit.frame)) {
         act(bindings.text(attr(hit.frame, "action", ""), hit.frame.context), hit.frame.context);
+        if (keepSearchFocus != null) {
+          focused = keepSearchFocus;
+          inputBuffer = "";
+          caret = selection = 0;
+          inputScroll = 0;
+        }
         return true;
       }
     }
@@ -5988,6 +6200,7 @@ public final class SkinView {
       }
       if (hit.frame.scrollMax > 0) {
         pendingSearchScroll = false;
+        pendingExpandScrollId = "";
         float current = scroll.containsKey(hit.key) ? scroll.get(hit.key) : 0;
         if (!scrollMotion.containsKey(hit.key)) scrollMotion.put(hit.key, new MotionTrack(current));
         float next = clamp(current - (float) amount * number(hit.frame.style, "scroll-step", 24), 0,
@@ -6252,6 +6465,11 @@ public final class SkinView {
           Object scopeObj = context.get("__scope");
           String scope = scopeObj == null ? null : String.valueOf(scopeObj);
           applyManualExpanded(scope, next);
+          if (next && scope != null && scope.startsWith("module.")) {
+            pendingExpandScrollId = "card." + scope.substring(7);
+          } else {
+            pendingExpandScrollId = "";
+          }
           invalidateLayout();
         }
       }
@@ -6271,14 +6489,35 @@ public final class SkinView {
       String bind = action.substring(7);
       Object old = bindings.get(bind, context);
       if (old instanceof Boolean && bindings.writable(bind, context)) {
+        boolean next = !((Boolean) old);
         checkpointBinding(bind);
-        if (bindings.set(bind, Boolean.toString(!((Boolean) old)), false, context))
+        if (bindings.set(bind, Boolean.toString(next), false, context)) {
           changedBinding(bind);
+          if (bind.endsWith(".enabled")) {
+            String modId = bind.substring(0, bind.length() - 8);
+            UiCatalog.Module mod = catalog.module("hud".equals(modId) ? "cooldowns" : modId);
+            if (mod != null) {
+              String badge = I18n.text(settings.language,
+                  next ? "watermark.toast.on" : "watermark.toast.off");
+              actions.notifyIsland(mod.label, badge, next);
+            }
+          }
+        }
       }
     } else if (action.startsWith("ui-set:")) {
       int split = action.indexOf(':', 7);
-      if (split > 7)
-        bindings.set("ui." + action.substring(7, split), action.substring(split + 1), false);
+      if (split > 7) {
+        String uiKey = action.substring(7, split);
+        String nextVal = action.substring(split + 1);
+        if (bindings.set("ui." + uiKey, nextVal, false)) {
+          if ("search".equals(uiKey) && focused != null && "ui.search".equals(focused.bind)) {
+            inputBuffer = nextVal;
+            caret = selection = nextVal.length();
+            inputScroll = 0;
+          }
+          changedBinding("ui." + uiKey);
+        }
+      }
     } else if (action.startsWith("ui-toggle:")) {
       String key = action.substring(10);
       Object old = ui.get(key);
@@ -6290,6 +6529,8 @@ public final class SkinView {
             settings.interfaceState.sidebarCollapsed = next;
             actions.changed();
           }
+          invalidateLayout();
+        } else if ("onlyEnabled".equals(key)) {
           invalidateLayout();
         }
       }
@@ -6508,6 +6749,17 @@ public final class SkinView {
         return true;
       }
     }
+    if ((modifiers & dev.nightclient.api.Keys.MOD_CONTROL) != 0
+        && (key == 'K' || key == 'F')
+        && pendingBind.isEmpty() && colorBind.isEmpty() && popups.isEmpty()) {
+      Hit search = searchHit();
+      if (search != null) {
+        focusInput(search);
+        selection = 0;
+        caret = inputBuffer.length();
+        return true;
+      }
+    }
     if (focused == null) return false;
     if (pickerControl(focused.node.tag)) {
       if (key < dev.nightclient.api.Keys.RIGHT || key > dev.nightclient.api.Keys.UP) return false;
@@ -6672,8 +6924,17 @@ public final class SkinView {
       return true;
     }
     if (!"input".equals(focused.node.tag)) return false;
+    ensureSearchPage(focused.frame);
     replaceSelection(inputBuffer, new String(Character.toChars(codePoint)));
     return true;
+  }
+
+  private void ensureSearchPage(Frame frame) {
+    if (frame != null && "true".equals(attr(frame, "search-input", ""))) {
+      String pages = attr(frame, "search-pages", "");
+      String target = attr(frame, "search-page", "");
+      if (!pages.isEmpty() && !target.isEmpty() && !searchPageAllowed(pages)) page(target);
+    }
   }
 
   private Hit searchHit() {
@@ -7056,14 +7317,47 @@ public final class SkinView {
     return filterModuleList(catalog.allVisibleModules());
   }
 
+  private boolean isClassicPreset() {
+    return settings != null && settings.skin != null && !settings.skin.enabled
+        && "classic".equals(settings.skin.preset);
+  }
+
+  private boolean hasPaintedSurfaceAncestor(Frame frame) {
+    for (Frame p = frame.parent; p != null; p = p.parent) {
+      if ("overlay".equals(p.style.get("position"))) return false;
+      String bg = p.style.get("background");
+      if (bg == null) bg = p.style.get("background-color");
+      PaintNodePlan plan = p.paintPlan;
+      if (plan != null && (plan.surface || bg != null)) {
+        int fallback = plan.menu ? 0 : (settings.theme != null ? settings.theme.surface : 0xff000000);
+        if ((color(bg, fallback) >>> 24) > 0) return true;
+      }
+    }
+    return false;
+  }
+
   private List<UiCatalog.Module> filterModuleList(List<UiCatalog.Module> all) {
+    boolean onlyEnabled = !isClassicPreset() && Boolean.TRUE.equals(ui.get("onlyEnabled"));
     String search = ModuleSearchIndex.normalize(searchQuery());
-    if (search.isEmpty()) return all;
+    if (search.isEmpty()) {
+      if (!onlyEnabled) return all;
+      List<UiCatalog.Module> active = new ArrayList<UiCatalog.Module>();
+      for (UiCatalog.Module m : all) {
+        if (Boolean.TRUE.equals(bindings.get(m.bind, Collections.<String, Object>emptyMap()))) {
+          active.add(m);
+        }
+      }
+      return active;
+    }
     searchIndex.ensureBuilt(
         document, catalog, bindings, dev.nightclient.i18n.I18n.language(settings.language));
     List<UiCatalog.Module> titleMatches = new ArrayList<UiCatalog.Module>();
     List<UiCatalog.Module> otherMatches = new ArrayList<UiCatalog.Module>();
     for (UiCatalog.Module m : all) {
+      if (onlyEnabled
+          && !Boolean.TRUE.equals(bindings.get(m.bind, Collections.<String, Object>emptyMap()))) {
+        continue;
+      }
       if (searchIndex.matchesModuleTitle(m.id, search)) titleMatches.add(m);
       else if (searchIndex.matchesModule(m.id, search)) otherMatches.add(m);
     }
@@ -8133,12 +8427,12 @@ public final class SkinView {
 
   private void paintNametagLayout(Frame frame, Canvas canvas, Theme theme) {
     Settings.Nametags nt = settings.nametags;
-    boolean light = "light".equals(settings.theme.mode);
+    boolean light = settings.theme != null && settings.theme.isLightPalette();
     int stageBg = light ? 0xffeaeae6 : Colors.mix(theme.background, 0xff090c14, 0.55f);
     int stageRim = light ? 0x2418181b : 0x24ffffff;
     int dotColor = light ? 0x1618181b : 0x16ffffff;
     int accent = theme.accent;
-    float radius = Math.min(8f, Math.max(4f, theme.radius));
+    float radius = clamp(theme.radius, 0f, 16f);
 
     canvas.roundedRect(frame.x, frame.y, frame.w, frame.h, radius, stageBg);
     canvas.strokeRoundedRect(frame.x, frame.y, frame.w, frame.h, radius, 0.65f, stageRim);
@@ -8290,7 +8584,7 @@ public final class SkinView {
     }
   }
 
-  private static void paintNametagPreviewChip(Canvas canvas, Settings.Nametags nt, String id,
+  private void paintNametagPreviewChip(Canvas canvas, Settings.Nametags nt, String id,
       float x, float y, float w, float h, int accent, boolean hovered, boolean dragging) {
     float r = Math.min(h * 0.5f, 6.5f);
     if (NametagLayout.HEALTH.equals(id)) {
@@ -8368,7 +8662,10 @@ public final class SkinView {
     if (NametagLayout.PING.equals(id)) {
       boolean colored = nt == null || nt.pingColored;
       boolean textOnly = nt != null && "text".equals(nt.pingStyle);
-      int pCol = colored ? 0xff4ade80 : 0xffe2e8f0;
+      boolean lightStage = settings.theme != null && settings.theme.isLightPalette();
+      int pCol = textOnly && lightStage
+          ? (colored ? 0xff15803d : 0xff1e293b)
+          : (colored ? 0xff4ade80 : 0xffe2e8f0);
       if (textOnly) {
         if (hovered || dragging) {
           canvas.roundedRect(x, y, w, h, r,
@@ -8422,17 +8719,27 @@ public final class SkinView {
         : text + suffix;
   }
 
+  private static int mixTransparentSafe(int a, int b, float ratio) {
+    float t = clamp(ratio, 0f, 1f);
+    if (t <= 0f || a == b) return a;
+    if (t >= 1f) return b;
+    int from = (a >>> 24) == 0 && (b >>> 24) != 0 ? (b & 0x00ffffff) : a;
+    int to = (b >>> 24) == 0 && (a >>> 24) != 0 ? (a & 0x00ffffff) : b;
+    return Colors.mix(from, to, t);
+  }
+
   private static Theme interpolate(Theme from, Theme to, float ratio) {
-    if (ratio <= 0 || from == to) return from;
-    if (ratio >= 1) return to;
+    float tRatio = clamp(ratio, 0f, 1f);
+    if (tRatio <= 0 || from == to) return from;
+    if (tRatio >= 1) return to;
     Theme t = to.copy();
-    t.background = Colors.mix(from.background, to.background, ratio);
-    t.surface = Colors.mix(from.surface, to.surface, ratio);
-    t.raised = Colors.mix(from.raised, to.raised, ratio);
-    t.border = Colors.mix(from.border, to.border, ratio);
-    t.accent = Colors.mix(from.accent, to.accent, ratio);
-    t.text = Colors.mix(from.text, to.text, ratio);
-    t.radius = from.radius + (to.radius - from.radius) * ratio;
+    t.background = mixTransparentSafe(from.background, to.background, tRatio);
+    t.surface = mixTransparentSafe(from.surface, to.surface, tRatio);
+    t.raised = mixTransparentSafe(from.raised, to.raised, tRatio);
+    t.border = mixTransparentSafe(from.border, to.border, tRatio);
+    t.accent = mixTransparentSafe(from.accent, to.accent, tRatio);
+    t.text = mixTransparentSafe(from.text, to.text, tRatio);
+    t.radius = from.radius + (to.radius - from.radius) * tRatio;
     return t;
   }
 
@@ -8497,7 +8804,7 @@ public final class SkinView {
     String numericFrom, numericTo;
     double numericBegan;
     float previousLayoutWidth = Float.NaN, previousLayoutHeight = Float.NaN;
-    boolean slotOpening;
+    boolean slotOpening, hadFlowSlotDescendant;
     List<Frame> lastFlowChildren;
     MotionTrack opacity, layoutWidth;
     final String scope;
@@ -8506,6 +8813,7 @@ public final class SkinView {
     String marqueeSignature = "";
     List<MarqueeGlyph> marqueeGlyphs = Collections.emptyList();
     Frame lastFrame;
+    long colorThemeGen = -1;
     Bounds lastClip, lastChildClip;
     Transform lastParentTransform = Transform.IDENTITY;
     private ColorMotion borderColor, accentColor, backgroundColor, foregroundColor, iconColor;
@@ -8579,9 +8887,7 @@ public final class SkinView {
     int at(double time) {
       if (duration <= 0 || start == target || time >= began + duration) return target;
       if (time <= began) return start;
-      int from = (start >>> 24) == 0 && (target >>> 24) != 0 ? (target & 0x00ffffff) : start;
-      int to = (target >>> 24) == 0 && (start >>> 24) != 0 ? (start & 0x00ffffff) : target;
-      return Colors.mix(from, to,
+      return mixTransparentSafe(start, target,
           MotionTrack.ease(clamp((float) ((time - began) / duration), 0, 1), easing));
     }
 
@@ -8620,11 +8926,13 @@ public final class SkinView {
 
   private static final class Masonry {
     final int columns;
+    final String page;
     final Map<String, Integer> assigned = new HashMap<String, Integer>();
     Set<String> keys = Collections.emptySet();
 
-    Masonry(int columns) {
+    Masonry(int columns, String page) {
       this.columns = columns;
+      this.page = page;
     }
   }
 
@@ -8696,11 +9004,26 @@ public final class SkinView {
   private static final class PoseCanvas extends OffsetCanvas {
     final Transform pose;
     final float alpha;
+    final boolean stableText;
 
     PoseCanvas(Canvas canvas, Transform pose, float alpha) {
+      this(canvas, pose, alpha, false);
+    }
+
+    PoseCanvas(Canvas canvas, Transform pose, float alpha, boolean stableText) {
       super(canvas, 0, 0);
       this.pose = pose;
       this.alpha = alpha;
+      this.stableText = stableText;
+    }
+
+    // Maps the text box centre through the pose while keeping the glyph size untouched.
+    private float stableX(float x, float width) {
+      return pose.px(x + width * .5f) - width * .5f;
+    }
+
+    private float stableY(float y, float height) {
+      return pose.py(y + height * .5f) - height * .5f;
     }
 
     private int tint(int color) {
@@ -8763,21 +9086,34 @@ public final class SkinView {
     }
 
     public void text(String value, float x, float y, float font, int c, boolean bold) {
+      if (stableText) {
+        delegate.text(value, stableX(x, delegate.textWidth(value, font, bold)),
+            stableY(y, font), font, tint(c), bold);
+        return;
+      }
       delegate.text(value, pose.px(x), pose.py(y), font * pose.scale, tint(c), bold);
     }
 
     public float textWidth(String value, float font, boolean bold) {
+      if (stableText) return delegate.textWidth(value, font, bold);
       if (pose.scale <= 0f || pose.sx <= 1e-6f) return 0f;
       return delegate.textWidth(value, font * pose.scale, bold) / pose.sx;
     }
 
     public void textTracked(
         String value, float x, float y, float font, int c, boolean bold, float tracking) {
+      if (stableText) {
+        delegate.textTracked(value,
+            stableX(x, delegate.textWidthTracked(value, font, bold, tracking)),
+            stableY(y, font), font, tint(c), bold, tracking);
+        return;
+      }
       delegate.textTracked(
           value, pose.px(x), pose.py(y), font * pose.scale, tint(c), bold, tracking * pose.scale);
     }
 
     public float textWidthTracked(String value, float font, boolean bold, float tracking) {
+      if (stableText) return delegate.textWidthTracked(value, font, bold, tracking);
       if (pose.scale <= 0f || pose.sx <= 1e-6f) return 0f;
       return delegate.textWidthTracked(value, font * pose.scale, bold, tracking * pose.scale)
           / pose.sx;
@@ -8785,12 +9121,19 @@ public final class SkinView {
 
     public void textFamily(String family, String value, float x, float y, float font, int c,
         boolean bold, float tracking) {
+      if (stableText) {
+        delegate.textFamily(family, value,
+            stableX(x, delegate.textWidthFamily(family, value, font, bold, tracking)),
+            stableY(y, font), font, tint(c), bold, tracking);
+        return;
+      }
       delegate.textFamily(family, value, pose.px(x), pose.py(y), font * pose.scale, tint(c), bold,
           tracking * pose.scale);
     }
 
     public float textWidthFamily(
         String family, String value, float font, boolean bold, float tracking) {
+      if (stableText) return delegate.textWidthFamily(family, value, font, bold, tracking);
       if (pose.scale <= 0f || pose.sx <= 1e-6f) return 0f;
       return delegate.textWidthFamily(family, value, font * pose.scale, bold, tracking * pose.scale)
           / pose.sx;
@@ -8830,10 +9173,16 @@ public final class SkinView {
     }
 
     public void gameText(String value, float x, float y, float scale, int c, boolean shadow) {
+      if (stableText) {
+        delegate.gameText(value, stableX(x, delegate.gameTextWidth(value, scale)),
+            stableY(y, 9f * scale), scale, tint(c), shadow);
+        return;
+      }
       delegate.gameText(value, pose.px(x), pose.py(y), scale * pose.scale, tint(c), shadow);
     }
 
     public float gameTextWidth(String value, float scale) {
+      if (stableText) return delegate.gameTextWidth(value, scale);
       if (pose.scale <= 0f || pose.sx <= 1e-6f) return 0f;
       return delegate.gameTextWidth(value, scale * pose.scale) / pose.sx;
     }
@@ -8926,6 +9275,18 @@ public final class SkinView {
         float br, float blur, int q, float a) {
       delegate.backdropCorners(pose.px(x), pose.py(y), w * pose.sx, h * pose.sy, tl * pose.scale,
           tr * pose.scale, bl * pose.scale, br * pose.scale, blur, q, a * alpha);
+    }
+
+    public boolean glassSpecularRim(
+        float x, float y, float w, float h, float cornerRadius, float intensity) {
+      return delegate.glassSpecularRim(pose.px(x), pose.py(y), w * pose.sx, h * pose.sy,
+          cornerRadius * pose.scale, intensity * alpha);
+    }
+
+    public boolean softDropShadow(float x, float y, float w, float h, float cornerRadius,
+        float spread, float offsetY, float intensity) {
+      return delegate.softDropShadow(pose.px(x), pose.py(y), w * pose.sx, h * pose.sy,
+          cornerRadius * pose.scale, spread * pose.scale, offsetY * pose.scale, intensity * alpha);
     }
   }
 
@@ -9153,6 +9514,7 @@ public final class SkinView {
     PaintStyleMap paintStyles;
     String lastItemResource;
     boolean validItemResource;
+    dev.nightclient.api.TargetView lastTargetHead;
     final SkinDocument.Node node;
     String id, presentationId;
     SkinDocument.Node presentation;
@@ -9175,7 +9537,7 @@ public final class SkinView {
     List<BoundProperty> mountDimensionStyles;
     Frame parent;
     final List<Frame> children = new ArrayList<Frame>();
-    float x, y, w, h, scrollMax, exitDuration, naturalHeight, retireStartHeight, flowPresence = 1f;
+    float x, y, w, h, scrollMax, appliedScrollY, exitDuration, naturalHeight, retireStartHeight, flowPresence = 1f;
     float measuredWidth = Float.NaN, measuredHeight;
     boolean heightAnimated, widthAnimated, horizontalReflow, flowPositionReflow, layoutTransition,
         flowSlotClip, ownsBox;
@@ -9452,6 +9814,16 @@ public final class SkinView {
         float br, float blur, int q, float alpha) {
       delegate.backdropCorners(x + a, y + b, w, h, tl, tr, bl, br, blur, q, alpha);
     }
+
+    public boolean glassSpecularRim(
+        float a, float b, float w, float h, float cornerRadius, float intensity) {
+      return delegate.glassSpecularRim(x + a, y + b, w, h, cornerRadius, intensity);
+    }
+
+    public boolean softDropShadow(float a, float b, float w, float h, float cornerRadius,
+        float spread, float offsetY, float intensity) {
+      return delegate.softDropShadow(x + a, y + b, w, h, cornerRadius, spread, offsetY, intensity);
+    }
   }
 
   private static final class CornerCanvas extends OffsetCanvas {
@@ -9677,6 +10049,16 @@ public final class SkinView {
     public void backdropCorners(float a, float b, float w, float h, float tl, float tr, float bl,
         float br, float blur, int q, float alpha) {
       if (allow(16)) super.backdropCorners(a, b, w, h, tl, tr, bl, br, blur, q, alpha);
+    }
+
+    public boolean glassSpecularRim(
+        float a, float b, float w, float h, float cornerRadius, float intensity) {
+      return allow(1) && super.glassSpecularRim(a, b, w, h, cornerRadius, intensity);
+    }
+
+    public boolean softDropShadow(float a, float b, float w, float h, float cornerRadius,
+        float spread, float offsetY, float intensity) {
+      return allow(1) && super.softDropShadow(a, b, w, h, cornerRadius, spread, offsetY, intensity);
     }
   }
 }

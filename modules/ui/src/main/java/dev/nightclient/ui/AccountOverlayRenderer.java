@@ -100,21 +100,40 @@ public final class AccountOverlayRenderer {
 
     boolean hovered = mouseX >= x && mouseY >= y && mouseX <= x + pillW && mouseY <= y + pillH;
     Theme theme = settings.theme != null ? settings.theme : Theme.defaults();
-    float radius = Math.min(9f, Math.max(5f, theme.radius * 0.65f));
-    int surface = Colors.alpha(theme.surface, hovered ? 0.92f : 0.80f);
-    int border = hovered ? Colors.alpha(theme.accent, 0.78f) : Colors.alpha(theme.border, 0.85f);
+    boolean light = theme.isLightPalette();
+    float radius = Math.min(pillH * 0.5f, Math.max(0f, theme.radius));
+    int baseSurface = ("custom".equals(theme.mode) && theme.userCustom)
+        ? theme.surface
+        : (light ? 0xFFF3F6FC : 0xFF10131C);
+    int baseBorder = ("custom".equals(theme.mode) && theme.userCustom)
+        ? theme.border
+        : (light ? 0x300F172A : 0x2EFFFFFF);
+    float op = Math.max(0f, Math.min(1f, theme.backgroundOpacity));
+    int surface = Colors.alpha(baseSurface, hovered ? Math.min(1f, op + 0.08f) : op);
+    int border = hovered ? Colors.alpha(theme.accent, 0.82f) : baseBorder;
 
+    if (op < 0.999f) {
+      canvas.softDropShadow(x, y, pillW, pillH, radius, 12f, 2f, (light ? 0.14f : 0.30f) * op);
+      if (SurfacePainter.usesBackdrop(theme)) {
+        canvas.backdrop(x, y, pillW, pillH, radius, theme.blurRadius, theme.blurQuality, 0.96f);
+      }
+    }
     SurfacePainter.fillRounded(canvas, x, y, pillW, pillH, radius, surface);
-    canvas.strokeRoundedRect(x, y, pillW, pillH, radius, hovered ? 0.95f : 0.7f, border);
+    if (theme.borderWidth > 0f) {
+      canvas.strokeRoundedRect(x, y, pillW, pillH, radius,
+          hovered ? Math.max(0.8f, theme.borderWidth) : theme.borderWidth, border);
+    }
 
     int[] face = face64 != null && face64.length >= 64 ? face64 : PlayerFacePainter.fallbackFace(name);
     int statusColor = launcherSession ? 0xff34d399 : 0xfff59e0b;
 
+    float avatarR = radius > 0f ? Math.min(2.5f, Math.max(1f, radius * 0.25f)) : 0f;
+    float badgeR = radius > 0f ? Math.min(4.5f, Math.max(2f, radius - 2f)) : 0f;
     if (pillW <= 34f) {
       float faceX = (float) Math.floor(x + (pillW - FACE_SIZE) * 0.5f);
       float faceY = (float) Math.floor(y + (pillH - FACE_SIZE) * 0.5f);
       PlayerFacePainter.paint(canvas, face, faceX, faceY, FACE_SIZE, 1f);
-      canvas.strokeRoundedRect(faceX - 1f, faceY - 1f, FACE_SIZE + 2f, FACE_SIZE + 2f, 2.5f, 0.65f,
+      canvas.strokeRoundedRect(faceX - 1f, faceY - 1f, FACE_SIZE + 2f, FACE_SIZE + 2f, avatarR, 0.65f,
           Colors.alpha(theme.text, 0.24f));
       canvas.circle(faceX + FACE_SIZE - 1f, faceY + FACE_SIZE - 1f, 2.6f,
           Colors.alpha(theme.surface, 0.95f));
@@ -126,7 +145,7 @@ public final class AccountOverlayRenderer {
     float faceX = (float) Math.floor(x + faceInsetX);
     float faceY = (float) Math.floor(y + (pillH - FACE_SIZE) * 0.5f);
     PlayerFacePainter.paint(canvas, face, faceX, faceY, FACE_SIZE, 1f);
-    canvas.strokeRoundedRect(faceX - 1f, faceY - 1f, FACE_SIZE + 2f, FACE_SIZE + 2f, 2.5f, 0.65f,
+    canvas.strokeRoundedRect(faceX - 1f, faceY - 1f, FACE_SIZE + 2f, FACE_SIZE + 2f, avatarR, 0.65f,
         Colors.alpha(theme.text, 0.24f));
 
     canvas.circle(faceX + FACE_SIZE - 1f, faceY + FACE_SIZE - 1f, 2.8f,
@@ -148,8 +167,10 @@ public final class AccountOverlayRenderer {
       float badgeH = 12.5f;
       float badgeY = y + (pillH - badgeH) * 0.5f;
       int badgeBg = Colors.alpha(statusColor, launcherSession ? 0.18f : 0.16f);
-      int badgeFg = launcherSession ? 0xff6ee7b7 : 0xfffbbf24;
-      SurfacePainter.fillRounded(canvas, badgeX, badgeY, badgePillW, badgeH, 4.5f, badgeBg);
+      int badgeFg = light
+          ? (launcherSession ? 0xff065f46 : 0xff92400e)
+          : (launcherSession ? 0xff6ee7b7 : 0xfffbbf24);
+      SurfacePainter.fillRounded(canvas, badgeX, badgeY, badgePillW, badgeH, badgeR, badgeBg);
       canvas.textFamily(FONT_REGULAR, badge, badgeX + 4.5f,
           badgeY + (badgeH - BADGE_FONT) * 0.5f - 0.3f, BADGE_FONT, badgeFg, false, 0f);
     }

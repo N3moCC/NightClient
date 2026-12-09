@@ -79,48 +79,61 @@ class SidebarResponsiveTest {
   @Test
   void desktopToggleReflowsMainContentImmediatelyWithReducedMotion() {
     Session session = new Session(1000, 700);
-    float[] expandedNav = session.view.layoutBounds("navigation");
-    float[] expandedMain = session.view.layoutBounds("modules-list");
-    assertEquals(148f, expandedNav[2], .01f);
+    float[] menu = session.view.layoutBounds("menu");
+    float[] topbar = session.view.layoutBounds("topbar");
+    float[] pills = session.view.layoutBounds("category-pills");
+    float[] main = session.view.layoutBounds("modules-list");
+    assertNotNull(topbar);
+    assertNotNull(pills);
+    assertNotNull(main);
+    inside(topbar, menu, "Floating top command bar stays inside menu");
+    inside(pills, menu, "Separated category pills strip stays inside menu");
+    inside(main, menu, "Main module list stays inside menu");
+    assertTrue(pills[1] >= topbar[1] + topbar[3], "Category pills float below topbar");
+    assertTrue(main[1] >= pills[1] + pills[3], "Main sheet floats below category pills");
     for (String[] nav : NAV)
       assertEquals(session.view.layoutBounds(nav[0])[3], session.bounds(nav[0])[3], .01f,
-          "All desktop navigation rows are fully visible without scrolling");
-    session.click("sidebar-toggle");
-    float[] compactNav = session.view.layoutBounds("navigation");
-    float[] compactMain = session.view.layoutBounds("modules-list");
-    assertEquals(48, compactNav[2], .01f);
-    assertEquals(expandedNav[2] - compactNav[2], expandedMain[0] - compactMain[0], .01f);
-    assertEquals(expandedNav[2] - compactNav[2], compactMain[2] - expandedMain[2], .01f);
-    assertArrayEquals(new float[] {expandedMain[1], expandedMain[3]},
-        new float[] {compactMain[1], compactMain[3]}, .01f);
-    inside(session.bounds("sidebar-toggle"), session.view.layoutBounds("topbar"),
-        "Compact toggle remains in the continuous top bar");
-    session.click("sidebar-toggle");
-    assertArrayEquals(expandedNav, session.view.layoutBounds("navigation"), .01f);
-    assertFalse(session.settings.interfaceState.sidebarCollapsed);
-    assertEquals(
-        2, session.actions.changes, "Sidebar collapsed toggles are persisted in interfaceState");
+          "All navigation controls are fully visible without scrolling: " + nav[0]);
+    inside(session.bounds("sidebar-toggle"), topbar,
+        "Brand mark remains in the floating top bar");
+    inside(session.bounds("quick-theme-toggle"), topbar,
+        "Quick Dark/Light glass toggle stays pinned in the floating top bar");
+    String initialMode = session.settings.theme.mode;
+    session.click("quick-theme-toggle");
+    assertNotEquals(initialMode, session.settings.theme.mode,
+        "Quick theme toggle switches between dark and light liquid glass");
+    session.click("quick-theme-toggle");
+    assertEquals(initialMode, session.settings.theme.mode);
+    assertEquals(2, session.actions.changes, "Quick theme toggles persist changes");
   }
 
   @Test
   void eachCategoryCanBeSelectedOnDesktopAndShortCompactViewports() {
     for (int[] size : new int[][] {{1000, 700}, {520, 350}, {426, 240}, {320, 240}}) {
       Session session = new Session(size[0], size[1]);
+      float[] menu = session.view.layoutBounds("menu");
+      float[] topbar = session.view.layoutBounds("topbar");
+      float[] pills = session.view.layoutBounds("category-pills");
       for (String[] nav : NAV) {
-        session.revealNav(nav[0]);
+        if (session.view.elementBounds(nav[0]) == null) session.click("ws-modules");
         session.click(nav[0]);
         assertEquals(nav[1], session.view.page());
-        float[] row = session.view.layoutBounds(nav[0]);
-        float[] selected = session.view.layoutBounds("sidebar-selection");
-        assertArrayEquals(row, selected, .02f, "Shared selection settles on " + nav[0]);
-        inside(session.bounds(nav[0]), session.view.layoutBounds("sidebar-scroll"),
-            "Selected navigation hit is clipped to its scroll viewport");
+        inside(session.bounds(nav[0]), menu, "Nav control stays inside menu: " + nav[0]);
       }
-      inside(session.view.layoutBounds("local-profile"), session.view.layoutBounds("navigation"),
-          "Player identity remains independent of sidebar scrolling");
+      // Verify category pills stay visually separated with horizontal gaps on modules workspace
+      session.click("ws-modules");
+      float[] allBtn = session.bounds("nav-all");
+      float[] visBtn = session.bounds("nav0");
+      assertTrue(visBtn[0] > allBtn[0] + allBtn[2] + 1f,
+          "Category pills must be visually separated with an explicit gap");
+      session.click("nav-settings");
+      inside(session.view.layoutBounds("local-profile"), topbar,
+          "Player profile stays anchored in top command bar");
       inside(session.view.layoutBounds("local-player-head"),
           session.view.layoutBounds("local-profile"),
-          "Player skin has a stable place in the footer");
+          "Player skin has a stable place in the top bar");
+      inside(session.bounds("nav-settings"), topbar, "Settings icon remains reachable");
+      assertNotNull(pills);
       assertNull(session.view.layoutBounds("profile-card"));
       assertNull(session.view.layoutBounds("global-settings"));
       assertNotNull(session.view.elementBounds("option.theme-mode.dark"));
@@ -138,11 +151,13 @@ class SidebarResponsiveTest {
       Session session = new Session(size[0], size[1]);
       float[] menu = session.view.layoutBounds("menu");
       inside(menu, new float[] {0, 0, size[0], size[1]}, "Menu fits the logical viewport");
-      float[] nav = session.view.layoutBounds("navigation");
-      assertEquals(48, nav[2], .01f, "Small viewport starts with icon navigation");
+      float[] topbar = session.view.layoutBounds("topbar");
+      float[] pills = session.view.layoutBounds("category-pills");
       float[] main = session.view.layoutBounds("modules-list");
+      inside(topbar, menu, "Top command bar fits compact viewport");
+      inside(pills, menu, "Category pills fit compact viewport");
       inside(main, menu, "Main scrolling area fits the menu");
-      assertTrue(main[0] >= nav[0] + nav[2], "Main content starts after the sidebar");
+      assertTrue(main[1] >= pills[1] + pills[3], "Main content starts below category pills");
       inside(session.bounds("module-search"), menu, "Search field fits");
       session.click("module-search");
       for (char c : "saturation".toCharArray()) session.view.charTyped(c, 0);
@@ -163,17 +178,9 @@ class SidebarResponsiveTest {
           2, session.actions.changes, "Module toggle and expansion persist in interfaceState");
       assertEquals(
           Boolean.TRUE, session.settings.interfaceState.expandedPanels.get("module.saturation"));
-      session.click("sidebar-toggle");
-      assertTrue(session.view.layoutBounds("navigation")[2] > 48,
-          "The user can expand navigation even on a narrow viewport");
-      float[] narrowMain = session.view.layoutBounds("modules-list");
-      inside(narrowMain, menu, "Main content adapts to manually expanded narrow navigation");
-      session.reveal("saturation.strength", "modules-list");
-      inside(session.bounds("saturation.strength"), narrowMain,
-          "Open controls remain usable after the content width changes");
-      inside(session.bounds("module-search"), menu, "Search resizes with expanded navigation");
-      assertTrue(session.settings.interfaceState.sidebarCollapsed);
-      assertEquals(3, session.actions.changes, "Sidebar toggle persists across sessions");
+      inside(session.bounds("nav-settings"), topbar,
+          "Settings button remains pinned on compact viewport");
+      inside(session.bounds("module-search"), menu, "Search remains reachable on compact viewport");
     }
   }
 }

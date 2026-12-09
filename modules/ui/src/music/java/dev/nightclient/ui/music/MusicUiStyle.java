@@ -11,6 +11,7 @@ import dev.nightclient.renderer.SurfacePainter;
 public final class MusicUiStyle {
   public static final String FONT_REGULAR = "studio-sans";
   public static final String FONT_MEDIUM = "studio-sans-medium";
+  public static final String FONT_MONO = "geist-mono";
   public static final int SOUNDCLOUD_ORANGE = 0xFFFF5500;
   public static final int HEART_RED = 0xFFF43F5E;
   public static final int DANGER_RED = 0xFFF87171;
@@ -18,16 +19,17 @@ public final class MusicUiStyle {
   private MusicUiStyle() {}
 
   public static boolean isLight(Theme theme) {
-    return theme != null && "light".equals(theme.mode);
+    return theme != null && theme.isLightPalette();
   }
 
   public static boolean isCustom(Theme theme) {
-    return theme != null && "custom".equals(theme.mode);
+    return theme != null && "custom".equals(theme.mode)
+        && (theme.userCustom || theme.customAccentEnabled);
   }
 
   public static float radiusOuter(Theme theme) {
     float r = theme == null ? 8f : Math.max(0f, theme.radius);
-    return clamp(r > 0f ? r + 2f : 0f, 0f, 18f);
+    return clamp(r, 0f, 16f);
   }
 
   public static float radiusCard(Theme theme) {
@@ -37,30 +39,30 @@ public final class MusicUiStyle {
 
   public static float radiusCtrl(Theme theme) {
     float r = theme == null ? 8f : Math.max(0f, theme.radius);
-    return clamp(r * 0.75f, 0f, 12f);
+    return clamp(r, 0f, 16f);
   }
 
   public static float radiusSm(Theme theme) {
     float r = theme == null ? 8f : Math.max(0f, theme.radius);
-    return clamp(r * 0.5f, 0f, 8f);
+    return clamp(r > 0f ? Math.max(2f, r - 2f) : 0f, 0f, 14f);
   }
 
   public static int surfaceColor(Theme theme) {
-    if (theme == null) return 0xFF17171A;
+    if (theme == null) return 0xFF12141B;
     if (isCustom(theme)) return (theme.surface & 0x00FFFFFF) | 0xFF000000;
-    return isLight(theme) ? 0xFFFFFFFF : 0xFF17171A;
+    return isLight(theme) ? 0xFFF9FAFC : 0xFF12141B;
   }
 
   public static int raisedColor(Theme theme) {
-    if (theme == null) return 0xFF1E1E22;
+    if (theme == null) return 0xFF181B24;
     if (isCustom(theme)) return (theme.raised & 0x00FFFFFF) | 0xFF000000;
-    return isLight(theme) ? 0xFFF9F9F7 : 0xFF1E1E22;
+    return isLight(theme) ? 0xFFF0F2F7 : 0xFF181B24;
   }
 
   public static int wellColor(Theme theme) {
-    if (theme == null) return 0xFF121214;
-    if (isCustom(theme)) return Colors.mix(theme.background, theme.surface, 0.35f) | 0xFF000000;
-    return isLight(theme) ? 0xFFE8E8E4 : 0xFF121214;
+    if (theme == null) return 0xFF0E1016;
+    if (isCustom(theme)) return Colors.mix(theme.background, theme.surface, 0.32f) | 0xFF000000;
+    return isLight(theme) ? 0xFFE5E8F0 : 0xFF0E1016;
   }
 
   public static int cardBg(Theme theme) {
@@ -68,21 +70,21 @@ public final class MusicUiStyle {
   }
 
   public static int hudBaseColor(Theme theme) {
-    if (theme == null) return 0xEB131317;
-    if (isCustom(theme)) return Colors.alpha(theme.surface, 0.92f);
-    return isLight(theme) ? 0xF0F6F6F3 : 0xEB131317;
+    if (theme == null) return 0xFF0B0E16;
+    if (isCustom(theme)) return (theme.surface & 0x00FFFFFF) | 0xFF000000;
+    return isLight(theme) ? 0xFFF8FAFF : 0xFF0B0E16;
   }
 
   public static int menuBaseColor(Theme theme) {
-    if (theme == null) return 0xFF101012;
+    if (theme == null) return 0xFF0C0D12;
     if (isCustom(theme)) return (theme.background & 0x00FFFFFF) | 0xFF000000;
-    return isLight(theme) ? 0xFFEFEFED : 0xFF101012;
+    return isLight(theme) ? 0xFFF2F4F8 : 0xFF0C0D12;
   }
 
   public static float surfaceOpacity(Theme theme, float opacityScale) {
     float baseOpacity = theme != null
         ? clamp(theme.tintOpacity >= 0f ? theme.tintOpacity : theme.backgroundOpacity, 0f, 1f)
-        : 0.94f;
+        : 0.86f;
     return clamp(baseOpacity * opacityScale, 0f, 1f);
   }
 
@@ -102,46 +104,51 @@ public final class MusicUiStyle {
   }
 
   public static int textPrimary(Theme theme) {
-    if (theme == null) return 0xFFF2F2EF;
+    if (theme == null) return 0xFFF4F6FA;
     if (isCustom(theme)) return (theme.text & 0x00FFFFFF) | 0xFF000000;
-    return isLight(theme) ? 0xFF18181B : 0xFFF2F2EF;
+    return isLight(theme) ? 0xFF111318 : 0xFFF4F6FA;
   }
 
   public static int textMuted(Theme theme) {
-    if (theme == null) return 0xFF7C7C85;
+    if (theme == null) return 0xFF7D8596;
     if (isCustom(theme)) return (theme.muted & 0x00FFFFFF) | 0xFF000000;
-    return isLight(theme) ? 0xFF71717A : 0xFF7C7C85;
+    return isLight(theme) ? 0xFF6D7485 : 0xFF7D8596;
   }
 
   public static int borderColor(Theme theme) {
     if (theme == null) return 0x18FFFFFF;
     if (isCustom(theme)) return Colors.alpha(theme.text, 0.12f);
-    return isLight(theme) ? 0x1818181B : 0x18FFFFFF;
+    return isLight(theme) ? 0x1A111318 : 0x18FFFFFF;
   }
 
   public static int strongBorderColor(Theme theme) {
-    if (theme == null) return 0x24FFFFFF;
-    if (isCustom(theme)) return Colors.alpha(theme.text, 0.18f);
-    return isLight(theme) ? 0x2C18181B : 0x24FFFFFF;
+    if (theme == null) return 0x2EFFFFFF;
+    if (isCustom(theme)) return Colors.alpha(theme.text, 0.22f);
+    return isLight(theme) ? 0x30111318 : 0x2EFFFFFF;
   }
 
   public static int controlFill(Theme theme) {
-    if (theme == null) return 0xFF28282E;
-    if (isCustom(theme)) return Colors.mix(theme.raised, theme.text, 0.075f) | 0xFF000000;
-    return isLight(theme) ? 0xFFEFEFEC : 0xFF28282E;
+    if (theme == null) return 0xFF282D3B;
+    if (isCustom(theme)) return Colors.mix(theme.raised, theme.text, 0.095f) | 0xFF000000;
+    return isLight(theme) ? 0xFFE7EAF2 : 0xFF282D3B;
   }
 
   public static int accent(Theme theme) {
-    if (theme == null) return 0xFFF2F2EF;
+    if (theme == null) return 0xFFF4F6FA;
     if (isCustom(theme)) return (theme.accent & 0x00FFFFFF) | 0xFF000000;
-    int raw = (theme.accent & 0x00FFFFFF) | 0xFF000000;
-    if (raw != 0xFFF4F6FB && raw != 0xFF18181B && raw != 0xFFF2F2EF) return raw;
-    return isLight(theme) ? 0xFF18181B : 0xFFF2F2EF;
+    if (theme.customAccentEnabled && "custom".equals(theme.mode)) {
+      return (theme.accent & 0x00FFFFFF) | 0xFF000000;
+    }
+    return isLight(theme) ? 0xFF141720 : 0xFFF4F5F8;
   }
 
   public static int effectiveAccent(Theme theme, int dominantColor, boolean useGlow) {
     if (useGlow && dominantColor != 0) {
-      return (dominantColor & 0x00FFFFFF) | 0xFF000000;
+      int dom = (dominantColor & 0x00FFFFFF) | 0xFF000000;
+      float lum = Colors.luminance(dom);
+      if (isLight(theme) && lum > 0.72f) return Colors.mix(dom, 0xFF141720, 0.45f);
+      if (!isLight(theme) && lum < 0.22f) return Colors.mix(dom, 0xFFF4F5F8, 0.45f);
+      return dom;
     }
     return accent(theme);
   }
@@ -151,7 +158,7 @@ public final class MusicUiStyle {
     int g = (bgArgb >>> 8) & 0xFF;
     int b = bgArgb & 0xFF;
     float lum = r * 0.299f + g * 0.587f + b * 0.114f;
-    return lum > 152f ? 0xFF111113 : 0xFFFAFAFA;
+    return lum > 152f ? 0xFF0C0D12 : 0xFFFFFFFF;
   }
 
   public static void paintGlassSurface(
@@ -212,7 +219,12 @@ public final class MusicUiStyle {
         : alpha;
     int tintAlpha = Math.round(clamp(tint, 0f, 1f) * 255f);
 
-    if (sampled && effOpacity > 0f && sample > 0f && tintAlpha < 255) {
+    boolean glassPanel = sampled && effOpacity > 0f && sample > 0f && tintAlpha < 255;
+    if (glassPanel && w >= 24f && h >= 14f) {
+      float shadowAlpha = (isLight(theme) ? 0.18f : 0.34f) * effOpacity * surfaceAlpha;
+      canvas.softDropShadow(x, y, w, h, radius, Math.min(18f, Math.max(8f, radius + 4f)), 2.5f, shadowAlpha);
+    }
+    if (glassPanel) {
       float blurAlpha = clamp(sample * clamp(theme.blurMix, 0f, 1f), 0f, 1f);
       if (blurAlpha > 0f) {
         canvas.backdrop(x, y, w, h, radius, theme.blurRadius, theme.blurQuality, blurAlpha);
@@ -225,29 +237,27 @@ public final class MusicUiStyle {
       float tintA = (isLight(theme) ? 0.10f : 0.14f) * effOpacity;
       canvas.gradientRoundedRect(x, y, w, h, radius, Colors.alpha(ambientColor, tintA), 0x00000000);
     }
-    float bw = borderWidth > 0f ? borderWidth : (theme != null ? theme.borderWidth : 0.65f);
+    float bw = borderWidth >= 0f ? borderWidth : (theme != null ? theme.borderWidth : 0.65f);
     if (composed && bw > 0f && effOpacity > 0f) {
-      float inset = Math.min(0.5f, Math.min(w, h) * 0.5f);
       canvas.strokeRoundedRect(
-          x + inset,
-          y + inset,
-          Math.max(0f, w - inset * 2f),
-          Math.max(0f, h - inset * 2f),
-          Math.max(0f, radius - inset),
+          x,
+          y,
+          w,
+          h,
+          radius,
           1f,
           Colors.alpha(fill, effOpacity * clamp(theme.surfaceOpacity, 0f, 1f)));
     }
     if (bw > 0f && effOpacity > 0f) {
-      float inset = Math.min(bw * 0.5f, Math.min(w, h) * 0.5f);
       int bCol = borderOverride != 0
           ? borderOverride
-          : (isLight(theme) ? 0x2218181B : 0x1EFFFFFF);
+          : (isLight(theme) ? 0x220F172A : 0x1EFFFFFF);
       canvas.strokeRoundedRect(
-          x + inset,
-          y + inset,
-          Math.max(0f, w - inset * 2f),
-          Math.max(0f, h - inset * 2f),
-          Math.max(0f, radius - inset),
+          x,
+          y,
+          w,
+          h,
+          radius,
           bw,
           Colors.alpha(bCol, effOpacity));
     }
@@ -256,15 +266,7 @@ public final class MusicUiStyle {
   public static void strokeCrisp(
       Canvas canvas, float x, float y, float w, float h, float radius, float thickness, int color) {
     if (canvas == null || w <= 0f || h <= 0f || thickness <= 0f || (color >>> 24) == 0) return;
-    float inset = Math.min(thickness * 0.5f, Math.min(w, h) * 0.5f);
-    canvas.strokeRoundedRect(
-        x + inset,
-        y + inset,
-        Math.max(0f, w - inset * 2f),
-        Math.max(0f, h - inset * 2f),
-        Math.max(0f, radius - inset),
-        thickness,
-        color);
+    canvas.strokeRoundedRect(x, y, w, h, radius, thickness, color);
   }
 
   public static void drawArtwork(
@@ -310,7 +312,8 @@ public final class MusicUiStyle {
           0.65f,
           Colors.alpha(isLight(theme) ? 0xFF18181B : 0xFFFFFFFF, 0.14f * alpha));
     } else {
-      int top = Colors.mix(wellColor(theme), glow ? accentCol : SOUNDCLOUD_ORANGE, 0.18f);
+      int fallbackTint = isLight(theme) ? 0xFF94A3B8 : 0xFF475569;
+      int top = Colors.mix(wellColor(theme), glow ? accentCol : fallbackTint, 0.24f);
       int bot = wellColor(theme);
       canvas.gradientRoundedRect(
           x, y, size, size, r, Colors.alpha(top, alpha), Colors.alpha(bot, alpha));

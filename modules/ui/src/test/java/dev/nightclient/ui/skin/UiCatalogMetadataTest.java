@@ -595,6 +595,68 @@ class UiCatalogMetadataTest {
   }
 
   @Test
+  void KillEffectsCatalogIsRegisteredLocalizedConditionalAndValidated() {
+    Settings settings = new Settings();
+    assertTrue(FeaturePolicy.REGISTERED_FEATURES.contains("killEffects"));
+    UiCatalog catalog = new UiCatalog(settings);
+    UiCatalog.Module mod = catalog.module("killEffects");
+    assertNotNull(mod);
+    assertEquals("world", mod.category);
+    assertEquals("Kill Effects", mod.label);
+    assertEquals("killEffects.enabled", mod.bind);
+    assertTrue(mod.hasControls);
+
+    List<UiCatalog.Control> ruControls = catalog.controls("killEffects");
+    assertEquals(20, ruControls.size());
+    for (UiCatalog.Control c : ruControls) {
+      assertNotEquals(c.labelKey, c.label, "Missing RU translation for " + c.bind);
+    }
+    settings.language = "en";
+    UiCatalog enCatalog = new UiCatalog(settings);
+    assertEquals("Kill Effects", enCatalog.module("killEffects").label);
+    for (UiCatalog.Control c : enCatalog.controls("killEffects")) {
+      assertNotEquals(c.labelKey, c.label, "Missing EN translation for " + c.bind);
+    }
+
+    SkinBindings bindings = new SkinBindings(settings);
+    UiCatalog.Control dronePaint = catalog.control("killEffects.dronePaint");
+    UiCatalog.Control groundCrater = catalog.control("killEffects.groundCrater");
+    assertNotNull(dronePaint);
+    assertNull(catalog.control("killEffects.shahedPaint"));
+    assertNull(catalog.control("killEffects.collapseStyle"));
+
+    settings.killEffects.mode = "drone";
+    assertTrue(catalog.visible(dronePaint, bindings, Collections.emptyMap()));
+    assertTrue(catalog.visible(groundCrater, bindings, Collections.emptyMap()));
+
+    settings.killEffects.mode = "singularity";
+    assertFalse(catalog.visible(dronePaint, bindings, Collections.emptyMap()));
+    assertFalse(catalog.visible(groundCrater, bindings, Collections.emptyMap()));
+
+    settings.killEffects.mode = "pyre";
+    assertFalse(catalog.visible(dronePaint, bindings, Collections.emptyMap()));
+    assertTrue(catalog.visible(groundCrater, bindings, Collections.emptyMap()));
+
+    settings.killEffects.mode = "invalid_mode";
+    settings.killEffects.dronePaint = "invalid";
+    settings.killEffects.colorMode = "invalid";
+    settings.killEffects.scale = 99f;
+    settings.killEffects.speed = -2f;
+    settings.killEffects.intensity = Float.NaN;
+    settings.killEffects.soundVolume = 9f;
+    settings.killEffects.maxDistance = 200f;
+    settings.validate();
+    assertEquals("drone", settings.killEffects.mode);
+    assertEquals("black", settings.killEffects.dronePaint);
+    assertEquals("theme", settings.killEffects.colorMode);
+    assertEquals(1.6f, settings.killEffects.scale);
+    assertEquals(0.5f, settings.killEffects.speed);
+    assertEquals(1.0f, settings.killEffects.intensity);
+    assertEquals(1.5f, settings.killEffects.soundVolume);
+    assertEquals(64f, settings.killEffects.maxDistance);
+  }
+
+  @Test
   void InstantReplayCatalogIsRegisteredLocalizedAndValidated() {
     Settings settings = new Settings();
     assertEquals(dev.nightclient.config.BuildCapabilities.INSTANT_REPLAY,
@@ -664,7 +726,7 @@ class UiCatalogMetadataTest {
     assertEquals("render", mod.category);
     assertEquals("holidayDecor.enabled", mod.bind);
     assertTrue(mod.hasControls);
-    assertEquals("Новогодний декор", mod.label);
+    assertEquals("Holiday Decor", mod.label);
 
     List<UiCatalog.Control> ruControls = catalog.controls("holidayDecor");
     assertEquals(12, ruControls.size());

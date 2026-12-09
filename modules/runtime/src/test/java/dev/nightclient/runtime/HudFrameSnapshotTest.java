@@ -184,6 +184,7 @@ class HudFrameSnapshotTest {
       runtime.settings().minimap.enabled = false;
       runtime.settings().nametags.enabled = false;
       runtime.settings().safeCtLeave.enabled = false;
+      runtime.settings().watermark.enabled = false;
       runtime.settings().menu.animationSpeed = 1000000f;
       runtime.changed();
       platform.reset();

@@ -42,6 +42,13 @@ impl Drop for PboFrameRef {
 pub enum CapturedFrame {
     Owned(Nv12Frame),
     Pbo(PboFrameRef),
+    Rgba {
+        rgba: Vec<u8>,
+        src_w: u32,
+        src_h: u32,
+        flip_y: bool,
+        pts_us: i64,
+    },
 }
 
 const FULLSCREEN_VSH: &str = r#"#version 150 core

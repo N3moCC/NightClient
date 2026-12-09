@@ -14,6 +14,7 @@ public final class Theme {
   public int customText = 0xfff4f6fb;
   public int customAccent = 0xfff4f6fb;
   public boolean customAccentEnabled;
+  public boolean userCustom;
   private transient int lastAppliedAccent;
   private transient boolean paletteInitialized;
   public int background, surface, raised, border, text, muted, accent, secondaryAccent;
@@ -43,8 +44,52 @@ public final class Theme {
   }
 
   public void selectMode(String selected) {
+    boolean wasLight = isLightPalette();
     mode = selected;
+    userCustom = "custom".equals(selected);
+    if (userCustom && isStockOrPresetSurfaces()) {
+      if (wasLight) {
+        customBackground = 0xfff4f7fc;
+        customSurface = 0xfff8faff;
+        customRaised = 0xffeef2f8;
+        customText = 0xff11141d;
+      } else {
+        customBackground = 0xff101216;
+        customSurface = 0xff171a20;
+        customRaised = 0xff22262f;
+        customText = 0xfff4f6fb;
+      }
+    }
+    if (userCustom && !customAccentEnabled
+        && (customAccent == 0 || customAccent == 0xfff4f6fb
+            || customAccent == 0xff141720 || customAccent == 0xff11141d)) {
+      customAccent = Colors.luminance(customBackground) > .55f ? 0xff141720 : 0xfff4f6fb;
+    }
     applyMode();
+  }
+
+  private boolean isStockOrPresetSurfaces() {
+    if (customBackground == 0xff101216 && customSurface == 0xff171a20
+        && customRaised == 0xff22262f && customText == 0xfff4f6fb) {
+      return true;
+    }
+    if (customBackground == 0xfff4f7fc && customSurface == 0xfff8faff
+        && customRaised == 0xffeef2f8 && customText == 0xff11141d) {
+      return true;
+    }
+    int[] presets = {ACCENT_BLUE, ACCENT_VIOLET, ACCENT_GREEN, ACCENT_RED, ACCENT_AMBER};
+    for (int i = 0; i < presets.length; i++) {
+      int c = presets[i];
+      if ((customBackground & 0x00ffffff) == (Colors.mix(0xfff2f5fa, c, .05f) & 0x00ffffff)
+          && (customText & 0x00ffffff) == 0x11141d) {
+        return true;
+      }
+      if ((customBackground & 0x00ffffff) == (Colors.mix(0xff0b0d13, c, .07f) & 0x00ffffff)
+          && (customText & 0x00ffffff) == (Colors.mix(0xfff5f6fa, c, .03f) & 0x00ffffff)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   public void applyMode() {
@@ -90,10 +135,58 @@ public final class Theme {
       muted = 0xffa0a7b3;
       border = 0x20ffffff;
     }
-    if (!customAccentEnabled) customAccent = text;
+    if (customAccent == 0) customAccent = text;
+    if ("custom".equals(mode) && !userCustom && !isCuratedPresetPalette()) {
+      userCustom = true;
+    }
     accent = secondaryAccent = "custom".equals(mode) && customAccentEnabled ? customAccent : text;
     lastAppliedAccent = accent;
     paletteInitialized = true;
+  }
+
+  private boolean isCuratedPresetPalette() {
+    if (!"custom".equals(mode) || !customAccentEnabled) return false;
+    int color = presetColorForRgb(customAccent & 0x00ffffff);
+    if (color == 0) return false;
+    boolean lightBase = Colors.luminance(customBackground) > .55f;
+    int expBg = lightBase ? Colors.mix(0xfff2f5fa, color, .05f) : Colors.mix(0xff0b0d13, color, .07f);
+    int expText = lightBase ? 0xff11141d : Colors.mix(0xfff5f6fa, color, .03f);
+    return (customBackground & 0x00ffffff) == (expBg & 0x00ffffff)
+        && (customText & 0x00ffffff) == (expText & 0x00ffffff);
+  }
+
+  private static int presetColorForRgb(int rgb) {
+    if (rgb == (ACCENT_BLUE & 0x00ffffff)) return ACCENT_BLUE;
+    if (rgb == (ACCENT_VIOLET & 0x00ffffff)) return ACCENT_VIOLET;
+    if (rgb == (ACCENT_GREEN & 0x00ffffff)) return ACCENT_GREEN;
+    if (rgb == (ACCENT_RED & 0x00ffffff)) return ACCENT_RED;
+    if (rgb == (ACCENT_AMBER & 0x00ffffff)) return ACCENT_AMBER;
+    return 0;
+  }
+
+  public boolean isLightPalette() {
+    return "light".equals(mode) || ("custom".equals(mode) && Colors.luminance(background) > .55f);
+  }
+
+  public void selectBaseMode(String target) {
+    if ("custom".equals(target)) {
+      selectMode("custom");
+      return;
+    }
+    boolean nextLight = "light".equals(target);
+    String preset = activeAccentPreset();
+    userCustom = false;
+    mode = nextLight ? "light" : "dark";
+    if (!preset.isEmpty() && !"classic".equals(preset)) {
+      applyAccentPreset(preset);
+    } else {
+      customAccentEnabled = false;
+      applyMode(false);
+    }
+  }
+
+  public void toggleLightDark() {
+    selectBaseMode(isLightPalette() ? "dark" : "light");
   }
 
   public static final int ACCENT_BLUE = 0xff3b82f6;
@@ -109,6 +202,7 @@ public final class Theme {
     if ("classic".equals(preset)) {
       mode = lightBase ? "light" : "dark";
       customAccentEnabled = false;
+      userCustom = false;
       applyMode(false);
       return true;
     }
@@ -126,25 +220,28 @@ public final class Theme {
     else
       return false;
     if (lightBase) {
-      customBackground = Colors.mix(0xfff1f2f5, color, .06f);
-      customSurface = 0xffffffff;
-      customRaised = Colors.mix(0xfff6f7fa, color, .06f);
-      customText = 0xff18181b;
+      customBackground = Colors.mix(0xfff2f5fa, color, .05f);
+      customSurface = 0xfff8faff;
+      customRaised = Colors.mix(0xffeef2f8, color, .06f);
+      customText = 0xff11141d;
     } else {
-      customBackground = Colors.mix(0xff0f1116, color, .07f);
-      customSurface = Colors.mix(0xff161921, color, .09f);
-      customRaised = Colors.mix(0xff20242f, color, .11f);
-      customText = Colors.mix(0xfff4f6fb, color, .04f);
+      customBackground = Colors.mix(0xff0b0d13, color, .07f);
+      customSurface = Colors.mix(0xff12161f, color, .09f);
+      customRaised = Colors.mix(0xff1b202c, color, .11f);
+      customText = Colors.mix(0xfff5f6fa, color, .03f);
     }
     customAccent = color;
     customAccentEnabled = true;
+    userCustom = false;
     mode = "custom";
     applyMode(false);
     return true;
   }
 
   public String activeAccentPreset() {
+    if (userCustom) return "";
     if (!"custom".equals(mode) || !customAccentEnabled) return "classic";
+    if (!isCuratedPresetPalette()) return "";
     int rgb = customAccent & 0x00ffffff;
     if (rgb == (ACCENT_BLUE & 0x00ffffff)) return "blue";
     if (rgb == (ACCENT_VIOLET & 0x00ffffff)) return "violet";
@@ -178,6 +275,7 @@ public final class Theme {
     customText = source.customText;
     customAccent = source.customAccent;
     customAccentEnabled = source.customAccentEnabled;
+    userCustom = source.userCustom;
     lastAppliedAccent = source.lastAppliedAccent;
     paletteInitialized = source.paletteInitialized;
     background = source.background;

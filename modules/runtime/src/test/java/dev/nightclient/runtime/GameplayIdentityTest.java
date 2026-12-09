@@ -103,10 +103,10 @@ class GameplayIdentityTest {
       Settings s = r.settings();
       s.hud.enabled = s.inventory.enabled = s.tnt.enabled = s.crosshair.enabled = false;
       s.armor.enabled = s.potions.enabled = s.food.enabled = s.target.enabled = false;
-      s.minimap.enabled = s.nametags.enabled = s.safeCtLeave.enabled = false;
+      s.minimap.enabled = s.nametags.enabled = s.safeCtLeave.enabled = s.watermark.enabled = false;
       s.menu.animationSpeed = 1000000f;
       for (String name :
-          new String[] {"scoreboard", "keystrokes", "coordinates", "ping", "fps"}) {
+          new String[] {"scoreboard", "keystrokes", "coordinates", "ping", "fps", "watermark"}) {
         Object panel = Settings.class.getField(name).get(s);
         java.lang.reflect.Field enabled = panel.getClass().getField("enabled");
         enabled.setBoolean(panel, true);

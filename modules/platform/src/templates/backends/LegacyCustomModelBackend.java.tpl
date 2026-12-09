@@ -25,7 +25,7 @@ import org.lwjgl.opengl.GL33;
 
 public final class CustomModelBackend {
   private static final int UBO_SLOT = 6;
-  private static final int MAX_CACHED_MESHES = 40;
+  private static final int MAX_CACHED_MESHES = 96;
 
   private static final class GpuMesh {
     int meshId;

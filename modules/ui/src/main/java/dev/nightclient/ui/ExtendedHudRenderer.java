@@ -103,6 +103,14 @@ public final class ExtendedHudRenderer {
       } finally {
         host.fps = prev;
       }
+    } else if (panel instanceof Settings.Watermark) {
+      Settings.Watermark prev = host.watermark;
+      host.watermark = (Settings.Watermark) panel;
+      try {
+        return HudRenderer.widgetBounds(host, "watermark", width, height, true);
+      } finally {
+        host.watermark = prev;
+      }
     } else if (panel instanceof Settings.BetterChat) {
       Settings.BetterChat prev = host.betterChat;
       host.betterChat = (Settings.BetterChat) panel;
@@ -236,6 +244,7 @@ public final class ExtendedHudRenderer {
     HudRenderer.widget(c, s, "coordinates", width, height, time, editor, skin);
     HudRenderer.widget(c, s, "ping", width, height, time, editor, skin);
     HudRenderer.widget(c, s, "fps", width, height, time, editor, skin);
+    HudRenderer.widget(c, s, "watermark", width, height, time, editor, skin);
   }
 
   public static void renderArmor(Canvas c, Settings s, List<InventorySlot> data, int w, int h) {

@@ -35,6 +35,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 
 public final class ClientRuntime implements UiActions {
   private static volatile ClientRuntime instance;
@@ -679,7 +680,8 @@ public final class ClientRuntime implements UiActions {
         || hudWidgetPresented(frame, "food") || hudWidgetPresented(frame, "target")
         || hudWidgetPresented(frame, "scoreboard") || hudWidgetPresented(frame, "keystrokes")
         || hudWidgetPresented(frame, "coordinates") || hudWidgetPresented(frame, "ping")
-        || hudWidgetPresented(frame, "fps") || musicHudVisible();
+        || hudWidgetPresented(frame, "fps") || hudWidgetPresented(frame, "watermark")
+        || musicHudVisible();
   }
 
   private boolean hudWidgetVisible(HudFrame frame, String id) {
@@ -702,9 +704,16 @@ public final class ClientRuntime implements UiActions {
     if ("coordinates".equals(id)) return settings.coordinates.enabled;
     if ("ping".equals(id)) return settings.ping.enabled;
     if ("fps".equals(id)) return settings.fps.enabled;
+    if ("watermark".equals(id))
+      return isWatermarkSupported() && settings.watermark != null && settings.watermark.enabled;
     if ("music".equals(id)) return musicHudVisible();
     if ("effectAlert".equals(id)) return effectAlertHudActive();
     return "target".equals(id) && settings.target.enabled && frame.target() != null;
+  }
+
+  private boolean isWatermarkSupported() {
+    return settings == null || settings.skin == null || settings.skin.enabled
+        || !"classic".equals(settings.skin.preset);
   }
 
   public boolean effectAlertHudActive() {
@@ -722,6 +731,7 @@ public final class ClientRuntime implements UiActions {
     if ("coordinates".equals(id)) return settings.coordinates.background;
     if ("ping".equals(id)) return settings.ping.background;
     if ("fps".equals(id)) return settings.fps.background;
+    if ("watermark".equals(id)) return settings.watermark != null && settings.watermark.background;
     return !"target".equals(id) || !"zakohp".equals(settings.target.style);
   }
 
@@ -1304,10 +1314,6 @@ public final class ClientRuntime implements UiActions {
       float drawHpW = Math.max(barH, fillW);
       canvas.gradientRoundedRect(barX, barY, drawHpW, barH, barR,
           Colors.alpha(hpLeft, a), Colors.alpha(hpRight, a));
-      if (barH >= 3f) {
-        canvas.roundedRect(barX + barR * .5f, barY + .45f * s, Math.max(0f, drawHpW - barR),
-            Math.max(.6f, barH * .26f), barR * .3f, Colors.alpha(0x36ffffff, a));
-      }
     }
     if (hasAbs) {
       float absFrac = absRatio / totalUnits;
@@ -1422,6 +1428,40 @@ public final class ClientRuntime implements UiActions {
         "studio-sans-medium", label, tx, ty, font, Colors.alpha(pingColor, a), true, 0);
   }
 
+  private boolean isHudLight() {
+    return settings != null && settings.theme != null && settings.theme.isLightPalette();
+  }
+
+  private void paintHudGlassPill(Canvas canvas, float x, float y, float w, float h, float radius,
+      int borderArgb, float borderWidth, float alpha) {
+    if (canvas == null || w <= 0f || h <= 0f || alpha <= 0.01f) return;
+    dev.nightclient.config.Theme t = settings != null && settings.theme != null
+        ? settings.theme
+        : dev.nightclient.config.Theme.defaults();
+    boolean light = t.isLightPalette();
+    float r = Math.min(Math.max(0f, t.radius), Math.min(w, h) * 0.5f);
+    float op = Math.max(0f, Math.min(1f, t.backgroundOpacity));
+    if (op < 0.999f && w >= 24f && h >= 12f) {
+      canvas.softDropShadow(x, y, w, h, r, Math.min(14f, r + 5f), 2.0f,
+          (light ? 0.16f : 0.34f) * alpha * op);
+    }
+    if (op < 0.999f && dev.nightclient.renderer.SurfacePainter.usesBackdrop(t)) {
+      canvas.backdrop(x, y, w, h, r, t.blurRadius, t.blurQuality, alpha);
+    }
+    int baseRgb = ("custom".equals(t.mode) && t.userCustom)
+        ? (t.surface | 0xFF000000)
+        : (light ? 0xFFF3F6FC : 0xFF0D1018);
+    float glassAlpha = op * alpha;
+    if (glassAlpha > 0.001f) {
+      canvas.roundedRect(x, y, w, h, r, Colors.alpha(baseRgb, glassAlpha));
+    }
+    int rim = borderArgb != 0 ? borderArgb : (light ? 0x220F172A : 0x22FFFFFF);
+    float bw = t.borderWidth > 0f ? (borderWidth > 0f ? borderWidth * (t.borderWidth / 0.65f) : t.borderWidth) : 0f;
+    if (bw > 0.01f) {
+      canvas.strokeRoundedRect(x, y, w, h, r, bw, Colors.alpha(rim, alpha));
+    }
+  }
+
   private void renderSafeCtBanner(Canvas canvas, int width, int height, double time) {
     Settings.SafeCtLeave cfg = settings.safeCtLeave;
     if (FeaturePolicy.isBlocked("safeCtLeave") || cfg == null || !cfg.enabled || !cfg.isExtended()
@@ -1487,25 +1527,28 @@ public final class ClientRuntime implements UiActions {
     }
     float pillH = (justBlocked ? 15.5f : 14.5f) * s;
     float px = (width - pillW) * .5f;
-    float py = Math.max(4f, (justBlocked ? 8f : 6f) * s);
+    boolean wmOffset = isWatermarkSupported() && settings.watermark != null
+        && settings.watermark.enabled
+        && Math.abs(settings.watermark.anchorX - 0.5f) < 0.2f && settings.watermark.anchorY < 0.15f;
+    float py = Math.max(4f, (wmOffset ? 36f : (justBlocked ? 8f : 6f)) * s);
     float radius = pillH * 0.5f;
 
+    boolean light = isHudLight();
     float pulse = justBlocked ? (float) (.5 + .5 * Math.sin(time * 9.0)) : 0.2f;
-    int accent = justBlocked ? 0xffef4444 : 0xfff59e0b;
-    int bg = Colors.mix(0xd00b0f17, 0xd8280b10, justBlocked ? 0.48f + 0.22f * pulse : 0.20f);
-    int rim = Colors.mix(Colors.alpha(accent, 0.50f), Colors.alpha(0xfffca5a5, 0.90f), pulse);
-    canvas.roundedRect(px, py, pillW, pillH, radius, Colors.alpha(bg, fade));
-    canvas.strokeRoundedRect(px, py, pillW, pillH, radius, 0.9f, Colors.alpha(rim, fade));
+    int accent = justBlocked ? (light ? 0xffdc2626 : 0xffef4444) : (light ? 0xffb45309 : 0xfff59e0b);
+    int rim = Colors.mix(Colors.alpha(accent, 0.55f),
+        Colors.alpha(light ? 0xffef4444 : 0xfffca5a5, 0.90f), pulse);
+    paintHudGlassPill(canvas, px, py, pillW, pillH, radius, rim, 0.85f, fade);
     dev.nightclient.renderer.Icons.draw(canvas, "safe-ct-leave", px + padX,
         py + (pillH - iconSize) * .5f, iconSize, Colors.alpha(accent, fade), 1.2f);
     float tx = px + padX + iconSize + gap;
     float ty = py + (pillH - font) * .5f;
     canvas.textFamily("studio-sans-medium", title, tx, ty, font,
-        Colors.alpha(0xfff8fafc, fade), true, 0);
+        Colors.alpha(light ? 0xff11141d : 0xfff8fafc, fade), true, 0);
     if (!shiftTag.isEmpty()) {
       canvas.textFamily("studio-sans-medium", shiftTag, tx + titleW,
           py + (pillH - hintFont) * .5f, hintFont,
-          Colors.alpha(0xffcbd5e1, fade * 0.85f), false, 0);
+          Colors.alpha(light ? 0xff505b73 : 0xffcbd5e1, fade * 0.85f), false, 0);
     }
   }
 
@@ -1531,13 +1574,13 @@ public final class ClientRuntime implements UiActions {
     float px = Math.max(8f, Math.min(width - pillW - 8f, anchor[0] + 4f));
     float py = Math.max(12f, Math.min(height - pillH - 6f, anchor[1] + 6f));
     float r = pillH * .5f;
+    boolean light = isHudLight();
     int accent = settings.theme != null ? settings.theme.accent : 0xff38bdf8;
-    canvas.roundedRect(px, py, pillW, pillH, r, Colors.alpha(0xd80b1019, alpha));
-    canvas.strokeRoundedRect(px, py, pillW, pillH, r, 0.8f, Colors.alpha(accent, alpha * 0.65f));
+    paintHudGlassPill(canvas, px, py, pillW, pillH, r, Colors.alpha(accent, 0.55f), 0.75f, alpha);
     dev.nightclient.renderer.Icons.draw(canvas, "check", px + padX,
         py + (pillH - iconSize) * .5f, iconSize, Colors.alpha(accent, alpha), 1.3f);
     canvas.textFamily("studio-sans-medium", toast.message, px + padX + iconSize + gap,
-        py + (pillH - font) * .5f, font, Colors.alpha(0xfff1f5f9, alpha), true, 0);
+        py + (pillH - font) * .5f, font, Colors.alpha(light ? 0xff11141d : 0xfff1f5f9, alpha), true, 0);
     return true;
   }
 
@@ -1550,17 +1593,24 @@ public final class ClientRuntime implements UiActions {
     if (canvas == null || w <= 4f || h <= 4f || visibilityAlpha <= 0.02f) return;
     float alpha = Math.max(0f, Math.min(1f, visibilityAlpha));
     float bgOpacity = Math.max(0f, Math.min(1f, cfg.backgroundOpacity));
-    float radius = 6.5f;
+    float radius = settings.theme != null
+        ? Math.min(Math.min(w, h) * 0.5f, Math.max(0f, Math.min(16f, settings.theme.radius)))
+        : 6.5f;
     if (cfg.blur && bgOpacity > 0.02f) {
       float blurRadius = settings.theme != null
           ? Math.max(4f, Math.min(14f, settings.theme.blurRadius))
           : 8f;
       canvas.backdrop(x, y, w, h, radius, blurRadius, 3, alpha * Math.min(1f, bgOpacity * 1.4f));
     }
-    int baseBg = settings.theme != null ? (settings.theme.background & 0x00ffffff) : 0x0b0f17;
+    boolean hudLight = isHudLight();
+    int baseBg = (!hudLight && settings.theme != null)
+        ? (settings.theme.background & 0x00ffffff)
+        : 0x0b0f17;
     int fillColor = Colors.alpha(0xff000000 | baseBg, bgOpacity * alpha);
     canvas.roundedRect(x, y, w, h, radius, fillColor);
-    int borderRgb = settings.theme != null ? (settings.theme.border & 0x00ffffff) : 0xffffff;
+    int borderRgb = (!hudLight && settings.theme != null)
+        ? (settings.theme.border & 0x00ffffff)
+        : 0xffffff;
     float borderAlpha = Math.min(0.28f, bgOpacity * 0.42f + 0.06f) * alpha;
     canvas.strokeRoundedRect(x, y, w, h, radius, 0.75f, Colors.alpha(0xff000000 | borderRgb, borderAlpha));
   }
@@ -1690,38 +1740,59 @@ public final class ClientRuntime implements UiActions {
     if (alerts.isEmpty()) return;
     String lang = I18n.language(settings.language);
     float s = Math.max(0.65f, Math.min(2.0f, cfg.scale));
-    float pulse = (float) (0.70 + 0.30 * Math.sin(time * 9.0));
-    float fs = 7.4f * s;
+    float pulse = (float) (0.65 + 0.35 * Math.sin(time * 7.5));
+    float fs = 7.2f * s;
+    float monoFs = 6.8f * s;
     float padX = 9.0f * s;
-    float padY = 4.5f * s;
-    float pillH = fs + padY * 2f;
+    float pillH = 22.0f * s;
+    float themeRad = settings.theme != null
+        ? Math.max(0f, Math.min(16f, settings.theme.radius))
+        : 10f;
+    float r = Math.min(themeRad * s, pillH * 0.5f);
     float curY = cfg.anchorY * (height - pillH) + cfg.offsetY;
+    dev.nightclient.config.Theme hudTheme = settings.styleTheme("effectAlert");
+    boolean light = settings.theme != null && settings.theme.isLightPalette();
 
     for (int i = 0; i < alerts.size() && i < 4; i++) {
       EffectAlertLogic.HudAlert a = alerts.get(i);
       float alpha = a.fadeAlpha;
       if (alpha <= 0.02f) continue;
       String amp = EffectAlertLogic.romanAmplifier(a.amplifier);
+      String nameLabel = a.name + amp;
       String status = a.expired
           ? I18n.text(lang, "effectAlert.hud.expired")
-          : I18n.format(lang, "units.duration.seconds",
-                Collections.<String, Object>singletonMap(
-                    "value", String.format(java.util.Locale.ROOT, "%.1f", a.remainingSeconds)));
-      String text = a.name + amp + " · " + status;
+          : String.format(java.util.Locale.ROOT, "0:%02d", Math.max(0, (int) Math.ceil(a.remainingSeconds)));
 
-      float tw = canvas.textWidthFamily("studio-sans-medium", text, fs, true, 0f);
-      float pillW = tw + padX * 2f;
+      float nameW = canvas.textWidthFamily("studio-sans-medium", nameLabel, fs, false, 0f);
+      float statusW = canvas.textWidthFamily("geist-mono", status, monoFs, false, 0f);
+      float pillW = Math.max(122f * s, padX * 2f + 10f * s + nameW + 14f * s + statusW);
       float px = Math.max(6f, Math.min(width - pillW - 6f, cfg.anchorX * (width - pillW) + cfg.offsetX));
       float py = Math.max(6f, Math.min(height - pillH - 6f, curY));
 
-      int accent = a.expired ? 0xFFEF4444 : a.color;
-      int bg = Colors.mix(0xDE090D16, accent, a.expired ? 0.30f : 0.16f + 0.10f * pulse);
-      canvas.roundedRect(px, py, pillW, pillH, pillH * 0.5f, Colors.alpha(bg, alpha));
-      canvas.strokeRoundedRect(px, py, pillW, pillH, pillH * 0.5f, Math.max(0.8f, 1.0f * s),
-          Colors.alpha(accent, alpha * 0.90f));
-      canvas.textFamily("studio-sans-medium", text, px + padX, py + padY - 0.2f * s, fs,
-          Colors.alpha(a.expired ? 0xFFFEE2E2 : 0xFFF8FAFC, alpha), true, 0f);
-      curY += pillH + 3.5f * s;
+      float tintOp = hudTheme != null ? Math.max(0f, Math.min(1f, hudTheme.backgroundOpacity)) : 1f;
+      if (tintOp < 0.999f && dev.nightclient.renderer.SurfacePainter.usesBackdrop(hudTheme)) {
+        canvas.backdrop(px, py, pillW, pillH, r, hudTheme.blurRadius, hudTheme.blurQuality,
+            alpha * Math.max(0f, Math.min(1f, hudTheme.blurMix)));
+      }
+      int danger = light ? 0xFFD13030 : 0xFFFF6E6E;
+      int baseBg = light ? 0xFFF8FAFD : 0xFF0A0C11;
+      canvas.roundedRect(px, py, pillW, pillH, r, Colors.alpha(baseBg, alpha * tintOp));
+      canvas.strokeRoundedRect(px, py, pillW, pillH, r, Math.max(0.65f, 0.7f * s),
+          Colors.alpha(danger, alpha * (light ? 0.34f : 0.36f)));
+
+      float dotR = 2.6f * s;
+      float dotCx = px + padX + dotR;
+      float dotCy = py + pillH * 0.5f;
+      canvas.circle(dotCx, dotCy, dotR * 1.9f, Colors.alpha(danger, alpha * 0.22f * pulse));
+      canvas.circle(dotCx, dotCy, dotR, Colors.alpha(danger, alpha));
+
+      int ink = light ? 0xFF11141D : 0xFFF5F6FA;
+      float textY = py + (pillH - fs) * 0.5f;
+      canvas.textFamily("studio-sans-medium", nameLabel, dotCx + dotR + 5.5f * s, textY, fs,
+          Colors.alpha(ink, alpha), false, 0f);
+      canvas.textFamily("geist-mono", status, px + pillW - padX - statusW,
+          py + (pillH - monoFs) * 0.5f, monoFs, Colors.alpha(danger, alpha), false, 0f);
+      curY += pillH + 4.0f * s;
     }
   }
 
@@ -1775,12 +1846,11 @@ public final class ClientRuntime implements UiActions {
       float py = sy - cardH * 0.5f;
       if (px + cardW < -20 || px > width + 20 || py + cardH < -20 || py > height + 20) continue;
 
-      int bg = Colors.mix(0xDE080C14, t.kind.color, readySoon ? 0.28f + 0.10f * pulse : 0.16f);
-      canvas.roundedRect(px, py, cardW, cardH, 6f * s, bg);
-      canvas.strokeRoundedRect(
-          px, py, cardW, cardH, 6f * s, Math.max(0.8f, 0.95f * s), Colors.alpha(t.kind.color, 0.88f));
+      boolean light = isHudLight();
+      paintHudGlassPill(canvas, px, py, cardW, cardH, 6f * s,
+          Colors.alpha(t.kind.color, readySoon ? 0.90f : 0.65f), Math.max(0.75f, 0.85f * s), 1.0f);
       canvas.textFamily("studio-sans-medium", line, px + (cardW - tw) * 0.5f, py + padY, fs,
-          0xFFF8FAFC, true, 0f);
+          light ? 0xFF11141D : 0xFFF8FAFC, true, 0f);
 
       float frac = Math.max(0f, Math.min(1f, t.remainingSeconds / t.totalSeconds));
       float barW = cardW - padX * 2f;
@@ -1815,22 +1885,24 @@ public final class ClientRuntime implements UiActions {
     long nowMs = System.currentTimeMillis();
     String[] lines = new String[showCount];
     int[] colors = new int[showCount];
+    boolean light = isHudLight();
     for (int i = 0; i < showCount; i++) {
       HwPvpAndEventsLogic.EventItem ev = events.get(i);
       lines[i] = ev.localizedTitle(lang) + " · " + ev.localizedServerName(lang)
           + " (" + ev.elapsedText(nowMs, lang) + ")";
-      colors[i] = ev.rarityColor;
+      colors[i] = contrastRarityColor(ev.rarityColor, light);
       maxW = Math.max(maxW, canvas.textWidthFamily("studio-sans-medium", lines[i], rowFs, false, 0f) + 8f);
     }
     float cardW = maxW + 16f;
     float cardH = 18f + showCount * 12.5f + 4f;
-    canvas.roundedRect(x, y, cardW, cardH, 7f, 0xD6090D16);
-    canvas.strokeRoundedRect(x, y, cardW, cardH, 7f, 0.75f, Colors.alpha(settings.theme.accent, 0.65f));
-    canvas.textFamily("studio-sans-medium", hdr, x + 8f, y + 5.5f, headerFs, 0xFFF8FAFC, true, 0f);
+    paintHudGlassPill(canvas, x, y, cardW, cardH, 7f, 0, 0.7f, 1.0f);
+    canvas.textFamily("studio-sans-medium", hdr, x + 8f, y + 5.5f, headerFs,
+        light ? 0xFF11141D : 0xFFF8FAFC, true, 0f);
     float ry = y + 18f;
     for (int i = 0; i < showCount; i++) {
       canvas.circle(x + 9.5f, ry + 3.4f, 2.0f, colors[i]);
-      canvas.textFamily("studio-sans-medium", lines[i], x + 15f, ry, rowFs, 0xFFE2E8F0, false, 0f);
+      canvas.textFamily("studio-sans-medium", lines[i], x + 15f, ry, rowFs,
+          light ? 0xFF374054 : 0xFFE2E8F0, false, 0f);
       ry += 12.5f;
     }
   }
@@ -1844,13 +1916,17 @@ public final class ClientRuntime implements UiActions {
     float pillW = tw + 18f;
     float pillH = 15f;
     float px = (width - pillW) * 0.5f;
-    float py = 8f;
+    boolean wmOffset = isWatermarkSupported() && settings.watermark != null
+        && settings.watermark.enabled
+        && Math.abs(settings.watermark.anchorX - 0.5f) < 0.2f && settings.watermark.anchorY < 0.15f;
+    float py = wmOffset ? 36f : 8f;
+    boolean light = isHudLight();
     float dotPulse = (float) (0.55 + 0.45 * Math.sin(time * 6.0));
-    canvas.roundedRect(px, py, pillW, pillH, 7.5f, 0xD8090D16);
-    canvas.strokeRoundedRect(
-        px, py, pillW, pillH, 7.5f, 0.75f, Colors.alpha(settings.theme.accent, 0.75f));
-    canvas.circle(px + 7.5f, py + pillH * 0.5f, 2.2f, Colors.alpha(0xFF4ADE80, dotPulse));
-    canvas.textFamily("studio-sans-medium", label, px + 13f, py + 4.0f, fs, 0xFFF8FAFC, true, 0f);
+    paintHudGlassPill(canvas, px, py, pillW, pillH, 7.5f, 0, 0.7f, 1.0f);
+    canvas.circle(px + 7.5f, py + pillH * 0.5f, 2.2f,
+        Colors.alpha(light ? 0xFF0D8049 : 0xFF4ADE80, dotPulse));
+    canvas.textFamily("studio-sans-medium", label, px + 13f, py + 4.0f, fs,
+        light ? 0xFF11141D : 0xFFF8FAFC, true, 0f);
   }
 
   private void renderMentionToastHud(Canvas canvas, int width, int height) {
@@ -1868,8 +1944,9 @@ public final class ClientRuntime implements UiActions {
     String suffix = placeholder >= 0 ? template.substring(placeholder + 6) : "";
     float fs = 6.6f;
     String family = "studio-sans-medium";
-    int prefixColor = Colors.alpha(0xFFFDE68A, alpha);
-    int baseSnippetColor = Colors.alpha(0xFFF8FAFC, alpha);
+    boolean light = isHudLight();
+    int prefixColor = Colors.alpha(light ? 0xFFB45309 : 0xFFFDE68A, alpha);
+    int baseSnippetColor = Colors.alpha(light ? 0xFF11141D : 0xFFF8FAFC, alpha);
     String protectedSnippet =
         FormattedNicknameProtection.mask(mt.snippet, ownNickname, settings.protect, baseSnippetColor);
     float prefixW = prefix.isEmpty() ? 0f : canvas.textWidthFamily(family, prefix, fs, true, 0f);
@@ -1877,16 +1954,15 @@ public final class ClientRuntime implements UiActions {
     float maxPillW = Math.max(96f, Math.min(width - 24f, 340f));
     float maxSnippetW = Math.max(32f, maxPillW - 16f - prefixW - suffixW);
     List<dev.nightclient.api.FormattedText.Run> runs =
-        dev.nightclient.api.FormattedText.runs(protectedSnippet, baseSnippetColor);
+        dev.nightclient.api.FormattedText.runs(protectedSnippet, baseSnippetColor, light);
     runs = dev.nightclient.api.FormattedText.fit(canvas, family, runs, maxSnippetW, fs, false, 0f);
     float snippetW = dev.nightclient.api.FormattedText.runsWidth(canvas, family, runs, fs, false, 0f);
     float pillW = prefixW + snippetW + suffixW + 16f;
     float pillH = 15.5f;
     float px = (width - pillW) * 0.5f;
     float py = height - 66f;
-    canvas.roundedRect(px, py, pillW, pillH, 7.5f, Colors.alpha(0xDF0B101C, alpha));
-    canvas.strokeRoundedRect(
-        px, py, pillW, pillH, 7.5f, 0.8f, Colors.alpha(0xFFFBBF24, alpha * 0.88f));
+    paintHudGlassPill(canvas, px, py, pillW, pillH, 7.5f,
+        Colors.alpha(light ? 0xFFD97706 : 0xFFFBBF24, 0.72f), 0.75f, alpha);
     float penX = px + 8f;
     float textY = py + 4.2f;
     if (!prefix.isEmpty()) {
@@ -2303,6 +2379,7 @@ public final class ClientRuntime implements UiActions {
     settings.blockOverlay = next.blockOverlay;
     settings.enchantGlint = next.enchantGlint;
     settings.targetEsp = next.targetEsp;
+    settings.killEffects = next.killEffects;
     settings.replay = next.replay;
     settings.holidayDecor = next.holidayDecor;
     settings.tooltips = next.tooltips;
@@ -2494,6 +2571,12 @@ public final class ClientRuntime implements UiActions {
     platform.replayOpenFolder();
   }
 
+  @Override
+  public void previewKillEffect() {
+    if (FeaturePolicy.isBlocked("killEffects")) return;
+    platform.previewKillEffect();
+  }
+
   private void renderHolidayHudDecor(Canvas canvas, int width, int height, double time) {
     if (FeaturePolicy.isBlocked("holidayDecor")
         || settings.holidayDecor == null
@@ -2560,13 +2643,13 @@ public final class ClientRuntime implements UiActions {
         float px = (width - pillW) * 0.5f;
         float py = Math.max(12f, height - pillH - 54f);
         float rad = pillH * 0.5f;
-        int accent = st.toastError ? 0xfff87171 : 0xff34d399;
-        canvas.roundedRect(px, py, pillW, pillH, rad, Colors.alpha(0xe00b1019, alpha));
-        canvas.strokeRoundedRect(px, py, pillW, pillH, rad, 0.9f, Colors.alpha(accent, alpha * 0.78f));
+        boolean light = isHudLight();
+        int accent = st.toastError ? (light ? 0xffdc2626 : 0xfff87171) : (light ? 0xff0d8049 : 0xff34d399);
+        paintHudGlassPill(canvas, px, py, pillW, pillH, rad, Colors.alpha(accent, 0.72f), 0.8f, alpha);
         dev.nightclient.renderer.Icons.draw(canvas, st.toastError ? "camera" : "check",
             px + padX, py + (pillH - iconSz) * 0.5f, iconSz, Colors.alpha(accent, alpha), 1.35f);
         canvas.textFamily("studio-sans-medium", text, px + padX + iconSz + gap,
-            py + (pillH - font) * 0.5f, font, Colors.alpha(0xfff8fafc, alpha), true, 0);
+            py + (pillH - font) * 0.5f, font, Colors.alpha(light ? 0xff11141d : 0xfff8fafc, alpha), true, 0);
       }
     }
   }
@@ -2732,6 +2815,33 @@ public final class ClientRuntime implements UiActions {
       platform.setKeyBinding(id, nativeKeyName);
   }
 
+  private volatile long islandToastUntilNanos;
+  private volatile Map<String, Object> activeIslandToast = Collections.emptyMap();
+
+  @Override
+  public Map<String, Object> islandToast() {
+    long until = islandToastUntilNanos;
+    if (until <= 0L) return Collections.emptyMap();
+    if (System.nanoTime() > until) {
+      islandToastUntilNanos = 0L;
+      activeIslandToast = Collections.emptyMap();
+      return Collections.emptyMap();
+    }
+    return activeIslandToast;
+  }
+
+  @Override
+  public void notifyIsland(String title, String badge, boolean positive) {
+    if (title == null || title.trim().isEmpty()) return;
+    Map<String, Object> map = new java.util.LinkedHashMap<String, Object>(6);
+    map.put("active", Boolean.TRUE);
+    map.put("title", title.trim());
+    map.put("badge", badge == null ? "" : badge.trim());
+    map.put("positive", Boolean.valueOf(positive));
+    activeIslandToast = Collections.unmodifiableMap(map);
+    islandToastUntilNanos = System.nanoTime() + 2_200_000_000L;
+  }
+
   public void toggleModule(String id) {
     if (FeaturePolicy.isBlocked(id)) return;
     if (moduleCatalog == null) moduleCatalog = new dev.nightclient.ui.skin.UiCatalog(settings);
@@ -2740,6 +2850,11 @@ public final class ClientRuntime implements UiActions {
     checkpoint();
     if (moduleCatalog.toggleModule(id)) {
       changed();
+      dev.nightclient.ui.skin.UiCatalog.Module refreshed = moduleCatalog.module(id);
+      boolean on = refreshed != null && refreshed.enabled;
+      String badge = dev.nightclient.i18n.I18n.text(settings.language,
+          on ? "watermark.toast.on" : "watermark.toast.off");
+      notifyIsland(module.label, badge, on);
     }
   }
 
@@ -3821,7 +3936,7 @@ public final class ClientRuntime implements UiActions {
       row.put("title", ev.localizedTitle(lang));
       row.put("serverName", srv);
       row.put("rarityBadge", ev.rarityBadge(lang));
-      row.put("rarityColor", Colors.hex(ev.rarityColor));
+      row.put("rarityColor", Colors.hex(contrastRarityColor(ev.rarityColor, isHudLight())));
       row.put("elapsed", elapsed);
       String coords = ev.coordsHint == null ? "" : ev.coordsHint;
       row.put("coords", coords);
@@ -3832,6 +3947,15 @@ public final class ClientRuntime implements UiActions {
       out.add(row);
     }
     return out;
+  }
+
+  private static int contrastRarityColor(int argb, boolean light) {
+    if (!light) return argb;
+    int rgb = argb & 0x00ffffff;
+    if (rgb == 0xf59e0b || rgb == 0xfbbf24) return 0xffb45309;
+    if (rgb == 0xe879f9 || rgb == 0xc084fc || rgb == 0xa855f7) return 0xffa21caf;
+    if (rgb == 0x38bdf8 || rgb == 0x60a5fa) return 0xff0284c7;
+    return Colors.luminance(0xff000000 | rgb) > 0.45f ? 0xff505b73 : (0xff000000 | rgb);
   }
 
   @Override
@@ -4121,9 +4245,11 @@ public final class ClientRuntime implements UiActions {
     float distW = canvas.textWidthFamily(family, distStr, distSize, false, tracking);
 
     float capsuleH = 18.0f * scale;
-    float capsuleR = capsuleH * 0.5f;
+    float themeRad = theme != null ? Math.max(0f, Math.min(16f, theme.radius)) : 10f;
+    float capsuleR = Math.min(capsuleH * 0.5f, themeRad * scale);
     float subPillH = 12.0f * scale;
-    float subPillR = subPillH * 0.5f;
+    float subPillR = Math.min(
+        subPillH * 0.5f, (themeRad > 0f ? Math.max(2f, themeRad - 2f) : 0f) * scale);
     float subPillW = distW + 8.0f * scale;
 
     float chipDiam = 11.0f * scale;

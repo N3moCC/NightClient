@@ -78,6 +78,7 @@ public final class FeaturePolicy {
         "nametags.invisibles",
         "damageSplash",
         "targetEsp",
+        "killEffects",
         "replay",
         "holidayDecor",
         "hitbox",
@@ -101,7 +102,8 @@ public final class FeaturePolicy {
         "keystrokes",
         "coordinates",
         "ping",
-        "fps"));
+        "fps",
+        "watermark"));
     if (!BuildCapabilities.ACCOUNT_SWITCHER) {
       list.remove("accountSwitcher");
     }
@@ -157,6 +159,8 @@ public final class FeaturePolicy {
     m.put("music", "musicplayer");
     m.put("discord", "discordrpc");
     m.put("rpc", "discordrpc");
+    m.put("island", "watermark");
+    m.put("dynamicisland", "watermark");
     return Collections.unmodifiableMap(m);
   }
 

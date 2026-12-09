@@ -79,6 +79,8 @@ class HolidayDecorRendererTest {
     settings.holidayDecor.mode = "always";
     settings.holidayDecor.scope = "both";
     settings.holidayDecor.hudGarland = true;
+    settings.holidayDecor.frost = true;
+    settings.holidayDecor.snowCaps = true;
     settings.holidayDecor.countdown = true;
 
     HolidayDecorRenderer renderer = new HolidayDecorRenderer();
@@ -125,6 +127,7 @@ class HolidayDecorRendererTest {
     settings.holidayDecor.enabled = true;
     settings.holidayDecor.mode = "always";
     settings.holidayDecor.scope = "clickgui";
+    settings.holidayDecor.frost = true;
 
     HolidayDecorRenderer renderer = new HolidayDecorRenderer();
     float[] menuBox = {100f, 50f, 500f, 300f};
@@ -165,6 +168,8 @@ class HolidayDecorRendererTest {
     settings.holidayDecor.scope = "hud";
     settings.holidayDecor.intensity = 1.0f;
     settings.holidayDecor.hudGarland = true;
+    settings.holidayDecor.frost = true;
+    settings.holidayDecor.snowCaps = true;
 
     HolidayDecorRenderer renderer = new HolidayDecorRenderer();
     RecordingCanvas zeroCanvas = new RecordingCanvas();

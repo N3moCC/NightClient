@@ -69,7 +69,9 @@ public final class UiCatalog {
   }
 
   public static final class Module {
-    public final String id, label, labelKey, icon, bind, summary, summaryKey, category, customWidget;
+    public final String id, label, labelKey, icon, bind, summaryKey, category, customWidget;
+    private final String baseSummary;
+    public String summary;
     public final boolean hud, hasControls, hasSections, menuVisible;
     public final List<Keybind> keybinds;
     public boolean enabled;
@@ -83,7 +85,8 @@ public final class UiCatalog {
       labelKey = spec.label;
       summaryKey = spec.summary;
       label = I18n.text(language, labelKey);
-      summary = I18n.text(language, summaryKey);
+      baseSummary = I18n.text(language, summaryKey);
+      summary = baseSummary;
       icon = spec.icon;
       bind = spec.bind;
       hud = spec.hud;
@@ -103,7 +106,7 @@ public final class UiCatalog {
 
   public static final class Control {
     public final String id, bind, label, labelKey, tooltipKey, tooltip, kind, options, optionLabels,
-        format, condition, visual, action;
+        format, unit, condition, visual, action;
     public final float min, max, step;
     public final int maxlength;
     public final boolean primary;
@@ -124,6 +127,7 @@ public final class UiCatalog {
       max = spec.max;
       step = spec.step;
       format = spec.format;
+      unit = resolveUnit(spec.format, spec.bind, language);
       condition = spec.condition;
       StringBuilder values = new StringBuilder(), labels = new StringBuilder();
       for (OptionSpec option : spec.options) {
@@ -190,7 +194,10 @@ public final class UiCatalog {
 
   private void refreshLanguage() {
     String next = I18n.language(settings.language);
-    long rev = FeaturePolicy.revision() * 31L + FeatureSupport.revision();
+    boolean classicPreset = settings.skin != null && !settings.skin.enabled
+        && "classic".equals(settings.skin.preset);
+    long rev = (FeaturePolicy.revision() * 31L + FeatureSupport.revision()) * 31L
+        + (classicPreset ? 1L : 0L);
     if (next.equals(language) && rev == policyRevision) return;
     language = next;
     policyRevision = rev;
@@ -200,7 +207,8 @@ public final class UiCatalog {
     List<Module> rows = new ArrayList<Module>(), features = new ArrayList<Module>(),
                  hud = new ArrayList<Module>();
     for (ModuleSpec spec : metadata.modules)
-      if (!FeaturePolicy.isBlocked(spec.id) && read(spec.fields) != null) {
+      if (!FeaturePolicy.isBlocked(spec.id) && read(spec.fields) != null
+          && !(classicPreset && "watermark".equals(spec.id))) {
         Module module = new Module(spec, metadata, language);
         rows.add(module);
         if (module.menuVisible) (module.hud ? hud : features).add(module);
@@ -225,15 +233,101 @@ public final class UiCatalog {
     for (Module module : rows) refreshValue(module);
   }
 
+  private static String resolveUnit(String format, String bind, String language) {
+    if ("percent".equals(format)) return "%";
+    if ("px".equals(format)) return " px";
+    if ("deg".equals(format)) return "\u00b0";
+    if ("mult".equals(format)) return "\u00d7";
+    if ("sec".equals(format)) return "ru".equals(language) ? " \u0441" : " s";
+    if (bind != null) {
+      if (bind.endsWith("Angle") || bind.startsWith("Swing.rotate")) return "\u00b0";
+      if (bind.endsWith("PixelScale") || "swing.speed".equals(bind) || "zoom.factor".equals(bind))
+        return "\u00d7";
+    }
+    return "";
+  }
+
   private void refreshValue(Module module) {
     module.enabled = Boolean.TRUE.equals(read(module.fields));
-    module.bindingLabel = actions == null ? "" : actions.keyBindingLabel(module.bindingTarget);
-    String badge = module.bindingLabel;
+    String raw = actions == null ? "" : actions.keyBindingLabel(module.bindingTarget);
+    module.bindingLabel = isUnboundLabel(raw) ? I18n.text(language, "binding.unbound") : raw;
+    String badge = raw;
     if (isUnboundLabel(badge) && actions != null) {
       String primary = primaryBindingTarget(module.id);
       if (primary != null) badge = actions.keyBindingLabel(primary);
     }
     module.cardBindingLabel = isUnboundLabel(badge) ? "" : badge;
+    module.summary = computeDynamicSummary(module);
+  }
+
+  private String computeDynamicSummary(Module module) {
+    if (settings == null || (settings.skin != null && !settings.skin.enabled
+            && "classic".equals(settings.skin.preset))) {
+      return module.baseSummary;
+    }
+    boolean ru = "ru".equals(language);
+    if ("noRender".equals(module.id) && settings.noRender != null) {
+      Settings.NoRender nr = settings.noRender;
+      int n = (nr.fire ? 1 : 0) + (nr.hurtCam ? 1 : 0) + (nr.totem ? 1 : 0) + (nr.pumpkin ? 1 : 0)
+          + (nr.powderSnow ? 1 : 0) + (nr.blockOverlay ? 1 : 0) + (nr.portal ? 1 : 0)
+          + (nr.nausea ? 1 : 0) + (nr.vignette ? 1 : 0) + (nr.bossBar ? 1 : 0)
+          + (nr.waterOverlay ? 1 : 0) + (nr.waterFog ? 1 : 0) + (nr.lavaFog ? 1 : 0)
+          + (nr.weather ? 1 : 0);
+      if (!ru) return n + (n == 1 ? " filter" : " filters");
+      int mod10 = n % 10, mod100 = n % 100;
+      String word = (mod10 == 1 && mod100 != 11) ? "\u0444\u0438\u043b\u044c\u0442\u0440"
+          : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14))
+              ? "\u0444\u0438\u043b\u044c\u0442\u0440\u0430"
+              : "\u0444\u0438\u043b\u044c\u0442\u0440\u043e\u0432";
+      return n + " " + word;
+    }
+    if ("crosshair".equals(module.id) && settings.crosshair != null) {
+      String preset = settings.crosshair.preset == null ? "cross" : settings.crosshair.preset;
+      String presetLabel = crosshairPresetLabel(preset, ru);
+      int px = "shape".equals(settings.crosshair.mode)
+          ? Math.max(1, Math.round(settings.crosshair.size))
+          : Math.max(2, Math.round(6f * settings.crosshair.pixelScale));
+      return presetLabel + " \u00b7 " + px + " px";
+    }
+    if ("zoom".equals(module.id) && settings.zoom != null) {
+      int fov = Math.max(4, Math.round(78f / Math.max(1f, settings.zoom.factor)));
+      return (ru ? "\u0423\u0434\u0435\u0440\u0436\u0430\u043d\u0438\u0435 \u00b7 FOV " : "Hold \u00b7 FOV ")
+          + fov + "\u00b0";
+    }
+    if ("freelook".equals(module.id)) {
+      return ru ? "\u0423\u0434\u0435\u0440\u0436\u0430\u043d\u0438\u0435 \u00b7 360\u00b0" : "Hold \u00b7 360\u00b0";
+    }
+    if ("swing".equals(module.id) && settings.swing != null) {
+      String st = settings.swing.style == null ? "vanilla" : settings.swing.style;
+      String styleLabel = choiceOptionLabel("swing.style", st);
+      return styleLabel + " \u00b7 " + String.format(java.util.Locale.ROOT, "%.2f\u00d7", settings.swing.speed);
+    }
+    if ("target".equals(module.id) && settings.target != null) {
+      String st = "zakohp".equals(settings.target.style) ? "ZakoHP"
+          : (ru ? "\u041a\u0430\u0440\u0442\u043e\u0447\u043a\u0430" : "Card");
+      return st + " \u00b7 " + Math.round(settings.target.scale * 100f) + "%";
+    }
+    return module.baseSummary;
+  }
+
+  private static String crosshairPresetLabel(String preset, boolean ru) {
+    if ("dot".equals(preset)) return ru ? "\u0422\u043e\u0447\u043a\u0430" : "Dot";
+    if ("circle".equals(preset)) return ru ? "\u041a\u0440\u0443\u0433" : "Circle";
+    if ("ring".equals(preset)) return ru ? "\u041a\u043e\u043b\u044c\u0446\u043e" : "Ring";
+    if ("diamond".equals(preset)) return ru ? "\u0420\u043e\u043c\u0431" : "Diamond";
+    if ("plus".equals(preset)) return ru ? "\u041f\u043b\u044e\u0441" : "Plus";
+    return ru ? "\u041a\u0440\u0435\u0441\u0442" : "Cross";
+  }
+
+  private String choiceOptionLabel(String controlBind, String value) {
+    ControlSpec spec = metadata.controls.get(controlBind);
+    if (spec != null && spec.options != null && value != null) {
+      for (int i = 0; i < spec.options.size(); i++) {
+        OptionSpec opt = spec.options.get(i);
+        if (value.equals(opt.value)) return I18n.text(language, opt.label);
+      }
+    }
+    return I18n.text(language, "option." + (value == null ? "" : value));
   }
 
   private static String primaryBindingTarget(String id) {
@@ -246,7 +340,7 @@ public final class UiCatalog {
     return null;
   }
 
-  private static boolean isUnboundLabel(String label) {
+  public static boolean isUnboundLabel(String label) {
     if (label == null) return true;
     String trimmed = label.trim();
     if (trimmed.isEmpty() || "-".equals(trimmed) || "—".equals(trimmed)) return true;

@@ -131,7 +131,7 @@ public final class SkinDocument {
 
   private static final String[] HUD_WIDGETS = {"cooldowns", "inventory", "tnt", "crosshair",
       "armor", "potions", "food", "target", "waypoints", "scoreboard", "keystrokes", "coordinates",
-      "ping", "fps", "betterChat", "minimap", "music"};
+      "ping", "fps", "watermark", "betterChat", "minimap", "music"};
   private long hudBackdropStamp;
   private int hudBackdropDependencies = -1, hudBackdropValues;
   private boolean hudBackdropResult;
@@ -1176,13 +1176,14 @@ public final class SkinDocument {
     if ("betterChat".equals(id)) return 14;
     if ("minimap".equals(id)) return 15;
     if ("music".equals(id)) return 16;
+    if ("watermark".equals(id)) return 17;
     return -1;
   }
 
   private static final Set<String> GAME_WIDGETS =
       new java.util.HashSet<String>(Arrays.asList("cooldowns", "inventory", "tnt", "crosshair",
           "armor", "potions", "food", "target", "waypoints", "scoreboard", "keystrokes",
-          "coordinates", "ping", "fps", "betterChat", "minimap", "music"));
+          "coordinates", "ping", "fps", "watermark", "betterChat", "minimap", "music"));
   private static final Set<String> SURFACE_TAGS = new java.util.HashSet<String>(Arrays.asList(
       "panel", "box", "button", "toggle", "switch", "slider", "input", "choice", "color"));
 
@@ -1415,6 +1416,7 @@ public final class SkinDocument {
     h = add(h, t.customText);
     h = add(h, t.customAccent);
     h = add(h, t.customAccentEnabled ? 1 : 0);
+    h = add(h, t.userCustom ? 1 : 0);
     h = add(h, t.background);
     h = add(h, t.surface);
     h = add(h, t.raised);

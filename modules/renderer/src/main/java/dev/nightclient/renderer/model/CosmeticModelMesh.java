@@ -27,6 +27,7 @@ public final class CosmeticModelMesh {
   public static final int FLAG_PULSE_GLOW = 4;
   public static final int FLAG_UNLIT_SPRITE = 8;
   public static final int FLAG_CRYSTAL_GLASS = 16;
+  public static final int FLAG_KILL_FX = 32;
 
   private static final AtomicInteger NEXT_ID = new AtomicInteger(1);
 

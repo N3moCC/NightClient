@@ -308,6 +308,15 @@
       "category": "world"
     },
     {
+      "id": "killEffects",
+      "label": "module.killEffects.label",
+      "summary": "module.killEffects.summary",
+      "icon": "fire",
+      "bind": "killEffects.enabled",
+      "hud": false,
+      "category": "world"
+    },
+    {
       "id": "hitbox",
       "label": "module.hitbox.label",
       "summary": "module.hitbox.summary",
@@ -466,6 +475,15 @@
       "summary": "module.fps.summary",
       "icon": "fps",
       "bind": "fps.enabled",
+      "hud": true,
+      "category": "hud"
+    },
+    {
+      "id": "watermark",
+      "label": "module.watermark.label",
+      "summary": "module.watermark.summary",
+      "icon": "nightclient-mark",
+      "bind": "watermark.enabled",
       "hud": true,
       "category": "hud"
     },
@@ -2733,6 +2751,58 @@
         0.05
       ]
     },
+    "watermark.style": {
+      "label": "field.style",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "island",
+          "label": "choice.watermark.style.island"
+        },
+        {
+          "value": "pill",
+          "label": "choice.watermark.style.pill"
+        },
+        {
+          "value": "minimal",
+          "label": "choice.watermark.style.minimal"
+        }
+      ]
+    },
+    "watermark.showServer": {
+      "label": "field.watermark.showServer",
+      "kind": "toggle"
+    },
+    "watermark.showTime": {
+      "label": "field.watermark.showTime",
+      "kind": "toggle"
+    },
+    "watermark.showToasts": {
+      "label": "field.watermark.showToasts",
+      "kind": "toggle"
+    },
+    "watermark.background": {
+      "label": "field.background",
+      "kind": "toggle"
+    },
+    "watermark.opacity": {
+      "label": "field.opacity",
+      "kind": "slider",
+      "range": [
+        0.0,
+        1.0,
+        0.05
+      ]
+    },
+    "watermark.scale": {
+      "label": "field.scale",
+      "kind": "slider",
+      "range": [
+        0.5,
+        2.0,
+        0.05
+      ]
+    },
     "hwhelper.aucprice.enabled": {
       "label": "field.hwhelper.aucprice",
       "kind": "toggle"
@@ -4131,6 +4201,170 @@
     "targetEsp.totemBurst": {
       "label": "field.targetEsp.totemBurst",
       "kind": "toggle"
+    },
+    "killEffects.mode": {
+      "label": "field.killEffects.mode",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "drone",
+          "label": "choice.killEffects.mode.drone"
+        },
+        {
+          "value": "abyss",
+          "label": "choice.killEffects.mode.abyss"
+        },
+        {
+          "value": "singularity",
+          "label": "choice.killEffects.mode.singularity"
+        },
+        {
+          "value": "pyre",
+          "label": "choice.killEffects.mode.pyre"
+        }
+      ]
+    },
+    "killEffects.dronePaint": {
+      "label": "field.killEffects.dronePaint",
+      "kind": "choice",
+      "condition": "killEffects.mode=drone",
+      "options": [
+        {
+          "value": "black",
+          "label": "choice.killEffects.dronePaint.black"
+        },
+        {
+          "value": "grey",
+          "label": "choice.killEffects.dronePaint.grey"
+        },
+        {
+          "value": "theme",
+          "label": "choice.killEffects.dronePaint.theme"
+        }
+      ]
+    },
+    "killEffects.groundCrater": {
+      "label": "field.killEffects.groundCrater",
+      "kind": "toggle",
+      "condition": "killEffects.mode=drone || killEffects.mode=abyss || killEffects.mode=pyre"
+    },
+    "killEffects.colorMode": {
+      "label": "field.killEffects.colorMode",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "theme",
+          "label": "choice.killEffects.colorMode.theme"
+        },
+        {
+          "value": "custom",
+          "label": "choice.killEffects.colorMode.custom"
+        },
+        {
+          "value": "gradient",
+          "label": "choice.killEffects.colorMode.gradient"
+        }
+      ]
+    },
+    "killEffects.color": {
+      "label": "field.color",
+      "kind": "color",
+      "format": "hex",
+      "condition": "killEffects.colorMode=custom || killEffects.colorMode=gradient"
+    },
+    "killEffects.secondaryColor": {
+      "label": "field.killEffects.secondaryColor",
+      "kind": "color",
+      "format": "hex",
+      "condition": "killEffects.colorMode=gradient"
+    },
+    "killEffects.scale": {
+      "label": "field.scale",
+      "kind": "slider",
+      "range": [
+        0.6,
+        1.6,
+        0.05
+      ]
+    },
+    "killEffects.speed": {
+      "label": "field.killEffects.speed",
+      "kind": "slider",
+      "range": [
+        0.5,
+        1.8,
+        0.05
+      ]
+    },
+    "killEffects.intensity": {
+      "label": "field.killEffects.intensity",
+      "kind": "slider",
+      "range": [
+        0.4,
+        1.6,
+        0.05
+      ]
+    },
+    "killEffects.distortion": {
+      "label": "field.killEffects.distortion",
+      "kind": "toggle"
+    },
+    "killEffects.terrainScan": {
+      "label": "field.killEffects.terrainScan",
+      "kind": "toggle"
+    },
+    "killEffects.cameraPunch": {
+      "label": "field.killEffects.cameraPunch",
+      "kind": "toggle"
+    },
+    "killEffects.cameraStrength": {
+      "label": "field.killEffects.cameraStrength",
+      "kind": "slider",
+      "condition": "killEffects.cameraPunch",
+      "range": [
+        0.2,
+        1.5,
+        0.05
+      ]
+    },
+    "killEffects.sound": {
+      "label": "field.killEffects.sound",
+      "kind": "toggle"
+    },
+    "killEffects.soundVolume": {
+      "label": "field.killEffects.soundVolume",
+      "kind": "slider",
+      "condition": "killEffects.sound",
+      "range": [
+        0.1,
+        1.5,
+        0.05
+      ]
+    },
+    "killEffects.hideCorpse": {
+      "label": "field.killEffects.hideCorpse",
+      "kind": "toggle"
+    },
+    "killEffects.onlyOwnKills": {
+      "label": "field.killEffects.onlyOwnKills",
+      "kind": "toggle"
+    },
+    "killEffects.players": {
+      "label": "field.killEffects.players",
+      "kind": "toggle"
+    },
+    "killEffects.mobs": {
+      "label": "field.killEffects.mobs",
+      "kind": "toggle"
+    },
+    "killEffects.maxDistance": {
+      "label": "field.maxDistance",
+      "kind": "slider",
+      "range": [
+        6.0,
+        64.0,
+        2.0
+      ]
     },
     "replay.durationSeconds": {
       "label": "field.replay.durationSeconds",
@@ -5874,6 +6108,13 @@
       "action": "page:events",
       "primary": true,
       "condition": "hwhelper.enabled && hwhelper.events.enabled"
+    },
+    "killEffects._btn_kill_effects_preview_btn": {
+      "kind": "button",
+      "id": "kill-effects-preview-btn",
+      "label": "killEffects.preview_btn",
+      "action": "kill-effects-preview",
+      "primary": true
     }
   },
   "groups": {
@@ -6144,6 +6385,28 @@
       "targetEsp.holdSeconds",
       "targetEsp.maxDistance"
     ],
+    "killEffects": [
+      "killEffects.mode",
+      "killEffects.dronePaint",
+      "killEffects.groundCrater",
+      "killEffects.colorMode",
+      "killEffects.color",
+      "killEffects.secondaryColor",
+      "killEffects.scale",
+      "killEffects.speed",
+      "killEffects.intensity",
+      "killEffects.distortion",
+      "killEffects.terrainScan",
+      "killEffects.cameraPunch",
+      "killEffects.cameraStrength",
+      "killEffects.sound",
+      "killEffects.soundVolume",
+      "killEffects.hideCorpse",
+      "killEffects.onlyOwnKills",
+      "killEffects.players",
+      "killEffects.mobs",
+      "killEffects.maxDistance"
+    ],
     "replay": [
       "replay.durationSeconds",
       "replay.fps",
@@ -6314,6 +6577,15 @@
       "fps.background",
       "fps.opacity",
       "fps.scale"
+    ],
+    "watermark": [
+      "watermark.style",
+      "watermark.showServer",
+      "watermark.showTime",
+      "watermark.showToasts",
+      "watermark.background",
+      "watermark.opacity",
+      "watermark.scale"
     ],
     "menu": [
       "menu.scale",
@@ -6807,6 +7079,28 @@
       "targetEsp.holdSeconds",
       "targetEsp.maxDistance"
     ],
+    "killEffects": [
+      "killEffects.mode",
+      "killEffects.dronePaint",
+      "killEffects.groundCrater",
+      "killEffects.colorMode",
+      "killEffects.color",
+      "killEffects.secondaryColor",
+      "killEffects.scale",
+      "killEffects.speed",
+      "killEffects.intensity",
+      "killEffects.distortion",
+      "killEffects.terrainScan",
+      "killEffects.cameraPunch",
+      "killEffects.cameraStrength",
+      "killEffects.sound",
+      "killEffects.soundVolume",
+      "killEffects.hideCorpse",
+      "killEffects.onlyOwnKills",
+      "killEffects.players",
+      "killEffects.mobs",
+      "killEffects.maxDistance"
+    ],
     "replay": [
       "replay.durationSeconds",
       "replay.fps",
@@ -6931,6 +7225,13 @@
     "fps": [
       "fps.colored",
       "fps.background"
+    ],
+    "watermark": [
+      "watermark.style",
+      "watermark.showServer",
+      "watermark.showTime",
+      "watermark.showToasts",
+      "watermark.background"
     ],
     "menu": [
       "menu.animationSpeed"
@@ -7434,6 +7735,49 @@
           "targetEsp.mobs",
           "targetEsp.holdSeconds",
           "targetEsp.maxDistance"
+        ]
+      }
+    ],
+    "killEffects": [
+      {
+        "id": "killEffects_s1",
+        "controls": [
+          "killEffects.mode",
+          "killEffects.dronePaint",
+          "killEffects.groundCrater",
+          "killEffects._btn_kill_effects_preview_btn"
+        ]
+      },
+      {
+        "id": "killEffects_s2",
+        "controls": [
+          "killEffects.colorMode",
+          "killEffects.color",
+          "killEffects.secondaryColor",
+          "killEffects.scale",
+          "killEffects.speed",
+          "killEffects.intensity"
+        ]
+      },
+      {
+        "id": "killEffects_s3",
+        "controls": [
+          "killEffects.distortion",
+          "killEffects.terrainScan",
+          "killEffects.cameraPunch",
+          "killEffects.cameraStrength",
+          "killEffects.sound",
+          "killEffects.soundVolume"
+        ]
+      },
+      {
+        "id": "killEffects_s4",
+        "controls": [
+          "killEffects.hideCorpse",
+          "killEffects.onlyOwnKills",
+          "killEffects.players",
+          "killEffects.mobs",
+          "killEffects.maxDistance"
         ]
       }
     ],

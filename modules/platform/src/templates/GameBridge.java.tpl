@@ -390,6 +390,7 @@ public final class GameBridge implements PlatformServices {
     @Override public String chooseAudioFile(String title){return CosmeticsBridge.chooseAudioFile(title);}
     @Override public boolean replaySaveNow(String tag){return ReplayBridge.saveNow(tag);}
     @Override public void replayOpenFolder(){ReplayBridge.openFolder();}
+    @Override public void previewKillEffect(){WorldFeatureBridge.previewKillEffect();}
     @Override public dev.nightclient.runtime.ReplayStatusView replayStatus(){return ReplayBridge.statusView();}
     @Override public String launcherNickname(){return SessionBridge.launcherNickname();}
     @Override public boolean isLauncherSessionActive(){return SessionBridge.isLauncherActive();}
@@ -401,7 +402,7 @@ public final class GameBridge implements PlatformServices {
     @Override public String gameVersion(){return "@@VERSION@@";}
     @Override public String clipboard(){return Minecraft.getInstance().keyboardHandler.getClipboard();}
     @Override public void clipboard(String value){Minecraft.getInstance().keyboardHandler.setClipboard(value==null?"":value);}
-    @Override public String menuKeyLabel(){return menuKey().getTranslatedKeyMessage().getString();}
+    @Override public String menuKeyLabel(){KeyMapping m=menuKey();return m==null||m.isUnbound()?"":m.getTranslatedKeyMessage().getString();}
     private static KeyMapping binding(String id){if(id.startsWith("module:"))return moduleKey(id.substring(7));if("menu".equals(id))return menuKey();if("zoom".equals(id))return zoomKey();if("freelook".equals(id))return freelookKey();if("waypoint".equals(id))return waypointKey();if("worldMap".equals(id))return worldMapKey();if("mapSettings".equals(id))return mapSettingsKey();if("mapEnlarge".equals(id))return mapEnlargeKey();if("waypointsMenu".equals(id))return waypointsMenuKey();if("replay".equals(id))return dev.nightclient.config.BuildCapabilities.INSTANT_REPLAY?replayKey():null;if(dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER){if("musicWindow".equals(id))return musicWindowKey();if("musicPlayPause".equals(id))return musicPlayPauseKey();if("musicNext".equals(id))return musicNextKey();if("musicPrev".equals(id))return musicPrevKey();}return null;}
     @Override public String keyBindingLabel(String id){
         if(id!=null&&id.startsWith("rawkey:")){
@@ -518,11 +519,17 @@ public final class GameBridge implements PlatformServices {
         return false;
     }
 
+    public static boolean backdropLightPalette(){
+        ClientRuntime runtime=ClientRuntime.get();
+        return runtime!=null && runtime.settings()!=null && runtime.settings().theme!=null && runtime.settings().theme.isLightPalette();
+    }
+
     public static boolean backdropNeeded(){
         ClientRuntime runtime=ClientRuntime.get();if(runtime==null)return false;
         Minecraft mc=Minecraft.getInstance();
         dev.nightclient.config.Settings s=runtime.settings();
         if(@@SCREEN_ACCESS@@ instanceof NightScreen && (runtime.menu().usesBackdrop() || @@FALLBACK_GUI_BLUR_NEEDED@@))return true;
+        if((@@SCREEN_ACCESS@@ instanceof net.minecraft.client.gui.screens.TitleScreen || @@SCREEN_ACCESS@@ instanceof net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen) && (s.theme==null || SurfacePainter.usesBackdrop(s.theme)))return true;
         if(@@SCREEN_ACCESS@@ instanceof net.minecraft.client.gui.screens.ChatScreen && runtime.chatHudUsesBackdrop())return true;
         if(mc.player==null)return false;
         if(s.hud.hideWithGameHud && @@GAME_HUD_HIDDEN@@)return false;
@@ -538,6 +545,7 @@ public final class GameBridge implements PlatformServices {
         if(!FeaturePolicy.isBlocked("keystrokes") && s.keystrokes!=null && s.keystrokes.enabled && SurfacePainter.usesBackdrop(s.styleTheme("keystrokes")))return true;
         if(!FeaturePolicy.isBlocked("ping") && s.ping!=null && s.ping.enabled && SurfacePainter.usesBackdrop(s.styleTheme("ping")))return true;
         if(!FeaturePolicy.isBlocked("fps") && s.fps!=null && s.fps.enabled && SurfacePainter.usesBackdrop(s.styleTheme("fps")))return true;
+        if(!FeaturePolicy.isBlocked("watermark") && !(s.skin!=null && !s.skin.enabled && "classic".equals(s.skin.preset)) && s.watermark!=null && s.watermark.enabled && s.watermark.background && SurfacePainter.usesBackdrop(s.styleTheme("watermark")))return true;
         if(dev.nightclient.config.BuildCapabilities.MUSIC_PLAYER && !FeaturePolicy.isBlocked("musicPlayer") && s.music!=null && s.music.enabled && (!s.music.hideWhenIdle || runtime.musicSnapshot().isActive()) && SurfacePainter.usesBackdrop(s.styleTheme("music")))return true;
         if(runtime.effectAlertHudActive() && SurfacePainter.usesBackdrop(s.styleTheme("effectAlert")))return true;
         if(!FeaturePolicy.isBlocked("waypoints") && hasVisibleWaypoint(runtime,s) && (s.theme==null || SurfacePainter.usesBackdrop(s.theme)))return true;

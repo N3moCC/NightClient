@@ -390,6 +390,24 @@ final class HudFrameCache {
           ii++;
           oi++;
           break;
+        case Recorder.GLASS_SPECULAR:
+          canvas.glassSpecularRim(list.floats[fi], list.floats[fi + 1], list.floats[fi + 2],
+              list.floats[fi + 3], list.floats[fi + 4], list.floats[fi + 5]);
+          fi += 6;
+          break;
+        case Recorder.SOFT_SHADOW:
+          canvas.softDropShadow(list.floats[fi], list.floats[fi + 1], list.floats[fi + 2],
+              list.floats[fi + 3], list.floats[fi + 4], list.floats[fi + 5], list.floats[fi + 6],
+              list.floats[fi + 7]);
+          fi += 8;
+          break;
+        case Recorder.SKIN_HEAD:
+          canvas.skinHead((String) list.objects[oi], list.floats[fi], list.floats[fi + 1],
+              list.floats[fi + 2], list.floats[fi + 3], list.floats[fi + 4], list.ints[ii]);
+          fi += 5;
+          ii++;
+          oi++;
+          break;
         default:
           throw new IllegalStateException("Unknown HUD cache command " + list.ops[index]);
       }
@@ -486,7 +504,8 @@ final class HudFrameCache {
                       ENTITY_HEAD = 19, PLAYER_PREVIEW = 20, HUNGER = 21, BACKDROP = 22,
                       BACKDROP_CORNERS = 23, TEXTURE = 24, TEXTURE_CORNERS = 25, GAME_SPRITE = 26,
                       VIEWMODEL = 27, VANILLA_CROSSHAIR = 28, TRIANGLE = 29, INVERT = 30,
-                      CAPE_PREVIEW = 31, ICON_QUAD = 32, POLYGON = 33;
+                      CAPE_PREVIEW = 31, ICON_QUAD = 32, POLYGON = 33, GLASS_SPECULAR = 34,
+                      SOFT_SHADOW = 35, SKIN_HEAD = 36;
 
     private final HudFrameCache owner;
     private Canvas target;
@@ -907,9 +926,19 @@ final class HudFrameCache {
 
     public boolean skinHead(String skinTextureId, float x, float y, float size, float radius,
         float alpha, int tintRgb) {
-      dynamic = true;
-      return target != null
+      boolean drawn = target != null
           && target.skinHead(skinTextureId, x, y, size, radius, alpha, tintRgb);
+      if (!drawn) return false;
+      if (!allowEntityHead) dynamic = true;
+      op(SKIN_HEAD);
+      o(skinTextureId);
+      f(x);
+      f(y);
+      f(size);
+      f(radius);
+      f(alpha);
+      i(tintRgb);
+      return true;
     }
 
     public boolean textureRegion(String textureId, float x, float y, float width, float height,
@@ -1024,6 +1053,40 @@ final class HudFrameCache {
       i(quality);
       if (target != null)
         target.backdropCorners(x, y, w, h, tl, tr, bl, br, blurRadius, quality, opacity);
+    }
+
+    public boolean glassSpecularRim(
+        float x, float y, float width, float height, float cornerRadius, float intensity) {
+      boolean drawn = target != null
+          && target.glassSpecularRim(x, y, width, height, cornerRadius, intensity);
+      if (drawn) {
+        op(GLASS_SPECULAR);
+        f(x);
+        f(y);
+        f(width);
+        f(height);
+        f(cornerRadius);
+        f(intensity);
+      }
+      return drawn;
+    }
+
+    public boolean softDropShadow(float x, float y, float width, float height, float cornerRadius,
+        float spread, float offsetY, float intensity) {
+      boolean drawn = target != null
+          && target.softDropShadow(x, y, width, height, cornerRadius, spread, offsetY, intensity);
+      if (drawn) {
+        op(SOFT_SHADOW);
+        f(x);
+        f(y);
+        f(width);
+        f(height);
+        f(cornerRadius);
+        f(spread);
+        f(offsetY);
+        f(intensity);
+      }
+      return drawn;
     }
 
     public void texture(String resourceId, float x, float y, float width, float height,
@@ -1186,12 +1249,25 @@ final class HudFrameCache {
     }
     boolean fpsActive = settings.fps.enabled && !FeaturePolicy.isBlocked("fps");
     boolean pingActive = settings.ping.enabled && !FeaturePolicy.isBlocked("ping");
+    boolean watermarkActive = settings.watermark != null && settings.watermark.enabled
+        && !FeaturePolicy.isBlocked("watermark");
     if (pingActive || fpsActive) {
       hasher.mix(actions.ping());
       hasher.networkInfoGameplay(actions.networkInfo());
     }
     if (fpsActive) {
       hasher.mix(actions.fps());
+    }
+    if (watermarkActive) {
+      if (settings.watermark.showServer) {
+        hasher.watermarkServerGameplay(actions.networkInfo());
+      }
+      if (settings.watermark.showTime) {
+        hasher.mix(System.currentTimeMillis() / 60_000L);
+      }
+      if (settings.watermark.showToasts) {
+        hasher.map(actions.islandToast(), 0);
+      }
     }
     if (settings.keystrokes.enabled && !FeaturePolicy.isBlocked("keystrokes")) {
       hasher.map(actions.keystrokes(), 0);
@@ -1235,6 +1311,23 @@ final class HudFrameCache {
     hasher.string(actions.saveStatus());
     hasher.string(actions.skinStatus());
     hasher.mix(actions.canUndo() ? 1 : 2);
+    hasher.mix(actions.musicSnapshot() != null && actions.musicSnapshot().hasTrack() ? 1 : 2);
+    TargetView localPlayer = actions.localPlayer();
+    if (localPlayer == null) {
+      hasher.mix(Hasher.NULL_SENTINEL);
+      String activeAcc = actions.activeAccountName();
+      hasher.string(activeAcc);
+      hasher.intArray(actions.accountFace(activeAcc));
+    } else {
+      hasher.mix(localPlayer.entityId);
+      hasher.string(localPlayer.name);
+      hasher.string(localPlayer.headTexture);
+      if (localPlayer.headTexture == null || localPlayer.headTexture.isEmpty()) {
+        String activeAcc = actions.activeAccountName();
+        hasher.string(activeAcc);
+        hasher.intArray(actions.accountFace(activeAcc));
+      }
+    }
     hasher.mix(width);
     hasher.mix(height);
     hasher.mix(Float.floatToIntBits(mouseX));
@@ -1558,6 +1651,16 @@ final class HudFrameCache {
       value(network.get("ping"), 0);
       value(network.get("available"), 0);
       value(network.get("connected"), 0);
+    }
+
+    void watermarkServerGameplay(Map<String, Object> network) {
+      if (network == null || network.isEmpty()) {
+        mix(NULL_SENTINEL);
+        return;
+      }
+      mix(MAP_TAG);
+      value(network.get("connected"), 0);
+      value(network.get("serverAddress"), 0);
     }
 
     void coordinatesGameplay(Map<String, Object> raw) {

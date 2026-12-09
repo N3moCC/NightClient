@@ -23,7 +23,7 @@ import java.util.Set;
 
 public final class SkinValidator implements SkinManager.Validator {
   private static final Set<String> ACTIONS = new HashSet<String>(Arrays.asList("close", "reset",
-      "theme-reset", "undo", "reload-skin", "activate", "component", "language", "color-close",
+      "theme-reset", "theme-mode-toggle", "undo", "reload-skin", "activate", "component", "language", "color-close",
       "create-examples", "profile-save", "profile-export", "profile-import",
       "profile-delete-confirm", "profile-delete-cancel",
       "profile-rename-apply", "profile-rename-cancel", "editor-open", "editor-done",
@@ -86,7 +86,7 @@ public final class SkinValidator implements SkinManager.Validator {
                                       + "|true|false|[A-Za-z0-9_.-]{1,128})");
   private static final java.util.regex.Pattern DYNAMIC_ACTION = java.util.regex.Pattern.compile(
       "(?:page|module|open-module|toggle-module|bind-module|editor-target|profile-load|profile-"
-      + "delete|profile-update|profile-rename-open|bind-key|unbind-key|theme-palette|"
+      + "delete|profile-update|profile-rename-open|bind-key|unbind-key|theme-palette|theme-skin|"
       + "viewmodel-hand|viewmodel-mode|viewmodel-axis|waypoint-edit|waypoint-"
       + "remove|waypoint-visibility|waypoint-bind-world|cosmetics-cape-select|"
       + "cosmetics-weapon-select|cosmetics-weapon-material|cosmetics-armor-select|"
@@ -97,7 +97,7 @@ public final class SkinValidator implements SkinManager.Validator {
       "(?:page|module|open-module|toggle-module|bind-module|editor-target):[A-Za-z_][A-Za-z0-9_-]{"
       + "0,47}|bind-key:(?:menu|zoom|freelook|waypoint|worldMap|mapSettings|mapEnlarge|waypointsMenu|replay|tapeMouseKey)|"
       + "unbind-key:(?:menu|zoom|freelook|waypoint|worldMap|mapSettings|mapEnlarge|waypointsMenu|replay|tapeMouseKey|module:[A-Za-z_][A-Za-z0-9_-]{0,47})|"
-      + "theme-palette:(?:classic|blue|violet|green|red|amber)|viewmodel-hand:(?:main|off)|viewmodel-mode:"
+      + "theme-palette:(?:classic|blue|violet|green|red|amber)|theme-base:(?:dark|light|custom)|theme-skin:(?:default|classic)|viewmodel-hand:(?:main|off)|viewmodel-mode:"
       + "[GRS]|viewmodel-axis:[XYZ]|"
       + "pixel-preset:(?:vanilla|dot|cross|x|ring|diamond|brackets|arrows)|pixel-size:(?:15|21|31)|"
       + "pixel-layer:(?:normal|target)|profile-(?:load|"
@@ -130,7 +130,7 @@ public final class SkinValidator implements SkinManager.Validator {
   private static final java.util.regex.Pattern TYPE_PATH =
       java.util.regex.Pattern.compile("[a-zA-Z][a-zA-Z0-9]*(?:\\.[a-zA-Z][a-zA-Z0-9]*){0,3}");
   private static final java.util.regex.Pattern BINDING_FORMAT = java.util.regex.Pattern.compile(
-      "fixed:[0-3]|decimal:[0-3]|integer|duration|clock|cooldown-duration|effect-duration|plain");
+      "fixed:[0-3]|decimal:[0-3]|integer|duration|clock|cooldown-duration|cooldown-precise|effect-duration|effect-clock|plain");
   private static final java.util.regex.Pattern ITEM_ID =
       java.util.regex.Pattern.compile("(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+");
   private static final Set<String> HUD_SPECIAL =
@@ -197,7 +197,7 @@ public final class SkinValidator implements SkinManager.Validator {
       "accountSelectedActive", "accountSelectedName", "accountSelectedSkin",
       "accountSelectedMeta", "accountCanReconnect", "accountServerLabel", "accountError",
       "accountsEmpty", "accountsSearchEmpty", "accountsCount",
-      "themeAccentPreset", "musicFeatureAvailable", "vanillaBlurSupported",
+      "themeAccentPreset", "searchFocused", "musicFeatureAvailable", "vanillaBlurSupported",
       "profilesSearchEmpty", "profilesCount", "activeProfileName",
       "keybindsTotalBound", "keybindsConflictCount",
       "systemKeybindsEmpty", "moduleKeybindsEmpty", "keybindsAllEmpty"));
@@ -340,14 +340,18 @@ public final class SkinValidator implements SkinManager.Validator {
     CONTEXT_MAP_FIELDS.put(
         "scoreboardData", new HashSet<String>(Arrays.asList("active", "title", "lines")));
     CONTEXT_MAP_FIELDS.put("keystrokesData",
-        new HashSet<String>(Arrays.asList(
-            "w", "a", "s", "d", "lmb", "rmb", "space", "lmbText", "rmbText", "cpsText")));
+        new HashSet<String>(Arrays.asList("w", "a", "s", "d", "lmb", "rmb", "space", "lmbText",
+            "rmbText", "cpsText", "lmbCps", "rmbCps")));
     CONTEXT_MAP_FIELDS.put("coordinatesData", new HashSet<String>(Arrays.asList("xyz")));
     CONTEXT_MAP_FIELDS.put("pingData",
-        new HashSet<String>(
-            Arrays.asList("pingColor", "pingText", "serverIp", "available", "connected")));
+        new HashSet<String>(Arrays.asList(
+            "pingColor", "pingText", "serverIp", "rawServerIp", "available", "connected")));
     CONTEXT_MAP_FIELDS.put(
         "fpsData", new HashSet<String>(Arrays.asList("value", "text", "color")));
+    CONTEXT_MAP_FIELDS.put("watermarkData",
+        new HashSet<String>(Arrays.asList("brand", "telemetry", "hasTelemetry", "server",
+            "hasServer", "clock", "hasClock",
+            "toastActive", "toastTitle", "toastBadge", "toastPositive", "toastColor")));
   }
 
   private SkinDocument document;

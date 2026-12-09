@@ -104,7 +104,7 @@ public final class MenuController {
   public MenuController(Settings settings, UiActions actions) {
     this.settings = settings;
     this.actions = actions;
-    catalog = new UiCatalog(settings);
+    catalog = new UiCatalog(settings, actions);
     viewmodelEditor = new ViewmodelEditor(settings, actions);
     musicPlayerView = new MusicPlayerView(settings, actions);
     musicWindow = new MusicWindowController(settings, actions, musicPlayerView);
@@ -508,8 +508,29 @@ public final class MenuController {
 
       public void bindingChanged(String bind) {
         if ("skin.preset".equals(bind)) {
-          DefaultSkin.applyDefaults(settings.skin.preset, settings.theme);
+          if (settings.skin.appearance == null) {
+            settings.skin.appearance =
+                new java.util.LinkedHashMap<String, dev.nightclient.config.Theme>();
+          }
+          if (settings.skin.appliedPreset != null && !settings.skin.appliedPreset.isEmpty()
+              && !settings.skin.appliedPreset.equals(settings.skin.preset)
+              && settings.theme != null) {
+            settings.skin.appearance.put(settings.skin.appliedPreset, settings.theme.copy());
+          }
+          dev.nightclient.config.Theme stored = settings.skin.appearance.get(settings.skin.preset);
+          if (stored != null) {
+            settings.theme = stored.copy();
+          } else {
+            dev.nightclient.config.Theme nextTheme = dev.nightclient.config.Theme.defaults();
+            DefaultSkin.applyDefaultsSafe(settings.skin.preset, nextTheme);
+            settings.theme = nextTheme;
+            settings.skin.appearance.put(settings.skin.preset, nextTheme.copy());
+          }
+          settings.skin.appliedPreset = settings.skin.preset;
+          settings.skin.enabled = false;
           settings.validate();
+          settings.skinDocument = resolvedDocument();
+          actions.reloadSkin();
         } else if ("wavyCapes.preset".equals(bind)) {
           if (settings.wavyCapes != null && !"custom".equals(settings.wavyCapes.preset)) {
             settings.wavyCapes.applyPreset(settings.wavyCapes.preset);
@@ -997,6 +1018,7 @@ public final class MenuController {
         return stored.substring(at + 1).replace('_', ' ').toUpperCase(java.util.Locale.ROOT);
       }
     }
+    if (UiCatalog.isUnboundLabel(label)) return tr("binding.unbound");
     return label;
   }
 
@@ -1378,7 +1400,9 @@ public final class MenuController {
     float fade = closing ? 1 - (1 - rawFade) * (1 - rawFade) * (1 - rawFade) : 1;
     menuEnter = enter;
     menuFade = fade;
-    view.renderComponent("menu.backdrop", target, 0, 0, width, height, seconds, null);
+    if (!editor && !(viewmodelAllowed() && viewmodelEditor.active())) {
+      view.renderComponent("menu.backdrop", target, 0, 0, width, height, seconds, null);
+    }
     if (editor) {
       clearMusicHitBounds();
       canvas = new UiCanvas(target, 0, 0, 1, fade, settings.theme);
@@ -1447,12 +1471,14 @@ public final class MenuController {
     float[] logoBox = view.layoutBounds("sidebar-toggle");
 
     boolean modalOpen = menuModalOpen();
+    boolean miniShown = false;
     if (!modalOpen && !standaloneOverlay()) {
       float[] miniBox = view.layoutBounds("music-sidebar-mini");
       if (miniBox != null && miniBox[2] > 40f && miniBox[3] > 20f
           && musicSidebarMini.shouldShow(settings, actions, false)) {
         musicSidebarMini.render(canvas, settings, actions, miniBox[0], miniBox[1], miniBox[2], miniBox[3],
             menuMouseX, menuMouseY, seconds);
+        miniShown = true;
       } else {
         musicSidebarMini.clear();
       }
@@ -1483,7 +1509,8 @@ public final class MenuController {
           menuBox != null ? menuBox : lastMenuDecorBox,
           logoBox,
           seconds,
-          fade > 0.01f ? 1f : 0f);
+          fade > 0.01f ? 1f : 0f,
+          miniShown);
     }
 
     if (!modalOpen && floatingMusicActive()) {

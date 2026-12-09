@@ -5,7 +5,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class IconRasterCache {
-  private static final int MAX_ENTRIES = 2048;
+  private static final int MAX_ENTRIES = 4096;
   private static final int MIN_INNER_PX = 12;
   private static final int MAX_INNER_PX = 128;
   private static final float SQRT2_HALF = 0.70710678f;
@@ -29,8 +29,49 @@ public final class IconRasterCache {
     }
   }
 
-  private static final ConcurrentHashMap<String, RasterIcon> CACHE =
-      new ConcurrentHashMap<String, RasterIcon>(512);
+  private static final class LookupKey {
+    String id;
+    int innerPx;
+    int strokeQ;
+    int hash;
+
+    LookupKey() {}
+
+    LookupKey(String id, int innerPx, int strokeQ) {
+      set(id, innerPx, strokeQ);
+    }
+
+    LookupKey set(String id, int innerPx, int strokeQ) {
+      this.id = id;
+      this.innerPx = innerPx;
+      this.strokeQ = strokeQ;
+      this.hash = (id.hashCode() * 31 + innerPx) * 31 + strokeQ;
+      return this;
+    }
+
+    @Override
+    public int hashCode() {
+      return hash;
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+      if (this == obj) return true;
+      if (!(obj instanceof LookupKey)) return false;
+      LookupKey other = (LookupKey) obj;
+      return innerPx == other.innerPx && strokeQ == other.strokeQ && id.equals(other.id);
+    }
+  }
+
+  private static final ThreadLocal<LookupKey> PROBE = new ThreadLocal<LookupKey>() {
+    @Override
+    protected LookupKey initialValue() {
+      return new LookupKey();
+    }
+  };
+
+  private static final ConcurrentHashMap<LookupKey, RasterIcon> CACHE =
+      new ConcurrentHashMap<LookupKey, RasterIcon>(512);
   private static final AtomicInteger PREWARMED_DENSITY_Q = new AtomicInteger(-1);
 
   private IconRasterCache() {}
@@ -53,10 +94,19 @@ public final class IconRasterCache {
       @Override
       public void run() {
         final float[][] presets = {
+            {7.0f, 1.55f},
+            {7.5f, 1.55f},
+            {8.0f, 1.55f},
+            {8.5f, 1.8f},
+            {9.0f, 1.55f},
+            {9.5f, 1.8f},
+            {10.0f, 1.55f},
+            {11.0f, 1.55f},
+            {11.0f, 1.75f},
             {12.0f, 1.5f},
             {12.0f, 1.55f},
-            {10.0f, 1.55f},
-            {9.0f, 1.55f},
+            {14.0f, 1.55f},
+            {16.0f, 1.55f},
         };
         for (float[] preset : presets) {
           float size = preset[0];
@@ -93,12 +143,19 @@ public final class IconRasterCache {
       float strokeWidth) {
     int innerPx = quantizeInnerPx(size, density);
     int strokeQ = quantizeStroke(strokeWidth);
-    String key = "icon:" + id + ":" + innerPx + ":" + strokeQ;
-    RasterIcon cached = CACHE.get(key);
+    RasterIcon cached = CACHE.get(PROBE.get().set(id, innerPx, strokeQ));
     if (cached != null) return cached;
+    LookupKey insertKey = new LookupKey(id, innerPx, strokeQ);
+    String key = "icon:" + id + ":" + innerPx + ":" + strokeQ;
     RasterIcon built = rasterize(key, shapes, innerPx, strokeQ / 20.0f);
-    if (CACHE.size() >= MAX_ENTRIES) CACHE.clear();
-    RasterIcon existing = CACHE.putIfAbsent(key, built);
+    if (CACHE.size() >= MAX_ENTRIES) {
+      int removeTarget = MAX_ENTRIES / 4;
+      for (LookupKey k : CACHE.keySet()) {
+        CACHE.remove(k);
+        if (--removeTarget <= 0) break;
+      }
+    }
+    RasterIcon existing = CACHE.putIfAbsent(insertKey, built);
     return existing != null ? existing : built;
   }
 

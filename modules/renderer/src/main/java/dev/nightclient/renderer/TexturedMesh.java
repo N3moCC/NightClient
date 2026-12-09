@@ -2,6 +2,46 @@ package dev.nightclient.renderer;
 
 public final class TexturedMesh {
   private static final float[] EMPTY = new float[0];
+  private static final int CONTOUR_CACHE_SIZE = 32;
+  private static final ThreadLocal<ContourPairCache> CONTOUR_CACHE =
+      ThreadLocal.withInitial(ContourPairCache::new);
+
+  private static final class ContourPairCache {
+    final long[] hashes = new long[CONTOUR_CACHE_SIZE];
+    final float[][] params = new float[CONTOUR_CACHE_SIZE][];
+    final float[][] innerUnit = new float[CONTOUR_CACHE_SIZE][];
+    final float[][] outerUnit = new float[CONTOUR_CACHE_SIZE][];
+  }
+
+  private static long contourHash(float w, float h, float tl, float tr, float bl, float br, int steps) {
+    long h0 = -3750763034362895579L;
+    h0 = (h0 ^ (Float.floatToIntBits(w) & 0xffffffffL)) * 1099511628211L;
+    h0 = (h0 ^ (Float.floatToIntBits(h) & 0xffffffffL)) * 1099511628211L;
+    h0 = (h0 ^ (Float.floatToIntBits(tl) & 0xffffffffL)) * 1099511628211L;
+    h0 = (h0 ^ (Float.floatToIntBits(tr) & 0xffffffffL)) * 1099511628211L;
+    h0 = (h0 ^ (Float.floatToIntBits(bl) & 0xffffffffL)) * 1099511628211L;
+    h0 = (h0 ^ (Float.floatToIntBits(br) & 0xffffffffL)) * 1099511628211L;
+    return (h0 ^ (steps & 0xffffffffL)) * 1099511628211L;
+  }
+
+  private static float[][] cachedOriginContours(
+      float w, float h, float tl, float tr, float bl, float br, int steps) {
+    ContourPairCache cache = CONTOUR_CACHE.get();
+    long hash = contourHash(w, h, tl, tr, bl, br, steps);
+    int slot = (int) (hash & (CONTOUR_CACHE_SIZE - 1));
+    float[] p = cache.params[slot];
+    if (cache.hashes[slot] == hash && p != null && p[0] == w && p[1] == h && p[2] == tl
+        && p[3] == tr && p[4] == bl && p[5] == br && p[6] == steps) {
+      return new float[][] {cache.innerUnit[slot], cache.outerUnit[slot]};
+    }
+    float[] inner = contour(0f, 0f, w, h, tl, tr, bl, br, steps);
+    float[] outer = contour(-.6f, -.6f, w + 1.2f, h + 1.2f, tl + .6f, tr + .6f, bl + .6f, br + .6f, steps);
+    cache.hashes[slot] = hash;
+    cache.params[slot] = new float[] {w, h, tl, tr, bl, br, steps};
+    cache.innerUnit[slot] = inner;
+    cache.outerUnit[slot] = outer;
+    return new float[][] {inner, outer};
+  }
 
   private TexturedMesh() {}
 
@@ -23,11 +63,10 @@ public final class TexturedMesh {
     float r =
         Math.max(0, Math.min(Math.max(Math.max(tl, tr), Math.max(bl, br)), Math.min(w, h) / 2));
     int steps = Math.max(4, Math.min(12, (int) Math.ceil(r * .7f)));
-    float[] inner = contour(x, y, w, h, tl, tr, bl, br, steps),
-            outer = contour(x - .6f, y - .6f, w + 1.2f, h + 1.2f, tl + .6f, tr + .6f, bl + .6f,
-                br + .6f, steps);
+    float[][] pair = cachedOriginContours(w, h, tl, tr, bl, br, steps);
+    float[] inner = pair[0], outer = pair[1];
     Builder b = new Builder(inner.length / 2 * 9 * 8, x, y, w, h, u0, v0, u1, v1);
-    writeRounded(b, inner, outer, color);
+    writeRoundedOffset(b, inner, outer, x, y, color);
     return b.data;
   }
 
@@ -42,26 +81,28 @@ public final class TexturedMesh {
     }
     float r = Math.max(0, Math.min(radius, size / 2));
     int steps = Math.max(4, Math.min(12, (int) Math.ceil(r * .7f)));
-    float[] inner = contour(x, y, size, size, radius, radius, radius, radius, steps);
-    float[] outer = contour(x - .6f, y - .6f, size + 1.2f, size + 1.2f,
-        radius + .6f, radius + .6f, radius + .6f, radius + .6f, steps);
+    float[][] pair = cachedOriginContours(size, size, radius, radius, radius, radius, steps);
+    float[] inner = pair[0], outer = pair[1];
     int stride = inner.length / 2 * 9 * 8;
     float[] data = new float[2 * stride];
-    writeRounded(new Builder(data, 0, x, y, size, size, .125f, .125f, .25f, .25f), inner, outer, color);
-    writeRounded(new Builder(data, stride, x, y, size, size, .625f, .125f, .75f, .25f), inner, outer, color);
+    writeRoundedOffset(new Builder(data, 0, x, y, size, size, .125f, .125f, .25f, .25f), inner, outer, x, y, color);
+    writeRoundedOffset(new Builder(data, stride, x, y, size, size, .625f, .125f, .75f, .25f), inner, outer, x, y, color);
     return data;
   }
 
-  private static void writeRounded(Builder b, float[] inner, float[] outer, int color) {
+  private static void writeRoundedOffset(Builder b, float[] inner, float[] outer, float ox, float oy, int color) {
     int n = inner.length / 2;
+    float cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    int clear = color & 0xffffff;
     for (int i = 0; i < n; i++) {
       int j = (i + 1) % n;
-      b.triangle(b.x + b.w / 2, b.y + b.h / 2, color, inner[i * 2], inner[i * 2 + 1], color,
-          inner[j * 2], inner[j * 2 + 1], color);
-      b.triangle(outer[i * 2], outer[i * 2 + 1], color & 0xffffff, outer[j * 2], outer[j * 2 + 1],
-          color & 0xffffff, inner[j * 2], inner[j * 2 + 1], color);
-      b.triangle(outer[i * 2], outer[i * 2 + 1], color & 0xffffff, inner[j * 2], inner[j * 2 + 1],
-          color, inner[i * 2], inner[i * 2 + 1], color);
+      float ix = ox + inner[i * 2], iy = oy + inner[i * 2 + 1];
+      float jx = ox + inner[j * 2], jy = oy + inner[j * 2 + 1];
+      float oix = ox + outer[i * 2], oiy = oy + outer[i * 2 + 1];
+      float ojx = ox + outer[j * 2], ojy = oy + outer[j * 2 + 1];
+      b.triangle(cx, cy, color, ix, iy, color, jx, jy, color);
+      b.triangle(oix, oiy, clear, ojx, ojy, clear, jx, jy, color);
+      b.triangle(oix, oiy, clear, jx, jy, color, ix, iy, color);
     }
   }
 

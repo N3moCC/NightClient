@@ -1,0 +1,38 @@
+{
+  "kill.drone": {
+    "sounds": [
+      {
+        "name": "nightclient:kill/drone",
+        "attenuation_distance": 36,
+        "preload": true
+      }
+    ]
+  },
+  "kill.abyss": {
+    "sounds": [
+      {
+        "name": "nightclient:kill/abyss",
+        "attenuation_distance": 36,
+        "preload": true
+      }
+    ]
+  },
+  "kill.singularity": {
+    "sounds": [
+      {
+        "name": "nightclient:kill/singularity",
+        "attenuation_distance": 36,
+        "preload": true
+      }
+    ]
+  },
+  "kill.pyre": {
+    "sounds": [
+      {
+        "name": "nightclient:kill/pyre",
+        "attenuation_distance": 36,
+        "preload": true
+      }
+    ]
+  }
+}

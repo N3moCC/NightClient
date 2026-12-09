@@ -39,6 +39,16 @@ public interface Canvas {
     return false;
   }
 
+  default boolean glassSpecularRim(float x, float y, float width, float height,
+      float cornerRadius, float intensity) {
+    return false;
+  }
+
+  default boolean softDropShadow(float x, float y, float width, float height,
+      float cornerRadius, float spread, float offsetY, float intensity) {
+    return false;
+  }
+
   void rect(float x, float y, float width, float height, int argb);
 
   default void fillTriangle(float ax, float ay, float bx, float by, float cx, float cy, int argb) {}
@@ -134,9 +144,7 @@ public interface Canvas {
 
   default boolean skinHead(String skinTextureId, float x, float y, float size, float radius,
       float alpha, int tintRgb) {
-    if (skinTextureId == null || skinTextureId.isEmpty() || size <= 0 || alpha <= 0) return false;
-    return entityHead(new TargetView(0, "", skinTextureId, 20f, 20f, 0f, 0f, true), x, y, size,
-        alpha);
+    return false;
   }
 
   default boolean textureRegion(String textureId, float x, float y, float width, float height,

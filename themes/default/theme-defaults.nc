@@ -7,16 +7,16 @@ defaults {
   muted = #A0A7B3
   accent = #F4F6FB
   secondaryAccent = #F4F6FB
-  borderColor = #FFFFFF20
-  borderRadius = 8px
-  borderWidth = .6px
-  backgroundOpacity = 94%
+  borderColor = #FFFFFF18
+  borderRadius = 10px
+  borderWidth = .65px
+  backgroundOpacity = 100%
   surfaceOpacity = 100%
   raisedOpacity = 100%
   tintOpacity = -1
-  blur = true
-  blurRadius = 14px
-  blurQuality = 3
+  blur = false
+  blurRadius = 28px
+  blurQuality = 4
   blurMix = 100%
   glassMix = -1
   accentGradient = 0
@@ -27,50 +27,99 @@ defaults {
   grain = false
   grainAmount = .012
   grainScale = 1
-  transitionDuration = 170ms
-  enterDuration = 210ms
-  exitDuration = 140ms
-  easing = "cubic-bezier(0.22,1,0.36,1)"
-  enterScale = .985
+  transitionDuration = 200ms
+  enterDuration = 230ms
+  exitDuration = 150ms
+  easing = "spring-snappy"
+  enterScale = .975
   hoverScale = 1
   pressScale = .98
   enterOpacity = 0%
   enterOffsetX = 0px
-  enterOffsetY = 6px
+  enterOffsetY = 7px
   animateLayout = true
   animateValue = true
-  animationStagger = 14ms
+  animationStagger = 10ms
 }
 
 theme {
   let tnt-header-height = 28
   let tnt-row-height = 18
-  let d-bg = "theme.mode=='custom' ? theme.background : theme.mode=='light' ? '#EFEFED' : '#101012'"
-  let d-surface = "(theme.mode=='custom' || (setAlphaColor(theme.surface,1)!=setAlphaColor('#171A20',1) && setAlphaColor(theme.surface,1)!=setAlphaColor('#FFFFFF',1))) ? theme.surface : theme.mode=='light' ? '#FFFFFF' : '#17171A'"
-  let d-raised = "theme.mode=='custom' ? theme.raised : theme.mode=='light' ? '#F9F9F7' : '#1E1E22'"
-  let d-raised-hi = "theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.045) : theme.mode=='light' ? '#FFFFFF' : '#242429'"
-  let d-hover = "theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.075) : theme.mode=='light' ? '#EFEFEC' : '#28282E'"
-  let d-well = "theme.mode=='custom' ? lerpColor(theme.background,theme.surface,.35) : theme.mode=='light' ? '#E8E8E4' : '#121214'"
-  let d-text = "theme.mode=='custom' ? theme.text : theme.mode=='light' ? '#18181B' : '#F2F2EF'"
-  let d-subtle = "theme.mode=='custom' ? lerpColor(theme.text,theme.surface,.3) : theme.mode=='light' ? '#52525B' : '#A3A3AA'"
-  let d-muted = "theme.mode=='custom' ? theme.muted : theme.mode=='light' ? '#71717A' : '#7C7C85'"
-  let d-border = "theme.mode=='custom' ? alphaColor(theme.text,.1) : theme.mode=='light' ? '#18181B16' : '#FFFFFF14'"
-  let d-border-hi = "theme.mode=='custom' ? alphaColor(theme.text,.18) : theme.mode=='light' ? '#18181B2C' : '#FFFFFF24'"
-  let d-accent = "theme.mode=='custom' ? theme.accent : theme.mode=='light' ? '#18181B' : '#F2F2EF'"
-  let d-on-accent = "theme.mode=='custom' ? (theme.accent==theme.text ? theme.background : '#FFFFFF') : theme.mode=='light' ? '#FAFAFA' : '#111113'"
-  let d-sw-rim-on = "theme.mode=='custom' ? (theme.accent==theme.text ? '#070709' : lerpColor(theme.accent,'#000000',.25)) : theme.mode=='light' ? '#0F0F12' : '#070709'"
-  let d-sw-rim-off = "theme.mode=='custom' ? lerpColor(theme.background,'#000000',.22) : theme.mode=='light' ? '#D4D4CF' : '#0B0B0D'"
-  let d-sw-track-on = "theme.mode=='custom' ? (theme.accent==theme.text ? '#18181D' : theme.accent) : theme.mode=='light' ? '#26262B' : '#18181D'"
-  let d-sw-track-off = "theme.mode=='custom' ? lerpColor(theme.surface,theme.raised,.35) : theme.mode=='light' ? '#EFEFEB' : '#1E1E23'"
-  let d-sw-knob-on = "theme.mode=='custom' ? (theme.accent==theme.text ? theme.text : '#FFFFFF') : theme.mode=='light' ? '#3E3E45' : '#F8F8F5'"
-  let d-sw-knob-off = "theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.28) : theme.mode=='light' ? '#FFFFFF' : '#62626B'"
-  let d-sw-knob-rim-on = "theme.mode=='custom' ? (theme.accent==theme.text ? lerpColor(theme.text,theme.surface,.14) : lerpColor('#FFFFFF',theme.accent,.12)) : theme.mode=='light' ? '#28282E' : '#DDDDD8'"
-  let d-sw-knob-rim-off = "theme.mode=='custom' ? lerpColor(theme.raised,theme.text,.14) : theme.mode=='light' ? '#F2F2EF' : '#474750'"
-  let h-surface = "(theme.mode=='custom' || (setAlphaColor(theme.surface,1)!=setAlphaColor('#171A20',1) && setAlphaColor(theme.surface,1)!=setAlphaColor('#FFFFFF',1))) ? alphaColor(theme.surface,.92) : theme.mode=='light' ? '#F6F6F3F0' : '#131317EB'"
-  let h-raised = "theme.mode=='custom' ? alphaColor(theme.raised,.94) : theme.mode=='light' ? '#E7E7E2F2' : '#1E1E24F0'"
-  let h-bg = "theme.mode=='custom' ? alphaColor(theme.background,.91) : theme.mode=='light' ? '#DFDFDAE8' : '#0B0B0EE8'"
+
+  // Smoked Obsidian Glass (Dark) & Frosted Porcelain (Light) — 1:1 with HTML styles.css
+  let is-light = "theme.mode=='light' || (theme.mode=='custom' && isLightColor(theme.background))"
+  let is-user-custom = "theme.mode=='custom' && theme.userCustom"
+  let has-acc = "theme.mode=='custom' && theme.customAccentEnabled"
+  let h-glass-o = "theme.backgroundOpacity"
+  let d-bg = "vars.is_user_custom ? theme.background : vars.is_light ? '#F1F5FB' : '#0B0E16'"
+  let d-surface = "vars.is_user_custom ? theme.surface : vars.is_light ? '#F1F5FB' : '#0D1019'"
+  let d-card = "vars.is_user_custom ? alphaColor(theme.raised,theme.raisedOpacity) : alphaColor(vars.is_light ? '#FFFFFFEC' : '#151A26CC',theme.raisedOpacity)"
+  let d-glass-deep = "vars.is_user_custom ? alphaColor(lerpColor(theme.background,'#000000',.25),.72) : (vars.is_light ? '#E6ECF7F2' : '#070A1190')"
+  let d-well = "vars.is_user_custom ? alphaColor(lerpColor(theme.background,theme.surface,.35),.55) : (vars.is_light ? '#0F172A11' : '#04060B64')"
+  let d-well-border = "vars.is_user_custom ? theme.border : (vars.is_light ? '#0F172A1E' : '#FFFFFF18')"
+  let d-hairline = "vars.is_user_custom ? alphaColor(theme.text,.10) : (vars.is_light ? '#0F172A18' : '#FFFFFF15')"
+
+  // Translucent glass tile layers (crisp OFF vs gleaming frosted ON in both Dark & Light!)
+  let t-off = "vars.is_user_custom ? alphaColor(theme.raised,theme.raisedOpacity*.55) : (vars.is_light ? '#FFFFFFE2' : '#FFFFFF0B')"
+  let t-off-hover = "vars.is_user_custom ? alphaColor(lerpColor(theme.raised,theme.text,.08),theme.raisedOpacity*.75) : (vars.is_light ? '#FFFFFFFA' : '#FFFFFF15')"
+  let t-off-border = "vars.is_user_custom ? theme.border : (vars.is_light ? '#0F172A20' : '#FFFFFF16')"
+
+  let t-on-top = "vars.has_acc ? (vars.is_light ? lerpColor('#FFFFFF',theme.accent,.14) : alphaColor(theme.accent,.22)) : (vars.is_light ? '#FFFFFFFF' : '#FFFFFF25')"
+  let t-on-bot = "vars.has_acc ? (vars.is_light ? lerpColor('#F8FAFD',theme.accent,.06) : alphaColor(theme.accent,.09)) : (vars.is_light ? '#F8FBFFFA' : '#FFFFFF10')"
+  let t-on-solid = "vars.has_acc ? (vars.is_light ? lerpColor('#FFFFFF',theme.accent,.12) : alphaColor(theme.accent,.16)) : (vars.is_user_custom ? alphaColor(lerpColor(theme.raised,theme.accent,.18),max(.22,theme.raisedOpacity*.85)) : (vars.is_light ? '#FFFFFFFA' : '#FFFFFF1A'))"
+  let t-on-border = "vars.has_acc ? alphaColor(theme.accent, vars.is_light ? .42 : .42) : (vars.is_user_custom ? alphaColor(theme.text,.26) : (vars.is_light ? '#0F172A38' : '#FFFFFF36'))"
+  let t-ring = "vars.has_acc ? alphaColor(theme.accent,.54) : (vars.is_user_custom ? alphaColor(theme.accent,.54) : (vars.is_light ? '#14172064' : '#F4F5F85C'))"
+
+  let d-raised = "vars.is_user_custom ? alphaColor(theme.raised,theme.raisedOpacity) : alphaColor(vars.is_light ? '#FFFFFFCC' : '#FFFFFF0E',theme.raisedOpacity)"
+  let d-raised-hi = "vars.is_user_custom ? alphaColor(lerpColor(theme.raised,theme.text,.10),theme.raisedOpacity) : (vars.is_light ? '#FFFFFFF5' : '#FFFFFF18')"
+  let d-hover = "vars.is_user_custom ? alphaColor(lerpColor(theme.raised,theme.text,.14),theme.raisedOpacity) : (vars.is_light ? '#FFFFFFFF' : '#FFFFFF1E')"
+
+  // High-contrast crisp opaque ink hierarchy (zero muddy mid-tones over bright Minecraft worlds!)
+  let d-text = "vars.is_user_custom ? theme.text : vars.is_light ? '#11141D' : '#F5F6FA'"
+  let d-text-off = "vars.is_user_custom ? lerpColor(theme.text,theme.surface,.14) : (vars.is_light ? '#1F2533' : '#E0E4F0')"
+  let d-subtle = "vars.is_user_custom ? lerpColor(theme.text,theme.surface,.26) : (vars.is_light ? '#374054' : '#BFC6D7')"
+  let d-muted = "vars.is_user_custom ? theme.muted : (vars.is_light ? '#505B73' : '#949CB0')"
+  let d-muted-opaque = "vars.is_user_custom ? theme.muted : (vars.is_light ? '#505B73' : '#949CB0')"
+  let d-dim = "vars.is_user_custom ? lerpColor(theme.muted,theme.surface,.32) : (vars.is_light ? '#6B768F' : '#6A7388')"
+
+  // Optical glass rims
+  let d-border = "vars.is_user_custom ? theme.border : (vars.is_light ? '#0F172A22' : '#FFFFFF1A')"
+  let d-border-hi = "vars.is_user_custom ? alphaColor(theme.text,.26) : (vars.is_light ? '#0F172A3A' : '#FFFFFF32')"
+
+  // Luxury Accent (Moonlight on dark, Obsidian ink on light, or curated preset / custom accent)
+  let d-accent = "theme.mode=='custom' ? theme.accent : vars.is_light ? '#141720' : '#F4F5F8'"
+  let d-on-accent = "isLightColor(vars.d_accent) ? '#0B0C0F' : '#FFFFFF'"
+  let d-accent-soft = "vars.has_acc ? alphaColor(theme.accent,.16) : (vars.is_light ? '#14172014' : '#F4F5F822')"
+
+  // Semantic accents
+  let d-pos = "vars.is_light ? '#0D8049' : '#5CD69C'"
+  let d-warn = "vars.is_light ? '#B45309' : '#F2BC57'"
+  let d-danger = "vars.is_light ? '#C82828' : '#FF6E6E'"
+
+  // Pills & tactile status beads
+  let d-pill-bg = "vars.is_user_custom ? alphaColor(theme.raised,theme.raisedOpacity*.55) : (vars.is_light ? '#FFFFFFA8' : '#FFFFFF0C')"
+  let d-pill-hover = "vars.is_user_custom ? alphaColor(lerpColor(theme.raised,theme.text,.10),theme.raisedOpacity*.80) : (vars.is_light ? '#FFFFFFE6' : '#FFFFFF16')"
+  let d-pill-border = "vars.is_user_custom ? theme.border : (vars.is_light ? '#0F172A20' : '#FFFFFF16')"
+  let d-bead-on = "vars.has_acc ? theme.accent : (vars.is_user_custom ? theme.accent : (vars.is_light ? '#141720' : '#F4F5F8'))"
+  let d-bead-off = "vars.is_user_custom ? theme.muted : (vars.is_light ? '#647089' : '#788196')"
+
+  // Quiet settings switches (.nc-switch)
+  let d-sw-track-on = "vars.has_acc ? theme.accent : (vars.is_user_custom ? theme.accent : (vars.is_light ? '#141720' : '#F4F5F8'))"
+  let d-sw-track-off = "vars.is_light ? '#0F172A1E' : '#0000005C'"
+  let d-sw-knob-on = "isLightColor(vars.d_sw_track_on) ? '#0B0C0F' : '#FFFFFF'"
+  let d-sw-knob-off = "vars.is_light ? '#FFFFFF' : '#A4ACBE'"
+
+  // HUD Smoked Obsidian / Frosted Porcelain base colors (opaque RGB so backgroundOpacity tints cleanly!)
+  let h-surface = "(vars.is_user_custom || (!vars.has_acc && setAlphaColor(theme.surface,1)!=setAlphaColor('#171A20',1) && setAlphaColor(theme.surface,1)!=setAlphaColor('#FFFFFF',1))) ? setAlphaColor(theme.surface,1) : vars.is_light ? '#F1F5FB' : '#0D1019'"
+  let h-raised = "vars.is_user_custom ? alphaColor(theme.raised,theme.raisedOpacity*.45) : (vars.is_light ? '#0F172A0F' : '#FFFFFF12')"
+  let h-bg = "vars.is_user_custom ? alphaColor(theme.background,.55) : (vars.is_light ? '#0F172A12' : '#00000058')"
+
+  // Unified corner radius across almost all elements driven directly by theme.radius
+  let r-win = "clamp(theme.radius,0,16)"
+  let r-bar = "clamp(theme.radius,0,16)"
   let r-card = "clamp(theme.radius,0,16)"
-  let r-outer = "clamp(theme.radius>0 ? theme.radius+2 : 0,0,18)"
-  let r-ctrl = "clamp(theme.radius*.75,0,12)"
-  let r-sm = "clamp(theme.radius*.5,0,8)"
+  let r-outer = "clamp(theme.radius,0,16)"
+  let r-ctrl = "clamp(theme.radius,0,16)"
+  let r-pill = "clamp(theme.radius,0,16)"
+  let r-sm = "clamp(theme.radius>0 ? max(2,theme.radius-2) : 0,0,14)"
 }

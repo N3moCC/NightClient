@@ -2,6 +2,7 @@ package dev.nightclient.platform.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.nightclient.platform.OptimizationBridge;
+import dev.nightclient.platform.WorldFeatureBridge;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
@@ -34,6 +35,11 @@ public abstract class OptimizationEntityCullMixin {
       MultiBufferSource bufferSource,
       int packedLight,
       CallbackInfo callback) {
+    if (WorldFeatureBridge.isRenderingAbyssVictim()) return;
+    if (entity != null && WorldFeatureBridge.shouldHideKilledCorpse(entity.getId())) {
+      callback.cancel();
+      return;
+    }
     if (!OptimizationBridge.entityCullingActive() || entity == null) return;
     Minecraft minecraft = Minecraft.getInstance();
     if (minecraft.player == null || minecraft.level == null) return;

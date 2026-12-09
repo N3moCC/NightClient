@@ -1,6 +1,7 @@
 use crate::replay::encoder::{AudioEncoder, VideoEncoder};
 use crate::replay::types::{
-    CodecPreference, ReplayConfig, VideoCodec, VideoCodecConfig, VideoSample,
+    AudioCodec, AudioCodecConfig, AudioSample, CodecPreference, ReplayConfig, VideoCodec,
+    VideoCodecConfig, VideoSample,
 };
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -571,7 +572,329 @@ pub fn create_video_encoder(cfg: &ReplayConfig) -> Result<Box<dyn VideoEncoder>,
     Err(last_err)
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AudioStreamBasicDescription {
+    m_sample_rate: f64,
+    m_format_id: u32,
+    m_format_flags: u32,
+    m_bytes_per_packet: u32,
+    m_frames_per_packet: u32,
+    m_bytes_per_frame: u32,
+    m_channels_per_frame: u32,
+    m_bits_per_channel: u32,
+    m_reserved: u32,
+}
+
+#[repr(C)]
+struct AudioBuffer {
+    m_number_channels: u32,
+    m_data_byte_size: u32,
+    m_data: *mut c_void,
+}
+
+#[repr(C)]
+struct AudioBufferList {
+    m_number_buffers: u32,
+    m_buffers: [AudioBuffer; 1],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AudioStreamPacketDescription {
+    m_start_offset: i64,
+    m_variable_frames_in_packet: u32,
+    m_data_byte_size: u32,
+}
+
+const K_AUDIO_FORMAT_LINEAR_PCM: u32 = 0x6C70_636D;
+const K_AUDIO_FORMAT_MPEG4_AAC: u32 = 0x6161_6320;
+const K_AUDIO_FORMAT_FLAG_IS_SIGNED_INTEGER: u32 = 4;
+const K_AUDIO_FORMAT_FLAG_IS_PACKED: u32 = 8;
+const K_MPEG4_OBJECT_AAC_LC: u32 = 2;
+const K_AUDIO_CONVERTER_ENCODE_BIT_RATE: u32 = 0x6272_6174;
+const K_AUDIO_CONVERTER_MAX_OUTPUT_PACKET_SIZE: u32 = 0x786F_7073;
+const AAC_NO_MORE_DATA_SENTINEL: i32 = 1;
+
+type AudioConverterRef = *mut c_void;
+type AudioConverterInputProc = unsafe extern "C" fn(
+    AudioConverterRef,
+    *mut u32,
+    *mut AudioBufferList,
+    *mut *mut AudioStreamPacketDescription,
+    *mut c_void,
+) -> i32;
+
+struct AacInputCtx {
+    ptr: *const u8,
+    bytes: u32,
+    consumed: bool,
+}
+
+unsafe extern "C" fn aac_input_proc(
+    _converter: AudioConverterRef,
+    io_number_data_packets: *mut u32,
+    io_data: *mut AudioBufferList,
+    _out_packet_desc: *mut *mut AudioStreamPacketDescription,
+    in_user_data: *mut c_void,
+) -> i32 {
+    if in_user_data.is_null() || io_number_data_packets.is_null() || io_data.is_null() {
+        return AAC_NO_MORE_DATA_SENTINEL;
+    }
+    let ctx = &mut *(in_user_data as *mut AacInputCtx);
+    if ctx.consumed || ctx.bytes < 4 {
+        *io_number_data_packets = 0;
+        return AAC_NO_MORE_DATA_SENTINEL;
+    }
+    (*io_data).m_number_buffers = 1;
+    (*io_data).m_buffers[0].m_number_channels = 2;
+    (*io_data).m_buffers[0].m_data = ctx.ptr as *mut c_void;
+    (*io_data).m_buffers[0].m_data_byte_size = ctx.bytes;
+    *io_number_data_packets = ctx.bytes / 4;
+    ctx.consumed = true;
+    0
+}
+
+struct AudioToolboxAacEncoder {
+    lib: *mut c_void,
+    converter: AudioConverterRef,
+    fill_complex: unsafe extern "C" fn(
+        AudioConverterRef,
+        AudioConverterInputProc,
+        *mut c_void,
+        *mut u32,
+        *mut AudioBufferList,
+        *mut AudioStreamPacketDescription,
+    ) -> i32,
+    dispose: unsafe extern "C" fn(AudioConverterRef) -> i32,
+    pcm_accum: Vec<i16>,
+    accum_pts_us: Option<i64>,
+    packet_buf: Vec<u8>,
+}
+
+unsafe impl Send for AudioToolboxAacEncoder {}
+
+impl AudioToolboxAacEncoder {
+    #[allow(clippy::missing_transmute_annotations)]
+    unsafe fn try_open() -> Option<Self> {
+        let path = CString::new("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox").ok()?;
+        let lib = libc::dlopen(path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+        if lib.is_null() {
+            return None;
+        }
+        macro_rules! sym {
+            ($name:expr) => {{
+                let c = CString::new($name).ok()?;
+                let p = libc::dlsym(lib, c.as_ptr());
+                if p.is_null() {
+                    libc::dlclose(lib);
+                    return None;
+                }
+                std::mem::transmute(p)
+            }};
+        }
+
+        let new_fn: unsafe extern "C" fn(
+            *const AudioStreamBasicDescription,
+            *const AudioStreamBasicDescription,
+            *mut AudioConverterRef,
+        ) -> i32 = sym!("AudioConverterNew");
+        let set_prop: unsafe extern "C" fn(AudioConverterRef, u32, u32, *const c_void) -> i32 =
+            sym!("AudioConverterSetProperty");
+        let get_prop: unsafe extern "C" fn(AudioConverterRef, u32, *mut u32, *mut c_void) -> i32 =
+            sym!("AudioConverterGetProperty");
+        let fill_complex = sym!("AudioConverterFillComplexBuffer");
+        let dispose: unsafe extern "C" fn(AudioConverterRef) -> i32 = sym!("AudioConverterDispose");
+
+        let in_desc = AudioStreamBasicDescription {
+            m_sample_rate: 48_000.0,
+            m_format_id: K_AUDIO_FORMAT_LINEAR_PCM,
+            m_format_flags: K_AUDIO_FORMAT_FLAG_IS_SIGNED_INTEGER | K_AUDIO_FORMAT_FLAG_IS_PACKED,
+            m_bytes_per_packet: 4,
+            m_frames_per_packet: 1,
+            m_bytes_per_frame: 4,
+            m_channels_per_frame: 2,
+            m_bits_per_channel: 16,
+            m_reserved: 0,
+        };
+        let out_desc = AudioStreamBasicDescription {
+            m_sample_rate: 48_000.0,
+            m_format_id: K_AUDIO_FORMAT_MPEG4_AAC,
+            m_format_flags: K_MPEG4_OBJECT_AAC_LC,
+            m_bytes_per_packet: 0,
+            m_frames_per_packet: 1024,
+            m_bytes_per_frame: 0,
+            m_channels_per_frame: 2,
+            m_bits_per_channel: 0,
+            m_reserved: 0,
+        };
+
+        let mut converter: AudioConverterRef = ptr::null_mut();
+        if new_fn(&in_desc, &out_desc, &mut converter) != 0 || converter.is_null() {
+            libc::dlclose(lib);
+            return None;
+        }
+
+        let bitrate: u32 = 192_000;
+        let _ = set_prop(
+            converter,
+            K_AUDIO_CONVERTER_ENCODE_BIT_RATE,
+            std::mem::size_of::<u32>() as u32,
+            &bitrate as *const u32 as *const c_void,
+        );
+
+        let mut max_pkt: u32 = 4096;
+        let mut sz = std::mem::size_of::<u32>() as u32;
+        let _ = get_prop(
+            converter,
+            K_AUDIO_CONVERTER_MAX_OUTPUT_PACKET_SIZE,
+            &mut sz,
+            &mut max_pkt as *mut u32 as *mut c_void,
+        );
+
+        Some(Self {
+            lib,
+            converter,
+            fill_complex,
+            dispose,
+            pcm_accum: Vec::with_capacity(4096),
+            accum_pts_us: None,
+            packet_buf: vec![0u8; (max_pkt as usize).max(4096)],
+        })
+    }
+}
+
+impl AudioEncoder for AudioToolboxAacEncoder {
+    fn name(&self) -> &'static str {
+        "AudioToolbox AAC-LC 192k"
+    }
+
+    fn config(&self) -> AudioCodecConfig {
+        AudioCodecConfig {
+            codec: AudioCodec::AacLc,
+            sample_rate: 48_000,
+            channels: 2,
+            bitrate_bps: 192_000,
+        }
+    }
+
+    fn encode_pcm_i16(
+        &mut self,
+        pcm: &[i16],
+        pts_us: i64,
+        out_samples: &mut Vec<AudioSample>,
+    ) -> Result<(), String> {
+        if pcm.is_empty() {
+            return Ok(());
+        }
+        if self.pcm_accum.is_empty() {
+            self.accum_pts_us = Some(pts_us);
+        }
+        self.pcm_accum.extend_from_slice(pcm);
+
+        let frame_i16 = 1024 * 2;
+        let mut cursor = 0usize;
+        let mut cur_pts = self.accum_pts_us.unwrap_or(pts_us);
+
+        while cursor + frame_i16 <= self.pcm_accum.len() {
+            let mut ctx = AacInputCtx {
+                ptr: self.pcm_accum[cursor..].as_ptr() as *const u8,
+                bytes: (frame_i16 * 2) as u32,
+                consumed: false,
+            };
+            let mut out_list = AudioBufferList {
+                m_number_buffers: 1,
+                m_buffers: [AudioBuffer {
+                    m_number_channels: 2,
+                    m_data_byte_size: self.packet_buf.len() as u32,
+                    m_data: self.packet_buf.as_mut_ptr() as *mut c_void,
+                }],
+            };
+            let mut pkt_desc = AudioStreamPacketDescription {
+                m_start_offset: 0,
+                m_variable_frames_in_packet: 0,
+                m_data_byte_size: 0,
+            };
+            let mut out_packets: u32 = 1;
+            let st = unsafe {
+                (self.fill_complex)(
+                    self.converter,
+                    aac_input_proc,
+                    &mut ctx as *mut AacInputCtx as *mut c_void,
+                    &mut out_packets,
+                    &mut out_list,
+                    &mut pkt_desc,
+                )
+            };
+            if (st == 0 || st == AAC_NO_MORE_DATA_SENTINEL)
+                && out_packets > 0
+                && pkt_desc.m_data_byte_size > 0
+            {
+                let start = pkt_desc.m_start_offset.max(0) as usize;
+                let len = pkt_desc.m_data_byte_size as usize;
+                if start + len <= self.packet_buf.len() {
+                    out_samples.push(AudioSample {
+                        data: self.packet_buf[start..start + len].to_vec(),
+                        pts_us: cur_pts,
+                        duration_samples: 1024,
+                    });
+                }
+            }
+            cursor += frame_i16;
+            cur_pts += (1024 * 1_000_000) / 48_000;
+        }
+
+        if cursor > 0 {
+            self.pcm_accum.drain(..cursor);
+            self.accum_pts_us = if self.pcm_accum.is_empty() {
+                None
+            } else {
+                Some(cur_pts)
+            };
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self, _out_samples: &mut Vec<AudioSample>) {}
+}
+
+impl Drop for AudioToolboxAacEncoder {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.converter.is_null() {
+                let _ = (self.dispose)(self.converter);
+                self.converter = ptr::null_mut();
+            }
+            if !self.lib.is_null() {
+                libc::dlclose(self.lib);
+                self.lib = ptr::null_mut();
+            }
+        }
+    }
+}
+
 pub fn create_audio_encoder() -> Option<Box<dyn AudioEncoder>> {
-    // macOS audio capture is paired cleanly once Process Tap is active
-    None
+    unsafe { AudioToolboxAacEncoder::try_open().map(|e| Box::new(e) as Box<dyn AudioEncoder>) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audiotoolbox_aac_encoder_encodes_stereo_pcm() {
+        let Some(mut enc) = create_audio_encoder() else {
+            return;
+        };
+        let mut pcm = Vec::with_capacity(1024 * 2 * 6);
+        for i in 0..(1024 * 6) {
+            let s = (((i as f32) * 0.08).sin() * 12000.0) as i16;
+            pcm.push(s);
+            pcm.push(s);
+        }
+        let mut out = Vec::new();
+        enc.encode_pcm_i16(&pcm, 0, &mut out).unwrap();
+        assert!(!out.is_empty());
+        assert!(out.iter().all(|s| !s.data.is_empty()));
+    }
 }

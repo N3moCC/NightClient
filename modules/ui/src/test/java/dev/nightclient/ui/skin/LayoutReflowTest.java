@@ -232,24 +232,26 @@ class LayoutReflowTest {
 
   private static void assertActualDefaultGeometry(
       MenuController menu, float right, float toggleWidth, String phase) {
-    float[] sidebar = actualBounds(menu, "navigation");
+    float[] topbar = actualBounds(menu, "topbar");
+    float[] navAll = actualBounds(menu, "nav-all");
     float[] header = actualBounds(menu, "menu-header");
     float[] search = actualBounds(menu, "module-search");
     float[] content = actualBounds(menu, "modules-list");
     float[] card = actualBounds(menu, "card.saturation");
     float[] toggle = actualBounds(menu, "module-toggle.saturation");
-    assertEquals(sidebar[0] + sidebar[2], header[0], .02f, phase + ": sidebar/header seam");
+    assertEquals(topbar[0], header[0], .02f, phase + ": topbar/header left alignment");
     assertEquals(right, header[0] + header[2], .02f, phase + ": header right");
-    assertEquals(right - 16.8f, search[0] + search[2], .02f, phase + ": search right");
+    assertEquals(topbar[0] + 15.6f, navAll[0], .02f, phase + ": category pills inset inside header");
+    assertTrue(search[0] + search[2] <= right + .02f, phase + ": search stays inside header");
     assertEquals(header[0], content[0], .02f, phase + ": header/content left");
     assertEquals(right, content[0] + content[2], .02f, phase + ": content right");
     assertTrue(card[0] + card[2] <= content[0] + content[2] + .02f, phase);
-    assertEquals(toggleWidth, toggle[2], .02f, phase + ": switch must never clip or stretch");
-    assertEquals(card[0] + card[2] - 9.6f, toggle[0] + toggle[2], .02f,
-        phase + ": switch stays at the right inset");
+    assertEquals(toggleWidth, toggle[2], .02f, phase + ": bead hit target must never clip");
+    assertEquals(card[0] + card[2] - 4.8f, toggle[0] + toggle[2], .02f,
+        phase + ": bead target stays at the right inset");
     float[] expansion = actualBounds(menu, "expand.saturation");
-    assertEquals(91.2f, expansion[2], .02f, phase + ": disclosure must not clip or stretch");
-    assertEquals(card[0] + card[2] - 7.2f, expansion[0] + expansion[2], .02f,
+    assertEquals(26.4f, expansion[2], .02f, phase + ": disclosure must not clip or stretch");
+    assertEquals(card[0] + card[2] - 4.8f, expansion[0] + expansion[2], .02f,
         phase + ": disclosure stays at the right inset");
   }
 
@@ -258,7 +260,6 @@ class LayoutReflowTest {
     Settings settings = new Settings();
     settings.menu.scale = 1.2f;
     settings.menu.animationSpeed = 1f;
-    settings.menu.animationSpeed = 1;
     MenuController menu = new MenuController(settings, new SkinViewTest.Actions());
     assertSame(DefaultSkin.document(), settings.skinDocument);
     menu.onOpen();
@@ -267,19 +268,19 @@ class LayoutReflowTest {
     float[] header = actualBounds(menu, "menu-header");
     float right = header[0] + header[2],
           toggleWidth = actualBounds(menu, "module-toggle.saturation")[2];
-    assertEquals(36f, toggleWidth, .02f);
-    for (int phase = 0; phase < 4; phase++) {
-      actualClick(menu, "sidebar-toggle");
+    assertEquals(24.0f, toggleWidth, .02f);
+    String[] tabs = {"nav-all", "nav0", "nav-camera", "nav0"};
+    for (int phase = 0; phase < tabs.length; phase++) {
+      actualClick(menu, tabs[phase]);
       double start = 1 + phase;
-      for (int frame = 0; frame <= (phase == 2 ? 8 : 60); frame++) {
+      for (int frame = 0; frame <= 40; frame++) {
         menu.render(new SkinViewTest.Sink(), 640, 360, -100, -100, start + frame / 100d);
-        assertActualDefaultGeometry(menu, right, toggleWidth, phase + "/" + frame);
-      }
-      if (phase == 2) {
-        actualClick(menu, "sidebar-toggle");
-        for (int frame = 0; frame <= 60; frame++) {
-          menu.render(new SkinViewTest.Sink(), 640, 360, -100, -100, start + .08 + frame / 100d);
-          assertActualDefaultGeometry(menu, right, toggleWidth, "reversal/" + frame);
+        if ("nav0".equals(tabs[phase])) {
+          assertActualDefaultGeometry(menu, right, toggleWidth, phase + "/" + frame);
+        } else {
+          float[] topbar = actualBounds(menu, "topbar");
+          float[] settingsBtn = actualBounds(menu, "nav-settings");
+          assertTrue(settingsBtn[0] + settingsBtn[2] <= topbar[0] + topbar[2] + .02f);
         }
       }
     }
@@ -294,10 +295,10 @@ class LayoutReflowTest {
                + "tween"));
     float[] toggle = actualBounds(menu, "module-toggle.saturation");
     float[] disclosure = actualBounds(menu, "expand.saturation");
-    assertEquals(36f, toggle[2], .02f, phase);
-    assertEquals(91.2f, disclosure[2], .02f, phase);
-    assertEquals(first[0] + first[2] - 9.6f, toggle[0] + toggle[2], .02f, phase);
-    assertEquals(first[0] + first[2] - 7.2f, disclosure[0] + disclosure[2], .02f, phase);
+    assertEquals(24.0f, toggle[2], .02f, phase);
+    assertEquals(26.4f, disclosure[2], .02f, phase);
+    assertEquals(first[0] + first[2] - 4.8f, toggle[0] + toggle[2], .02f, phase);
+    assertEquals(first[0] + first[2] - 4.8f, disclosure[0] + disclosure[2], .02f, phase);
   }
 
   @Test
@@ -307,23 +308,19 @@ class LayoutReflowTest {
     MenuController menu = new MenuController(settings, new SkinViewTest.Actions());
     menu.onOpen();
     menu.render(new SkinViewTest.Sink(), 640, 360, -100, -100, 1);
-    float initial = actualBounds(menu, "navigation")[2];
-    boolean initiallyExpanded = initial > 80f;
-    boolean expanded = initiallyExpanded;
-    for (float fraction : new float[] {.12f, .5f, .9f, .5f, .12f, .9f}) {
-      float[] topbar = actualBounds(menu, "sidebar-toggle");
-      float x = topbar[0] + topbar[2] * fraction, y = topbar[1] + topbar[3] * .5f;
-      assertTrue(menu.mouseClicked(x, y, 0), "topbar click at " + fraction);
-      menu.mouseReleased(x, y, 0);
+    actualClick(menu, "nav-settings");
+    menu.render(new SkinViewTest.Sink(), 640, 360, -100, -100, 1.5);
+    assertNotNull(menu.elementBounds("settings-appearance"));
+    for (float fraction : new float[] {.15f, .5f, .85f}) {
+      actualClick(menu, "nav-settings");
       menu.render(new SkinViewTest.Sink(), 640, 360, -100, -100, 2 + fraction);
-      expanded = !expanded;
-      float width = actualBounds(menu, "navigation")[2];
-      if (expanded == initiallyExpanded)
-        assertEquals(initial, width, .02f, "topbar must restore sidebar at " + fraction);
-      else if (expanded)
-        assertTrue(width > initial + 25, "topbar must expand sidebar at " + fraction);
-      else
-        assertTrue(width < initial - 25, "topbar must collapse sidebar at " + fraction);
+      float[] brand = actualBounds(menu, "sidebar-toggle");
+      float x = brand[0] + brand[2] * fraction, y = brand[1] + brand[3] * .5f;
+      assertTrue(menu.mouseClicked(x, y, 0), "brand click at " + fraction);
+      menu.mouseReleased(x, y, 0);
+      menu.render(new SkinViewTest.Sink(), 640, 360, -100, -100, 3 + fraction);
+      assertNotNull(menu.elementBounds("module-search"),
+          "brand mark returns from settings to modules at " + fraction);
     }
   }
 

@@ -146,6 +146,7 @@ class RuntimeLifecycleTest {
       runtime.settings().minimap.enabled = false;
       runtime.settings().nametags.enabled = false;
       runtime.settings().safeCtLeave.enabled = false;
+      runtime.settings().watermark.enabled = false;
       runtime.changed();
       assertFalse(runtime.shouldRenderHud());
       assertFalse(runtime.skinHudUsesBackdrop());
@@ -178,6 +179,7 @@ class RuntimeLifecycleTest {
       runtime.settings().minimap.enabled = false;
       runtime.settings().nametags.enabled = false;
       runtime.settings().safeCtLeave.enabled = false;
+      runtime.settings().watermark.enabled = false;
       runtime.settings().theme.effects.backgroundBlur = true;
       dev.nightclient.api.Canvas canvas =
           (dev.nightclient.api.Canvas) java.lang.reflect.Proxy.newProxyInstance(

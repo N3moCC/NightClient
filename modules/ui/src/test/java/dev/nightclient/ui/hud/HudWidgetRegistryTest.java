@@ -15,7 +15,7 @@ class HudWidgetRegistryTest {
     assertArrayEquals(
         new String[] {
             "cooldowns", "inventory", "tnt", "armor", "potions",
-            "target", "scoreboard", "keystrokes", "coordinates", "ping", "fps"
+            "target", "scoreboard", "keystrokes", "coordinates", "ping", "fps", "watermark"
         },
         reg.orderedHudIds());
 

@@ -709,6 +709,10 @@ public final class NcExpression {
         for (Node argument : arguments) values.add(scalar(argument.evaluate(resolver)));
         return scalar(((Resolver) resolver).call(name, Collections.unmodifiableList(values)));
       }
+      if ("isLightColor".equals(name)) {
+        return dev.nightclient.api.Colors.luminance(color(arguments.get(0).evaluate(resolver)))
+            > 0.55f;
+      }
       if ("mixColor".equals(name) || "lerpColor".equals(name) || "alphaColor".equals(name)
           || "setAlphaColor".equals(name)) {
         int first = color(arguments.get(0).evaluate(resolver));
@@ -932,6 +936,7 @@ public final class NcExpression {
               ? 2
           : "floor".equals(name) || "ceil".equals(name) || "round".equals(name)
                   || "abs".equals(name) || "len".equals(name) || "retainedCount".equals(name)
+                  || "isLightColor".equals(name)
               ? 1
               : aggregate ? -1
                           : 0;

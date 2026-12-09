@@ -23,12 +23,14 @@ class EasingTest {
   @Test
   void validatesCssNumbersAndMonotonicTimeControlPoints() {
     for (String curve : new String[] {SIDEBAR, "cubic-bezier(0, -1, 1, 2)",
-             "cubic-bezier(+.42, 0e0, .58, 1.)", "linear", "back-out"})
+             "cubic-bezier(+.42, 0e0, .58, 1.)", "linear", "back-out",
+             "spring", "spring-snappy", "spring-gentle", "spring-bouncy", "spring(420, 32)"})
       assertTrue(Easing.supported(curve), curve);
     for (String curve : new String[] {"cubic-bezier(0,0,1,1,)", "cubic-bezier(0,0,1)",
              "cubic-bezier(0f,0,1,1)", "cubic-bezier(0x0p0,0,1,1)", "cubic-bezier(-.01,0,1,1)",
              "cubic-bezier(0,0,1.01,1)", "cubic-bezier(0,NaN,1,1)", "cubic-bezier(0,Infinity,1,1)",
-             "cubic-bezier(0,1e20,1,1)", "missing"})
+             "cubic-bezier(0,1e20,1,1)", "spring(10, 20)", "spring(400, 0)", "spring(300)",
+             "missing"})
       assertFalse(Easing.supported(curve), curve);
     assertFalse(Easing.supported(null));
   }

@@ -102,11 +102,17 @@ public final class MinimapRenderer {
     return out;
   }
 
+  private static boolean showCoordsEffective(Settings settings) {
+    if (settings == null || settings.minimap == null || !settings.minimap.showCoords) return false;
+    return settings.coordinates == null || !settings.coordinates.enabled;
+  }
+
   private static void computeBoundsInto(
       Settings settings, int viewportW, int viewportH, float enlargeProgress, float[] out) {
     Settings.Minimap cfg = settings.minimap;
+    boolean showCoords = showCoordsEffective(settings);
     float baseW = Math.max(72f, cfg.size);
-    float baseH = baseW + (cfg.showCoords ? 16f : 0f);
+    float baseH = baseW + (showCoords ? 16f : 0f);
     float baseS = Math.max(0.01f, Math.min(cfg.scale, Math.min(viewportW / baseW, viewportH / baseH)));
     float drawW = baseW * baseS;
     float drawH = baseH * baseS;
@@ -121,7 +127,7 @@ public final class MinimapRenderer {
       float targetW = Math.min(maxFit, Math.max(drawW * 1.25f, cfg.enlargeSize));
       float targetS = Math.max(baseS, targetW / baseW);
       float targetUiS = Math.min(targetS, baseS * 1.18f);
-      float targetCoordsH = cfg.showCoords ? 16f * targetUiS : 0f;
+      float targetCoordsH = showCoords ? 16f * targetUiS : 0f;
       float targetH = targetW + targetCoordsH;
       if (targetH > viewportH) {
         targetH = viewportH;
@@ -209,50 +215,56 @@ public final class MinimapRenderer {
     boolean circle = "circle".equals(shape);
     boolean sharp = "sharp".equals(shape);
 
-    float coordsReserve = cfg.showCoords ? 15f * uiS : 0f;
-    float mapSize = Math.min(w, cfg.showCoords ? Math.max(24f, h - coordsReserve) : h);
+    boolean showCoords = showCoordsEffective(settings);
+    float coordsReserve = showCoords ? 15f * uiS : 0f;
+    float mapSize = Math.min(w, showCoords ? Math.max(24f, h - coordsReserve) : h);
     float mx = x + (w - mapSize) * 0.5f;
     float my = y;
+    float themeRad = clamp(theme.radius, 0f, 16f);
     float outerRadius = circle ? mapSize * 0.5f
-        : (sharp ? Math.max(1.2f, 1.8f * uiS) : Math.min(mapSize * 0.18f, 7.0f * uiS));
+        : (sharp ? 0f : Math.min(mapSize * 0.25f, themeRad * uiS));
     float pad = Math.max(1.0f, 1.25f * uiS);
     float innerSize = Math.max(8f, mapSize - pad * 2f);
     float ix = mx + pad;
     float iy = my + pad;
     float innerRadius = polySides > 0 ? -polySides
-        : (circle ? innerSize * 0.5f : Math.max(0.8f, outerRadius - pad));
+        : (circle ? innerSize * 0.5f : Math.max(0f, outerRadius - pad));
     float cx = ix + innerSize * 0.5f;
     float cy = iy + innerSize * 0.5f;
 
+    float bgOp = clamp(theme.backgroundOpacity, 0f, 1f);
     float frameAlpha = clamp(cfg.frameOpacity * alpha, 0f, 1f);
     if (polySides > 0) {
       if (frameAlpha > 0.01f) {
+        boolean lightGlass = theme.isLightPalette();
         drawPolygonFill(canvas, cx, cy + 1.4f * uiS, mapSize * 0.5f + 1.8f * uiS, polySides,
-            Colors.alpha(0x28020408, frameAlpha));
+            Colors.alpha(lightGlass ? 0x1A0F172A : 0x28020408, frameAlpha));
         drawPolygonFill(canvas, cx, cy + 0.7f * uiS, mapSize * 0.5f + 0.8f * uiS, polySides,
-            Colors.alpha(0x4403050A, frameAlpha));
-        int bezelBg = Colors.mix(0xFF0A0D14, theme.surface | 0xFF000000, 0.28f);
+            Colors.alpha(lightGlass ? 0x280F172A : 0x4403050A, frameAlpha));
+        int bezelBg = lightGlass ? 0xFFF8FAFF : Colors.mix(0xFF0A0D14, theme.surface | 0xFF000000, 0.28f);
         drawPolygonFill(
-            canvas, cx, cy, mapSize * 0.5f, polySides, Colors.alpha(bezelBg, frameAlpha * 0.90f));
+            canvas, cx, cy, mapSize * 0.5f, polySides,
+            Colors.alpha(bezelBg, frameAlpha * bgOp));
       }
       drawPolygonFill(canvas, cx, cy, innerSize * 0.5f, polySides,
-          Colors.alpha(0xFF0D111A, alpha * 0.86f));
+          Colors.alpha(0xFF0D111A, alpha));
     } else {
       if (frameAlpha > 0.01f) {
-        canvas.roundedRect(mx - 1.5f * uiS, my + 1.2f * uiS, mapSize + 3.0f * uiS,
-            mapSize + 2.8f * uiS, outerRadius + 1.5f * uiS, Colors.alpha(0x24020408, frameAlpha));
-        canvas.roundedRect(mx - 0.6f * uiS, my + 0.6f * uiS, mapSize + 1.2f * uiS,
-            mapSize + 1.1f * uiS, outerRadius + 0.6f * uiS, Colors.alpha(0x4203050A, frameAlpha));
-        if (SurfacePainter.usesBackdrop(theme)) {
-          canvas.backdrop(mx, my, mapSize, mapSize, outerRadius, Math.max(4f, theme.blurRadius),
-              theme.blurQuality, frameAlpha);
+        boolean lightGlass = theme.isLightPalette();
+        if (bgOp < 0.999f) {
+          canvas.softDropShadow(mx, my, mapSize, mapSize, outerRadius, Math.min(18f, 11f * uiS),
+              2.0f * uiS, (lightGlass ? 0.16f : 0.34f) * frameAlpha * bgOp);
+          if (SurfacePainter.usesBackdrop(theme)) {
+            canvas.backdrop(mx, my, mapSize, mapSize, outerRadius, Math.max(4f, theme.blurRadius),
+                theme.blurQuality, frameAlpha);
+          }
         }
-        int bezelBg = Colors.mix(0xFF0A0D14, theme.surface | 0xFF000000, 0.28f);
+        int bezelBg = lightGlass ? 0xFFF8FAFD : Colors.mix(0xFF0A0C11, theme.surface | 0xFF000000, 0.28f);
         canvas.roundedRect(
-            mx, my, mapSize, mapSize, outerRadius, Colors.alpha(bezelBg, frameAlpha * 0.90f));
+            mx, my, mapSize, mapSize, outerRadius, Colors.alpha(bezelBg, frameAlpha * bgOp));
       }
       canvas.roundedRect(
-          ix, iy, innerSize, innerSize, innerRadius, Colors.alpha(0xFF0D111A, alpha * 0.86f));
+          ix, iy, innerSize, innerSize, innerRadius, Colors.alpha(0xFF0C0D12, alpha));
     }
 
     boolean hasLiveWorld = radar != null && radar.inWorld && cache != null && !editorPreview;
@@ -349,10 +361,10 @@ public final class MinimapRenderer {
       drawCompass(canvas, cx, cy, mapSize * 0.5f, shape, outerRadius, cosA, sinA, uiS, alpha);
     }
 
-    if (cfg.showCoords) {
+    if (showCoords) {
       float barY = my + mapSize + 3.6f * uiS;
       float barH = Math.max(10.0f, 11.4f * uiS);
-      float barR = Math.min(barH * 0.5f, 4.0f * uiS);
+      float barR = Math.min(barH * 0.5f, sharp ? 0f : themeRad * uiS);
       int cxBlock = (int) Math.floor(playerX);
       int cyBlock = (int) Math.floor(playerY);
       int czBlock = (int) Math.floor(playerZ);
@@ -361,31 +373,35 @@ public final class MinimapRenderer {
       if (cc != null && cc.x == cxBlock && cc.y == cyBlock && cc.z == czBlock) {
         coords = cc.text;
       } else {
-        coords = cxBlock + "  " + cyBlock + "  " + czBlock;
+        coords = cxBlock + ", " + cyBlock + ", " + czBlock;
         coordCache = new CoordCache(cxBlock, cyBlock, czBlock, coords);
       }
-      float fontSize = 5.8f * uiS;
-      float textW = canvas.textWidthFamily("studio-sans-medium", coords, fontSize, true, 0f);
+      float fontSize = 5.5f * uiS;
+      float textW = canvas.textWidthFamily("geist-mono", coords, fontSize, false, 0f);
       float barW = Math.min(mapSize, Math.max(Math.min(mapSize, 62f * uiS), textW + 12f * uiS));
       float barX = mx + (mapSize - barW) * 0.5f;
+      boolean lightGlass = theme.isLightPalette();
       if (frameAlpha > 0.01f) {
-        canvas.roundedRect(barX - 0.5f * uiS, barY + 0.6f * uiS, barW + 1.0f * uiS,
-            barH + 0.8f * uiS, barR + 0.5f * uiS, Colors.alpha(0x30020408, frameAlpha));
-        if (SurfacePainter.usesBackdrop(theme)) {
-          canvas.backdrop(barX, barY, barW, barH, barR, Math.max(4f, theme.blurRadius),
-              theme.blurQuality, frameAlpha);
+        if (bgOp < 0.999f) {
+          canvas.softDropShadow(barX, barY, barW, barH, barR, 9f * uiS, 1.5f * uiS,
+              (lightGlass ? 0.14f : 0.28f) * frameAlpha * bgOp);
+          if (SurfacePainter.usesBackdrop(theme)) {
+            canvas.backdrop(barX, barY, barW, barH, barR, Math.max(4f, theme.blurRadius),
+                theme.blurQuality, frameAlpha);
+          }
         }
-        int pillBg = Colors.mix(0xFF0A0D14, theme.surface | 0xFF000000, 0.28f);
+        int pillBg = lightGlass ? 0xFFF8FAFD : Colors.mix(0xFF0A0C11, theme.surface | 0xFF000000, 0.28f);
         canvas.roundedRect(
-            barX, barY, barW, barH, barR, Colors.alpha(pillBg, frameAlpha * 0.82f));
-        int pillRim = Colors.mix(theme.border | 0xFF000000, 0xFFFFFFFF, 0.08f);
+            barX, barY, barW, barH, barR, Colors.alpha(pillBg, frameAlpha * bgOp));
+        int pillRim = lightGlass ? 0x26111318 : 0x2AFFFFFF;
         canvas.strokeRoundedRect(barX, barY, barW, barH, barR, Math.max(0.55f, 0.65f * uiS),
-            Colors.alpha(pillRim, frameAlpha * 0.42f));
+            Colors.alpha(pillRim, frameAlpha));
       }
       float tx = barX + (barW - textW) * 0.5f;
       float ty = barY + (barH - fontSize) * 0.5f - 0.15f * uiS;
-      canvas.textFamily("studio-sans-medium", coords, tx, ty, fontSize,
-          Colors.alpha(theme.text | 0xFF000000, alpha * 0.94f), true, 0f);
+      int coordInk = lightGlass ? 0xFF111318 : (theme.text | 0xFF000000);
+      canvas.textFamily("geist-mono", coords, tx, ty, fontSize,
+          Colors.alpha(coordInk, alpha * 0.96f), false, 0f);
     }
   }
 

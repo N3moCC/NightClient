@@ -218,10 +218,9 @@ public final class ReplayBridge {
       return;
     }
 
-    ensureGlInitialized();
-
     RenderTarget target = @@REPLAY_MAIN_TARGET@@;
     if (target == null || target.width < 64 || target.height < 64) return;
+    ensureGlInitialized(target);
     if (!@@REPLAY_CAPTURE_READY@@) {
       return;
     }
@@ -395,9 +394,8 @@ public final class ReplayBridge {
     cachedBufferedBytes = 0L;
   }
 
-  private static void ensureGlInitialized() {
+  private static void ensureGlInitialized(RenderTarget target) {
     if (NightNative.isGlReady() || glInitTried) return;
-    glInitTried = true;
     @@REPLAY_GL_INIT@@
   }
 

@@ -58,15 +58,20 @@ class UiFeatureHandlersTest {
         .registerModule(new AccountUiActions())
         .registerModule(new WaypointUiActions());
 
-    assertEquals(117, registry.handlerCount());
+    assertEquals(121, registry.handlerCount());
 
     boolean[] worldMapOpened = {false};
+    boolean[] killPreviewTriggered = {false};
     UiActions stubActions = (UiActions) java.lang.reflect.Proxy.newProxyInstance(
         UiActions.class.getClassLoader(),
         new Class<?>[] {UiActions.class},
         (proxy, method, args) -> {
           if ("openWorldMap".equals(method.getName())) {
             worldMapOpened[0] = true;
+            return null;
+          }
+          if ("previewKillEffect".equals(method.getName())) {
+            killPreviewTriggered[0] = true;
             return null;
           }
           if (method.getReturnType() == boolean.class) return false;
@@ -83,6 +88,9 @@ class UiFeatureHandlersTest {
     assertEquals("target", ctx.ui.get("crosshairLayer"));
     assertTrue(registry.dispatch("pixel-clear", ctx));
     assertEquals(1, ctx.changes);
+    String beforeMode = ctx.settings.theme.mode;
+    assertTrue(registry.dispatch("theme-mode-toggle", ctx));
+    assertNotEquals(beforeMode, ctx.settings.theme.mode);
 
     ctx.ui.put("profileName", "pvp");
     assertTrue(registry.dispatch("profile-save", ctx));
@@ -92,8 +100,11 @@ class UiFeatureHandlersTest {
     assertTrue(registry.dispatch("world-map-open", ctx));
     assertTrue(worldMapOpened[0]);
 
+    assertTrue(registry.dispatch("kill-effects-preview", ctx));
+    assertTrue(killPreviewTriggered[0]);
+
     assertTrue(registry.dispatch("nametags-reset-layout", ctx));
     assertEquals(1, ctx.cacheClears);
-    assertEquals(1, ctx.layoutInvalidations);
+    assertEquals(2, ctx.layoutInvalidations);
   }
 }

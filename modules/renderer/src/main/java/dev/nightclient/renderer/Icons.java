@@ -28,8 +28,9 @@ public final class Icons {
     if (shapes == null) throw new IllegalArgumentException("Unknown NightClient SVG: " + id);
     if (size <= 0 || (color >>> 24) == 0) return;
     if (c.supportsIconAtlas()) {
+      float density = c.iconPixelDensity();
       IconRasterCache.RasterIcon icon =
-          IconRasterCache.get(id, shapes, size, c.iconPixelDensity(), strokeWidth);
+          IconRasterCache.get(id, shapes, size, density, strokeWidth);
       float padScreen = icon.padViewBox * (size / 24.0f);
       c.iconQuad(icon.cacheKey, icon.revision, icon.pixels, icon.width, icon.height,
           x - padScreen, y - padScreen, size + padScreen * 2.0f, size + padScreen * 2.0f, color);

@@ -204,6 +204,29 @@ fn build_candidates(ffmpeg: &str, cfg: &ReplayConfig) -> Vec<CandidateSpec> {
                 args,
             });
         }
+        if has("libopenh264") {
+            let args = vec![
+                "-hide_banner".into(),
+                "-loglevel".into(), "error".into(),
+                "-f".into(), "rawvideo".into(),
+                "-pix_fmt".into(), "nv12".into(),
+                "-s:v".into(), size.clone(),
+                "-r".into(), fps_s.clone(),
+                "-i".into(), "pipe:0".into(),
+                "-c:v".into(), "libopenh264".into(),
+                "-b:v".into(), br.clone(),
+                "-maxrate".into(), maxrate.clone(),
+                "-g".into(), gop_s.clone(),
+                "-pix_fmt".into(), "yuv420p".into(),
+                "-f".into(), "h264".into(),
+                "pipe:1".into(),
+            ];
+            out.push(CandidateSpec {
+                display_name: "CPU OpenH264 (Fallback)".into(),
+                codec: VideoCodec::H264,
+                args,
+            });
+        }
     };
 
     // 1. Hardware encoders first (NVENC -> VA-API)

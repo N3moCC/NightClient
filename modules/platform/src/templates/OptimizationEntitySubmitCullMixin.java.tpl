@@ -2,6 +2,7 @@ package dev.nightclient.platform.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.nightclient.platform.OptimizationBridge;
+import dev.nightclient.platform.WorldFeatureBridge;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
@@ -32,6 +33,16 @@ public abstract class OptimizationEntitySubmitCullMixin {
       PoseStack poseStack,
       SubmitNodeCollector collector,
       CallbackInfo callback) {
+    if (WorldFeatureBridge.isRenderingAbyssVictim()) return;
+    if (state instanceof net.minecraft.client.renderer.entity.state.LivingEntityRenderState) {
+      net.minecraft.client.renderer.entity.state.LivingEntityRenderState ls =
+          (net.minecraft.client.renderer.entity.state.LivingEntityRenderState) state;
+      if (ls.deathTime > 0.0f
+          && WorldFeatureBridge.shouldHideKilledCorpseAt(state.x, state.y, state.z)) {
+        callback.cancel();
+        return;
+      }
+    }
     if (!OptimizationBridge.entityCullingActive() || state == null) return;
     Minecraft minecraft = Minecraft.getInstance();
     if (minecraft.player == null || minecraft.level == null) return;

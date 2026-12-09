@@ -31,6 +31,7 @@ final class ThemeSnapshot {
         && a.customText == b.customText
         && a.customAccent == b.customAccent
         && a.customAccentEnabled == b.customAccentEnabled
+        && a.userCustom == b.userCustom
         && a.background == b.background
         && a.surface == b.surface
         && a.raised == b.raised
