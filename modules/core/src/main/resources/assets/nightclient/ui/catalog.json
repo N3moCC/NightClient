@@ -1511,6 +1511,15 @@
       "label": "field.noRender.weather",
       "kind": "toggle"
     },
+    "noRender.particles": {
+      "label": "field.noRender.particles",
+      "kind": "toggle"
+    },
+    "noRender.blockParticles": {
+      "label": "field.noRender.blockParticles",
+      "kind": "toggle",
+      "condition": "!noRender.particles"
+    },
     "tweaksy.mainLeftFix.enabled": {
       "label": "field.mainLeftFix",
       "kind": "toggle"
@@ -2071,6 +2080,10 @@
     },
     "potions.hideWhenEmpty": {
       "label": "field.hideWhenEmpty",
+      "kind": "toggle"
+    },
+    "potions.hidePermanent": {
+      "label": "field.potions.hidePermanent",
       "kind": "toggle"
     },
     "potions.scale": {
@@ -6480,7 +6493,9 @@
       "noRender.waterOverlay",
       "noRender.waterFog",
       "noRender.lavaFog",
-      "noRender.weather"
+      "noRender.weather",
+      "noRender.particles",
+      "noRender.blockParticles"
     ],
     "hud": [
       "hud.opacity",
@@ -6533,6 +6548,7 @@
       "potions.level",
       "potions.icons",
       "potions.hideWhenEmpty",
+      "potions.hidePermanent",
       "potions.scale",
       "potions.opacity"
     ],
@@ -7194,7 +7210,8 @@
       "potions.time",
       "potions.level",
       "potions.icons",
-      "potions.hideWhenEmpty"
+      "potions.hideWhenEmpty",
+      "potions.hidePermanent"
     ],
     "food": [],
     "target": [
@@ -7503,6 +7520,13 @@
           "noRender.waterFog",
           "noRender.lavaFog",
           "noRender.weather"
+        ]
+      },
+      {
+        "id": "noRender_s5",
+        "controls": [
+          "noRender.particles",
+          "noRender.blockParticles"
         ]
       }
     ],

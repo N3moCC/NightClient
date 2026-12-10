@@ -498,7 +498,7 @@ public final class ClientRuntime implements UiActions {
     List<PotionView> potions() {
       if (!potionsRead) {
         potionsRead = true;
-        potions = platform.potions(partialTick);
+        potions = PotionHudLogic.visible(settings.potions, platform.potions(partialTick));
       }
       return potions;
     }
@@ -2672,7 +2672,9 @@ public final class ClientRuntime implements UiActions {
   @Override
   public List<PotionView> potions() {
     HudFrame frame = renderingHudFrame();
-    potions = frame == null ? platform.potions(0) : frame.potions();
+    potions = frame == null
+        ? PotionHudLogic.visible(settings.potions, platform.potions(0))
+        : frame.potions();
     return potions;
   }
 

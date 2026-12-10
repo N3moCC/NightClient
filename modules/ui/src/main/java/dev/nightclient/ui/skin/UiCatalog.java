@@ -272,7 +272,7 @@ public final class UiCatalog {
           + (nr.powderSnow ? 1 : 0) + (nr.blockOverlay ? 1 : 0) + (nr.portal ? 1 : 0)
           + (nr.nausea ? 1 : 0) + (nr.vignette ? 1 : 0) + (nr.bossBar ? 1 : 0)
           + (nr.waterOverlay ? 1 : 0) + (nr.waterFog ? 1 : 0) + (nr.lavaFog ? 1 : 0)
-          + (nr.weather ? 1 : 0);
+          + (nr.weather ? 1 : 0) + (nr.particles ? 1 : 0) + (nr.blockParticles ? 1 : 0);
       if (!ru) return n + (n == 1 ? " filter" : " filters");
       int mod10 = n % 10, mod100 = n % 100;
       String word = (mod10 == 1 && mod100 != 11) ? "\u0444\u0438\u043b\u044c\u0442\u0440"

@@ -17,11 +17,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "NemoCC"
             VALUE "FileDescription", "NightClient Launcher"
-            VALUE "FileVersion", "1.7.0.0"
+            VALUE "FileVersion", "1.7.1.0"
             VALUE "InternalName", "nightclient-launcher"
             VALUE "OriginalFilename", "nightclient-launcher.exe"
             VALUE "ProductName", "NightClient Launcher"
-            VALUE "ProductVersion", "1.7.0"
+            VALUE "ProductVersion", "1.7.1"
         END
     END
     BLOCK "VarFileInfo"

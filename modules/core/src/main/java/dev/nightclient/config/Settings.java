@@ -395,6 +395,7 @@ public final class Settings {
   public static final class Potions extends Panel {
     public boolean time = true, level = true, icons = true;
     public boolean hideWhenEmpty = true;
+    public boolean hidePermanent = false;
     public boolean horizontal = true;
     @OneOf(value = {"list", "compact", "pills", "vanilla"}, fallback = "list", lowerCase = false)
     public String format = "list";
@@ -587,6 +588,8 @@ public final class Settings {
     public boolean waterFog = true;
     public boolean lavaFog = true;
     public boolean weather = true;
+    public boolean particles = false;
+    public boolean blockParticles = false;
   }
 
   public static final class ItemPhysics {

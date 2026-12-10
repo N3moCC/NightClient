@@ -256,7 +256,7 @@ public final class WorldFeatureBridge {
 
     public static final class Policy {
         static final Policy EMPTY=new Policy(null);
-        public final boolean hitColor,hitColorArmor,hitboxFill,noHurtCam,ownNametag,invisibleArmorNametag,invisibleArmorHitbox,fullBright,waterOverlay,waterFog,lavaFog,itemPhysics,grounded,hitbox,players,mobs,items,eyeLine,lowFire,hideFire,noTotem,noPumpkin,noPowderSnow,noBlockOverlay,noPortal,noNausea,noVignette,noBossBar,blockOverlay,enchantGlint,hwHelperEsp,targetEsp;
+        public final boolean hitColor,hitColorArmor,hitboxFill,noHurtCam,ownNametag,invisibleArmorNametag,invisibleArmorHitbox,fullBright,waterOverlay,waterFog,lavaFog,itemPhysics,grounded,hitbox,players,mobs,items,eyeLine,lowFire,hideFire,noTotem,noPumpkin,noPowderSnow,noBlockOverlay,noPortal,noNausea,noVignette,noBossBar,noParticles,noBlockParticles,blockOverlay,enchantGlint,hwHelperEsp,targetEsp;
         public final int hurtColor,boxColor;
         public final float illumination,rotationSpeed,lineWidth,range,fireOffset;
         Policy(Settings s){
@@ -280,7 +280,7 @@ public final class WorldFeatureBridge {
             fireOffset=nrFire?s.noRender.fireOffset:0;
             noTotem=nr&&s.noRender.totem;noPumpkin=nr&&s.noRender.pumpkin;noPowderSnow=nr&&s.noRender.powderSnow;
             noBlockOverlay=nr&&s.noRender.blockOverlay;noPortal=nr&&s.noRender.portal;noNausea=nr&&s.noRender.nausea;
-            noVignette=nr&&s.noRender.vignette;noBossBar=nr&&s.noRender.bossBar;
+            noVignette=nr&&s.noRender.vignette;noBossBar=nr&&s.noRender.bossBar;noParticles=nr&&s.noRender.particles;noBlockParticles=nr&&s.noRender.blockParticles;
             blockOverlay=!FeaturePolicy.isBlocked("blockOverlay")&&s!=null&&s.blockOverlay!=null&&s.blockOverlay.enabled;
             hwHelperEsp=!FeaturePolicy.isBlocked("hwhelper.zones")&&s!=null&&s.hwhelper!=null&&s.hwhelper.enabled&&s.hwhelper.esp!=null&&s.hwhelper.esp.enabled&&(s.hwhelper.esp.stun||s.hwhelper.esp.explosiveTrap||s.hwhelper.esp.trap||s.hwhelper.esp.snowball||s.hwhelper.esp.jakeLuminaire||s.hwhelper.esp.drillHelper);
             targetEsp=!FeaturePolicy.isBlocked("targetEsp")&&s!=null&&s.targetEsp!=null&&s.targetEsp.enabled;
@@ -928,14 +928,21 @@ public final class WorldFeatureBridge {
         screen.nightclient$quickMove(slot,slot.index,0,@@CLICK_TYPE@@.QUICK_MOVE);return true;
     }
     private static boolean bulkDrag,bulkDropHeld;
-    private static boolean sameStack(ItemStack a,ItemStack b){return @@STACK_MATCH@@;}
+    private static boolean sameStack(ItemStack a,ItemStack b){
+        if(@@STACK_MATCH@@)return true;
+        if(a.getItem()!=b.getItem())return false;
+        net.minecraft.core.component.DataComponentMap x=a.getComponents(),y=b.getComponents();
+        if(x.size()!=y.size())return false;
+        for(net.minecraft.core.component.TypedDataComponent<?> typed:x)if(!java.util.Objects.equals(typed.value(),y.get(typed.type())))return false;
+        return true;
+    }
     private static boolean matchesStack(ItemStack a,ItemStack b,boolean matchNbt){
         if(a.isEmpty()||b.isEmpty())return false;
         return matchNbt?sameStack(a,b):a.getItem()==b.getItem();
     }
     private static boolean textFocused(net.minecraft.client.gui.components.events.GuiEventListener node,int depth){
         if(node==null||depth>8)return false;
-        if(node instanceof net.minecraft.client.gui.components.EditBox)return ((net.minecraft.client.gui.components.EditBox)node).isFocused();
+        if(node instanceof net.minecraft.client.gui.components.EditBox)return ((net.minecraft.client.gui.components.EditBox)node).isFocused()&&((net.minecraft.client.gui.components.EditBox)node).isActive();
         if(node instanceof net.minecraft.client.gui.components.events.ContainerEventHandler){int count=0;for(net.minecraft.client.gui.components.events.GuiEventListener child:((net.minecraft.client.gui.components.events.ContainerEventHandler)node).children()){if(++count>128)break;if(textFocused(child,depth+1))return true;}}
         return false;
     }
@@ -983,13 +990,16 @@ public final class WorldFeatureBridge {
     }
     public static boolean dropMatching(int action,boolean shift,boolean control){
         if(action==0){boolean used=bulkDropHeld;bulkDropHeld=false;return used;}
-        if(bulkDropHeld)return true;
+        if(action==2)return bulkDropHeld;
+        bulkDropHeld=false;
         Minecraft mc=Minecraft.getInstance();ClientRuntime runtime=ClientRuntime.get();
         if(action!=1||!shift||!control||runtime==null||mc.player==null||!(@@SCREEN@@ instanceof AbstractContainerScreen)||textFocused((net.minecraft.client.gui.components.events.GuiEventListener)@@SCREEN@@,0))return false;
         Settings.ItemScroller cfg=runtime.settings().itemScroller;
         if(!ItemScrollerLogic.canDropMatching(cfg))return false;
         ContainerFeatureAccessor screen=(ContainerFeatureAccessor)(Object)@@SCREEN@@;
-        bulkDropHeld=bulk(screen,slotAt(screen,mc.mouseHandler.xpos()*mc.getWindow().getGuiScaledWidth()/Math.max(1,mc.getWindow().getScreenWidth()),mc.mouseHandler.ypos()*mc.getWindow().getGuiScaledHeight()/Math.max(1,mc.getWindow().getScreenHeight())),true,cfg.matchNbt);return bulkDropHeld;
+        Slot hovered=screen.nightclient$hoveredSlot();
+        if(hovered==null||!hovered.isActive()||!hovered.hasItem())hovered=slotAt(screen,mc.mouseHandler.xpos()*mc.getWindow().getGuiScaledWidth()/Math.max(1,mc.getWindow().getScreenWidth()),mc.mouseHandler.ypos()*mc.getWindow().getGuiScaledHeight()/Math.max(1,mc.getWindow().getScreenHeight()));
+        bulkDropHeld=bulk(screen,hovered,true,cfg.matchNbt);return bulkDropHeld;
     }
     private static Slot slotAt(ContainerFeatureAccessor screen,double x,double y){
         for(Slot slot:screen.nightclient$menu().slots)if(slot.isActive()&&screen.nightclient$isHovering(slot,x,y))return slot;
@@ -2345,6 +2355,7 @@ public final class WorldFeatureBridge {
     public static void onContainerScreenInit(Object screenObj){
         if(screenObj==null||screenObj==lastCenteredContainerScreen)return;
         lastCenteredContainerScreen=screenObj;
+        if(!(screenObj instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen||screenObj instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen))return;
         ClientRuntime runtime=ClientRuntime.get();
         if(FeaturePolicy.isBlocked("tweaksy.cursorFix")||runtime==null||runtime.settings().tweaksy==null||!runtime.settings().tweaksy.enabled
             ||runtime.settings().tweaksy.cursorFix==null||!runtime.settings().tweaksy.cursorFix.enabled)return;
