@@ -11,6 +11,7 @@ public abstract class ZoomFovMixin {
     private void nightclient$zoom(@@ZOOM_ARGUMENTS@@CallbackInfoReturnable<@@FOV_BOXED@@> callback){
         @@ZOOM_GUARD@@
         @@FOV_TYPE@@ value=callback.getReturnValue();
-        callback.setReturnValue((@@FOV_TYPE@@)FeatureBridge.zoomFov(value));
+        @@FOV_TYPE@@ zoomed=(@@FOV_TYPE@@)FeatureBridge.zoomFov(value);
+        if(zoomed!=value)callback.setReturnValue(zoomed);
     }
 }
