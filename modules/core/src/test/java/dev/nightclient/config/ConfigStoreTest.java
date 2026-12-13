@@ -31,6 +31,14 @@ class ConfigStoreTest {
     }
   }
   @Test
+  void newProfilesDefaultToEnglishAndKeepSavedLanguage() {
+    assertEquals("en", new Settings().language);
+    try (ConfigStore store = new ConfigStore(folder)) {
+      assertEquals("en", store.decode("{}").language);
+      assertEquals("ru", store.decode("{\"language\":\"ru\"}").language);
+    }
+  }
+  @Test
   void malformedFileIsPreservedBeforeRecovery() throws Exception {
     Path file = folder.resolve("nightclient/settings.json");
     Files.createDirectories(file.getParent());
