@@ -18,7 +18,7 @@ import java.util.Map;
 
 public final class Settings {
   public int schemaVersion = 1;
-  public String language = "ru";
+  public String language = "en";
   public Theme theme = Theme.defaults();
   public Skin skin = new Skin();
   public InterfaceState interfaceState = new InterfaceState();
